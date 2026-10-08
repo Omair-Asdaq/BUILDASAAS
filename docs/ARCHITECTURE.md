@@ -1,7 +1,14 @@
 # Architecture — Autonomous SaaS Builder
 
-Status: Approved design (docs-only pass; no runtime code in this repository yet)
+Status: Design of record. The implementation now exists in this repository (20 packages under
+`packages/`, 3 apps under `apps/`) and is the source of truth where the two disagree.
 Audience: engineers implementing the platform
+
+> **Implementation status (2026-10-03).** Where this document names **Temporal** as the control plane,
+> what runs is **BullMQ over Redis** — the fallback ADR 0002 itself documents, which ADR 0009 builds
+> on. Temporal remains the recorded intent. The implemented run path (producer → queue → worker, the
+> request carried in the payload, the effect ledger, the failure breaker, the alert sink) is described
+> in `docs/adr/0010-run-dispatch.md`, `docs/SYSTEM-RISKS.md` and `docs/VERIFYING.md`.
 
 ## 1. Purpose
 
@@ -89,6 +96,12 @@ Temporal workflows encode the master loop. Each phase is a workflow; each stage 
 an activity or child workflow. Long waits (human approval, monitoring windows) use
 signals and durable timers so state survives restarts.
 
+Workflows that run indefinitely (`OperateWorkflow`, `ImproveWorkflow`) must not
+accumulate unbounded event history: they use **Continue-As-New** at a bounded
+cadence, triggered by the SDK's history-size suggestion rather than a fixed count,
+passing minimal state across executions. LLM and tool I/O lives only in activities
+so that workflow replay is deterministic.
+
 Key workflows:
 
 - `ResearchWorkflow` — Phase 1.
@@ -124,11 +137,24 @@ decisions. The event log is append-only and hash-chained. ADRs record why signif
 decisions were made. Object storage holds large artifacts (repos, reports, traces).
 See `docs/DATA-MODEL.md`.
 
+Two clarifications the design depends on: the event log is the **write source of truth**
+and the normalized tables are query projections (CQRS), with the hash chain serialized so
+a single canonical chain is produced under concurrency. Artifacts carry a **provenance /
+trust label** in addition to their lineage, and every model interaction references a
+versioned prompt and concrete model, so both the reasoning and its inputs are
+reproducible.
+
 ### 4.5 Execution
 
 Sandboxes run builds, tests, benchmarks, scans, and experiments under resource and
 egress limits, with snapshot/restore. The generated-product pipeline turns an
 architecture into a repository, runs CI, and produces a release candidate.
+
+The **builder platform** and the **generated-product runtime** are distinct systems with
+distinct infrastructure, credentials, and data. Generated products start from a hardened
+golden-path template (secure-by-default auth, billing, tenancy, observability) rather than
+regenerating those concerns per product, which recovers shared-code leverage while keeping
+the per-product repo/secret/budget isolation of ADR 0006.
 
 ### 4.6 Policy & Governance
 
@@ -143,6 +169,35 @@ One trace tree per run: workflow → stage → agent → tool → model call. En
 KPIs (build/deploy failures, incidents, latency) and product KPIs (activation,
 retention, conversion, churn, revenue, support, unit economics) feed dashboards,
 alerts, and the improvement loop.
+
+### 4.8 Trust boundaries & prompt-injection defense
+
+Agents process untrusted external content while holding tools that can change state and
+reach credentials — the profile that makes indirect prompt injection a first-class risk,
+not a prompting detail. Defense is architectural: a **trust-plane split** (untrusted-input
+agents hold read-only tools; privileged agents never receive raw external content), the
+**Rule of Two** (at most two of untrusted input / sensitive access / external state change
+per context), **quarantined context** for content ingestion, **provenance/trust labels**
+that propagate across handoffs and gate tool calls, and **egress allowlisting** for all
+agent traffic. See `docs/ARCHITECTURE-IMPROVEMENTS.md` §2 and the trust-boundary diagram
+(§8 of `docs/ARCHITECTURE-DIAGRAMS.md`).
+
+### 4.9 Agent evaluation & prompt versioning
+
+The system's own agents are evaluated, not only the products they ship. Prompts and models
+are versioned artifacts referenced by every invocation; a two-tier harness runs cheap
+deterministic checks on 100% of runs and a calibrated LLM-as-judge on a 5–10% sample, with
+agreement measured by Cohen's kappa against a human-labelled set and re-checked for drift.
+Critics run on a different model family than producers to avoid correlated blind spots.
+See `docs/ARCHITECTURE-IMPROVEMENTS.md` §3.
+
+### 4.10 Cost governance
+
+Budgets are a strategy, not only a cap. A cost governor enforces two-phase budget control
+(reserve before, reconcile after) with a circuit breaker on tokens/steps/errors, tracks
+cost-per-viable-concept as a KPI, allocates budget by phase with cheap-early-kill, scales
+review depth to blast radius, and prefers self-consistency over multi-agent debate except
+where the cost of being wrong justifies it. See `docs/ARCHITECTURE-IMPROVEMENTS.md` §4.
 
 ## 5. The core loop
 

@@ -6,8 +6,9 @@ produces specifications and architectures, generates and validates complete code
 deploys and operates them, and continuously improves them — with humans holding
 authority over irreversible, sensitive, and budgeted actions.
 
-> This repository currently contains **design documentation only**. No runtime code is
-> produced in this pass; implementation phases are tracked in the roadmap.
+> The design docs describe the full system. **Phase 0.1 — the buildable monorepo
+> skeleton — now exists under `apps/` and `packages/`**; later phases are tracked in
+> the roadmap.
 
 ## Documentation index
 
@@ -18,7 +19,17 @@ authority over irreversible, sensitive, and budgeted actions.
 | [docs/AGENTS.md](docs/AGENTS.md) | Agent roster, capability contracts, tool registry, coordination protocol |
 | [docs/DATA-MODEL.md](docs/DATA-MODEL.md) | Entities and schemas for execution, knowledge, product, delivery, ops, governance |
 | [docs/POLICY-AND-GOVERNANCE.md](docs/POLICY-AND-GOVERNANCE.md) | Deny-by-default policy, budgets, secrets, guards, audit, kill switches |
-| [docs/ARCHITECTURE-DIAGRAMS.md](docs/ARCHITECTURE-DIAGRAMS.md) | Mermaid diagrams: layers, loop, gate sequence, data flow, traceability, deploy, policy |
+| [docs/ARCHITECTURE-DIAGRAMS.md](docs/ARCHITECTURE-DIAGRAMS.md) | Mermaid diagrams: layers, loop, gate sequence, data flow, traceability, deploy, policy, trust boundaries, budget breaker |
+| [docs/ARCHITECTURE-IMPROVEMENTS.md](docs/ARCHITECTURE-IMPROVEMENTS.md) | Evidence-backed review: prompt-injection defense, agent evals, cost governance, Temporal/CQRS/tenancy, with proposed ADRs |
+| [docs/AGENTIC-MESH.md](docs/AGENTIC-MESH.md) | One-orchestrator agentic mesh: role-specialized agents, adversarial verification, handoff protocol, rollout |
+| [docs/AGENT-PROFILES.md](docs/AGENT-PROFILES.md) | Per-agent profiles grounded in the book library: rules, refusals, failure modes, metrics, and recorded source contradictions |
+| [docs/MEMORY.md](docs/MEMORY.md) | Layered memory: working/project/global/external, promotion rules, provenance, contradictions, staleness, maintenance, retrieval and feedback |
+| [docs/CACHING.md](docs/CACHING.md) | Completion, semantic, embedding and retrieval caches: keys, gates, bounds, the replay-boundary rule, and the hit-rate KPI/alert |
+| [docs/VERIFYING.md](docs/VERIFYING.md) | Verification tiers, the bounded service-boot procedure, and `pnpm verify:db` (a skip is not a pass) |
+| [docs/SECURITY-REVIEW.md](docs/SECURITY-REVIEW.md) | The security pass: each finding, its fix, and the proof, plus the secure-by-default checklist emitted with generated products |
+| [docs/SECURITY-MATRIX.md](docs/SECURITY-MATRIX.md) | Threat → entry point → control → **missing control** → adversarial test → closure criterion, with every gap labelled |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | The deployment subsystem: lifecycle, authorization, verification, recovery, rollback, and what is deliberately unimplemented |
+| [docs/SYSTEM-RISKS.md](docs/SYSTEM-RISKS.md) | System-level risk register grounded in the book corpus: 62 risks with evidence, severity, and prioritised actions |
 
 ## Decision records
 
@@ -31,6 +42,9 @@ authority over irreversible, sensitive, and budgeted actions.
 | [0005](docs/adr/0005-sandbox-isolation.md) | Sandbox isolation for untrusted execution |
 | [0006](docs/adr/0006-per-concept-git-repos.md) | One git repository per generated product |
 | [0007](docs/adr/0007-policy-enforced-human-control.md) | Policy-enforced human control |
+| [0008](docs/adr/0008-model-backed-verification.md) | Model-backed verification, with deterministic fallbacks |
+| [0009](docs/adr/0009-queue-scheduling-api.md) | Queue scheduling belongs to the workflow engine |
+| [0010](docs/adr/0010-run-dispatch.md) | A run's request travels in the job payload |
 
 ## At a glance
 
@@ -41,3 +55,53 @@ authority over irreversible, sensitive, and budgeted actions.
   backbone `Requirement → Component → TestCase → Deployment → Metric → Outcome`.
 - **Governance:** every side-effecting action is authorized; irreversible/sensitive ones
   require human approval.
+
+## Getting started
+
+Requirements: Node >= 20, pnpm >= 9, Docker (for local services).
+
+```bash
+pnpm install
+pnpm build
+pnpm typecheck
+pnpm lint
+pnpm test
+# everything at once:
+pnpm verify
+```
+
+Local services (optional for Phase 0.1; required for the knowledge plane, Phase 0.3+):
+
+```bash
+docker compose up -d      # Postgres (pgvector) + Redis
+cp .env.example .env
+```
+
+With `DATABASE_URL` set, the Postgres-backed integration tests in `@buildasaas/memory`
+(migrations, hash-chained event log, similarity recall) run; they are skipped otherwise.
+
+Workspace layout:
+
+- `apps/` — `orchestrator` (control-loop driver), `worker` (BullMQ worker host),
+  `control-ui` (human control plane UI; placeholder — approval logic lives in `@buildasaas/approvals`).
+- `packages/` — `shared-types`, `workflow`, `model-gateway`, `memory`, `policy`,
+  `sandbox`, `observability`, `agent-runtime`, `approvals`, `evaluation`, `runtime`,
+  `research`, `concepts`, `spec`, `architecture`, `implementation`, `verification`,
+  `operations`, `growth`, `pipeline`.
+
+`@buildasaas/pipeline` runs the entire loop (Phases 1→8) end to end, feeding each phase's
+artifacts into the next and reporting whether every phase gate passed.
+
+`@buildasaas/agent-runtime` implements the **agentic mesh**: one orchestrator that overlooks
+everything, role-specialized agents (backend, frontend, database, devops, qa, security, …),
+A2A-shaped agent cards, an orchestrator-mediated handoff protocol with task lifecycle and trust
+propagation, and an **adversarial layer** (continuous verifier, best-of-N pivot tournament,
+bounded debate, red-team). See [docs/AGENTIC-MESH.md](docs/AGENTIC-MESH.md).
+
+The phase pipelines (`research` → `concepts` → `spec` → `architecture` →
+`implementation` → `verification` → `operations` → `growth`) encode ROADMAP Phases 1–8 as
+deterministic, gate-checked modules, with Postgres persistence for each phase's artifacts
+(migrations `0001`–`0008`).
+
+The control plane targets the Postgres + BullMQ fallback from ADR 0002; the workflow
+surface is defined in `@buildasaas/workflow` so a Temporal adapter can replace it later.

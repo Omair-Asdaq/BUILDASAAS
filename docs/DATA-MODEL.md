@@ -20,18 +20,33 @@ append-only and hash-chained. All identifiers are UUIDv7 unless noted. Timestamp
 ## 2. Execution
 
 ### run
+Implemented by migration `0012_run_state`.
+
 | column | type | notes |
 |---|---|---|
-| id | uuid pk | |
-| product_id | uuid fk product | nullable for portfolio-wide runs |
+| id | text pk | the run id, taken from the request |
 | kind | text | research/concept/spec/arch/build/verify/release/operate/improve/portfolio |
-| status | text | pending/running/blocked_on_approval/succeeded/failed/canceled |
-| parent_run_id | uuid fk run | nullable |
-| budget_id | uuid fk budget | |
-| started_at, ended_at | timestamptz | |
-| trace_id | text | OTel root span |
+| actor | text | who requested the run; carried onto every event |
+| product_id | text | nullable, for portfolio-wide runs |
+| status | text | pending/running/succeeded/failed/**unresolved** — `unresolved` means the outcome is unknown, not that it failed |
+| attempt | integer | the delivery number that last started it (BullMQ's `attemptsMade`) |
+| reason | text | why it ended in a non-succeeded state |
+| requested_at | timestamptz | written by the producer **before** the job is enqueued |
+| started_at, finished_at | timestamptz | |
+
+Written before enqueueing, so a job lost in flight leaves a `pending` row instead of no trace (R55);
+updated by the executor, and swept by the reconciler, which resolves anything that never reached a
+terminal state (R56).
+
+**Designed but not implemented:** `parent_run_id`, `budget_id` and `trace_id` are not columns of the
+implemented table, and `blocked_on_approval` / `canceled` are not among the statuses its `CHECK`
+allows. The design predates the implementation.
 
 ### stage
+**Designed only — there is no `stage` table.** Stage state exists as `event_log` rows and as the
+`StageResult` values the executor returns; `stage_effect` (below) is the only per-stage table that is
+persisted.
+
 | column | type | notes |
 |---|---|---|
 | id | uuid pk | |
@@ -42,6 +57,21 @@ append-only and hash-chained. All identifiers are UUIDv7 unless noted. Timestamp
 | output_ref | jsonb | artifact refs |
 | gate_result | jsonb | pass/fail + evidence |
 
+### stage_effect
+| column | type | notes |
+|---|---|---|
+| run_id | text | part of the pk |
+| stage_key | text | part of the pk |
+| effect_key | text | part of the pk |
+| detail | text | what the effect was |
+| claimed_at | timestamptz | when the claim was taken, before the effect ran |
+| applied_at | timestamptz | null while claimed — a null here is a **stalled** attempt, not a licence to re-apply |
+
+Migration `0011_stage_effect_ledger`. The claim is the serialization point: a redelivered job loses the
+insert and skips the body (`stage.idempotent_replay`); a body that failed releases the claim so a retry
+can re-attempt. Semantics are at-most-once, which is why a stalled claim is surfaced rather than
+silently retried.
+
 ### agent_invocation
 | column | type | notes |
 |---|---|---|
@@ -49,6 +79,11 @@ append-only and hash-chained. All identifiers are UUIDv7 unless noted. Timestamp
 | stage_id | uuid fk stage | |
 | agent | text | role name |
 | model_tier | text | L/M/S |
+| prompt_version_id | uuid fk prompt_version | versioned prompt artifact |
+| model_version | text | concrete model resolved from tier |
+| temperature | numeric | |
+| seed | bigint | |
+| trust_input | text | untrusted/trusted (Rule of Two) |
 | tools_used | text[] | |
 | tokens_in, tokens_out | int | |
 | cost | numeric(12,6) | |
@@ -62,8 +97,9 @@ append-only and hash-chained. All identifiers are UUIDv7 unless noted. Timestamp
 | invocation_id | uuid fk agent_invocation | |
 | provider | text | anthropic/openai/google/local |
 | model | text | |
+| model_version | text | exact version, for reproducibility |
 | tokens_in, tokens_out | int | |
-| cached | boolean | |
+| cached | boolean | cache hit; also the determinism boundary (replay) |
 | latency_ms | int | |
 | cost | numeric(12,6) | |
 | prompt_hash | text | cache key |
@@ -134,12 +170,15 @@ Weighting is versioned (`weights_ref`) so rankings are reproducible.
 
 ## 6. Delivery
 
-- `repo` — `id · product_id · remote · default_branch · created_at`
-- `build` — `id · repo_id · commit_sha · status · ci_url · duration_ms`
-- `artifact` — `id · build_id · kind(container/package/report) · storage_ref · hash`
-- `deployment` — `id · product_id · environment(staging/prod) · release_id · strategy · status · health jsonb`
-- `release` — `id · product_id · version · notes_ref · flags jsonb · rolled_back boolean`
-- `migration` — `id · product_id · version · direction(up/down) · applied_at · reversible boolean`
+Design of record, marked with what actually exists. Migration `0013_deployment` added the only table in
+this section that is implemented; the rest are still design.
+
+- `repo` — `id · product_id · remote · default_branch · created_at` — *not implemented*
+- `build` — `id · repo_id · commit_sha · status · ci_url · duration_ms` — *not implemented*
+- `artifact` — `id · build_id · kind(container/package/report) · storage_ref · hash · trust_label · provenance_ref · prompt_version_id` — *not implemented*
+- `deployment` — **implemented** (migration `0013_deployment`): `id · run_id · project_id · environment(development/staging/production) · service · release_id · artifact_id · digest · source · release_verified · verification_ref · strategy · rollback_of · mechanism(traffic-switch/redeploy-artifact) · state · reason · provider · provider_deployment_id · findings jsonb · verification jsonb · created_at · updated_at`. Two constraints carry meaning: a partial unique index makes at most one deployment per `(project, environment, service, release_id, digest)` in flight at a time, and the state list distinguishes a refusal (`rejected`) and a drawn-out human decision (`blocked`) from a failure. See `docs/DEPLOYMENT.md`.
+- `release` — `id · product_id · version · notes_ref · flags jsonb · rolled_back boolean` — *not implemented*
+- `migration` — `id · product_id · version · direction(up/down) · applied_at · reversible boolean` — *not implemented* (the generated-product migrations live in `impl_migration`)
 
 ## 7. Operations
 
@@ -155,15 +194,15 @@ Weighting is versioned (`weights_ref`) so rankings are reproducible.
 
 - `approval` — `id · run_id · stage_id · gate_key · artifacts_ref · decision(approved/denied/edited) · actor · rationale · at`
 - `policy_decision` — `id · actor · action · resource · result(allow/deny/require_approval) · reason · context jsonb · at`
-- `budget` — `id · scope(run/product/portfolio) · scope_ref · limit_amount · currency · period`
-- `budget_entry` — `id · budget_id · amount · kind(model/infra/other) · ref · at`
+- `budget` — `id · scope(run/product/portfolio) · scope_ref · limit_amount · currency · period · token_limit · step_limit · breaker_state`
+- `budget_entry` — `id · budget_id · amount · kind(model/infra/other) · phase · ref · at`
 - `credential_lease` — `id · credential_ref · agent · scope · issued_at · expires_at · revoked_at`
 - `audit_event` — `id · seq bigserial · actor · type · payload jsonb · prev_hash · hash` (append-only, hash-chained)
 - `kill_switch` — `id · scope(global/product/agent) · scope_ref · enabled · reason · at`
 
 ## 9. Memory
 
-- `memory` — `id · kind(episodic/semantic/procedural) · ref · summary · source_run_id · created_at`
+- `memory` — `id · kind(episodic/semantic/procedural) · ref · summary · source_run_id · provenance_ref · trust_label · ttl_at · consolidated_from uuid[] · created_at`
 - `embedding` — `id · memory_id · vector vector(N) · model · dims`
 - `adr` — `id · number · title · status(proposed/accepted/superseded) · context · decision · consequences · alternatives jsonb`
 - `trace_link` — `id · from_type · from_id · to_type · to_id · relation` (backbone: requirement→component→test_case→deployment→metric→outcome)
@@ -174,3 +213,18 @@ Weighting is versioned (`weights_ref`) so rankings are reproducible.
 - `audit_event`, `metric_point`, `model_call`: time-partitioned; retention per policy.
 - `raw_doc` content in object storage; DB stores ref + hash.
 - PII-tagged columns are redacted at write per policy; access is audited.
+
+## 11. Trust, provenance & evaluation
+
+- `provenance` — `id · artifact_id · source_kind · source_url · ingested_at · taint(trusted/untrusted)`
+- `prompt_version` — `id · prompt_hash · template_ref · model_tier · created_at`
+- `eval_case` — `id · agent · input_ref · expected_ref · rubric_ref`
+- `eval_run` — `id · eval_case_id · judge_model · judge_version · score · kappa_ref · at`
+- `tool_registry_entry` — `id · name · description_hash · approved_at · approved_by` (defeats tool poisoning and rug-pull)
+
+Cross-cutting fields added to existing entities: `artifact.trust_label` / `provenance_ref` /
+`prompt_version_id`; `agent_invocation.prompt_version_id` / `model_version` / `temperature` /
+`seed` / `trust_input`; `model_call.model_version`; `budget.token_limit` / `step_limit` /
+`breaker_state`; `budget_entry.phase`; `memory.provenance_ref` / `trust_label` / `ttl_at` /
+`consolidated_from`. Trust labels propagate across agent handoffs and gate tool calls (see
+`docs/POLICY-AND-GOVERNANCE.md` §10 and `docs/ARCHITECTURE-IMPROVEMENTS.md` §2–3).

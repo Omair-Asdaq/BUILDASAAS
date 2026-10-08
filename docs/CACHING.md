@@ -1,0 +1,131 @@
+# Caching — completions, semantic, embeddings, retrieval + hit-rate KPI
+
+Four caches reduce cost and latency. Every one is **bounded** (TTL + size) and none can change the
+determinism guarantees of the system.
+
+## 1. Completion cache (exact)
+
+`packages/model-gateway/src/cache.ts`
+
+- Key (`cacheKey`) covers everything that can change a completion: `tier`, `prompt`, `system`,
+  `maxTokens`, `temperature`, `seed`, `promptVersion`, **`cacheScope`**. Because `promptVersion` is in
+  the key, a prompt change can never reuse a stale completion.
+- `TtlLruCache<V>` — TTL + LRU eviction, injectable `now`, `invalidate(predicate)`, `stats()`.
+  `InMemoryCompletionCache` is a thin wrapper, so existing call sites are unchanged.
+- **A non-positive `maxEntries`/`ttlMs` is a configuration error and throws** — a zero-sized cache
+  would silently drop everything written to it.
+
+### Scope isolation
+
+`cacheScope` (default `'global'`, the mesh passes the product id) is part of the key, so a hit can
+never cross scopes. Two projects must not receive each other's completions — this is a trust
+boundary, not a tuning knob.
+
+## 2. Semantic cache (prompt similarity)
+
+`packages/model-gateway/src/semantic-cache.ts` — **off unless you pass one in.**
+
+All gates must pass before a semantic hit:
+
+1. `request.semanticEligible === true` (explicit opt-in);
+2. `temperature === 0`, or a `seed` is set — with sampling, a near-duplicate prompt is a different
+   distribution;
+3. identical `tier`, `system`, `maxTokens`, `promptVersion` **and** `cacheScope`;
+4. cosine similarity ≥ `threshold` (default **0.97**).
+
+Bounded by TTL (24 h) and **LRU** eviction (a looked-up entry survives; the least recently used one
+is dropped).
+
+### A semantic hit is NOT a replay boundary
+
+`CompletionResult.cacheKind` is `'none' | 'exact' | 'semantic'` (and `cached` is derived from it).
+Only `'exact'` is deterministic and replayable. Any replay or verification logic must treat
+`'semantic'` as a fresh-but-cheaper generation, because the prompt differed.
+
+`cosineSimilarity` returns `-1` (which can never clear a positive threshold) when the vectors are
+not comparable — different dimensions, empty, or containing a non-finite component. Silently
+comparing a prefix would let two different models' vectors produce a false hit.
+
+## 3. Embedding cache
+
+`packages/model-gateway/src/embedding-cache.ts`, wired into `gateway.embed()` ahead of the provider
+loop. Key is `hash(model | text)`. No scope: a vector contains no cross-tenant answer and is
+deterministic for a fixed model. Defaults: 5,000 entries / 7 days.
+
+Hit rate is counted **once per logical `embed()` call**, not once per provider attempted.
+
+## 4. Memory-retrieval cache
+
+`packages/memory/src/retrieval-cache.ts` caches `buildRetrievalContext(request, corpus, now)` keyed
+by `hash(task | role | stack | components | constraints | corpusFingerprint)`.
+
+`corpusFingerprint` covers item count, the newest `lastVerifiedAt`, the largest `retrievalScore` and
+status counts — so any promotion, supersede, contradiction or maintenance pass invalidates the
+entry. This is what makes it safe against the only failure that matters: serving knowledge that was
+just contradicted.
+
+## 5. Hit-rate KPI and alert
+
+- `KPI.cacheHitRate` = `builder.cache.hit_rate`, plus `cacheCostSavedUsd`, `cacheSavedTokens`.
+- `ModelCallEntry` carries `cacheKind`, `savedUsd`, `savedTokensIn/Out`; `CostLedger` exposes
+  `hits()`, `misses()`, `hitRate()`, `savedUsd()`, `savedTokens()`. Savings are **additive** and are
+  never folded into `totalUsd()`.
+- `gateway.cacheStats()` / `gateway.embeddingCacheStats()`.
+- `checkCacheAlerts(stats, rules)` + `cacheHitRateRule(0.30, 'warning')` — fires when reuse collapses
+  (e.g. a prompt/version change). `Alert.runId` is optional and omitted when unknown rather than
+  emitted as an empty string.
+- Span attributes: `cache.kind`, `cache.hit`, `cache.saved_usd`, `cache.similarity`.
+
+## 6. Budget interaction
+
+Budget is reserved only on a **miss**; a cache hit reserves and reconciles nothing, and records
+`savedUsd` rather than `costUsd`.
+
+## 7. Defaults
+
+| Knob | Default |
+|---|---|
+| completion cache | 1,000 entries / 24 h |
+| `cacheScope` | `'global'` |
+| semantic cache | disabled (opt-in per request) |
+| semantic threshold | 0.97 |
+| embedding cache | 5,000 entries / 7 d |
+| retrieval cache | 15 min **or** corpus-fingerprint change |
+| `cacheHitRateRule` | `< 0.30` → warning |
+
+## 8. Tests
+
+`cache.test.ts` (TTL/LRU/invalidate/scope-in-key/config validation), `semantic-cache.test.ts`
+(gates, dimensionality, LRU+TTL, replay-boundary rule), `embedding-cache.test.ts` (per-logical-call
+accounting), `retrieval-cache.test.ts` (corpus-change invalidation), `alerts.test.ts`
+(`cacheHitRateRule`, no empty `runId`), and the gateway's hit-rate/savings/budget cases in
+`index.test.ts`.
+
+## 9. Non-goals
+
+No Redis/persistent cache yet. `TtlLruCache` and `EmbeddingCache` are interfaces, so a Redis-backed
+implementation can drop in without touching the gateway.
+
+## 10. App wiring and configuration
+
+`apps/orchestrator/src/config.ts` reads the model configuration (`MODEL_API_KEY`,
+`MODEL_BASE_URL`, `MODEL_NAME`, `MODEL_PROVIDER`) and **fails fast** rather than starting a run that
+cannot call a provider; `gateway.ts` builds the gateway with all three caches behind the
+SSRF-guarded transport. `buildGateway(config, options)` takes configuration as a parameter — only
+`loadModelConfig` touches `process.env` — so it is callable from tests.
+
+Environment knobs (declared in `turbo.json` `globalEnv`, so Turbo cannot serve stale results when
+they change):
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `CACHE_MAX_ENTRIES` | exact-cache size bound | 1000 |
+| `CACHE_TTL_MS` | exact-cache TTL | 24 h |
+| `SEMANTIC_CACHE_ENABLED` | enable the semantic cache | off |
+| `SEMANTIC_THRESHOLD` | similarity floor for a semantic hit | 0.97 |
+| `MEMORY_RETENTION_DAYS` | retrieval-log retention (`docs/MEMORY.md`) | 30 |
+
+`apps/orchestrator/src/workers.ts` builds the per-role workers. Role prompts are registered in the
+`PromptRegistry`, so the prompt's content hash is the request's `promptVersion` — which is in the
+cache key, so **rewriting a role prompt can never reuse a stale completion** (asserted in
+`workers.test.ts`). Payloads are fenced as data and carry the agent-to-agent guard.

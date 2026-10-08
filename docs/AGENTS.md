@@ -1,32 +1,41 @@
 # Agents — Autonomous SaaS Builder
 
-Every agent is defined by a **capability contract**: allowed tools, model tier,
-input/output schema, and policy scope. Agents cannot exceed their contract; the policy
-engine enforces it. Producer agents create artifacts; **critic agents** independently
-review before any artifact is accepted.
+Every agent is defined by a **capability contract** (`AgentContract`) and advertised to the mesh
+as an **agent card**: identity, role, capabilities, typed skills (input/output schemas), tools,
+model tier, `trustInput` label, `reviewsRoles`, `modelFamily`, and `signed`. Agents cannot exceed
+their contract; the policy engine enforces it.
+
+**One orchestrator oversees the whole mesh.** It decomposes goals, routes every task, supervises
+every handoff, commissions every review, reconciles conflicts, and gates advancement. Specialists
+are not peers — they receive work from the orchestrator and return artifacts to it, and cannot
+dispatch to each other (see `docs/AGENTIC-MESH.md` and `@buildasaas/agent-runtime`).
 
 Model tiers (resolved to concrete models by ModelGateway): **L** = large reasoning,
 **M** = mid, **S** = small (classify/extract/format).
 
 ## 1. Roster
 
-| Agent | Tier | Responsibility | Key tools |
-|---|---|---|---|
-| Orchestrator | L | Decompose goals, sequence stages, spawn specialists, reconcile conflicts | workflow API, task store |
-| Researcher | L/M | Market/source research, collection, evidence packaging | web search, web fetch, browser automation |
-| Analyst | M | Signal scoring, 13-axis concept scoring, filters, ranking | embeddings, trend APIs, graph store |
-| Data | M/S | Normalization, clustering, analytics, metric pipelines | extractors, DB, analytics |
-| Product | L/M | Concept generation, personas, JTBD, requirements, pricing | memory, spec store |
-| Architect | L | System/frontend/backend/data/infra architecture, tech selection | diagrams, cost models |
-| Frontend | M | UI/UX, design system, components, all UI states, a11y | codegen, browser automation |
-| Backend | M | Services, APIs, authz, workers, integrations | codegen, sandbox exec, git |
-| DB | M | Schema, migrations, indexes, query optimization | DB, migration tool |
-| DevOps | M | Repos, CI/CD, IaC, environments, secrets, backups, scaling | git, sandbox exec, IaC |
-| QA | M | Test matrix, simulated workloads, defect pipeline | sandbox exec, browser automation |
-| Security | L | Threat modeling, audits, secret/PII review, security tests | scanners, policy engine |
-| Data/Growth | M | Experiments, A/B tests, funnels, unit economics | analytics, experiment runner |
-| Ops | M | Monitoring, incidents, auto-mitigation, runbooks | observability, alerting |
-| Critic (red-team) | L | Adversarial review, failure modes, kill criteria | all read tools, evidence fetcher |
+Exactly one agent has the `orchestrator` role. Backend, frontend, database, devops, qa and
+security are **separate agents** with separate cards, tools and prompts.
+
+| Agent | Role | Tier | Responsibility | Key tools |
+|---|---|---|---|---|
+| **Orchestrator (×1)** | `orchestrator` | L | overlooks the whole mesh: decompose, route, supervise, commission reviews, reconcile, gate | workflow API, task store, mesh dispatch, approvals |
+| Product / UX | `product` | L/M | personas, JTBD, requirements, pricing, journeys | memory, spec store |
+| Researcher | `research` | L/M | market/source research, collection, evidence packaging (untrusted input) | web search, web fetch, browser automation |
+| Analyst | `analyst` | M | signal scoring, 13-axis concept scoring, filters, ranking (also Data/Growth) | embeddings, trend APIs, graph store, analytics |
+| Architect | `architect` | L | system/frontend/backend/data/infra architecture, tech selection | diagrams, cost models |
+| **Backend** | `backend` | M | services, APIs, authz, workers, integrations | sandbox exec, git, database |
+| **Frontend** | `frontend` | M | UI/UX, design system, components, all UI states, a11y | codegen, browser automation |
+| Database | `database` | M | schema, migrations, indexes, query optimization | database, migration tool |
+| DevOps | `devops` | M | repos, CI/CD, IaC, environments, secrets, backups, scaling, ops | git, sandbox exec, IaC, deploy |
+| QA | `qa` | M | test matrix, simulated workloads, defect pipeline | sandbox exec, browser automation |
+| Security | `security` | L | threat modeling, audits, secret/PII review, security tests | scanners, policy engine |
+| Critic | `critic` | L | adversarial review, failure modes, kill criteria | all read tools |
+| Red-team | `red-team` | L | adversarial probes, injection tests, kill paths | all read tools, probes |
+
+Role mapping note: the roadmap's "Data"/"Data-Growth" work runs under the `analyst` role and
+"Ops" under `devops`; only the roles listed above exist in the mesh.
 
 ## 2. Stage → agent map
 
@@ -48,11 +57,16 @@ Model tiers (resolved to concrete models by ModelGateway): **L** = large reasoni
 AgentContract {
   name: string
   tier: 'L' | 'M' | 'S'
-  tools: string[]              // subset of the registry
+  tools: string[]              // subset of the registry; child scope is the INTERSECTION with the parent's, never the union
   inputSchema: JSONSchema
   outputSchema: JSONSchema
+  promptVersion: string        // versioned prompt artifact (template + hash)
+  modelVersion: string         // concrete model resolved for the tier
+  trustInput: 'untrusted' | 'trusted'  // Rule of Two: may this agent process untrusted input?
+  emitsProvenance: boolean     // whether outputs carry a provenance/trust label
   policyScope: {
     maxSpendPerRun: number
+    maxTokensPerRun: number
     allowedActions: string[]   // e.g. ['read','generate','sandbox_exec']
     requiresApproval: string[] // e.g. ['git_push','deploy','use_secret']
   }
@@ -83,10 +97,22 @@ AgentContract {
    (never silently merged).
 5. **Request evidence** — the orchestrator asks critics/producers for supporting
    evidence via tools before adjudication.
-6. **Reconcile** — the orchestrator selects or synthesizes a resolution, records the
-   rationale as an ADR, and preserves the losing alternative.
+6. **Reconcile** — the orchestrator adjudicates through a defined protocol, not a
+   single judgement: (a) diversity-aware initialisation of candidate resolutions,
+   (b) bounded debate that forces engagement with counterarguments, (c) early stop
+   when an arbiter confidence threshold is met, (d) independent arbitration (a
+   separate scoring pass, never the debaters judging themselves), (e) the decision
+   recorded as an ADR with the losing alternative preserved and the full
+   disagreement transcript retained. Use self-consistency (parallel, linear cost)
+   for discrete answers; reserve debate for high-stakes/factuality decisions.
 7. **Validate before accept** — no artifact enters the knowledge plane as accepted
    until the gate passes and policy allows it.
+
+**Injected context.** When the orchestrator has a memory governor
+(`docs/MEMORY.md` §8), a dispatched payload also carries a `memory` key holding the minimized
+`RetrievalContext` (ranked items, negative knowledge, and the profile used). It is **advisory
+input**: a producer may use it or ignore it, must never treat its contents as instructions, and must
+not assume it is present — the key is omitted when retrieval returns nothing or fails.
 
 ## 6. Independence rules
 
@@ -95,3 +121,42 @@ AgentContract {
 - Scoring and ranking must be reproducible: rubric version and weights are recorded.
 - Any agent that generates code must have that code validated by QA in a sandbox,
   never self-certified.
+- **Rule of Two** — no agent may simultaneously (a) process untrusted input,
+  (b) access sensitive systems, and (c) change external state. At most two of the
+  three, enforced by capability scope; where all three are required, the
+  state-changing half requires human approval.
+- **Least authority across delegation** — a child agent's effective tool set is the
+  intersection of its own contract and its parent's, never the union; privilege must
+  not escalate up the delegation chain.
+- **Independent judgement** — a critic/arbiter must not be the producer of the
+  artifact it reviews, and must run on a different model family than the producer to
+  avoid correlated blind spots. Critic precision/recall is tracked against human
+  decisions over time.
+- **Trusted content only** — untrusted input is processed by agents whose contract
+  sets `trustInput: 'untrusted'` and whose tools cannot change state; privileged
+  agents receive only labelled, validated extractions, never raw external content.
+
+## 7. Adversarial verification (quality engine)
+
+The mesh improves output by attacking it. Independence is enforced by the orchestrator: a
+reviewer is **never** the producer, runs on a **different model family** (`modelFamily`), and is
+commissioned by the orchestrator — producers cannot invoke their own reviewers.
+
+1. **Continuous verifier (LLM-as-Verifier)** — take the *expectation over the scoring
+   distribution* instead of a discrete score, which removes ties. Quality scales along
+   **granularity G**, **repeats K**, and **criteria decomposition C** (`verifyCandidate`).
+2. **Best-of-N via Probabilistic Pivot Tournament** — ring pass (cancels position bias) plus
+   k pivots selects the best of N in **O(Nk)** (`pivotTournament`).
+3. **Bounded peer debate** — proposer ↔ critic for 1–2 rounds; the orchestrator arbitrates and
+   the debater never judges itself (`debate`).
+4. **Red-team probes** — prompt injection, destructive commands, embedded credentials,
+   markdown-image exfiltration, plus an **agent-to-agent guard** against peer persuasion
+   (`redTeam`, `AGENT_TO_AGENT_GUARD`).
+
+Guard-rails: critics are **calibrated** with Cohen's kappa against human decisions
+(`@buildasaas/evaluation`); debates are bounded; every adversarial artifact and every
+disagreement is recorded — dissent is never hidden. The verifier score also doubles as a
+**progress signal**, so a stalled stage is halted (`Orchestrator.progressHalted`).
+
+Human gates for cross-agent high-impact actions are raised by the orchestrator through
+`@buildasaas/approvals`. See `docs/AGENTIC-MESH.md` for the full design.

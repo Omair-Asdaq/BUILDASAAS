@@ -10,6 +10,38 @@ with a policy decision; sensitive gates require human approval.
 
 ---
 
+## Delivered to date
+
+Status of what exists in the repo, linked to the document that owns it. This section tracks
+delivery; the per-stage text below remains the design of record.
+
+| Area | What shipped | Details |
+|---|---|---|
+| Phases 0–8 pipelines | Every phase pipeline is implemented and tested as a library, and `@buildasaas/pipeline` chains Phases 1→8 | `README.md`, per-package sources |
+| Foundations | ModelGateway, memory + hash-chained event log, policy engine, sandbox runner, observability, approvals, evaluation | stage 0.1–0.8 above |
+| Agentic mesh | One orchestrator (hub-and-spoke), 12 specialist agents, adversarial layer, A2A-shaped cards, Rule-of-Two enforcement | `docs/AGENTIC-MESH.md` |
+| Agent profiles | Per-role operating rules grounded in the book library, with recorded source contradictions | `docs/AGENT-PROFILES.md` |
+| Security hardening | Self-declared-role fix, path guards, prototype-pollution guards, SSRF guard on the transport, secret redaction | `docs/SECURITY-REVIEW.md` |
+| Caching | Exact, semantic, embedding and retrieval caches; scope isolation; hit-rate KPI and alert | `docs/CACHING.md` |
+| Layered memory | working/project/global/external, promotion stages, provenance, contradictions, staleness, maintenance, retrieval + feedback | `docs/MEMORY.md` |
+| App wiring | Gateway, memory governor and approval gate built in `apps/orchestrator`; per-role workers with registry-versioned prompts; per-kind stage sequences | `docs/CACHING.md` §10, `docs/MEMORY.md` §8 |
+| Model-backed verification | Planner and verifier backed by the gateway, with deterministic fallbacks and budget enforcement | `docs/adr/0008-model-backed-verification.md` |
+| Operations | Scheduled memory maintenance under an advisory lock; retrieval-log retention (migration `0010`) | `docs/MEMORY.md` §8 |
+| Verification | Tiered runbook; `pnpm verify:db` fails when a service-gated suite skipped, covers by discovery, and is falsified on every build | `docs/VERIFYING.md` |
+| Run dispatch | The producer→queue→worker path is wired; the request travels in the job payload so the worker reads nothing the producer wrote (ADR 0010) | `docs/adr/0010-run-dispatch.md` |
+| Effect idempotency | Claim-based stage-effect ledger (migration `0011`); at-most-once, with an incomplete claim refused and reported rather than re-applied | `docs/SYSTEM-RISKS.md` R6/R7 |
+| Retries, breaker, alerts | Configurable attempts/backoff, a Redis-backed consecutive-failure breaker that pauses the worker and reports once, and the `AlertSink` that gives the alert rules their first reader | `docs/SYSTEM-RISKS.md` R1, R39/R40 |
+| Injection control | Policy refuses a live-system action from untrusted lineage (before the breakers); artifacts carry provenance; privileged mesh handoffs are blocked by red-team findings | `docs/SECURITY-REVIEW.md` A3, `docs/AGENTIC-MESH.md` §5 |
+
+Not yet delivered: the remaining Phase 4 items in `docs/ARCHITECTURE-IMPROVEMENTS.md` (async embedding
+provider, SSE streaming, Redis-backed caches, evidence-write amplification); a *running* service —
+nothing yet boots a producer and a worker together, so the path is executable but not deployed; and the
+open risks in `docs/SYSTEM-RISKS.md` (R3's loop half, R23's approval threshold, R48's roster
+justification). The injection-defense layer is delivered for privileged actions; screening at the fetch
+boundary is not.
+
+---
+
 ## Phase 0 — Foundations
 
 ### 0.1 Monorepo & tooling
@@ -60,6 +92,15 @@ Temporal signals, approval UI, notifications. Method: gate = durable timer + sig
 wait; UI shows artifacts + evidence + dissent; decision recorded with actor/rationale.
 Output: `approval`. Gate: agent blocks until decision; timeout escalates. Policy:
 role-restricted approval. Telemetry: gate latency, override rate.
+
+### 0.8 Agent evaluation & prompt versioning
+Goal: measure and gate the agents themselves, not only the products. Agent: QA/Backend (M).
+Tools: eval harness, golden datasets, LLM judge. Method: version prompts and models as
+artifacts; run cheap deterministic checks on 100% of runs and a calibrated judge on a 5–10%
+sample; measure judge agreement with a human-labelled set via Cohen's kappa and re-check
+monthly for drift; regression-gate every prompt change in CI. Output: `prompt_version`,
+`eval_case`, `eval_run`. Gate: a prompt change must pass its suite; judge calibrated to
+target and drift-checked. Policy: eval data PII-scrubbed. Telemetry: pass rate, kappa, drift.
 
 **Gate 0:** one authorized, executed, recorded, fully traced task end-to-end.
 
@@ -135,6 +176,10 @@ every axis evidence-backed; reproducible.
 disconfirming evidence. Gate: ≥1 credible kill path per concept.
 ### 2.7 Ranking & selection — Product + Critic (L) · consensus ranking → shortlist +
 `dissent`. Gate: disagreements recorded, not hidden.
+### 2.8 Cost discipline — Analyst (M) · allocate budget by phase with a hard Phase-2 ceiling;
+enforce hard filters and stress-tests at S/M tiers before any L-tier spend; record
+cost-per-viable-concept. Gate: no expensive stage runs on a concept that failed a cheap
+gate; breaker trips on per-phase overrun. Policy: per-phase budget ceiling.
 
 **Gate 2:** selected concept approved with explicit dissent record and confidence.
 
@@ -231,6 +276,7 @@ record.
 | 6.15 Defect pipeline | failure → root cause → competing fixes → evaluate → patch best → rerun affected → regression sweep → revert if unsafe → refactor/dead-code/dep-upgrade/perf tune | defect closed with evidence; no regression |
 | 6.16 Self-audit | code/arch/deps/config/permissions/secrets/data-handling/authn/authz/logging/monitoring/backups/compliance/attack-surface | findings triaged |
 | 6.17 Automated reviews | code, architecture, security, dependency, infra, data-model, release | each produces verdict + blocking issues |
+| 6.18 Injection red-team | adaptive prompt-injection suite (AgentDojo-style) against the builder's own agents — untrusted-content handling, egress, provenance, memory | no unmitigated ASI01/ASI06/ASI07 path; adaptive attacks contained |
 
 **Gate 6:** release review passed; all critical/high defects closed; audit findings
 resolved or accepted with rationale.
@@ -253,6 +299,7 @@ Lead agents: DevOps/Ops (M).
 | 7.8 Incident correlation + diagnosis | traces/logs/metrics/changes combined | probable cause identified |
 | 7.9 Auto-mitigation | scale/restart/rollback/disable-feature within policy | mitigation succeeds; human notified |
 | 7.10 Runbooks + incident knowledge | generated + updated post-incident | feeds memory |
+| 7.11 Continue-As-New discipline | long-running operate/improve workflows reset history via `Continue-As-New` on the SDK history suggestion, passing minimal state | no workflow approaches the 51,200-event limit; signals drained; child-close policy set |
 
 **Gate 7:** production healthy; rollback path proven; on-call alerted on simulated
 incident.

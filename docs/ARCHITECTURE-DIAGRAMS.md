@@ -2,6 +2,12 @@
 
 All diagrams use Mermaid.
 
+> **Implementation status.** The diagrams below are the *design*. Where they name Temporal as the
+> control plane, the implementation that exists is **BullMQ over Redis** — ADR 0002's own documented
+> fallback, which ADR 0009 builds on. Temporal remains the recorded intent, not what runs. The
+> implemented run path (payload-carried request, effect ledger, failure breaker, alert sink) is drawn
+> in `docs/SYSTEM-RISKS.md` and `docs/adr/0010-run-dispatch.md`.
+
 ## 1. System layers
 
 ```mermaid
@@ -12,7 +18,7 @@ flowchart TB
         AUD[Audit]
     end
 
-    subgraph Control["Control Plane — Temporal"]
+    subgraph Control["Control Plane — BullMQ (implemented)"]
         MW[Master Workflow]
     end
 
@@ -155,3 +161,48 @@ flowchart TD
     HUM -->|approve| ALLOW
     HUM -->|deny| DENY
 ```
+
+## 8. Trust boundaries (untrusted vs privileged plane)
+
+```mermaid
+flowchart TB
+    EXT[[External content: web, docs, tool output]] --> Q[Quarantined LLM]
+    subgraph Untrusted["Untrusted-input plane (read-only tools)"]
+        R[Researcher]
+        COL[Collection]
+        Q
+    end
+    Q -->|typed, labelled data| R
+    R --> COL
+    COL --> LAB[[Provenance / trust labels]]
+    subgraph Privileged["Privileged plane (never sees raw external content)"]
+        ARCH[Architect]
+        BE[Backend]
+        DO[DevOps / Deploy]
+    end
+    LAB -->|trusted extraction only| ARCH
+    ARCH --> BE
+    BE --> DO
+    BE --> EGRESS[[Egress allowlist proxy]]
+    DO --> EGRESS
+    DO --> HUMAN{Human gate:<br/>exact operation, not summary}
+    HUMAN -->|git_push / deploy| OUT[Execute]
+    HUMAN -->|deny| STOP[Blocked]
+```
+
+## 9. Budget circuit breaker
+
+```mermaid
+flowchart TD
+    CALL[Model / tool call] --> EST[Estimate & reserve]
+    EST --> POL{Budget ok?}
+    POL -->|no| TRIP[Trip breaker]
+    POL -->|yes| EXEC[Execute]
+    EXEC --> REC[Reconcile actuals]
+    REC --> THR{Tokens / steps / errors over?}
+    THR -->|yes| TRIP
+    THR -->|no| CALL
+    TRIP --> ACTION[pause-spend / pause-deploy / human-only]
+    ACTION --> AUD[[Audit + notify]]
+```
+

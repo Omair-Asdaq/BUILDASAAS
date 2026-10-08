@@ -1,0 +1,186 @@
+# Verifying — the tiers, and what each one actually proves
+
+The project's rule is **evidence-or-it-didn't-happen**. A verification claim must name the command,
+its exit code, and whether the suites **ran**. Two rules follow, and both are enforced by tooling
+rather than by memory:
+
+- **M18 — a skip is not a pass.** A gated suite that skips looks identical to a passing one in a
+  normal summary. `pnpm verify:db` exists to make that impossible (see tier 3).
+- **M17 — never trust a bare `pnpm --filter <pkg> test` for a workspace dependency.** It resolves the
+  dependency from its built `dist`, so a stale build silently tests old code. Use `pnpm test:pkg`,
+  which goes through Turbo and honours `dependsOn: ["^build"]`.
+
+## Tiers
+
+| Tier | Command | Proves | Requires |
+|---|---|---|---|
+| 0 | `pnpm --filter <pkg> typecheck && pnpm --filter <pkg> test` | the package compiles and its unit tests pass | nothing |
+| 1 | `pnpm test:pkg <pkg>` | the same, with dependencies freshly built (M17) | nothing |
+| 2 | `pnpm verify` | build + typecheck + lint + **all** offline tests + the docs claims | nothing |
+| 3 | service-backed (below) | the DB-gated and Redis-gated suites **actually ran** | Docker (or a reachable Postgres/Redis) |
+| 4 | live model smoke | the real provider path works end to end | the key in `.env` + network |
+| 5 | CI | the same on a clean machine | a push |
+
+Cheapest first. Stop at the tier the change needs — but never claim tier 3 from a tier-2 run.
+
+## The docs gate (`pnpm verify:docs`)
+
+Documentation is an unverified assertion unless something checks it, and 23 markdown files were
+checked by nothing. This gate checks only the claims the **code owns** — paths, links, `pnpm` script
+names, migration ids and the README indexes — and deliberately does not check rationale or intent,
+because a gate that argues with prose gets disabled.
+
+```
+pnpm verify:docs                              # check the docs
+node scripts/verify-docs.mjs --self-test      # prove the checker can fail, both directions
+```
+
+A proposal document may name files it argues for rather than files that exist; those are exempt from
+path existence only (`EXEMPT_FROM_PATH_CLAIMS`), and the exemption is a named list, not a pattern. A
+reference such as `scripts/verify-docs.mjs:48` is treated as a path, not as a line number — the suffix
+is stripped before the file is looked up.
+
+It runs inside `pnpm verify`, so it needs nothing extra.
+
+## A gated suite may not mutate another suite's data
+
+Many suites run in parallel against **one** Postgres and Redis — turbo parallelises packages, and
+vitest parallelises files within a package. Shared tables were therefore a source of false failures:
+`TRUNCATE event_log` in one suite deleted rows another was asserting on, and a global `count(*)` raced
+a sibling writing the same table. Three such defects were found and removed on 2026-10-05.
+
+The rule: **a gated suite owns its data.** Use unique keys (a per-run id or hash) and scope every
+assertion to the rows it created. Never `TRUNCATE` or `DELETE` a table another suite may depend on —
+`event_log`, `stage_effect` and the `knowledge_*` tables are all shared. Prefer counting your own rows
+over a global count.
+
+## The two CI jobs, and how much of them is verified locally
+
+| Job | Steps | Verified locally? |
+|---|---|---|
+| `verify` | `install --frozen-lockfile`, build, typecheck, lint, test, `verify:db`, the db self-test, `verify:docs`, the docs self-test — with Postgres and Redis as service containers | **Yes** — every step has been run here against the same images and credentials the workflow declares |
+| `sandbox` | install, `--filter @buildasaas/sandbox build`, `--filter @buildasaas/sandbox test` with `SANDBOX_DOCKER=1` | **Yes** — and running it found a real defect (R61) that had been invisible precisely because nothing ran it |
+
+What remains unproven is the **runner**, not the commands: the GitHub-hosted environment, its Node 20
+toolchain (a local machine is likely to be newer), the `services:` container provisioning, and the
+`actions/*` steps themselves. The commands are verified; the machinery that executes them is not.
+
+## Tier 0/1 — the inner loop
+
+```bash
+pnpm --filter @buildasaas/<pkg> typecheck && pnpm --filter @buildasaas/<pkg> test
+# or, when the package consumes another workspace package:
+pnpm test:pkg @buildasaas/<pkg>
+```
+
+Typecheck first, then test: writing a test against an interface you have not re-read is the cheapest
+mistake to make and the fastest to catch. When a test uses another package's interface, add a
+type-level assertion so an arity or shape change fails at typecheck, not at a call site:
+
+```ts
+import { assertType } from 'vitest';
+assertType<RosterExecutor>(worker);
+```
+
+## Tier 2 — the whole repo, offline
+
+```bash
+pnpm verify
+```
+
+Expect `FULL TURBO` (all tasks replayed from cache) when nothing changed. If a task re-runs, Turbo's
+declared `globalEnv` decided the inputs changed — see `turbo.json`.
+
+## Tier 3 — service-backed (run and green since 2026-10-03)
+
+Run each step as its own command with its own timeout. Booting the engine inside a verification
+command truncates the run and leaves an opaque half-state (that has already happened twice).
+
+```bash
+# 1. engine (bounded; if it does not come up in ~4 minutes on a loaded machine, stop and see below)
+docker version
+
+# 2. services
+docker compose up -d
+
+# 3. wait until Postgres answers
+docker compose exec -T postgres pg_isready -U buildasaas
+
+# 4. the full pipeline, gated suites included
+DATABASE_URL=postgres://buildasaas:buildasaas@localhost:5432/buildasaas \
+REDIS_URL=redis://localhost:6379 \
+pnpm verify
+
+# 5. the proof: fail unless every gated suite really ran
+DATABASE_URL=... REDIS_URL=... pnpm verify:db
+
+# 6. cleanup — the machine is shared
+docker compose down
+```
+
+`pnpm verify:db` builds each gated package through Turbo, runs its suite with the JSON reporter, and
+**exits non-zero if any `*.integration.test.ts` reports zero passing tests** while the services are
+configured. It prints one line per suite (`RAN` / `SKIP` / `GATED OFF`) so a report can quote what
+actually executed. A skipped suite is a failure of this command, not a pass of the pipeline.
+
+Coverage is **discovered, not declared**: the command walks `packages/*` and `apps/*` for gated suites
+and runs every package that owns one, so a new suite is covered the moment it exists. A gated file on
+disk that does not appear in the run is itself a failure ("present but not executed").
+
+Suites whose gate is not the services **declare it** in the file:
+
+```ts
+// verify-db:requires SANDBOX_DOCKER=1
+```
+
+When that variable is unset the suite is reported as `GATED OFF  docker.integration.test.ts — needs
+SANDBOX_DOCKER=1` and does not fail the run — a deliberate gate is named, never silently passed. When
+the variable *is* set, the suite must run.
+
+Current coverage: 14 gated suites RAN across 4 discovered packages (memory, workflow, worker, policy),
+plus the sandbox Docker suite gated off unless `SANDBOX_DOCKER=1`.
+
+**Prove the gate can fail** — because a gate nobody has seen fail is not evidence:
+
+```
+node scripts/verify-db.mjs --self-test
+```
+
+It feeds a known-bad report (one skipped suite, one passing) through the same decision rule and exits
+non-zero if the skip is *accepted*. CI runs it on every build. The end-to-end version is also recorded:
+placing a deliberately skipped gated suite in the tree makes `pnpm verify:db` exit 1.
+
+### If Docker will not start
+
+Docker Desktop can fail to boot on a loaded machine — it has, twice, during this work. Then:
+
+1. Retry when the machine is idle; do not fold the boot into a verification command.
+2. Report the tier as **blocked**, naming the exact suites that did not run. Never report it as green.
+3. Treat **CI as the authoritative gate** — `.github/workflows/ci.yml` provisions Postgres *and*
+   Redis, so the gated suites run there on every push.
+
+## Tier 4 — the live model smoke
+
+```bash
+LIVE_MODEL=1 pnpm --filter @buildasaas/model-gateway test
+```
+
+Reads `MODEL_API_KEY` / `MODEL_BASE_URL` / `MODEL_NAME` from the environment (`.env` is gitignored).
+The key is never printed; do not paste it into a command, an issue or a log. The suite asserts a real
+completion returns text and token counts, so it proves the guarded transport and provider adapter.
+
+## Tier 5 — CI
+
+`.github/workflows/ci.yml` runs `install → build → typecheck → lint → test` with Postgres and Redis
+services, plus a separate `SANDBOX_DOCKER=1` job for the container suite. It is the only tier that
+runs on a clean machine, so a local pass is not a substitute for it.
+
+## What each variable gates
+
+| Variable | Gates |
+|---|---|
+| `DATABASE_URL` | every `*.integration.test.ts` in `packages/memory` |
+| `REDIS_URL` | `packages/workflow/src/redis.integration.test.ts` |
+| `SANDBOX_DOCKER=1` | `packages/sandbox/src/docker.integration.test.ts` (pulls an image) |
+| `LIVE_MODEL=1` | `packages/model-gateway/src/live.test.ts` |
+| `MODEL_API_KEY` / `MODEL_BASE_URL` / `MODEL_NAME` | app gateway configuration (`apps/orchestrator/src/config.ts`) |

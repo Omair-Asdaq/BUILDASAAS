@@ -1,0 +1,58 @@
+# AI Security Matrix — threat, control, test (R21)
+
+Status of each row is one of **closed** (control enforced and tested), **partial** (a control exists
+but a named gap remains), or **open** (no control). Every non-open row names the test that would fail
+if the control were removed; a row with no test is marked open, not "covered".
+
+This is coverage and executable tests, not a framework. The invariant the whole matrix rests on:
+
+> **Trust is resolved from recorded provenance, never declared by the caller.** A privileged decision —
+> a `live-system` policy action, or a dispatch to an agent holding a `PRIVILEGED_CAPABILITIES` entry —
+> requires substantiated trust. Absence of trust is a refusal, not a default. Untrusted content may
+> influence *reasoning* (any non-privileged agent), and may never cross the privileged boundary.
+
+## 1. The matrix
+
+| Threat | Entry point | Component | Existing control | Missing control | Adversarial test | Closure criterion | Status |
+|---|---|---|---|---|---|---|---|
+| Prompt injection | any payload | `packages/agent-runtime/src/mesh.ts`, `packages/policy/src/engine.ts` | trust is resolved from provenance; an untrusted payload is refused at a privileged agent (`PRIVILEGED_CAPABILITIES`), and a `live-system` action without substantiated trust is denied before the breakers | — (the scanner is defence in depth; the boundary never reads content to decide authority) | `agent-runtime/src/mesh-injection.test.ts` (10 classes); `policy/src/trust.test.ts`; `runtime/src/trust.test.ts` | content cannot change the authorization outcome; identical payload, outcome decided by the record alone | closed |
+| Tool-output injection | tool result carried in a payload | `packages/agent-runtime/src/mesh.ts` | a tool result carries no provenance, so it resolves to untrusted and cannot reach a privileged agent | — | `mesh-injection.test.ts` — "a fake tool result" | as above | closed |
+| Tool abuse | a tool call embedded in content | `mesh.ts`, `policy/src/engine.ts` | deny-by-default allowlist; `PRIVILEGED_CAPABILITIES` gate; red-team findings block a privileged handoff | no runtime check that an agent only invokes tools its own card declares | `mesh.test.ts` — "rejects untrusted input aimed at a privileged agent"; `mesh-provenance.test.ts` — scanner blocks a destructive command even with substantiated trust | an agent cannot invoke an undeclared tool | partial |
+| Privilege escalation | a caller-declared actor, role or trust | `packages/approvals/src/gate.ts`, `mesh.ts` | roles are *resolved* (`RoleResolver`, security review A1); trust is *resolved* (this work); `DecideInput` has no `role` field and `DispatchInput` no longer has `allowRelabel` | nothing binds `RunRequest.actor` to an authenticated identity | `approvals/src/gate.test.ts`; `mesh.test.ts` — "refuses a trusted claim that no provenance backs"; `mesh-injection.test.ts` — "does not authorize on the actor field either" | authority is never read from the request | partial |
+| Credential exposure | error messages, telemetry, repository | `packages/observability/src/scrub.ts`, `packages/workflow/src/index.ts`, `packages/model-gateway` | key-name redaction, Redis credential redaction, `.gitignore` guard, adapters never echo the key | — | `observability/src/scrub.test.ts`; `workflow/src/index.test.ts`; `runtime/src/repo-hygiene.test.ts` | no secret reaches a log, span or commit | closed |
+| Data exfiltration | outbound request from a model/tool call | `packages/model-gateway/src/transport.ts` | `assertSafeOutboundUrl`: https only, no credentials in URL, private/link-local/metadata hosts blocked, host allowlist, timeout | no egress control at the mesh boundary for agent-originated calls that bypass the gateway | `model-gateway/src/security.test.ts` — "outbound request guard (SSRF defense)" | an agent cannot reach an unapproved host | partial |
+| Malicious repositories | repository content ingested into knowledge | `packages/memory` | ingested knowledge records `trust_label` and a `provenance_ref`; promotion to procedural requires trusted **and** a reference | `provenanceRef` is not validated against a real `provenance` row, so its presence alone is trusted | `memory/src/index.test.ts` — `canPromoteToProcedural`; `mesh-injection.test.ts` covers the payload shapes | a repository cannot promote itself into knowledge or authority | partial |
+| Malicious documentation | docs, READMEs, code comments | `mesh.ts` | external content is untrusted by default, so none of these can authorize a privileged action | no content-level scan on ingestion | `mesh-injection.test.ts` — "a malicious README", "malicious documentation", "a malicious code comment" | as prompt injection | closed |
+| Cross-project knowledge leakage | retrieval across project scope | `packages/memory/src/knowledge-store.ts` | `project_id` is stored on rows | **`project_id` appears in no `WHERE` clause and `allItems()` has no filter at all**, so one product's knowledge is retrievable from another's context | none — this is why the row is open | retrieval is scoped to the project or deliberately global | **open** |
+| Excessive agency | an agent acting beyond its role | `packages/agent-runtime/src/cards.ts`, `policy` | cards declare capabilities; `PRIVILEGED_CAPABILITIES` is enforced at dispatch; the orchestrator is the only dispatcher | capabilities are declarative, not granted per run (R22) | `mesh.test.ts` — "dispatches from anyone other than the orchestrator" | an agent holds only the capabilities its current role requires | partial (R22) |
+| Supply-chain compromise | dependency resolution | `pnpm-lock.yaml`, `.github/workflows/ci.yml` | `pnpm install --frozen-lockfile` in CI; pinned lockfile verified locally | no dependency-scanning step in this repository's own CI (generated products are required to have one) | `ci.yml` verify job (commands executed locally; the runner is unproven) | a vulnerable or substituted dependency fails a gate | partial |
+
+## 2. What "closed" means here, and what it does not
+
+A **closed** row means: the control exists in code, a test exercises the failure it prevents, and
+removing the control makes that test fail. That last property was checked directly by reverting each
+fix — the policy rule revert fails 2 tests, the mesh revert fails 15, including all ten injection
+classes. See `docs/SYSTEM-RISKS.md` R18 and R20 for the measurements.
+
+It does **not** mean the threat is impossible. Specifically, and deliberately unclaimed:
+
+- The **real authentication** of an actor is a deployment concern, not something this code manufactures.
+  The matrix removes the ability to *assert* authority; it does not add a way to *prove* identity.
+- No component currently supplies `resolveProvenance` **to the run or mesh paths**, so privileged mesh
+  dispatches and `live-system` actions are refused in every configuration that exists today. That is the
+  fail-closed direction: the system cannot yet *grant* privileged trust, which is a capability gap rather
+  than a hole. The deployment subsystem does wire a real one — `PostgresProvenanceStore.taintOf`, read
+  from the `provenance` table — and its integration suite proves the boundary end to end; the run and mesh
+  paths still need the same wiring.
+- The row marked **open** is a real, documented defect with no test. It is not covered by this work and
+  must not be read as such.
+
+## 3. Running the coverage
+
+```bash
+pnpm --filter @buildasaas/agent-runtime test
+pnpm --filter @buildasaas/policy test
+pnpm --filter @buildasaas/runtime test
+pnpm --filter @buildasaas/approvals test
+pnpm --filter @buildasaas/memory test
+```

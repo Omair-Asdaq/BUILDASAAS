@@ -18,10 +18,32 @@ authorize(actor, action, resource, context) -> PolicyDecision
 |---|---|
 | `allow` | execute immediately |
 | `deny` | blocked; reason recorded |
-| `require_approval` | block on a human gate (Temporal signal) before executing |
+| `require_approval` | block on a human gate (the approval gate in `packages/approvals`) before executing |
 
 The decision, its reason, and its context are persisted as a `policy_decision` and an
 `audit_event`.
+
+### Decision order (as implemented)
+
+`PolicyEngine.decide()` evaluates in this order and the **first match wins**, so the order decides how
+strong the outcome can be:
+
+1. **Kill switch** (global / product / agent) → `deny`
+2. **Untrusted lineage on a live-system action** → `deny`. Deliberately *before* the breakers: a
+   `humanOnly` breaker would otherwise downgrade this refusal into an approval, and approval is the
+   wrong answer for input that cannot be trusted. `live-system` comes from
+   `PolicyEngine.classify(action)`, derived from the same sets the `deploy`/`irreversible` guards use,
+   so a rule keyed on it cannot drift from them.
+3. **Circuit breakers** — `open` → deny; `humanOnly` → approval; `pauseSpend` / `pauseDeploy` → deny
+4. **Allowlist** → deny-by-default when the action is not listed
+5. **Budget** → deny (or `require_approval` if configured) when spend or tokens exceed the remainder
+6. **Irreversible** action without explicit human confirmation → `require_approval`
+7. **Sensitive** action → `require_approval`
+8. Otherwise → `allow`
+
+Provenance is an *input* to the decision (`PolicyContext.trustLabel` / `provenanceId`) and is never
+looked up inside it: `authorize()` stays pure and testable without a database. The proof of one
+direction and the other lives in `packages/policy/src/trust.test.ts`.
 
 ## 2. Enforcement points
 
@@ -69,13 +91,18 @@ These always require a human decision (irreversible, sensitive, or costly):
 - If validation fails after the operation, the system auto-restores the known-good
   state and opens an incident.
 
-## 7. Sandbox isolation
+## 7. Sandbox & egress isolation
 
 - Untrusted/generated code, third-party dependencies, adversarial tests, and risky
   experiments run only in sandboxes.
 - CPU/memory/time ceilings; network egress deny-by-default with allowlists.
 - Pre/post snapshots enable restore. The control host is never a target of generated
   code.
+- Egress control applies to the **agent runtime** as well as sandboxes: every agent
+  network call (`web_fetch`, browser automation, notifications, outbound HTTP) is
+  routed through an allowlisting proxy with TLS SNI inspection, and DNS resolution
+  for unlisted names is blocked. Denylists are insufficient (exfiltration has
+  traversed trusted domains); the control is an allowlist.
 
 ## 8. Audit & compliance
 
@@ -85,13 +112,53 @@ These always require a human decision (irreversible, sensitive, or costly):
   Security agent and recorded; findings are tracked to resolution.
 - Data-flow inventory maps where PII lives, how it is redacted, and who may access it.
 
-## 9. Kill switches
+## 9. Kill switches & circuit breakers
 
 - Scope: `global`, `product`, or `agent`.
 - When enabled, all matching actions are denied and in-flight work is paused or rolled
   back. Enabling/disabling a switch is itself an audited, approval-gated action.
+- **Graded breakers** complement the binary kill switch so the system can
+  self-throttle without a full stop: `pause-spend` (stop new model/tool spend),
+  `pause-deploy` (hold releases, allow read-only work), and `human-only`
+  (all side-effecting actions require approval). Breakers trip on budget, error-rate,
+  or anomaly thresholds and are themselves audited. See §10 and the cost governor.
 
-## 10. Failure of governance
+## 10. Trust & provenance (prompt-injection defense)
+
+The policy engine authorizes *actions*; it does not establish *intent*. Indirect prompt
+injection does not forge a permission — it forges a motive using legitimate ones. Because
+agents process untrusted external content (web pages, documents, tool output, retrieved
+memory) on the same token stream as instructions, injection is a first-class
+architectural threat, not a prompting problem. Rationale and evidence: see
+`docs/ARCHITECTURE-IMPROVEMENTS.md` §2. OWASP mappings: ASI01 (goal hijack), ASI06
+(memory poisoning), ASI07 (inter-agent), ASI09 (human-agent trust).
+
+- **Rule of Two** — no single operational context combines untrusted input, sensitive
+  systems, and external state change; where all three are required, the state-changing
+  half is human-gated.
+- **Quarantined context** — a privileged agent that plans and calls tools never receives
+  raw untrusted content directly; a quarantined agent ingests it and returns typed,
+  labelled data only.
+- **Provenance labels** — every artifact and every derived value carries a trust label
+  (`trusted`/`untrusted` plus source) that propagates across agent handoffs; tool calls
+  are gated on those labels.
+- **Structural isolation** — untrusted content is delimited/marked as data before it
+  reaches any model (baseline hygiene, not a boundary).
+- **Memory writes** — content derived from untrusted input is written to memory as
+  untrusted, with provenance, and never promoted to procedural (operating) memory
+  without validation.
+- **Tool integrity** — tool metadata/descriptions are hashed and pinned; a change
+  requires human re-approval (defeats rug-pull and tool poisoning); descriptions are
+  treated as data, never instructions.
+- **Lies-in-the-Loop-safe gates** — high-risk approvals render the exact low-level
+  operation (command string, HTTP request, migration DDL, diff), never an LLM-generated
+  natural-language summary.
+- **Deterministic hygiene** — strip Unicode Tag characters (U+E0000–U+E007F) from
+  untrusted content; reject or sanitize Markdown image syntax and reference-style links.
+- **Classifiers are a layer, not a boundary** — guardrail classifiers reduce volume;
+  they never make a high-stakes action safe on their own.
+
+## 11. Failure of governance
 
 - A policy engine outage fails closed (deny), never open.
 - Approval timeouts escalate to a human; they never auto-approve.
