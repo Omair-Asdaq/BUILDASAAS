@@ -1,0 +1,235 @@
+import { describe, expect, it } from 'vitest';
+
+import { ApprovalGate } from '@buildasaas/approvals';
+
+import { InMemoryKnowledgeStore, MemoryGovernor } from './index.js';
+import type { KnowledgeItem, Observation, PromotionSignals, Provenance } from './index.js';
+
+function prov(overrides: Partial<Provenance> = {}): Provenance {
+  return { source: 'agent:backend', date: '2026-01-01T00:00:00.000Z', verificationStatus: 'reproduced', ...overrides };
+}
+
+function observation(overrides: Partial<Observation> = {}): Observation {
+  return {
+    kind: 'discovery',
+    statement: 'prefer idempotency keys on payment retries',
+    topic: 'billing',
+    scope: 'project',
+    projectId: 'p1',
+    provenance: prov(),
+    at: '2026-01-01T00:00:00.000Z',
+    ...overrides,
+  };
+}
+
+function signals(overrides: Partial<PromotionSignals> = {}): PromotionSignals {
+  return {
+    independentObservations: 0,
+    projects: [],
+    reproducible: false,
+    authoritativeSupport: false,
+    contradictedByAuthority: false,
+    ...overrides,
+  };
+}
+
+const strong = (): PromotionSignals =>
+  signals({ reproducible: true, independentObservations: 2, projects: ['p1', 'p2'] });
+
+describe('MemoryGovernor.observe', () => {
+  it('begins at evidence and persists only when worth it', async () => {
+    const store = new InMemoryKnowledgeStore();
+    const governor = new MemoryGovernor({ store });
+
+    const routine = await governor.observe(observation({ kind: 'routine', statement: 'ran the suite' }));
+    expect(routine.status).toBe('evidence');
+    expect(await store.allItems()).toHaveLength(0);
+
+    await governor.observe(observation({ kind: 'failure', statement: 'the retry loop duplicates charges' }));
+    expect(await store.allItems()).toHaveLength(1);
+  });
+
+  it('drops a transient-noise failure', async () => {
+    const store = new InMemoryKnowledgeStore();
+    const governor = new MemoryGovernor({ store });
+    await governor.observe(observation({ kind: 'failure', statement: 'SyntaxError: unexpected token }' }));
+    expect(await store.allItems()).toHaveLength(0);
+  });
+});
+
+describe('MemoryGovernor.promote', () => {
+  it('promotes a corroborated project item', async () => {
+    const store = new InMemoryKnowledgeStore();
+    const governor = new MemoryGovernor({ store });
+    const observed = await governor.observe(observation({ confidence: 0.6, evidence: [{
+      kind: 'test',
+      summary: 'e2e',
+      provenance: null,
+      trustLabel: 'trusted',
+      observedAt: '2026-01-01T00:00:00.000Z',
+    }] }));
+
+    const promoted = await governor.promote(observed, 'project_knowledge', signals());
+    expect(promoted.status).toBe('project_knowledge');
+    expect(promoted.layer).toBe('project');
+    expect((await store.getItem(observed.id))?.status).toBe('project_knowledge');
+  });
+
+  /** Rule 4: project knowledge → global candidate (step 1), which never raises an approval. */
+  async function toCandidate(governor: MemoryGovernor): Promise<KnowledgeItem> {
+    const observed = await governor.observe(observation({ scope: 'reusable', confidence: 0.9 }));
+    const project = await governor.promote(observed, 'project_knowledge', signals());
+    return governor.promote(project, 'global_candidate', signals({ reproducible: true }));
+  }
+
+  it('makes a global candidate without raising an approval', async () => {
+    const gate = new ApprovalGate();
+    const governor = new MemoryGovernor({ store: new InMemoryKnowledgeStore(), approvals: gate });
+
+    const candidate = await toCandidate(governor);
+    expect(candidate.status).toBe('global_candidate');
+    expect(candidate.layer).toBe('global');
+    expect(gate.pendingRequests()).toHaveLength(0);
+  });
+
+  it('never escalates a candidate request to global knowledge (B1)', async () => {
+    const gate = new ApprovalGate();
+    const governor = new MemoryGovernor({ store: new InMemoryKnowledgeStore(), approvals: gate });
+    const candidate = await toCandidate(governor);
+
+    // Even given overwhelming evidence, requesting the candidate stage stays at the candidate stage.
+    const again = await governor.promote(candidate, 'global_candidate', strong());
+    expect(again.status).toBe('global_candidate');
+    expect(gate.pendingRequests()).toHaveLength(0);
+  });
+
+  it('requires approval to move a candidate to global knowledge', async () => {
+    const gate = new ApprovalGate();
+    const governor = new MemoryGovernor({ store: new InMemoryKnowledgeStore(), approvals: gate });
+    const candidate = await toCandidate(governor);
+
+    const pending = governor.promote(candidate, 'global_knowledge', strong());
+    const request = gate.pendingRequests()[0];
+    if (request === undefined) {
+      throw new Error('expected a pending approval');
+    }
+    gate.decide(request.id, { actor: 'alice', outcome: 'approved', rationale: 'broadly useful' });
+
+    const promoted = await pending;
+    expect(promoted.status).toBe('global_knowledge');
+    expect(promoted.layer).toBe('global');
+  });
+
+  it('stays a candidate when the approval is denied', async () => {
+    const gate = new ApprovalGate();
+    const governor = new MemoryGovernor({ store: new InMemoryKnowledgeStore(), approvals: gate });
+    const candidate = await toCandidate(governor);
+
+    const pending = governor.promote(candidate, 'global_knowledge', strong());
+    const request = gate.pendingRequests()[0];
+    if (request === undefined) {
+      throw new Error('expected a pending approval');
+    }
+    gate.decide(request.id, { actor: 'bob', outcome: 'denied', rationale: 'too broad' });
+
+    expect((await pending).status).toBe('global_candidate');
+  });
+
+  it('denies global promotion when no approval gate is configured', async () => {
+    const governor = new MemoryGovernor({ store: new InMemoryKnowledgeStore() });
+    const candidate = await toCandidate(governor);
+    const global = await governor.promote(candidate, 'global_knowledge', strong());
+    expect(global.status).toBe('global_candidate');
+  });
+
+  it('lands on global_candidate with only one project of evidence', async () => {
+    const governor = new MemoryGovernor({ store: new InMemoryKnowledgeStore() });
+    const candidate = await toCandidate(governor);
+    const global = await governor.promote(
+      candidate,
+      'global_knowledge',
+      signals({ reproducible: true, independentObservations: 2, projects: ['p1'] }),
+    );
+    expect(global.status).toBe('global_candidate');
+  });
+});
+
+describe('MemoryGovernor round trip', () => {
+  it('promote -> retrieve -> feedback -> maintain', async () => {
+    const store = new InMemoryKnowledgeStore();
+    const governor = new MemoryGovernor({ store });
+
+    const observed = await governor.observe(observation({ confidence: 0.6 }));
+    await governor.promote(observed, 'project_knowledge', signals());
+
+    const context = await governor.retrieve({ task: 'design payment retries', role: 'coding' });
+    expect(context.items.length).toBeGreaterThan(0);
+    expect(store.retrievalLog.length).toBeGreaterThan(0);
+
+    const updates = await governor.feedback([observed.id], { success: true });
+    expect(updates.find((update) => update.itemId === observed.id)?.delta).toBeGreaterThan(0);
+
+    const report = await governor.maintain();
+    expect(report.items.length).toBeGreaterThan(0);
+  });
+
+  it('prunes retrieval telemetry older than the window (C2)', async () => {
+    const store = new InMemoryKnowledgeStore();
+    const now = Date.parse('2026-06-01T00:00:00.000Z');
+    const governor = new MemoryGovernor({ store, now: () => now, retentionDays: 30 });
+
+    store.retrievalLog.push(
+      { id: 'old', taskHash: 'h', itemId: 'i', role: 'coding', tier: 1, outcome: 'retrieved', at: '2026-01-01T00:00:00.000Z' },
+      { id: 'new', taskHash: 'h', itemId: 'i', role: 'coding', tier: 1, outcome: 'retrieved', at: '2026-05-31T00:00:00.000Z' },
+    );
+
+    const report = await governor.maintain();
+
+    expect(report.pruned).toBe(1);
+    expect(store.retrievalLog.map((entry) => entry.id)).toEqual(['new']);
+  });
+
+  it('does not decay a previous retrieval on a later feedback call (B5)', async () => {
+    const store = new InMemoryKnowledgeStore();
+    const governor = new MemoryGovernor({ store });
+    const observed = await governor.observe(observation({ confidence: 0.6 }));
+    await governor.promote(observed, 'project_knowledge', signals());
+
+    await governor.retrieve({ task: 'design payment retries', role: 'coding' });
+    await governor.feedback([], { success: false }); // decays the retrieved items once
+
+    const updates = await governor.feedback([], { success: false }); // must be a no-op
+    expect(updates).toEqual([]);
+    expect((await store.getItem(observed.id))?.retrievalScore).toBeGreaterThanOrEqual(0);
+  });
+
+  it('logs one entry per served item in a single batch (H3)', async () => {
+    const store = new InMemoryKnowledgeStore();
+    const governor = new MemoryGovernor({ store });
+    const observed = await governor.observe(observation({ confidence: 0.6 }));
+    await governor.promote(observed, 'project_knowledge', signals());
+
+    const context = await governor.retrieve({ task: 'design payment retries', role: 'coding' });
+    const served = context.items.length + context.negativeKnowledge.length;
+    expect(store.retrievalLog).toHaveLength(served);
+    expect(new Set(store.retrievalLog.map((entry) => entry.taskHash)).size).toBe(1);
+  });
+
+  it('records a contradiction without overwriting either side', async () => {
+    const store = new InMemoryKnowledgeStore();
+    const governor = new MemoryGovernor({ store });
+    const a = await governor.observe(observation({ statement: 'cache everything', topic: 'perf' }));
+    const b = await governor.observe(observation({ statement: 'cache nothing', topic: 'perf' }));
+
+    const contradiction = await governor.contradict(a, b, {
+      conditions: { a: 'read-heavy workload', b: 'write-heavy workload' },
+      rationale: 'workload-dependent',
+      at: '2026-02-01T00:00:00.000Z',
+    });
+
+    expect(contradiction.resolution).toBe('competing-conditions');
+    expect(await store.listContradictions()).toHaveLength(1);
+    const storedA = (await store.getItem(a.id)) as KnowledgeItem;
+    expect(storedA.statement).toBe('cache everything');
+  });
+});

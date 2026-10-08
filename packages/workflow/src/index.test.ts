@@ -1,0 +1,39 @@
+import { describe, expect, it } from 'vitest';
+import { WORKFLOW_QUEUE, redactRedisUrl, redactSecrets, redisConnection } from './index.js';
+
+describe('workflow', () => {
+  it('names the workflow queue', () => {
+    expect(WORKFLOW_QUEUE).toBe('buildasaas-workflow');
+  });
+
+  it('parses a redis url into a connection', () => {
+    expect(redisConnection('redis://:secret@localhost:6380')).toEqual({
+      host: 'localhost',
+      port: 6380,
+      password: 'secret',
+      maxRetriesPerRequest: null,
+    });
+  });
+
+  it('defaults the port and omits an empty password', () => {
+    expect(redisConnection('redis://localhost')).toEqual({
+      host: 'localhost',
+      port: 6379,
+      maxRetriesPerRequest: null,
+    });
+  });
+});
+
+describe('credential redaction', () => {
+  it('never leaves the password in a redacted url', () => {
+    const redacted = redactRedisUrl('redis://:super-secret@localhost:6380');
+    expect(redacted).not.toContain('super-secret');
+    expect(redacted).toContain('localhost');
+  });
+
+  it('strips credentials out of arbitrary error text', () => {
+    const text = redactSecrets('connect ECONNREFUSED redis://:super-secret@10.0.0.1:6379');
+    expect(text).not.toContain('super-secret');
+    expect(text).toContain('[redacted]@');
+  });
+});

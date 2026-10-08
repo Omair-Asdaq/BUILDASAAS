@@ -1,0 +1,81 @@
+import type { DeploymentTarget, ReleaseIdentity } from './types.js';
+
+/**
+ * How the provider can return a target to a previous release.
+ *
+ * The distinction is not cosmetic (R25, Example 4): a `traffic-switch` puts traffic back on a running
+ * previous release, while `redeploy-artifact` re-applies a previous immutable artifact — a *new*
+ * deployment that happens to reach the old state. A subsystem that called both "rollback" would be
+ * claiming an atomicity the second one does not have. `none` means the provider cannot do it at all,
+ * and the subsystem refuses rather than pretending.
+ */
+export type RollbackCapability = 'traffic-switch' | 'redeploy-artifact' | 'none';
+
+export interface ProviderCapabilities {
+  rollback: RollbackCapability;
+  /** Whether re-issuing the same deploy for the same target and release is safe (no second effect). */
+  idempotentDeploy: boolean;
+}
+
+export interface DeployRequest {
+  deploymentId: string;
+  target: DeploymentTarget;
+  release: ReleaseIdentity;
+}
+
+export interface ProviderDeployment {
+  providerDeploymentId: string;
+  /** What the provider says is now in place. Verification compares this against what was requested. */
+  release: ReleaseIdentity;
+}
+
+/**
+ * What a provider reports about a deployment it may or may not have performed. `unknown` is a real
+ * answer — the provider was asked and does not know — and it is not the same as being unreachable,
+ * which is an exception rather than an observation.
+ */
+export interface ProviderObservation {
+  kind: 'running' | 'absent' | 'other-release' | 'unknown';
+  providerDeploymentId: string | null;
+  release: ReleaseIdentity | null;
+  detail: string;
+}
+
+export interface ProviderHealth {
+  healthy: boolean;
+  detail: string;
+}
+
+/**
+ * What to ask the provider about.
+ *
+ * `providerDeploymentId` may be `null` when the handle was lost with the response — which is exactly the
+ * lost-acknowledgement case. It does **not** mean there is nothing to look at: the target can still be
+ * asked what it is running, and that is how an unknown outcome gets resolved instead of being abandoned.
+ */
+export interface ObserveInput {
+  target: DeploymentTarget;
+  release: ReleaseIdentity;
+  providerDeploymentId: string | null;
+}
+
+/**
+ * The provider boundary — the only place that knows provider-specific syntax.
+ *
+ * It exists because this repository targets no single deployment mechanism: there is no Dockerfile, no
+ * IaC, no CI deploy job, and no cloud SDK anywhere in it. The subsystem therefore states what it needs
+ * from a deployment mechanism and lets a deployment supply one, rather than inventing a provider.
+ */
+export interface DeploymentProvider {
+  readonly name: string;
+  capabilities(): ProviderCapabilities;
+  /**
+   * Ask the provider to put the release in place. Throws `ProviderRejection` when it definitely
+   * refused; any other failure leaves the outcome unknown.
+   */
+  deploy(request: DeployRequest): Promise<ProviderDeployment>;
+  observe(input: ObserveInput): Promise<ProviderObservation>;
+  health(request: DeployRequest): Promise<ProviderHealth>;
+  /** Only called when `capabilities().rollback !== 'none'`. */
+  rollback(request: DeployRequest): Promise<ProviderDeployment>;
+}

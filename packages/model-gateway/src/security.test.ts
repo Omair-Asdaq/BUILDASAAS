@@ -1,0 +1,73 @@
+import { describe, expect, it } from 'vitest';
+import {
+  TokenBudget,
+  assertSafeOutboundUrl,
+  estimateTokens,
+  toFiniteInt,
+} from './index.js';
+
+describe('outbound request guard (SSRF defense)', () => {
+  it('allows https to a public host', () => {
+    expect(assertSafeOutboundUrl('https://api.anthropic.com/v1/messages').hostname).toBe('api.anthropic.com');
+  });
+
+  it('blocks non-https schemes', () => {
+    for (const url of ['http://api.example.com', 'file:///etc/passwd', 'ftp://x']) {
+      expect(() => assertSafeOutboundUrl(url), url).toThrow(/scheme|not allowed/);
+    }
+  });
+
+  it('blocks loopback, private ranges and the metadata address', () => {
+    for (const url of [
+      'https://127.0.0.1/x',
+      'https://169.254.169.254/latest/meta-data',
+      'https://10.0.0.5/x',
+      'https://192.168.1.1/x',
+      'https://172.16.0.1/x',
+      'https://[::1]/x',
+    ]) {
+      expect(() => assertSafeOutboundUrl(url), url).toThrow(/private or link-local/);
+    }
+  });
+
+  it('blocks credentials embedded in the url', () => {
+    expect(() => assertSafeOutboundUrl('https://user:pass@api.example.com')).toThrow(/credentials/);
+  });
+
+  it('only permits localhost with an explicit dev flag', () => {
+    expect(() => assertSafeOutboundUrl('http://localhost:8080')).toThrow();
+    expect(assertSafeOutboundUrl('http://localhost:8080', { allowInsecureLocalhost: true }).port).toBe('8080');
+  });
+
+  it('honours an explicit host allowlist', () => {
+    expect(() =>
+      assertSafeOutboundUrl('https://evil.example.com', { allowedHosts: ['api.example.com'] }),
+    ).toThrow(/not allowlisted/);
+  });
+});
+
+describe('untrusted provider numbers', () => {
+  it('coerces to a finite non-negative integer', () => {
+    expect(toFiniteInt('42')).toBe(42);
+    expect(toFiniteInt(1.9)).toBe(1);
+    expect(toFiniteInt(-5)).toBe(0);
+    expect(toFiniteInt(Number.NaN)).toBe(0);
+    expect(toFiniteInt(Number.POSITIVE_INFINITY)).toBe(0);
+    expect(toFiniteInt('abc')).toBe(0);
+    expect(toFiniteInt(null)).toBe(0);
+  });
+
+  it('rejects an invalid maxTokens before it can bypass the budget', () => {
+    expect(() => estimateTokens({ tier: 'M', prompt: 'hi', maxTokens: Number.NaN })).toThrow(/invalid maxTokens/);
+    expect(() => estimateTokens({ tier: 'M', prompt: 'hi', maxTokens: -1 })).toThrow(/invalid maxTokens/);
+  });
+});
+
+describe('token budget validation', () => {
+  it('rejects non-finite or negative reservations', () => {
+    const budget = new TokenBudget(1000);
+    expect(() => budget.reserve(Number.NaN)).toThrow(/invalid token estimate/);
+    expect(() => budget.reserve(-10)).toThrow(/invalid token estimate/);
+    expect(() => budget.reconcile(Number.NaN)).toThrow(/invalid token usage/);
+  });
+});

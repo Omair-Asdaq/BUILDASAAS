@@ -1,0 +1,144 @@
+import { Tracer } from '@buildasaas/observability';
+import { describe, expect, it } from 'vitest';
+
+import { InMemoryEffectLedger, InMemoryEventSink, InMemoryRunStore, RunExecutor } from './index.js';
+import type { EffectLedger, EventSink, RunRequest, StageHandler } from './index.js';
+
+/**
+ * R6/R7: a job delivered twice must not apply its external effect twice.
+ *
+ * The first test was written before the ledger existed and failed with `expected 2 to be 1`. The
+ * other two pin the semantics the fix relies on: a failed body is retried, and a claim that never
+ * completed is refused *and reported* rather than re-applied or silently ignored.
+ */
+describe('stage idempotency', () => {
+  const request: RunRequest = {
+    runId: 'run-1',
+    actor: 'tester',
+    kind: 'build',
+    stages: [{ key: 'build', action: 'sandbox_exec', resource: 'repo' }],
+  };
+
+  function build(handler: StageHandler, effects: EffectLedger) {
+    const sink = new InMemoryEventSink();
+    const executor = new RunExecutor({
+      tracer: new Tracer(),
+      policy: { authorize: () => ({ result: 'allow', reason: 'ok', at: 'now' }) },
+      eventLog: sink,
+      handlers: { build: handler },
+      effects,
+      runs: new InMemoryRunStore(),
+    });
+    return { executor, sink };
+  }
+
+  it('applies the effect once when the same job is delivered twice', async () => {
+    let effects = 0;
+    const { executor, sink } = build(
+      {
+        run: () => {
+          effects += 1;
+          return Promise.resolve({ detail: 'applied' });
+        },
+      },
+      new InMemoryEffectLedger(),
+    );
+
+    await executor.execute(request);
+    await executor.execute(request);
+
+    expect(effects).toBe(1);
+    expect(sink.types()).toContain('stage.idempotent_replay');
+  });
+
+  it('re-attempts an effect whose body failed, when the stage declares it retry-safe', async () => {
+    let attempts = 0;
+    const { executor } = build(
+      {
+        run: () => {
+          attempts += 1;
+          return attempts === 1 ? Promise.reject(new Error('boom')) : Promise.resolve({ detail: 'ok' });
+        },
+      },
+      new InMemoryEffectLedger(),
+    );
+    // Retrying is now an explicit statement by the stage: without it a failed body is unresolved and
+    // the claim is kept, because the body may have applied an effect before throwing.
+    const retrySafe: RunRequest = {
+      ...request,
+      stages: [{ key: 'build', action: 'sandbox_exec', resource: 'repo', retrySafe: true }],
+    };
+
+    const first = await executor.execute(retrySafe);
+    const second = await executor.execute(retrySafe);
+
+    expect(first.status).toBe('failed');
+    expect(second.status).toBe('succeeded');
+    expect(attempts).toBe(2);
+  });
+
+  it('refuses to re-apply a claim that never completed, and says so', async () => {
+    const ledger = new InMemoryEffectLedger();
+    await ledger.claim({ runId: 'run-1', stageKey: 'build', effectKey: 'build' }, 'sandbox_exec');
+    let effects = 0;
+    const { executor, sink } = build(
+      {
+        run: () => {
+          effects += 1;
+          return Promise.resolve({ detail: 'applied' });
+        },
+      },
+      ledger,
+    );
+
+    const result = await executor.execute(request);
+
+    expect(effects).toBe(0);
+    // The run is unresolved, not failed: whether the earlier attempt applied the effect is unknown.
+    expect(result.status).toBe('unresolved');
+    expect(result.stages[0]?.status).toBe('unresolved');
+    expect(sink.types()).toContain('stage.effect_stalled');
+  });
+
+  /**
+   * F1, in the tier that runs without services. The order that matters: the body succeeds, the effect
+   * is completed, and only then can the success event fail to persist. That failure must not release
+   * the applied claim, or the next delivery runs the body a second time.
+   */
+  it('does not re-apply the effect when the success event cannot be written (F1)', async () => {
+    let invocations = 0;
+    const sink: EventSink = {
+      append: (input) =>
+        input.type === 'stage.succeeded'
+          ? Promise.reject(new Error('audit unavailable'))
+          : Promise.resolve({ seq: 1, hash: 'h' }),
+    };
+    const executor = new RunExecutor({
+      tracer: new Tracer(),
+      policy: { authorize: () => ({ result: 'allow', reason: 'ok', at: 'now' }) },
+      eventLog: sink,
+      effects: new InMemoryEffectLedger(),
+      runs: new InMemoryRunStore(),
+      handlers: {
+        build: {
+          run: () => {
+            invocations += 1;
+            return Promise.resolve({ detail: 'applied' });
+          },
+        },
+      },
+    });
+
+    const first = await executor.execute(request);
+
+    // The effect was applied and only its record failed: unresolved, not failed.
+    expect(first.stages[0]?.status).toBe('unresolved');
+
+    // The redelivery must not run the body again — the applied record survived the failed write.
+    const second = await executor.execute(request);
+
+    expect(invocations).toBe(1);
+    expect(second.stages[0]?.status).toBe('succeeded');
+    expect(second.stages[0]?.detail).toMatch(/already applied/);
+  });
+});

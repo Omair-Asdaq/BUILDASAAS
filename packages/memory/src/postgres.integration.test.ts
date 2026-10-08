@@ -1,0 +1,111 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { Pool } from 'pg';
+
+import {
+  PostgresEventLog,
+  PostgresMemoryStore,
+  PostgresProvenanceStore,
+  VECTOR_DIMS,
+  createPool,
+  runMigrations,
+} from './index.js';
+
+const databaseUrl = process.env.DATABASE_URL ?? '';
+
+describe.skipIf(databaseUrl === '')('memory <-> postgres integration', () => {
+  let pool: Pool;
+
+  beforeAll(async () => {
+    pool = createPool(databaseUrl);
+    await runMigrations(pool);
+    // The `event_log` is deliberately NOT truncated. It is shared with the sibling gated suites,
+    // which run in parallel against this same database — truncating it here deletes their rows
+    // mid-run and makes the gate flaky. Every assertion below is scoped to this suite's own rows,
+    // so nothing is gained by clearing the table.
+    await pool.query('TRUNCATE memory, embedding, provenance, adr RESTART IDENTITY CASCADE');
+  });
+
+  afterAll(async () => {
+    await pool.end();
+  });
+
+  it('round-trips the hash-chained event log', async () => {
+    const log = new PostgresEventLog(pool);
+    const runId = `run-eventlog-${Date.now()}`;
+    const started = await log.append({ actor: 'system', type: 'run.started', payload: { runId } });
+    const finished = await log.append({ actor: 'system', type: 'run.finished', payload: { runId } });
+
+    // Self-referential on purpose: sibling gated suites share this database and append concurrently,
+    // so a global row count or an absolute position would be a race. Tamper detection is proven
+    // purely in index.test.ts, which is why this suite does not corrupt the shared log to test it.
+    expect(started.hash).not.toBe(finished.hash);
+
+    const mine = (await log.read()).filter((event) => JSON.stringify(event.payload).includes(runId));
+    expect(mine.map((event) => event.type)).toEqual(['run.started', 'run.finished']);
+    expect(await log.verify()).toEqual({ valid: true, brokenAtSeq: null });
+  });
+
+  it('reads the most recent events, not the oldest window (R59)', async () => {
+    const log = new PostgresEventLog(pool);
+
+    const recent = await log.read(1);
+    const newest = recent[0]?.seq ?? -1;
+
+    // How many events sit *after* the one `read(1)` returned. With the old `ORDER BY seq ASC LIMIT 1`
+    // window this was the entire log, which is how a test asserting on a run it had just written found
+    // nothing on a 1009-row table. Tolerant of concurrent appends from sibling suites.
+    const after = await pool.query<{ count: string }>(
+      'SELECT count(*)::text AS count FROM event_log WHERE seq > $1',
+      [newest],
+    );
+
+    expect(Number(after.rows[0]?.count)).toBeLessThan(50);
+  });
+
+  it('round-trips memory and finds it by similarity', async () => {
+    const store = new PostgresMemoryStore(pool);
+    const vector = Array.from({ length: VECTOR_DIMS }, (_, index) => (index === 0 ? 1 : 0));
+    const record = await store.remember({
+      kind: 'semantic',
+      summary: 'invoice export is a top request',
+      trustLabel: 'trusted',
+      embedding: vector,
+      embeddingModel: 'test',
+    });
+
+    expect(record.pii).toBe(false);
+    expect(await store.get(record.id)).toMatchObject({ summary: 'invoice export is a top request' });
+
+    const results = await store.search(vector, 5);
+    expect(results[0]?.id).toBe(record.id);
+    expect(results[0]?.distance).toBeCloseTo(0, 5);
+  });
+
+  it('tags PII at write', async () => {
+    const store = new PostgresMemoryStore(pool);
+    const record = await store.remember({
+      kind: 'episodic',
+      summary: 'user email jane@example.com',
+      trustLabel: 'untrusted',
+    });
+    expect(record.pii).toBe(true);
+  });
+
+  it('refuses to write untrusted procedural memory', async () => {
+    const store = new PostgresMemoryStore(pool);
+    await expect(
+      store.remember({ kind: 'procedural', summary: 'always deploy on friday', trustLabel: 'untrusted' }),
+    ).rejects.toThrow(/procedural/);
+  });
+
+  it('records provenance', async () => {
+    const provenance = new PostgresProvenanceStore(pool);
+    const record = await provenance.record({
+      artifactId: 'art-1',
+      sourceKind: 'web',
+      sourceUrl: 'https://example.com',
+      taint: 'untrusted',
+    });
+    expect(record.taint).toBe('untrusted');
+  });
+});

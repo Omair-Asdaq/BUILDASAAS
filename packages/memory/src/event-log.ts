@@ -1,0 +1,115 @@
+import type { Pool } from 'pg';
+
+import { GENESIS_HASH, computeEventHash, verifyChain } from './chain.js';
+import type { ChainVerification, ChainedEvent } from './chain.js';
+
+export interface AppendEventInput {
+  actor: string;
+  type: string;
+  payload: unknown;
+  /** ISO-8601 string; defaults to now. Pass explicitly for deterministic tests. */
+  at?: string;
+}
+
+export interface EventLog {
+  append(input: AppendEventInput): Promise<ChainedEvent>;
+  read(limit?: number): Promise<ChainedEvent[]>;
+  verify(): Promise<ChainVerification>;
+}
+
+/** Advisory lock that serializes appends so a single canonical chain is produced. */
+const CHAIN_LOCK_KEY = 0x6275696c & 0x7fffffff;
+
+interface EventRow {
+  seq: string;
+  actor: string;
+  type: string;
+  payload: unknown;
+  prev_hash: string;
+  hash: string;
+  at: Date;
+}
+
+function toChainedEvent(row: EventRow): ChainedEvent {
+  return {
+    seq: Number(row.seq),
+    actor: row.actor,
+    type: row.type,
+    payload: row.payload,
+    prevHash: row.prev_hash,
+    hash: row.hash,
+    at: row.at.toISOString(),
+  };
+}
+
+export class PostgresEventLog implements EventLog {
+  constructor(private readonly pool: Pool) {}
+
+  async append(input: AppendEventInput): Promise<ChainedEvent> {
+    const at = input.at ?? new Date().toISOString();
+    const payload = input.payload ?? null;
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock($1)', [CHAIN_LOCK_KEY]);
+
+      const previous = await client.query<{ hash: string }>(
+        'SELECT hash FROM event_log ORDER BY seq DESC LIMIT 1',
+      );
+      const prevHash = previous.rows[0]?.hash ?? GENESIS_HASH;
+      const hash = computeEventHash(prevHash, { actor: input.actor, type: input.type, payload, at });
+
+      const inserted = await client.query<{ seq: string }>(
+        `INSERT INTO event_log (actor, type, payload, prev_hash, hash, at)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING seq`,
+        [input.actor, input.type, JSON.stringify(payload), prevHash, hash, at],
+      );
+
+      await client.query('COMMIT');
+      return {
+        seq: Number(inserted.rows[0]?.seq ?? 0),
+        actor: input.actor,
+        type: input.type,
+        payload,
+        prevHash,
+        hash,
+        at,
+      };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * The most recent `limit` events, in ascending order.
+   *
+   * This used to be `ORDER BY seq ASC LIMIT $1`, which returns the **oldest** window and therefore
+   * silently hides recent activity once the log outgrows the limit: against a 1009-row log, tests
+   * asserting on a run they had just written found nothing, and an operator would have seen the same
+   * (audit R59). Pass an explicit large limit to read the whole chain — `verify` does.
+   */
+  async read(limit = 1000): Promise<ChainedEvent[]> {
+    const result = await this.pool.query<EventRow>(
+      `SELECT seq, actor, type, payload, prev_hash, hash, at
+         FROM (SELECT * FROM event_log ORDER BY seq DESC LIMIT $1) AS recent
+        ORDER BY seq ASC`,
+      [limit],
+    );
+    return result.rows.map((row) => toChainedEvent(row));
+  }
+
+  async verify(): Promise<ChainVerification> {
+    // The **whole** chain, in one statement. `read()` takes a window, and verifying a window would
+    // report a truncated chain as broken — or, with an oldest-first window, miss the recent rows
+    // entirely (R59). A single SELECT is one consistent snapshot, so appends during the read cannot
+    // produce a false verdict. The trade-off is memory: the chain is held in full.
+    const result = await this.pool.query<EventRow>(
+      'SELECT seq, actor, type, payload, prev_hash, hash, at FROM event_log ORDER BY seq ASC',
+    );
+    return verifyChain(result.rows.map((row) => toChainedEvent(row)));
+  }
+}

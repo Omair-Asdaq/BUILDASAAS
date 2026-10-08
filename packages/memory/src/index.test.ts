@@ -1,0 +1,99 @@
+import { describe, expect, it } from 'vitest';
+import {
+  GENESIS_HASH,
+  MAX_PII_SCAN_CHARS,
+  canPromoteToProcedural,
+  computeEventHash,
+  containsPii,
+  redactPii,
+  stableStringify,
+  verifyChain,
+} from './index.js';
+import type { ChainedEvent } from './index.js';
+
+interface Entry {
+  actor: string;
+  type: string;
+  payload: unknown;
+  at: string;
+}
+
+function chainOf(entries: Entry[]): ChainedEvent[] {
+  let prev = GENESIS_HASH;
+  return entries.map((entry, index) => {
+    const hash = computeEventHash(prev, entry);
+    const event: ChainedEvent = { seq: index + 1, ...entry, prevHash: prev, hash };
+    prev = hash;
+    return event;
+  });
+}
+
+describe('event chain', () => {
+  it('stable-stringifies with sorted keys', () => {
+    expect(stableStringify({ b: 1, a: { d: 2, c: 3 } })).toBe('{"a":{"c":3,"d":2},"b":1}');
+  });
+
+  it('verifies an untampered chain', () => {
+    const chain = chainOf([
+      { actor: 'system', type: 'run.started', payload: { runId: 'r1' }, at: '2026-01-01T00:00:00.000Z' },
+      { actor: 'system', type: 'run.finished', payload: { runId: 'r1' }, at: '2026-01-01T00:01:00.000Z' },
+    ]);
+    expect(verifyChain(chain)).toEqual({ valid: true, brokenAtSeq: null });
+  });
+
+  it('detects a tampered payload', () => {
+    const chain = chainOf([
+      { actor: 'system', type: 'run.started', payload: { runId: 'r1' }, at: '2026-01-01T00:00:00.000Z' },
+      { actor: 'system', type: 'run.finished', payload: { runId: 'r1' }, at: '2026-01-01T00:01:00.000Z' },
+    ]);
+    const tampered = chain.map((event, index) =>
+      index === 0 ? { ...event, payload: { runId: 'evil' } } : event,
+    );
+    expect(verifyChain(tampered)).toEqual({ valid: false, brokenAtSeq: 1 });
+  });
+
+  it('detects a broken link', () => {
+    const [first] = chainOf([
+      { actor: 'system', type: 'run.started', payload: null, at: '2026-01-01T00:00:00.000Z' },
+    ]);
+    if (first === undefined) {
+      throw new Error('expected one event');
+    }
+    expect(verifyChain([{ ...first, prevHash: 'deadbeef' }]).brokenAtSeq).toBe(1);
+  });
+});
+
+describe('pii', () => {
+  it('detects and redacts emails', () => {
+    expect(containsPii('contact me at jane@example.com')).toBe(true);
+    expect(redactPii('contact me at jane@example.com')).toBe('contact me at [redacted-email]');
+  });
+
+  it('leaves clean text alone', () => {
+    expect(containsPii('no personal data here')).toBe(false);
+  });
+});
+
+describe('procedural promotion', () => {
+  it('requires trusted, attributed content', () => {
+    expect(canPromoteToProcedural({ trustLabel: 'untrusted', provenanceRef: 'p1' })).toBe(false);
+    expect(canPromoteToProcedural({ trustLabel: 'trusted', provenanceRef: null })).toBe(false);
+    expect(canPromoteToProcedural({ trustLabel: 'trusted', provenanceRef: 'p2' })).toBe(true);
+  });
+});
+
+describe('untrusted-input safety', () => {
+  it('drops dangerous keys from event payloads (no prototype pollution)', () => {
+    const hostile = JSON.parse('{"a":1,"__proto__":{"polluted":true},"constructor":{"x":1}}') as Record<
+      string,
+      unknown
+    >;
+    expect(stableStringify(hostile)).toBe('{"a":1}');
+    expect(({} as Record<string, unknown>)['polluted']).toBeUndefined();
+  });
+
+  it('bounds the text scanned for PII', () => {
+    const huge = `${'a'.repeat(MAX_PII_SCAN_CHARS * 3)}jane@example.com`;
+    expect(containsPii(huge)).toBe(false);
+  });
+});

@@ -1,0 +1,133 @@
+import { describe, expect, it } from 'vitest';
+import { InMemoryDecisionSink, PolicyEngine, authorize } from './index.js';
+
+const base = { actor: 'agent:backend', action: 'read', resource: 'repo:x' };
+
+describe('policy engine', () => {
+  it('denies by default', () => {
+    expect(new PolicyEngine().authorize({ ...base, action: 'deploy' }).result).toBe('deny');
+  });
+
+  it('allows an explicitly allowed action', () => {
+    const engine = new PolicyEngine({ allowedActions: ['read'] });
+    expect(engine.authorize(base).result).toBe('allow');
+  });
+
+  it('halts on a global kill switch', () => {
+    const engine = new PolicyEngine({
+      allowedActions: ['read'],
+      killSwitches: [{ scope: 'global', scopeRef: null, enabled: true, reason: 'incident' }],
+    });
+    const decision = engine.authorize(base);
+    expect(decision.result).toBe('deny');
+    expect(decision.reason).toMatch(/kill switch/);
+  });
+
+  it('scopes kill switches to a product', () => {
+    const engine = new PolicyEngine({
+      allowedActions: ['read'],
+      killSwitches: [{ scope: 'product', scopeRef: 'p1', enabled: true, reason: 'suspended' }],
+    });
+    expect(engine.authorize({ ...base, context: { productId: 'p1' } }).result).toBe('deny');
+    expect(engine.authorize({ ...base, context: { productId: 'p2' } }).result).toBe('allow');
+  });
+
+  it('requires confirmation for irreversible actions', () => {
+    const engine = new PolicyEngine({ allowedActions: ['deploy'] });
+    // A live-system action now needs substantiated trust before the confirmation rule is reached
+    // (R18–R20). The subject of this test is the confirmation rule, so the trust is supplied.
+    expect(
+      engine.authorize({ ...base, action: 'deploy', context: { trustLabel: 'trusted' } }).result,
+    ).toBe('require_approval');
+    expect(
+      engine.authorize({
+        ...base,
+        action: 'deploy',
+        context: { trustLabel: 'trusted', irreversibleConfirmed: true },
+      }).result,
+    ).toBe('allow');
+  });
+
+  it('blocks over-budget actions', () => {
+    const engine = new PolicyEngine({
+      allowedActions: ['model_call'],
+      budget: { remainingUsd: 1, remainingTokens: 100 },
+    });
+    expect(engine.authorize({ ...base, action: 'model_call', context: { spendUsd: 2 } }).result).toBe(
+      'deny',
+    );
+    expect(
+      engine.authorize({
+        ...base,
+        action: 'model_call',
+        context: { spendUsd: 0.5, estimatedTokens: 50 },
+      }).result,
+    ).toBe('allow');
+  });
+
+  it('honours graded circuit breakers', () => {
+    const humanOnly = new PolicyEngine({
+      allowedActions: ['read', 'deploy'],
+      breakers: { humanOnly: true },
+    });
+    expect(humanOnly.authorize(base).result).toBe('allow');
+    // Supplied for the same reason as above: these assertions are about the breaker, not the trust
+    // rule, so each live-system request carries substantiated trust and cannot deny for the wrong one.
+    expect(
+      humanOnly.authorize({ ...base, action: 'deploy', context: { trustLabel: 'trusted' } }).result,
+    ).toBe('require_approval');
+
+    const spend = new PolicyEngine({
+      allowedActions: ['model_call'],
+      breakers: { pauseSpend: true },
+    });
+    expect(spend.authorize({ ...base, action: 'model_call' }).result).toBe('deny');
+
+    const deploy = new PolicyEngine({ allowedActions: ['deploy'], breakers: { pauseDeploy: true } });
+    expect(
+      deploy.authorize({ ...base, action: 'deploy', context: { trustLabel: 'trusted' } }).result,
+    ).toBe('deny');
+
+    const open = new PolicyEngine({ allowedActions: ['read'], breakers: { open: true } });
+    expect(open.authorize(base).result).toBe('deny');
+  });
+
+  it('records decisions and counts them for telemetry', () => {
+    const sink = new InMemoryDecisionSink();
+    const engine = new PolicyEngine({ allowedActions: ['read'], sink });
+    engine.authorize(base);
+    engine.authorize(base);
+    engine.authorize({ ...base, action: 'deploy' });
+
+    expect(sink.decisions).toHaveLength(3);
+    expect(sink.countByAction()).toEqual({ read: 2, deploy: 1 });
+    expect(sink.countByResult()).toEqual({ allow: 2, deny: 1 });
+  });
+
+  it('exposes a deny-everything default', () => {
+    expect(authorize({ ...base, action: 'deploy' }).result).toBe('deny');
+  });
+});
+
+describe('budget context validation', () => {
+  const engine = new PolicyEngine({
+    allowedActions: ['model_call'],
+    budget: { remainingUsd: 1, remainingTokens: 100 },
+  });
+
+  it('denies non-finite or negative spend (NaN would bypass a naive comparison)', () => {
+    for (const spendUsd of [Number.NaN, Number.POSITIVE_INFINITY, -100]) {
+      const decision = engine.authorize({ ...base, action: 'model_call', context: { spendUsd } });
+      expect(decision.result, String(spendUsd)).toBe('deny');
+    }
+  });
+
+  it('denies negative token estimates', () => {
+    const decision = engine.authorize({
+      ...base,
+      action: 'model_call',
+      context: { estimatedTokens: -1 },
+    });
+    expect(decision.result).toBe('deny');
+  });
+});

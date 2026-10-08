@@ -1,0 +1,132 @@
+import { randomUUID } from 'node:crypto';
+import type { Pool } from 'pg';
+
+import { containsPii } from './pii.js';
+import { VECTOR_DIMS } from './types.js';
+import type { MemoryRecord, MemorySearchResult, MemoryStore, RememberInput } from './types.js';
+
+interface MemoryRow {
+  id: string;
+  kind: 'episodic' | 'semantic' | 'procedural';
+  summary: string;
+  source_run_id: string | null;
+  provenance_ref: string | null;
+  trust_label: 'trusted' | 'untrusted';
+  pii: boolean;
+  ttl_at: Date | null;
+  consolidated_from: string[] | null;
+  created_at: Date;
+}
+
+function toRecord(row: MemoryRow): MemoryRecord {
+  return {
+    id: row.id,
+    kind: row.kind,
+    summary: row.summary,
+    sourceRunId: row.source_run_id,
+    provenanceRef: row.provenance_ref,
+    trustLabel: row.trust_label,
+    pii: row.pii,
+    ttlAt: row.ttl_at === null ? null : row.ttl_at.toISOString(),
+    consolidatedFrom: row.consolidated_from ?? [],
+    createdAt: row.created_at.toISOString(),
+  };
+}
+
+function toVectorLiteral(vector: number[]): string {
+  return `[${vector.join(',')}]`;
+}
+
+export class PostgresMemoryStore implements MemoryStore {
+  constructor(private readonly pool: Pool) {}
+
+  async remember(input: RememberInput): Promise<MemoryRecord> {
+    const provenanceRef = input.provenanceRef ?? null;
+
+    if (input.kind === 'procedural' && !(input.trustLabel === 'trusted' && provenanceRef !== null)) {
+      throw new Error('refusing to write procedural memory from untrusted or unattributed content');
+    }
+
+    if (input.embedding !== undefined && input.embedding.length !== VECTOR_DIMS) {
+      throw new Error(`embedding dimension ${input.embedding.length} != expected ${VECTOR_DIMS}`);
+    }
+
+    const id = randomUUID();
+    const pii = containsPii(input.summary);
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const inserted = await client.query<MemoryRow>(
+        `INSERT INTO memory (id, kind, summary, source_run_id, provenance_ref, trust_label, pii, ttl_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         RETURNING id, kind, summary, source_run_id, provenance_ref, trust_label, pii, ttl_at, consolidated_from, created_at`,
+        [
+          id,
+          input.kind,
+          input.summary,
+          input.sourceRunId ?? null,
+          provenanceRef,
+          input.trustLabel,
+          pii,
+          input.ttlAt ?? null,
+        ],
+      );
+
+      if (input.embedding !== undefined) {
+        await client.query(
+          `INSERT INTO embedding (id, memory_id, vector, model, dims)
+           VALUES ($1, $2, $3::vector, $4, $5)`,
+          [randomUUID(), id, toVectorLiteral(input.embedding), input.embeddingModel ?? 'unknown', input.embedding.length],
+        );
+      }
+
+      await client.query('COMMIT');
+      const row = inserted.rows[0];
+      if (row === undefined) {
+        throw new Error('memory insert returned no row');
+      }
+      return toRecord(row);
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async get(id: string): Promise<MemoryRecord | null> {
+    const result = await this.pool.query<MemoryRow>(
+      `SELECT id, kind, summary, source_run_id, provenance_ref, trust_label, pii, ttl_at, consolidated_from, created_at
+       FROM memory WHERE id = $1`,
+      [id],
+    );
+    const row = result.rows[0];
+    return row === undefined ? null : toRecord(row);
+  }
+
+  async search(embedding: number[], limit = 10): Promise<MemorySearchResult[]> {
+    if (embedding.length !== VECTOR_DIMS) {
+      throw new Error(`embedding dimension ${embedding.length} != expected ${VECTOR_DIMS}`);
+    }
+    const result = await this.pool.query<MemoryRow & { distance: number }>(
+      `SELECT m.id, m.kind, m.summary, m.source_run_id, m.provenance_ref, m.trust_label, m.pii,
+              m.ttl_at, m.consolidated_from, m.created_at,
+              e.vector <=> $1::vector AS distance
+       FROM memory m
+       JOIN embedding e ON e.memory_id = m.id
+       ORDER BY e.vector <=> $1::vector
+       LIMIT $2`,
+      [toVectorLiteral(embedding), limit],
+    );
+    return result.rows.map((row) => ({ ...toRecord(row), distance: row.distance }));
+  }
+
+  async recent(limit = 10): Promise<MemoryRecord[]> {
+    const result = await this.pool.query<MemoryRow>(
+      `SELECT id, kind, summary, source_run_id, provenance_ref, trust_label, pii, ttl_at, consolidated_from, created_at
+       FROM memory ORDER BY created_at DESC LIMIT $1`,
+      [limit],
+    );
+    return result.rows.map((row) => toRecord(row));
+  }
+}

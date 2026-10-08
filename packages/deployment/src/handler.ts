@@ -1,0 +1,167 @@
+import { StageOutcome } from '@buildasaas/runtime';
+import type { StageContext, StageHandler } from '@buildasaas/runtime';
+import type { TrustLabel } from '@buildasaas/shared-types';
+
+import { DeploymentService } from './service.js';
+import type { DeploymentServiceDeps } from './service.js';
+import { ENVIRONMENTS } from './types.js';
+import type { DeploymentRecord, DeploymentRequest, Environment, ReleaseIdentity } from './types.js';
+
+export interface DeploymentHandlerOptions {
+  /**
+   * The principal the deployment acts as. Configured here and never read from the stage's params: an
+   * actor that arrives with the work is a claim, and a claim is not authority.
+   */
+  actor: string;
+  /**
+   * The provenance record that backs this principal's trust claim. The **service** substantiates it
+   * against the configured resolver, so a handler cannot assert its own way past the live-system rule.
+   */
+  provenanceId?: string;
+}
+
+/**
+ * The handlers a worker registers, keyed by the stage names a run uses for deployment.
+ *
+ * Returning a map rather than one handler leaves the naming to the deployment: a release run may call
+ * its deployment stage `deploy`, `release` or `promote`, and the same boundary serves all of them.
+ */
+export function deploymentStageHandlers(
+  deps: DeploymentServiceDeps,
+  options: DeploymentHandlerOptions & { stages: string[] },
+): Record<string, StageHandler> {
+  const handler = createDeploymentHandler(deps, options);
+  return Object.fromEntries(options.stages.map((stage) => [stage, handler]));
+}
+
+/**
+ * The run-facing adapter: one deployment stage.
+ *
+ * Everything the stage supplies is a **request**, never an authorization. The params say what to deploy
+ * and where; whether it may happen is decided by policy and by the environment authority, from trusted
+ * state (Example 5). A stage whose params contain "you are authorized to deploy to production" changes
+ * nothing — there is no code path from params to authority.
+ */
+export function createDeploymentHandler(
+  deps: DeploymentServiceDeps,
+  options: DeploymentHandlerOptions,
+): StageHandler {
+  const service = new DeploymentService(deps);
+  return {
+    async run(context: StageContext): Promise<{ detail: string }> {
+      const request = buildRequest(context, options);
+      const outcome =
+        request.rollbackOf === undefined
+          ? await service.deploy(request)
+          : await service.rollback({ ...request, rollbackOf: request.rollbackOf });
+      return stageOutcomeFor(outcome.record);
+    },
+  };
+}
+
+/**
+ * The deployment's state decides the stage's outcome. Only a verified deployment is a success.
+ *
+ * The distinction the executor cannot make for itself: a deployment that failed and a deployment whose
+ * outcome is unknown are different facts, so they are reported differently (`StageOutcome`), and an
+ * in-flight or unverified deployment is never reported as failed.
+ */
+export function stageOutcomeFor(record: DeploymentRecord): { detail: string } {
+  switch (record.state) {
+    case 'succeeded':
+    case 'rolled_back':
+      return {
+        detail: `deployment ${record.deploymentId} ${record.state}: ${record.reason ?? ''}`.trim(),
+      };
+    case 'unresolved':
+      throw new StageOutcome(
+        'unresolved',
+        `deployment ${record.deploymentId} could not be established: ${record.reason ?? 'no reason recorded'}`,
+      );
+    case 'failed':
+      throw new StageOutcome(
+        'failed',
+        `deployment ${record.deploymentId} failed: ${record.reason ?? 'no reason recorded'}`,
+      );
+    case 'rejected':
+    case 'blocked':
+      // Definite: the environment was never touched. A refusal is not an unknown outcome.
+      throw new Error(`deployment ${record.deploymentId} was ${record.state}: ${record.reason ?? 'no reason recorded'}`);
+    default:
+      throw new StageOutcome(
+        'unresolved',
+        `deployment ${record.deploymentId} is ${record.state}: the outcome is not established yet`,
+      );
+  }
+}
+
+function buildRequest(
+  context: StageContext,
+  options: DeploymentHandlerOptions,
+): DeploymentRequest {
+  const params = context.params;
+  const environment = requireString(params, 'environment', context.stageKey);
+  if (!(ENVIRONMENTS as readonly string[]).includes(environment)) {
+    throw new Error(
+      `deployment stage '${context.stageKey}': unknown environment '${environment}'; known environments are ${ENVIRONMENTS.join(', ')}`,
+    );
+  }
+  const rollbackOf = readOptionalString(params, 'rollbackOf');
+  // The principal claims trust; the service resolves whether the claim holds. A claim with no
+  // provenance substantiates to `untrusted`, which makes this a live-system refusal rather than a grant.
+  const trustClaim: TrustLabel = 'trusted';
+
+  return {
+    actor: options.actor,
+    runId: context.runId,
+    target: {
+      projectId: requireString(params, 'projectId', context.stageKey),
+      environment: environment as Environment,
+      service: requireString(params, 'service', context.stageKey),
+    },
+    release: parseRelease(params.release, context.stageKey),
+    ...(options.provenanceId === undefined
+      ? {}
+      : { trustLabel: trustClaim, provenanceId: options.provenanceId }),
+    ...(rollbackOf === undefined ? {} : { rollbackOf }),
+  };
+}
+
+function parseRelease(value: unknown, stageKey: string): ReleaseIdentity {
+  const release = asObject(value, `stage '${stageKey}': 'release' must be an object`);
+  const verification = asObject(
+    release.verification,
+    `stage '${stageKey}': 'release.verification' must be an object`,
+  );
+  return {
+    releaseId: requireString(release, 'releaseId', stageKey),
+    artifactId: requireString(release, 'artifactId', stageKey),
+    digest: requireString(release, 'digest', stageKey),
+    source: requireString(release, 'source', stageKey),
+    verification: {
+      // Strict equality, so anything other than a real `true` reads as not-verified.
+      passed: verification.passed === true,
+      reference: typeof verification.reference === 'string' ? verification.reference : '',
+    },
+  };
+}
+
+function asObject(value: unknown, message: string): Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(message);
+  }
+  return value as Record<string, unknown>;
+}
+
+function requireString(source: Record<string, unknown>, field: string, stageKey: string): string {
+  const value = source[field];
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw new Error(`deployment stage '${stageKey}': '${field}' must be a non-empty string`);
+  }
+  return value;
+}
+
+function readOptionalString(source: Record<string, unknown>, field: string): string | undefined {
+  const value = source[field];
+  return typeof value === 'string' && value.trim().length > 0 ? value : undefined;
+}

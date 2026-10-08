@@ -1,0 +1,78 @@
+import { randomUUID } from 'node:crypto';
+import type { Pool } from 'pg';
+
+export type KillSwitchScope = 'global' | 'product' | 'agent';
+
+export interface KillSwitchRecord {
+  id: string;
+  scope: KillSwitchScope;
+  scopeRef: string | null;
+  enabled: boolean;
+  reason: string;
+  at: string;
+}
+
+export interface SetKillSwitchInput {
+  scope: KillSwitchScope;
+  scopeRef: string | null;
+  enabled: boolean;
+  reason: string;
+}
+
+interface KillSwitchRow {
+  id: string;
+  scope: KillSwitchScope;
+  scope_ref: string | null;
+  enabled: boolean;
+  reason: string;
+  at: Date;
+}
+
+function toRecord(row: KillSwitchRow): KillSwitchRecord {
+  return {
+    id: row.id,
+    scope: row.scope,
+    scopeRef: row.scope_ref,
+    enabled: row.enabled,
+    reason: row.reason,
+    at: row.at.toISOString(),
+  };
+}
+
+const SELECT = 'SELECT id, scope, scope_ref, enabled, reason, at FROM kill_switch';
+
+export class PostgresKillSwitchStore {
+  constructor(private readonly pool: Pool) {}
+
+  /** Creates or replaces the switch for a given scope/ref. */
+  async set(input: SetKillSwitchInput): Promise<KillSwitchRecord> {
+    await this.pool.query(
+      'DELETE FROM kill_switch WHERE scope = $1 AND scope_ref IS NOT DISTINCT FROM $2',
+      [input.scope, input.scopeRef],
+    );
+    const result = await this.pool.query<KillSwitchRow>(
+      `INSERT INTO kill_switch (id, scope, scope_ref, enabled, reason)
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING id, scope, scope_ref, enabled, reason, at`,
+      [randomUUID(), input.scope, input.scopeRef, input.enabled, input.reason],
+    );
+    const row = result.rows[0];
+    if (row === undefined) {
+      throw new Error('kill switch insert returned no row');
+    }
+    return toRecord(row);
+  }
+
+  async list(): Promise<KillSwitchRecord[]> {
+    const result = await this.pool.query<KillSwitchRow>(`${SELECT} ORDER BY at DESC`);
+    return result.rows.map((row) => toRecord(row));
+  }
+
+  async isEnabled(scope: KillSwitchScope, scopeRef: string | null): Promise<boolean> {
+    const result = await this.pool.query<{ enabled: boolean }>(
+      'SELECT enabled FROM kill_switch WHERE scope = $1 AND scope_ref IS NOT DISTINCT FROM $2 LIMIT 1',
+      [scope, scopeRef],
+    );
+    return result.rows[0]?.enabled === true;
+  }
+}
