@@ -1,0 +1,131 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import {
+  PostgresEffectLedger,
+  PostgresEventLog,
+  PostgresKillSwitchStore,
+  PostgresRunStore,
+  createPool,
+  loadDatabaseUrl,
+  runMigrations,
+} from '@buildasaas/memory';
+import type { ModelGateway } from '@buildasaas/model-gateway';
+import { describeError } from '@buildasaas/observability';
+import { loadPolicyEngine } from '@buildasaas/policy';
+import type { PolicyEngine } from '@buildasaas/policy';
+import type { RunRequest } from '@buildasaas/runtime';
+import { BullMqEngine, WORKFLOW_QUEUE, loadRedisUrl } from '@buildasaas/workflow';
+
+import { loadModelConfig, loadQueueConfig } from './config.js';
+import { buildGateway } from './gateway.js';
+import { startRun } from './index.js';
+
+/**
+ * The assembler for the producer side. Until this existed, `apps/orchestrator` was a library of
+ * builders that nothing ran: `node dist/index.js` loaded the exports and exited, so the run path was
+ * implemented but never started (audit finding C4).
+ *
+ * Configuration is validated **before** any connection is opened, so a misconfigured process refuses
+ * to start instead of coming up and silently doing nothing.
+ */
+export interface OrchestratorRuntime {
+  readonly queueName: string;
+  readonly pool: ReturnType<typeof createPool>;
+  readonly eventLog: PostgresEventLog;
+  readonly effects: PostgresEffectLedger;
+  readonly runs: PostgresRunStore;
+  readonly killSwitch: PostgresKillSwitchStore;
+  readonly policy: PolicyEngine;
+  readonly gateway: ModelGateway;
+  readonly engine: BullMqEngine<RunRequest>;
+  /** Enqueue a run; the request travels in the payload (ADR 0010). */
+  startRun(request: RunRequest): Promise<void>;
+  close(): Promise<void>;
+}
+
+export interface OrchestratorBootstrapOptions {
+  /** Tests use a unique queue so a stale job cannot make an assertion ambiguous. */
+  queueName?: string;
+}
+
+export async function bootstrapOrchestrator(
+  env: NodeJS.ProcessEnv = process.env,
+  options: OrchestratorBootstrapOptions = {},
+): Promise<OrchestratorRuntime> {
+  const databaseUrl = loadDatabaseUrl(env);
+  const redisUrl = loadRedisUrl(env);
+  const queueConfig = loadQueueConfig(env);
+  const modelConfig = loadModelConfig(env);
+
+  const pool = createPool(databaseUrl);
+  try {
+    await runMigrations(pool);
+  } catch (error) {
+    await pool.end();
+    throw error;
+  }
+
+  const queueName = options.queueName ?? WORKFLOW_QUEUE;
+  const eventLog = new PostgresEventLog(pool);
+  const effects = new PostgresEffectLedger(pool);
+  const runs = new PostgresRunStore(pool);
+  const killSwitch = new PostgresKillSwitchStore(pool);
+  const policy = loadPolicyEngine(env);
+  // Built, not used here: it is the producer's model access, and building it is what makes a missing
+  // or malformed MODEL_* configuration fail the boot rather than the first run.
+  const gateway = buildGateway(modelConfig);
+  const engine = new BullMqEngine<RunRequest>(redisUrl, queueName, queueConfig, {
+    // Report what happened to the *run*, not to the job. A job marked 'completed' says nothing about
+    // whether the run succeeded, which made every failed run read as succeeded (R60).
+    resolveRunStatus: (runId) => runs.statusOf(runId),
+  });
+
+  return {
+    queueName,
+    pool,
+    eventLog,
+    effects,
+    runs,
+    killSwitch,
+    policy,
+    engine,
+    gateway,
+    startRun: (request) => startRun(engine, runs, request),
+    close: async () => {
+      await engine.close();
+      await pool.end();
+    },
+  };
+}
+
+function isInvokedDirectly(): boolean {
+  const entry = process.argv[1];
+  return entry !== undefined && resolve(entry) === fileURLToPath(import.meta.url);
+}
+
+async function main(): Promise<void> {
+  const runtime = await bootstrapOrchestrator();
+  console.log(`orchestrator ready — queue '${runtime.queueName}'`);
+
+  const flag = process.argv.indexOf('--request');
+  if (flag !== -1) {
+    const path = process.argv[flag + 1];
+    if (path === undefined) {
+      throw new Error('--request needs a path to a JSON run request');
+    }
+    const request = JSON.parse(readFileSync(path, 'utf8')) as RunRequest;
+    await runtime.startRun(request);
+    console.log(`enqueued run '${request.runId}'`);
+  }
+
+  await runtime.close();
+}
+
+if (isInvokedDirectly()) {
+  main().catch((error: unknown) => {
+    console.error(`orchestrator: ${describeError(error)}`);
+    process.exitCode = 1;
+  });
+}

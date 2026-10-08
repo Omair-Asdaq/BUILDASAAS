@@ -1,0 +1,30 @@
+import type { RunKind } from '@buildasaas/shared-types';
+
+/**
+ * The stage sequence for each run kind. This is data, not logic: the orchestrator plans from it and
+ * the control path (dispatch → independent review → gate) is unchanged.
+ */
+export const STAGE_SEQUENCES: Record<RunKind, readonly string[]> = {
+  research: ['scope', 'collect', 'normalize', 'score'],
+  concept: ['generate', 'score', 'rank'],
+  spec: ['requirements', 'journeys', 'pricing'],
+  arch: ['components', 'apis', 'data', 'ui', 'infra'],
+  build: ['scaffold', 'implement', 'test', 'document'],
+  verify: ['unit', 'acceptance', 'integration', 'security'],
+  release: ['package', 'canary', 'promote'],
+  operate: ['observe', 'triage', 'remediate'],
+  improve: ['analyse', 'propose', 'experiment'],
+  portfolio: ['review', 'rebalance'],
+};
+
+/**
+ * Returns the stage sequence for a run kind. An unconfigured (or empty) sequence is a programming
+ * error and fails loudly rather than running a silent no-op.
+ */
+export function plannedStages(kind: RunKind): string[] {
+  const stages = STAGE_SEQUENCES[kind];
+  if (stages === undefined || stages.length === 0) {
+    throw new Error(`no stage sequence configured for run kind '${kind}'`);
+  }
+  return [...stages];
+}

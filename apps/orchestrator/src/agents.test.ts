@@ -1,0 +1,74 @@
+import { describe, expect, it } from 'vitest';
+import { InMemoryKnowledgeStore, MemoryGovernor } from '@buildasaas/memory';
+import { InMemoryEffectLedger, InMemoryEventSink, InMemoryRunStore } from '@buildasaas/runtime';
+import { buildAgentExecutor } from './index.js';
+
+const policy = { authorize: () => ({ result: 'allow' as const, reason: 'ok', at: 'now' }) };
+
+describe('orchestrator app wiring', () => {
+  it('runs a capable stage through the mesh with an adversarial review', async () => {
+    const executor = buildAgentExecutor(
+      { policy, eventLog: new InMemoryEventSink(), effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers: {} },
+      undefined,
+      { verifierScore: 0.9 },
+    );
+
+    const result = await executor.execute({
+      runId: 'run-1',
+      actor: 'agent:orchestrator',
+      kind: 'build',
+      stages: [
+        { key: 'build-api', action: 'sandbox_exec', resource: 'repo:x', capability: 'implement-api', skillId: 'build-api', params: {} },
+      ],
+    });
+
+    expect(result.status).toBe('succeeded');
+    expect(result.stages[0]?.detail).toContain('agent:backend -> agent:critic');
+  });
+
+  it('rejects a capable stage that fails review', async () => {
+    const executor = buildAgentExecutor(
+      { policy, eventLog: new InMemoryEventSink(), effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers: {} },
+      undefined,
+      { verifierScore: 0.1 },
+    );
+
+    const result = await executor.execute({
+      runId: 'run-2',
+      actor: 'agent:orchestrator',
+      kind: 'build',
+      stages: [
+        { key: 'build-api', action: 'sandbox_exec', resource: 'repo:x', capability: 'implement-api', skillId: 'build-api', params: {} },
+      ],
+    });
+
+    // Unresolved, not failed: the review rejection is a body failure on a stage that has not declared
+    // itself retry-safe, so whether it applied an effect is unknown.
+    expect(result.status).toBe('unresolved');
+    expect(result.stages[0]?.detail).toMatch(/adversarial review rejected/);
+  });
+
+  it('records an observation when a governor is wired (A2)', async () => {
+    const store = new InMemoryKnowledgeStore();
+    const memory = new MemoryGovernor({ store });
+
+    const executor = buildAgentExecutor(
+      { policy, eventLog: new InMemoryEventSink(), effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers: {} },
+      undefined,
+      { verifierScore: 0.9, memory, projectId: 'p1' },
+    );
+
+    const result = await executor.execute({
+      runId: 'run-3',
+      actor: 'agent:orchestrator',
+      kind: 'build',
+      stages: [
+        { key: 'build-api', action: 'sandbox_exec', resource: 'repo:x', capability: 'implement-api', skillId: 'build-api', params: {} },
+      ],
+    });
+
+    expect(result.status).toBe('succeeded');
+    const items = await store.allItems();
+    expect(items.some((item) => item.statement.includes("stage 'build-api' was accepted"))).toBe(true);
+  });
+});

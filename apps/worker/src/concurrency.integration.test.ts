@@ -1,0 +1,191 @@
+import { PostgresEffectLedger, PostgresEventLog, PostgresRunStore, createPool, runMigrations } from '@buildasaas/memory';
+import { Tracer } from '@buildasaas/observability';
+import { PolicyEngine } from '@buildasaas/policy';
+import { RunExecutor } from '@buildasaas/runtime';
+import type { RunRequest, StageHandler } from '@buildasaas/runtime';
+import { BullMqEngine, createWorker } from '@buildasaas/workflow';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { buildProcessor } from './index.js';
+
+const databaseUrl = process.env.DATABASE_URL ?? '';
+const redisUrl = process.env.REDIS_URL ?? '';
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Waits until the claim row exists, so ordering is established by state rather than by timing. */
+async function awaitClaimRow(pool: ReturnType<typeof createPool>, runId: string): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const rows = await pool.query('SELECT 1 FROM stage_effect WHERE run_id = $1', [runId]);
+    if ((rows.rowCount ?? 0) > 0) {
+      return;
+    }
+    await sleep(20);
+  }
+  throw new Error(`claim row for '${runId}' never appeared`);
+}
+
+/**
+ * Who establishes single ownership of an effect when several executions race? The audit's conclusion
+ * is that the `stage_effect` primary key is the only mechanism, and that there is no lease, fencing
+ * token, or version check anywhere. These tests exercise the real database and the real queue.
+ */
+describe.skipIf(databaseUrl === '' || redisUrl === '')('concurrency <-> postgres + redis', () => {
+  let pool!: ReturnType<typeof createPool>;
+
+  beforeAll(async () => {
+    pool = createPool(databaseUrl);
+    await runMigrations(pool);
+  });
+
+  afterAll(async () => {
+    await pool.end();
+  });
+
+  function assemble(
+    effects: PostgresEffectLedger,
+    handler: StageHandler,
+    onEvent?: (type: string) => void,
+  ): RunExecutor {
+    const log = new PostgresEventLog(pool);
+    return new RunExecutor({
+      tracer: new Tracer(),
+      policy: new PolicyEngine({ allowedActions: ['read'] }),
+      eventLog:
+        onEvent === undefined
+          ? log
+          : {
+              append: (input) => {
+                onEvent(input.type);
+                return log.append(input);
+              },
+            },
+      effects,
+      runs: new PostgresRunStore(pool),
+      handlers: { charge: handler },
+    });
+  }
+
+  function request(runId: string): RunRequest {
+    return {
+      runId,
+      actor: 'concurrency-audit',
+      kind: 'build',
+      stages: [{ key: 'charge', action: 'read', resource: 'billing' }],
+    };
+  }
+
+  it('runs the effect once when two executors race for the same claim', async () => {
+    const effects = new PostgresEffectLedger(pool);
+    const runId = `run-race-${Date.now()}`;
+    let invocations = 0;
+    const handler: StageHandler = {
+      run: async () => {
+        invocations += 1;
+        await sleep(60);
+        return { detail: 'charged' };
+      },
+    };
+
+    const [first, second] = await Promise.all([
+      assemble(effects, handler).execute(request(runId)),
+      assemble(effects, handler).execute(request(runId)),
+    ]);
+
+    console.log(
+      `[race] effect invocations: ${invocations}; outcome A: ${first.status} (${first.stages[0]?.detail}); ` +
+        `outcome B: ${second.status} (${second.stages[0]?.detail})`,
+    );
+
+    // The invariant that holds: the effect body runs exactly once.
+    expect(invocations).toBe(1);
+  });
+
+  it('refuses a second claim while the first owner is still executing (no lease, no takeover)', async () => {
+    const effects = new PostgresEffectLedger(pool);
+    const runId = `run-slow-owner-${Date.now()}`;
+    let invocations = 0;
+    // The owner is held inside its body by a gate the test controls, rather than by a sleep: under
+    // parallel load a fixed sleep can expire before the late claimer arrives, which made an earlier
+    // version of this test flaky.
+    let openGate: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      openGate = resolve;
+    });
+    const handler: StageHandler = {
+      run: async () => {
+        invocations += 1;
+        await gate;
+        return { detail: 'charged' };
+      },
+    };
+
+    const slowOwner = assemble(effects, handler);
+    const lateClaimer = assemble(effects, handler);
+
+    const owner = slowOwner.execute(request(runId));
+    await awaitClaimRow(pool, runId); // the owner has definitely claimed and is inside the body
+    const late = await lateClaimer.execute(request(runId));
+    openGate();
+    const owned = await owner;
+
+    console.log(
+      `[stale] owner outcome: ${owned.status}; late claimer outcome: ${late.status} ` +
+        `(${late.stages[0]?.detail}); effect invocations: ${invocations}`,
+    );
+
+    expect(invocations).toBe(1);
+    // There is no lease to expire, so the late claimer cannot take over: it is refused, and both the
+    // stage and the run are unresolved — the effect may or may not have been applied.
+    expect(late.status).toBe('unresolved');
+    expect(late.stages[0]?.status).toBe('unresolved');
+    expect(owned.status).toBe('succeeded');
+  });
+
+  it('delivers one job to exactly one of two running workers', async () => {
+    const queue = `buildasaas-two-workers-${Date.now()}`;
+    let invocations = 0;
+    const handler: StageHandler = {
+      run: () => {
+        invocations += 1;
+        return Promise.resolve({ detail: 'charged' });
+      },
+    };
+
+    const first = createWorker<RunRequest>(
+      redisUrl,
+      buildProcessor(assemble(new PostgresEffectLedger(pool), handler)),
+      { queueName: queue },
+    );
+    const second = createWorker<RunRequest>(
+      redisUrl,
+      buildProcessor(assemble(new PostgresEffectLedger(pool), handler)),
+      { queueName: queue },
+    );
+    const engine = new BullMqEngine<RunRequest>(redisUrl, queue);
+
+    try {
+      const runId = `run-two-workers-${Date.now()}`;
+      const both = new Set<string>();
+      const done = new Promise<void>((resolve) => {
+        engine.start({ runId, request: request(runId) }).catch(() => undefined);
+        for (const worker of [first, second]) {
+          worker.on('completed', (job) => {
+            both.add(job.data.runId);
+            resolve();
+          });
+        }
+      });
+      await done;
+      await sleep(150); // give the other worker a chance to double-execute
+
+      console.log(`[two-workers] effect invocations: ${invocations}; completed jobs: ${both.size}`);
+      expect(invocations).toBe(1);
+      expect(both.size).toBe(1);
+    } finally {
+      await first.close();
+      await second.close();
+      await engine.close();
+    }
+  }, 30_000);
+});
