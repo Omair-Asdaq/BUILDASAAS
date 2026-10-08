@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: buildasaas
+          POSTGRES_PASSWORD: buildasaas
+          POSTGRES_DB: buildasaas
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U buildasaas"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgres://buildasaas:buildasaas@localhost:5432/buildasaas
+      REDIS_URL: redis://localhost:6379
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test
+      # A skip is not a pass: the gated suites must actually run, and the gate itself is falsified
+      # on every build so it cannot quietly stop rejecting a skip.
+      - run: pnpm verify:db
+      - run: node scripts/verify-db.mjs --self-test
+      # A doc sentence the code can check is a claim. Check them, and falsify the checker.
+      - run: pnpm verify:docs
+      - run: node scripts/verify-docs.mjs --self-test
+
+  # The sandbox suite is gated behind SANDBOX_DOCKER because it needs a Docker daemon and pulls an
+  # image; GitHub's runners have one, so it gets its own job rather than being skipped forever.
+  sandbox:
+    runs-on: ubuntu-latest
+    env:
+      SANDBOX_DOCKER: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @buildasaas/sandbox build
+      - run: pnpm --filter @buildasaas/sandbox test

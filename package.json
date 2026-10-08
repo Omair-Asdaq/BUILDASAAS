@@ -1,0 +1,32 @@
+{
+  "name": "buildasaas",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.6.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "lint": "eslint .",
+    "test": "turbo run test",
+    "dev": "turbo run dev",
+    "clean": "turbo run clean",
+    "format": "prettier --write .",
+    "verify": "pnpm build && pnpm typecheck && pnpm lint && pnpm test && pnpm verify:docs",
+    "verify:db": "node scripts/verify-db.mjs",
+    "verify:docs": "node scripts/verify-docs.mjs",
+    "test:pkg": "turbo run test --filter"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "eslint": "^9.19.0",
+    "prettier": "^3.4.0",
+    "turbo": "^2.3.0",
+    "typescript": "^5.7.0",
+    "typescript-eslint": "^8.20.0",
+    "vitest": "^2.1.0"
+  }
+}

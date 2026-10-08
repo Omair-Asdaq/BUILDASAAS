@@ -1,0 +1,34 @@
+node_modules/
+dist/
+.turbo/
+coverage/
+*.log
+
+# books — never commit or publish (kept outside version control)
+Books/
+*.epub
+*.mobi
+*.azw3
+*.azw
+*.djvu
+*.chm
+*.fb2
+*.pdf
+.bookres/
+
+# secrets — never commit
+.env
+.env.*
+!.env.example
+*.local
+API_KEY*
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+id_rsa*
+id_ed25519*
+.npmrc.local
+
+.DS_Store
