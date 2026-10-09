@@ -257,6 +257,9 @@ importers:
       '@buildasaas/memory':
         specifier: workspace:*
         version: link:../../packages/memory
+      '@buildasaas/model-gateway':
+        specifier: workspace:*
+        version: link:../../packages/model-gateway
       '@buildasaas/observability':
         specifier: workspace:*
         version: link:../../packages/observability
@@ -266,6 +269,9 @@ importers:
       '@buildasaas/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
+      '@buildasaas/sandbox':
+        specifier: workspace:*
+        version: link:../../packages/sandbox
       '@buildasaas/shared-types':
         specifier: workspace:*
         version: link:../../packages/shared-types

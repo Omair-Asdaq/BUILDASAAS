@@ -1,0 +1,262 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { PolicyEngine } from '@buildasaas/policy';
+import { Tracer } from '@buildasaas/observability';
+import type { Span } from '@buildasaas/observability';
+import type {
+  AcceptancePort,
+  CheckResult,
+  PathCompletion,
+  PathCompletionRequest,
+  PathModel,
+} from '@buildasaas/runtime';
+import type { SandboxRunRequest, SandboxRunResult, SandboxRunner } from '@buildasaas/sandbox';
+import { afterAll, describe, expect, it } from 'vitest';
+
+import {
+  AGENT_PATH_STAGES,
+  SandboxAcceptance,
+  createAgentPathHandlers,
+  loadAgentPathWorkerConfig,
+} from './agent-path.js';
+import type { AgentPathPorts, AgentPathWorkerConfig } from './agent-path.js';
+
+const dirs: string[] = [];
+
+function root(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'buildasaas-agent-path-'));
+  dirs.push(dir);
+  return dir;
+}
+
+afterAll(() => {
+  for (const dir of dirs) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** A deterministic model: the reply is a pure function of the prompt. */
+class FakeModel implements PathModel {
+  readonly prompts: string[] = [];
+  constructor(private readonly reply: (prompt: string) => string) {}
+
+  complete(request: PathCompletionRequest): Promise<PathCompletion> {
+    this.prompts.push(request.prompt);
+    return Promise.resolve({ text: this.reply(request.prompt), provider: 'fake', model: 'fake-1', cached: false });
+  }
+}
+
+class FakeRunner implements SandboxRunner {
+  readonly commands: string[][] = [];
+  constructor(private readonly exit: () => number = () => 0) {}
+
+  run(request: SandboxRunRequest): Promise<SandboxRunResult> {
+    this.commands.push([...request.command]);
+    const exitCode = this.exit();
+    return Promise.resolve({
+      exitCode,
+      stdout: exitCode === 0 ? 'ok' : '',
+      stderr: exitCode === 0 ? '' : 'failed',
+      timedOut: false,
+      durationMs: 1,
+    });
+  }
+}
+
+class FakeAcceptance implements AcceptancePort {
+  constructor(private readonly checks: readonly CheckResult[]) {}
+  results(): Promise<readonly CheckResult[]> {
+    return Promise.resolve(this.checks);
+  }
+}
+
+const PASSED: CheckResult = { name: 'acceptance:export', status: 'passed', detail: 'ok' };
+
+const patch = (label: string): string =>
+  JSON.stringify({ summary: label, files: [{ path: 'src/a.ts', content: label }] });
+
+function config(overrides: Partial<AgentPathWorkerConfig> = {}): AgentPathWorkerConfig {
+  return {
+    root: root(),
+    image: 'node:20',
+    checks: [{ name: 'build', command: ['pnpm', 'build'] }],
+    acceptance: [],
+    egressAllowlist: [],
+    maxRevisions: 2,
+    coderFamily: 'family-a',
+    reviewerFamily: 'family-b',
+    ...overrides,
+  };
+}
+
+function ports(overrides: Partial<AgentPathPorts> = {}): AgentPathPorts {
+  return {
+    coder: {
+      family: 'family-a',
+      tier: 'L',
+      model: new FakeModel((prompt) => (prompt.includes('Decompose') ? '1. do the thing' : patch('first'))),
+    },
+    reviewer: {
+      family: 'family-b',
+      tier: 'L',
+      model: new FakeModel(() => JSON.stringify({ accepted: true, findings: [] })),
+    },
+    policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec'] }),
+    runner: new FakeRunner(),
+    acceptance: new FakeAcceptance([PASSED]),
+    ...overrides,
+  };
+}
+
+function span(): Span {
+  return new Tracer().startTrace('run-path').root('stage');
+}
+
+const context = (runId: string, spec = 'the export must return a PDF') => ({
+  runId,
+  stageKey: 'stage',
+  params: { spec },
+  span: span(),
+});
+
+describe('agent-path worker configuration', () => {
+  it('is inert until AGENT_PATH_ROOT is set: an unconfigured worker registers nothing', () => {
+    expect(loadAgentPathWorkerConfig({})).toBeUndefined();
+    expect(loadAgentPathWorkerConfig({ AGENT_PATH_IMAGE: 'node:20' })).toBeUndefined();
+  });
+
+  it('refuses a configuration that names no check, because a path with no checks cannot pass', () => {
+    expect(() =>
+      loadAgentPathWorkerConfig({ AGENT_PATH_ROOT: '.', AGENT_PATH_IMAGE: 'node:20' }),
+    ).toThrow(/AGENT_PATH_CHECKS must name at least one check/);
+  });
+
+  it('refuses a check list that is not JSON, and a check without a command', () => {
+    const base = { AGENT_PATH_ROOT: '.', AGENT_PATH_IMAGE: 'node:20' };
+    expect(() => loadAgentPathWorkerConfig({ ...base, AGENT_PATH_CHECKS: 'pnpm build' })).toThrow(
+      /AGENT_PATH_CHECKS must be a JSON array/,
+    );
+    expect(() =>
+      loadAgentPathWorkerConfig({ ...base, AGENT_PATH_CHECKS: '[{"name":"build","command":[]}]' }),
+    ).toThrow(/needs a non-empty command array/);
+  });
+
+  it('requires a declared coder and reviewer family — neither is inferred', () => {
+    const base = {
+      AGENT_PATH_ROOT: '.',
+      AGENT_PATH_IMAGE: 'node:20',
+      AGENT_PATH_CHECKS: '[{"name":"build","command":["pnpm","build"]}]',
+    };
+    expect(() => loadAgentPathWorkerConfig(base)).toThrow(/AGENT_PATH_CODER_FAMILY is required/);
+    expect(() => loadAgentPathWorkerConfig({ ...base, AGENT_PATH_CODER_FAMILY: 'a' })).toThrow(
+      /AGENT_PATH_REVIEWER_FAMILY is required/,
+    );
+  });
+
+  it('parses a complete configuration, defaulting the revision bound', () => {
+    const parsed = loadAgentPathWorkerConfig({
+      AGENT_PATH_ROOT: '.',
+      AGENT_PATH_IMAGE: 'node:20',
+      AGENT_PATH_CHECKS: '[{"name":"build","command":["pnpm","build"]}]',
+      AGENT_PATH_CODER_FAMILY: 'family-a',
+      AGENT_PATH_REVIEWER_FAMILY: 'family-b',
+    });
+    expect(parsed?.maxRevisions).toBe(3);
+    expect(parsed?.checks).toEqual([{ name: 'build', command: ['pnpm', 'build'] }]);
+  });
+
+  it('refuses a revision bound below 1', () => {
+    expect(() =>
+      loadAgentPathWorkerConfig({
+        AGENT_PATH_ROOT: '.',
+        AGENT_PATH_IMAGE: 'node:20',
+        AGENT_PATH_CHECKS: '[{"name":"build","command":["pnpm","build"]}]',
+        AGENT_PATH_CODER_FAMILY: 'a',
+        AGENT_PATH_REVIEWER_FAMILY: 'b',
+        AGENT_PATH_MAX_REVISIONS: '0',
+      }),
+    ).toThrow(/AGENT_PATH_MAX_REVISIONS must be an integer >= 1/);
+  });
+});
+
+describe('the four stages are registered in the worker registry', () => {
+  it('exposes exactly plan/code/test/review, each with a run function', () => {
+    const handlers = createAgentPathHandlers(config(), ports());
+    expect(Object.keys(handlers).sort()).toEqual([...AGENT_PATH_STAGES].sort());
+    for (const stage of AGENT_PATH_STAGES) {
+      expect(typeof handlers[stage].run).toBe('function');
+    }
+  });
+});
+
+describe('a run through the wired stages', () => {
+  it('plans, codes, tests and reviews, writing into the run’s own workspace', async () => {
+    const settings = config();
+    const handlers = createAgentPathHandlers(settings, ports());
+
+    const planned = await handlers.plan.run(context('run-1'));
+    expect(planned.detail).toContain('do the thing');
+
+    const coded = await handlers.code.run(context('run-1'));
+    expect(coded.detail).toContain('review accepted');
+
+    const tested = await handlers.test.run(context('run-1'));
+    expect(tested.detail).toContain('passed');
+
+    const reviewed = await handlers.review.run(context('run-1'));
+    expect(reviewed.detail).toContain('accepted');
+
+    // The coder wrote into the run's own directory, which is what keeps two runs apart.
+    const written = join(settings.root, 'runs', 'run-1', 'workspace', 'src', 'a.ts');
+    expect(existsSync(written)).toBe(true);
+    expect(readFileSync(written, 'utf8')).toBe('first');
+  });
+
+  it('keeps two runs’ workspaces apart', async () => {
+    const settings = config();
+    const handlers = createAgentPathHandlers(settings, ports());
+
+    await handlers.plan.run(context('run-a'));
+    await handlers.code.run(context('run-a'));
+    await handlers.plan.run(context('run-b'));
+    await handlers.code.run(context('run-b'));
+
+    expect(existsSync(join(settings.root, 'runs', 'run-a', 'workspace', 'src', 'a.ts'))).toBe(true);
+    expect(existsSync(join(settings.root, 'runs', 'run-b', 'workspace', 'src', 'a.ts'))).toBe(true);
+  });
+
+  it('refuses a run whose stage params carry no specification', () => {
+    const handlers = createAgentPathHandlers(config(), ports());
+    expect(() => handlers.plan.run(context('run-1', ''))).toThrow(/must carry a non-empty 'spec'/);
+  });
+});
+
+describe('the acceptance leg', () => {
+  it('reports a skip rather than a pass when no acceptance suite is configured', async () => {
+    const acceptance = new SandboxAcceptance(new FakeRunner(), 'node:20', []);
+    const results = await acceptance.results();
+    expect(results).toEqual([
+      { name: 'acceptance', status: 'skipped', detail: 'no acceptance suite configured — a skip is not a pass' },
+    ]);
+  });
+
+  it('runs each configured acceptance case in the sandbox and maps the exit code', async () => {
+    const runner = new FakeRunner(() => 0);
+    const acceptance = new SandboxAcceptance(runner, 'node:20', [
+      { name: 'export', command: ['node', 'acceptance.mjs'] },
+    ]);
+    const results = await acceptance.results();
+    expect(results).toEqual([{ name: 'acceptance:export', status: 'passed', detail: 'ok' }]);
+    expect(runner.commands).toEqual([['node', 'acceptance.mjs']]);
+  });
+
+  it('reports a non-zero exit as a failure', async () => {
+    const acceptance = new SandboxAcceptance(new FakeRunner(() => 3), 'node:20', [
+      { name: 'export', command: ['node', 'acceptance.mjs'] },
+    ]);
+    expect((await acceptance.results())[0]?.status).toBe('failed');
+  });
+});

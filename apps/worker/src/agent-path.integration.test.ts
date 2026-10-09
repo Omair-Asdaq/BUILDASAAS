@@ -1,0 +1,204 @@
+import { mkdtempSync, rmSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { PolicyEngine } from '@buildasaas/policy';
+import type { RunRequest, StageHandler, StageSpec, AcceptancePort, CheckResult, PathModel } from '@buildasaas/runtime';
+import type { SandboxRunRequest, SandboxRunResult, SandboxRunner } from '@buildasaas/sandbox';
+import { BullMqEngine } from '@buildasaas/workflow';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { createAgentPathHandlers } from './agent-path.js';
+import type { AgentPathWorkerConfig } from './agent-path.js';
+import { bootstrapWorker } from './main.js';
+import type { WorkerRuntime } from './main.js';
+
+const databaseUrl = process.env.DATABASE_URL ?? '';
+const redisUrl = process.env.REDIS_URL ?? '';
+/** Unique per run: a stale job on a reused queue name would make these assertions ambiguous. */
+const QUEUE = `buildasaas-agent-path-${Date.now()}`;
+
+const ALLOWED = 'read,write,sandbox_exec';
+
+/** Deterministic and offline: the point of this leg is the durable path, not a provider. */
+class FakeModel implements PathModel {
+  constructor(private readonly reply: (prompt: string) => string) {}
+  complete(request: { prompt: string }): Promise<{ text: string; provider: string; model: string; cached: boolean }> {
+    return Promise.resolve({ text: this.reply(request.prompt), provider: 'fake', model: 'fake-1', cached: false });
+  }
+}
+
+class FakeRunner implements SandboxRunner {
+  run(request: SandboxRunRequest): Promise<SandboxRunResult> {
+    return Promise.resolve({
+      exitCode: 0,
+      stdout: `${request.command.join(' ')} ok`,
+      stderr: '',
+      timedOut: false,
+      durationMs: 1,
+    });
+  }
+}
+
+class PassedAcceptance implements AcceptancePort {
+  results(): Promise<readonly CheckResult[]> {
+    return Promise.resolve([{ name: 'acceptance:export', status: 'passed', detail: 'ok' }]);
+  }
+}
+
+const patch = (label: string): string =>
+  JSON.stringify({ summary: label, files: [{ path: 'src/app.ts', content: label }] });
+
+const STAGES: StageSpec[] = [
+  { key: 'plan', action: 'read', resource: 'model:planner', retrySafe: true },
+  { key: 'code', action: 'write', resource: 'workspace', retrySafe: false },
+  { key: 'test', action: 'sandbox_exec', resource: 'sandbox:tests', retrySafe: true },
+  { key: 'review', action: 'read', resource: 'model:reviewer', retrySafe: true },
+];
+
+/**
+ * The agent path through the worker's own registry, against real Postgres and Redis.
+ *
+ * This is the proof the phase asked for: `plan → code → test → review` executes through the running
+ * worker's executor, the four effects are recorded applied in `stage_effect`, and the event log stays
+ * verifiable. The model, the sandbox and the acceptance leg are fakes, because a provider call and a
+ * container are gated separately — this leg is about the durable path being reachable.
+ */
+describe.skipIf(databaseUrl === '' || redisUrl === '')('agent path <-> postgres + redis', () => {
+  let runtime!: WorkerRuntime;
+  let engine!: BullMqEngine<RunRequest>;
+  const roots: string[] = [];
+
+  function root(): string {
+    const dir = mkdtempSync(join(tmpdir(), 'buildasaas-agent-path-it-'));
+    roots.push(dir);
+    return dir;
+  }
+
+  function fakeHandlers(base: string): Record<string, StageHandler> {
+    const config: AgentPathWorkerConfig = {
+      root: base,
+      image: 'node:20',
+      checks: [{ name: 'build', command: ['pnpm', 'build'] }],
+      acceptance: [],
+      egressAllowlist: [],
+      maxRevisions: 2,
+      coderFamily: 'family-a',
+      reviewerFamily: 'family-b',
+    };
+    return createAgentPathHandlers(config, {
+      coder: {
+        family: 'family-a',
+        tier: 'L',
+        model: new FakeModel((prompt) => (prompt.includes('Decompose') ? '1. add the export' : patch('first'))),
+      },
+      reviewer: {
+        family: 'family-b',
+        tier: 'L',
+        model: new FakeModel(() => JSON.stringify({ accepted: true, findings: [] })),
+      },
+      policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec'] }),
+      runner: new FakeRunner(),
+      acceptance: new PassedAcceptance(),
+    });
+  }
+
+  beforeAll(async () => {
+    runtime = await bootstrapWorker(
+      { ...process.env, POLICY_ALLOWED_ACTIONS: ALLOWED },
+      { queueName: QUEUE },
+    );
+    engine = new BullMqEngine<RunRequest>(redisUrl, QUEUE);
+  });
+
+  afterAll(async () => {
+    await engine.close();
+    await runtime.close();
+    for (const dir of roots) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('runs plan -> code -> test -> review and records all four effects applied', async () => {
+    const base = root();
+    const withHandlers = await bootstrapWorker(
+      { ...process.env, POLICY_ALLOWED_ACTIONS: ALLOWED },
+      { queueName: `${QUEUE}-run`, handlers: fakeHandlers(base) },
+    );
+    const runEngine = new BullMqEngine<RunRequest>(redisUrl, `${QUEUE}-run`);
+    try {
+      const runId = `run-agent-path-${Date.now()}`;
+      const request: RunRequest = {
+        runId,
+        actor: 'agent-path-test',
+        kind: 'build',
+        stages: STAGES.map((stage) => ({ ...stage, params: { spec: 'add a PDF export endpoint' } })),
+      };
+
+      const done = new Promise<void>((resolve, reject) => {
+        withHandlers.worker.once('completed', () => {
+          resolve();
+        });
+        withHandlers.worker.once('failed', (_job, error) => {
+          reject(error);
+        });
+      });
+
+      // The intent row first, exactly as the producer writes it (the executor only updates it).
+      await withHandlers.runs.request({ runId, kind: 'build', actor: 'agent-path-test' });
+      await runEngine.start({ runId, request });
+      await done;
+
+      expect(await withHandlers.runs.statusOf(runId)).toBe('succeeded');
+
+      const effects = await withHandlers.pool.query<{ applied: boolean | null }>(
+        'SELECT (applied_at IS NOT NULL) AS applied FROM stage_effect WHERE run_id = $1',
+        [runId],
+      );
+      expect(effects.rows).toHaveLength(4);
+      expect(effects.rows.every((row) => row.applied === true)).toBe(true);
+
+      const events = (await withHandlers.eventLog.read()).filter((event) =>
+        JSON.stringify(event.payload).includes(runId),
+      );
+      const types = events.map((event) => event.type);
+      expect(types.filter((type) => type === 'stage.succeeded')).toHaveLength(4);
+      expect(types[types.length - 1]).toBe('run.finished');
+      expect(await withHandlers.eventLog.verify()).toEqual({ valid: true, brokenAtSeq: null });
+
+      // The coder's write landed in this run's own workspace under the configured root.
+      expect(existsSync(join(base, 'runs', runId, 'workspace', 'src', 'app.ts'))).toBe(true);
+    } finally {
+      await runEngine.close();
+      await withHandlers.close();
+    }
+  }, 60_000);
+
+  it('registers the four agent-path stages in the worker registry when configured', async () => {
+    // A dummy provider configuration: building the gateway must not call it, only validate it.
+    const withAgentPath = await bootstrapWorker(
+      {
+        ...process.env,
+        POLICY_ALLOWED_ACTIONS: ALLOWED,
+        AGENT_PATH_ROOT: root(),
+        AGENT_PATH_IMAGE: 'node:20',
+        AGENT_PATH_CHECKS: '[{"name":"build","command":["pnpm","build"]}]',
+        AGENT_PATH_CODER_FAMILY: 'family-a',
+        AGENT_PATH_REVIEWER_FAMILY: 'family-b',
+        MODEL_API_KEY: 'not-a-real-key',
+        MODEL_BASE_URL: 'https://example.invalid',
+        MODEL_NAME: 'test-model',
+      },
+      { queueName: `${QUEUE}-registry` },
+    );
+    try {
+      expect(Object.keys(withAgentPath.handlers).sort()).toEqual(['code', 'plan', 'review', 'test']);
+    } finally {
+      await withAgentPath.close();
+    }
+  }, 60_000);
+
+  it('leaves the registry alone when the agent path is not configured', () => {
+    expect(Object.keys(runtime.handlers)).toHaveLength(0);
+  });
+});

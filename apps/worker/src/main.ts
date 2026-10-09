@@ -20,6 +20,7 @@ import { RunExecutor } from '@buildasaas/runtime';
 import type { RunRequest, StageHandler } from '@buildasaas/runtime';
 import { WORKFLOW_QUEUE, createWorker, loadRedisUrl } from '@buildasaas/workflow';
 
+import { createAgentPathHandlers, defaultAgentPathPorts, loadAgentPathWorkerConfig } from './agent-path.js';
 import { buildProcessor, eventLogAlertSink } from './index.js';
 import { loadStageHandlers } from './handlers.js';
 import { RECONCILE_JOB, runReconciliation, scheduleReconciliation } from './reconcile-job.js';
@@ -47,6 +48,8 @@ export interface WorkerRuntime {
   readonly runs: PostgresRunStore;
   readonly executor: RunExecutor;
   readonly worker: WorkerHandle;
+  /** The registry the executor runs with: `WORKER_HANDLERS` merged with the registered subsystems. */
+  readonly handlers: Record<string, StageHandler>;
   close(): Promise<void>;
 }
 
@@ -91,6 +94,16 @@ export async function bootstrapWorker(
       throw new Error(
         `worker: stage '${stage}' is registered both by WORKER_HANDLERS and by the deployment subsystem`,
       );
+    }
+    handlers[stage] = handler;
+  }
+
+  // The agent path is a subsystem like deployment: it contributes plan/code/test/review to the same
+  // registry the worker loads through WORKER_HANDLERS, so the path is reachable from a running worker.
+  // A duplicate key is a coin toss about which handler ran, so it is refused the same way.
+  for (const [stage, handler] of Object.entries(buildAgentPathWiring(env, pool, policy) ?? {})) {
+    if (handlers[stage] !== undefined) {
+      throw new Error(`worker: stage '${stage}' is registered by more than one subsystem or handler module`);
     }
     handlers[stage] = handler;
   }
@@ -142,6 +155,7 @@ export async function bootstrapWorker(
     runs,
     executor,
     worker,
+    handlers,
     close: async () => {
       await worker.close();
       await pool.end();
@@ -153,6 +167,23 @@ interface DeploymentWiring {
   provider: ReturnType<typeof createDeploymentProvider>;
   deployments: PostgresDeploymentStore;
   handlers: Record<string, StageHandler>;
+}
+
+/**
+ * The agent path's four stage handlers, when — and only when — the agent path is configured.
+ * Unconfigured (`AGENT_PATH_ROOT` unset), it contributes nothing, so the previous behaviour is
+ * unchanged and an agent-path stage is a missing handler that fails loudly.
+ */
+function buildAgentPathWiring(
+  env: NodeJS.ProcessEnv,
+  pool: ReturnType<typeof createPool>,
+  policy: ReturnType<typeof loadPolicyEngine>,
+): Record<string, StageHandler> | undefined {
+  const config = loadAgentPathWorkerConfig(env);
+  if (config === undefined) {
+    return undefined;
+  }
+  return createAgentPathHandlers(config, defaultAgentPathPorts(env, { pool, policy }, config));
 }
 
 /**

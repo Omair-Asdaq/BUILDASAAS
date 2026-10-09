@@ -79,8 +79,23 @@ up to `maxRevisions` revisions inside one invocation.
 - **Treat an exhausted loop as `failed`.** Nothing established a failure, and the whole point of the
   declared outcome is that `unresolved` and `failed` are different claims.
 
+## Wiring (added 2026-10-09)
+
+`apps/worker/src/agent-path.ts` registers the four stages in the worker's handler registry — the same
+registry `WORKER_HANDLERS` populates — so the path is reachable from a running worker. It composes a
+path **per run** (`context.runId`), because `buildAgentPath` is deliberately bound to one run; the
+four stages of a run share one session, and each run gets its own workspace under
+`<AGENT_PATH_ROOT>/runs/<runId>/`. The registry is inert unless `AGENT_PATH_ROOT` is set, so an
+unconfigured worker behaves exactly as before.
+
+Two gated legs have been **run**: `apps/worker/src/agent-path.integration.test.ts` (the path through
+the worker against live Postgres and Redis, with a fake model/sandbox/acceptance) and
+`packages/runtime/src/agent-path-sandbox.integration.test.ts` (the tester inside the real Docker
+sandbox, gated on `SANDBOX_DOCKER=1`).
+
 ## Not done in this phase (stated, not implied)
 
-Wiring the handlers into `WORKER_HANDLERS`, the Postgres/Redis-gated integration leg, the Docker-gated
-sandbox leg and the `LIVE_MODEL` smoke test are **not** implemented. The ports are in place for each;
-none of them has been run.
+The `LIVE_MODEL` smoke test is **not** run: a live provider call needs confirmation, and the second
+provider's first call especially so. The worker also wires no human decision channel, so an exhausted
+revision loop declares `unresolved` without blocking; the approval handoff is a tested capability with
+an injected gate (see the phase-3 unit suite).

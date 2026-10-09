@@ -254,6 +254,8 @@ revision loop lives inside the `code` stage because each stage is invoked once. 
 completion, workspace write and sandbox command is authorised by the policy engine before it happens;
 a skipped acceptance case is not a pass; the reviewer must come from a different declared `family`;
 and an exhausted loop hands off through the approval gate as `unresolved` rather than `failed`.
-The revision bound is read and validated at boot (`AGENT_PATH_MAX_REVISIONS`). See
-`docs/adr/0012-agent-path.md` for the decision, the rejected alternatives and exactly what is not yet
-wired.
+The revision bound is read and validated at boot (`AGENT_PATH_MAX_REVISIONS`). `apps/worker/src/agent-path.ts`
+wires the four stages into the worker's handler registry, composing a path per run so a run's plan,
+baseline and evidence stay together; the worker registers them only when `AGENT_PATH_ROOT` is
+configured. See `docs/adr/0012-agent-path.md` for the decision, the rejected alternatives and exactly
+what is not yet wired.

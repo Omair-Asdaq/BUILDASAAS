@@ -164,8 +164,18 @@ three are.
   (Rule 8).
 
 The four ports are injected — model, workspace, sandbox runner, acceptance — so the path is testable
-without a container or a provider. **Not wired into `WORKER_HANDLERS`, and no gated, Docker or live
-leg has been run** (`docs/adr/0012-agent-path.md` states this).
+without a container or a provider. `apps/worker/src/agent-path.ts` wires them into the worker's
+handler registry (the same registry `WORKER_HANDLERS` populates), composing a path **per run** so a
+run's plan, baseline and evidence stay together; the worker registers `plan`/`code`/`test`/`review`
+only when `AGENT_PATH_ROOT` is configured, and each run gets its own workspace under
+`<AGENT_PATH_ROOT>/runs/<runId>/`. The gated legs are:
+
+- `apps/worker/src/agent-path.integration.test.ts` — the path through the worker against live Postgres
+  and Redis (a fake model, sandbox and acceptance: this leg is about the durable path).
+- `packages/runtime/src/agent-path-sandbox.integration.test.ts` — the tester inside the **real** Docker
+  sandbox, gated on `SANDBOX_DOCKER=1`.
+- The `LIVE_MODEL` smoke test stays off until a live provider call is confirmed; it has **not** been
+  run (`docs/adr/0012-agent-path.md` states this).
 
 ## 8. Adversarial verification (quality engine)
 

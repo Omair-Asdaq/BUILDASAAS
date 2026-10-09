@@ -15,9 +15,11 @@
   "dependencies": {
     "@buildasaas/deployment": "workspace:*",
     "@buildasaas/memory": "workspace:*",
+    "@buildasaas/model-gateway": "workspace:*",
     "@buildasaas/observability": "workspace:*",
     "@buildasaas/policy": "workspace:*",
     "@buildasaas/runtime": "workspace:*",
+    "@buildasaas/sandbox": "workspace:*",
     "@buildasaas/shared-types": "workspace:*",
     "@buildasaas/workflow": "workspace:*"
   }
