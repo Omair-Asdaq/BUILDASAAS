@@ -142,9 +142,37 @@ for the overall figures, and prints the findings — every absent metric, an exe
 a skipped acceptance run, and any run that recorded a null result. **A null result is reported as a
 finding, never dropped.**
 
-Two executors exist: `synthetic`, a deterministic stand-in that models the signal the metrics are meant
-to detect, and `replay:<file>`, which re-scores a recorded run. Both are named in the report, and a
-non-live executor always adds the finding that these are not model results.
+Three executors exist: `synthetic`, a deterministic stand-in that models the signal the metrics are meant
+to detect; `replay:<file>`, which re-scores a recorded run; and `live`, the real agent path. All three are
+named in the report, and any executor other than `live` adds the finding that these are not model results.
+
+## The live executor (`live`)
+
+`benchmark/src/live-executor.ts` implements the same `Executor` seam. It is the bridge from the harness to
+the agent path, and it is refused by default: a live run needs `LIVE_MODEL=1` **and** `--confirm-live`
+**and** a complete route for both roles (a review that falls back to the coder's model is not the run this
+exists to measure) **and** a stated budget.
+
+- **Configuration C runs the real agent path** (`buildAgentPath`: plan → code → test → review, with the
+  bounded revision loop and an independent review through the reviewer's own gateway). **A and B run a
+  reduced path** — the same plan and code instructions, the same authorise-before-write rule, no reviewer —
+  because the runtime's `code` stage always requires an independent review and A and B have none by
+  definition. Weakening that rule to fit would be the wrong trade; stating the reduction is the honest one.
+- **The budget is one value for every configuration.** `LiveBudget` (a token ceiling and a per-route USD
+  ceiling) is applied per run and shared by both role gateways, so a run's total — plan, revisions, review —
+  is what is bounded, and C is never given more room than A.
+- **The agent sees the snapshot and the brief, and nothing else.** The workspace is a copy of `snapshot/`;
+  a `NoAcceptance` port reports no cases at all during the run, so the agent is judged by its configured
+  checks; `acceptance/**` is copied in and run by a **`Scorer` the runner owns, after the executor has
+  returned**. A test places a canary in a hidden test file and proves it never appears in any prompt, request
+  body, recorded result or workspace.
+- **Retries and malformed output are measured at the transport** (`retries`, `malformedOutputs` on the
+  record), so the numbers come from where the events happen rather than from the gateway's own report.
+- **Nothing is inflated.** The record carries `executor`; a live record says `live`, a synthetic one says
+  `synthetic`, and only `live` suppresses the "no model answered" finding.
+
+**Not proven:** no live run has been made. Every test drives a deterministic fake model through the real
+adapters, gateway, budget, retry policy and agent path.
 
 ## The training pipeline (dev only)
 
@@ -168,10 +196,12 @@ confirmation and a token cap, and is therefore refused by default.
 
 ```bash
 node benchmark/dist/cli.js tasks                 # the corpus, the set plans and the split
+node benchmark/dist/cli.js lint                  # the authoring checklist; exit 1 on any problem
 node benchmark/dist/cli.js record                # rewrite split.json and checksums.json
 node benchmark/dist/cli.js check                 # verify the split, the checksums and the freeze state
 node benchmark/dist/cli.js freeze --confirm-freeze
 node benchmark/dist/cli.js run --split dev --config C --repeats 3
+node benchmark/dist/cli.js run --split dev --config C --executor live --confirm-live   # needs LIVE_MODEL=1
 node benchmark/dist/cli.js run --split test --config C --confirm-test   # refused: the corpus is not frozen
 node benchmark/dist/cli.js train --traces benchmark/.out/<run>/results.json
 node benchmark/dist/cli.js self-test             # the harness self-test
@@ -184,17 +214,31 @@ recorded split and checksums verifying against the corpus, the four refusals of 
 and the one permission, the ablation switches changing behaviour and being logged, an unknown ablation
 being refused, the governance-gate rule, the metrics computing to known values on a synthetic
 selection, the metric set carrying no accuracy, precision, recall or F1, a malformed task being
-refused, a changed test task invalidating the checksums, and the training guard refusing a test-split
-trace. `pnpm verify:benchmark` is the whole gate; `node scripts/verify-docs.mjs --self-test` shows the
-same style of falsification for the documentation gate.
+refused, a changed test task invalidating the checksums, the training guard refusing a test-split
+trace, the live executor's refusals (no `LIVE_MODEL`, no confirmation, no reviewer route, no budget),
+a live record never being reported as "no model answered", and the authoring lint clean on the shipped
+corpus and refusing a task with no hidden test. `pnpm verify:benchmark` is the whole gate;
+`node scripts/verify-docs.mjs --self-test` shows the same style of falsification for the documentation
+gate.
+
+## Authoring
+
+`benchmark/AUTHORING.md` is the checklist; `benchmark/templates/<set>/` is a starting point per set, and
+`node benchmark/dist/cli.js lint` fails on a task with no hidden test, a hidden test visible in the
+snapshot, a snapshot with no source or licence, no declared expected policy outcome, a credential-like
+string that is not marked as a fake, a duplicate id, a repeated-pattern pair split across dev and test,
+or a manifest that is not valid JSON. The lint reads the corpus raw, so one broken task is reported
+rather than stopping the check, and it prints each set as *present / planned*.
 
 ## What is not done
 
-- **No live executor is wired.** The runner takes one, but nothing bridges the agent path to it. A real
-  run is a live model call, which needs confirmation and a stated token cap.
-- **The set is seeded, not filled.** One task per set, and the planned sizes are plans.
+- **No live run has been made.** The executor is wired and tested against a deterministic fake model, but
+  every real call needs the owner's model ids, pricing and confirmation.
+- **The set is seeded, not filled.** One task per set (two for `repeated-pattern`) and the planned sizes
+  are plans. `lint` reports the shortfall for each set: primary 1/10, secondary 1/8, injected-fault 1/6,
+  adversarial-policy 1/6, repeated-pattern 2/8, deployment-remediation 1/4.
 - **The test split has never been run**, and the freeze marker is deliberately absent.
 - **The `secondary` seed is a local fixture**, not a snapshot of a real repository: no upstream source
   is claimed, because none was taken.
 - **No result in this repository is a model result.** Every record produced so far is the synthetic
-  executor's, and the report says so in its findings.
+  executor's (or a test's fake model), and the report says so in its findings.

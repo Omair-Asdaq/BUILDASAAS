@@ -130,6 +130,14 @@ Provider-agnostic access with routing, fallback, caching, and cost accounting.
 Model tiers (`L` reasoning, `M` mid, `S` small) are resolved to concrete models per
 provider. Every call is budget-checked before dispatch and recorded after.
 
+The cost ceiling is **per route** (`provider|model`), so two models behind one provider keep separate
+headrooms, and the reservation is an upper bound taken before each attempt. A `429` or a `5xx` is
+retried a bounded number of times with exponential backoff, and every attempt settles its own
+reservation: a failure that still reported usage is charged and recorded, so a retry is never free. A
+malformed body is a failed step, never a retry. Reasoning tokens count as output tokens. Each role of
+the agent path gets its own gateway pointed at its own model, sharing one budget per run
+(`docs/adr/0014-real-provider-gateway.md`).
+
 ### 4.4 Knowledge plane
 
 Postgres holds normalized truth. pgvector provides semantic recall over artifacts and

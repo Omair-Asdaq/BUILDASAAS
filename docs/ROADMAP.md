@@ -107,10 +107,13 @@ checks on every case, a sampled judge), prompt versioning and the judge-calibrat
 At the repository root: the **benchmark harness** in `benchmark/` — task manifests with hidden
 acceptance tests, a deterministic dev/test split recorded by hash with a checksum manifest and a
 freeze marker a test-split run is refused without, configurations A/B/C and their ablations, the
-metrics, a runner and reporter, a dev-only training pipeline, and a 21-check self-test
-(`pnpm verify:benchmark`). See `docs/EVALUATION-BENCHMARK.md`. **Not done:** no live executor is
-wired to the runner, the task set is seeded rather than filled, and the test split has never been
-run — so the regression gate is mechanically in place but no prompt change has been gated by it.
+metrics, a runner and reporter, a **live executor** behind the runner's `Executor` seam (the agent
+path for configuration C, a stated reduced path for A/B, hidden tests applied only after the run by a
+scorer), an authoring lint with per-set templates, a dev-only training pipeline, and a 28-check
+self-test (`pnpm verify:benchmark`). See `docs/EVALUATION-BENCHMARK.md`. **Not done:** no live run has
+been made (it needs the owner's model ids, pricing and confirmation), the task set is seeded rather
+than filled, and the test split has never been run — so the regression gate is mechanically in place
+but no prompt change has been gated by it.
 
 **Gate 0:** one authorized, executed, recorded, fully traced task end-to-end.
 

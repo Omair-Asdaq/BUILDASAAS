@@ -102,9 +102,11 @@ artifacts into the next and reporting whether every phase gate passed.
 
 `benchmark/` is the measurement harness: task manifests with hidden acceptance tests, a deterministic
 dev/test split with a checksum manifest and a freeze marker the harness requires before any test-split
-run, configurations A/B/C and their ablations, the metrics, a runner and reporter, and a dev-only
-training pipeline. It is a workspace project so `pnpm verify` builds and tests it, but it is not a
-shipped package. See [docs/EVALUATION-BENCHMARK.md](docs/EVALUATION-BENCHMARK.md).
+run, configurations A/B/C and their ablations, the metrics, a runner and reporter, three executors
+(`synthetic`, `replay:<file>`, and `live` — the agent path, refused unless `LIVE_MODEL=1` and
+`--confirm-live`), an authoring lint with a per-set template, and a dev-only training pipeline. It is a
+workspace project so `pnpm verify` builds and tests it, but it is not a shipped package. See
+[docs/EVALUATION-BENCHMARK.md](docs/EVALUATION-BENCHMARK.md).
 
 `@buildasaas/agent-runtime` implements the **agentic mesh**: one orchestrator that overlooks
 everything, role-specialized agents (backend, frontend, database, devops, qa, security, …),

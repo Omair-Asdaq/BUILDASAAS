@@ -47,7 +47,9 @@ review is enforced rather than assumed.**
   upper bound before the call and reconciled with the actual cost after. The bound is computed from the
   provider's **own pricing entries** — the model's entry when it exists, the provider's highest known
   rate otherwise, so an unknown model cannot pass at a computed cost of zero. A configured cap refuses a
-  provider with no pricing at all rather than calling it unpriced.
+  provider with no pricing at all rather than calling it unpriced. (Superseded in Phase L1: the cap is
+  keyed **per route** — `provider|model` — so two models behind one provider keep separate ceilings;
+  see `docs/adr/0014-real-provider-gateway.md`.)
 
 ## Consequences
 
