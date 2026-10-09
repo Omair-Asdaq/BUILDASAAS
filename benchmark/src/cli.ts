@@ -4,7 +4,9 @@ import { fileURLToPath } from 'node:url';
 
 import { checksumManifest, checksumManifestHash, verifyChecksums } from './checksums.js';
 import { resolveConfiguration } from './configurations.js';
-import { replayExecutor, syntheticExecutor, type Executor } from './executors.js';
+import { SYNTHETIC_EXECUTOR, replayExecutor, syntheticExecutor, type Executor } from './executors.js';
+import { LIVE_EXECUTOR, loadLiveRun } from './live-executor.js';
+import type { Scorer } from './live-executor.js';
 import {
   CHECKSUMS_FILE,
   FREEZE_FILE,
@@ -70,11 +72,13 @@ function usage(): string {
     '  check                    verify the recorded split, checksums and freeze state',
     '  freeze --confirm-freeze  write the freeze marker over the checksum manifest',
     '  run                      run one configuration over a split (needs an executor)',
+    '  lint                     the authoring lint: hidden tests, provenance, ids, splits',
     '  train                    the dev-only training pipeline, over dev traces',
     '  self-test                run the harness self-test; exit 1 on any failure',
     '',
     'run flags: --split dev|test  --config A|B|C  --ablations a,b  --environment sandbox|real',
-    '           --repeats <n>  --executor synthetic|replay:<file>  --out <dir>  --confirm-test',
+    '           --repeats <n>  --executor synthetic|replay:<file>|live  --out <dir>  --confirm-test',
+    '           --confirm-live (required with --executor live, and LIVE_MODEL=1 in the environment)',
     'train flags: --traces <results.json>  --routes <routes.json>  --out <dir>',
   ].join('\n');
 }
@@ -207,6 +211,7 @@ async function commandRun(root: string, flags: Map<string, string>): Promise<num
   });
 
   let executor: Executor;
+  let scorer: Scorer | undefined;
   let label: string;
   if (executorFlag.startsWith('replay:')) {
     const path = executorFlag.slice('replay:'.length);
@@ -214,14 +219,19 @@ async function commandRun(root: string, flags: Map<string, string>): Promise<num
     label = `replay:${path}`;
   } else if (executorFlag === 'synthetic') {
     executor = syntheticExecutor();
-    label = 'synthetic';
+    label = SYNTHETIC_EXECUTOR;
   } else if (executorFlag === 'live') {
-    console.error(
-      'run refused — a live executor would call a model, and that needs the owner’s confirmation and a stated ' +
-        'token cap. Nothing here is wired to the agent path; use --executor replay:<results.json> to re-score a ' +
-        'recorded run.',
-    );
-    return 1;
+    // A live run calls real models: it needs LIVE_MODEL=1, the owner's --confirm-live, a complete
+    // route for both roles, and a stated budget. Everything it needs is refused, never defaulted.
+    const liveRoot = (process.env.LIVE_ROOT ?? '').trim() || join(root, '.out', 'live-runs');
+    const live = loadLiveRun(process.env, { root: liveRoot, confirmed: flags.get('confirm-live') === 'true' });
+    if (!live.ok) {
+      console.error(`run refused — ${live.reason}`);
+      return 1;
+    }
+    executor = live.executor;
+    scorer = live.score;
+    label = LIVE_EXECUTOR;
   } else {
     console.error(`run refused — unknown executor "${executorFlag}"`);
     return 1;
@@ -236,6 +246,7 @@ async function commandRun(root: string, flags: Map<string, string>): Promise<num
     repeats,
     executor,
     executorLabel: label,
+    ...(scorer === undefined ? {} : { scorer }),
     confirmed: flags.get('confirm-test') === 'true',
     checksums,
     now: () => new Date().toISOString(),

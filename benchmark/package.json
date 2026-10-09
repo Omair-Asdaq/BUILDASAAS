@@ -21,5 +21,10 @@
   },
   "devDependencies": {
     "@types/node": "^22.10.0"
+  },
+  "dependencies": {
+    "@buildasaas/model-gateway": "workspace:*",
+    "@buildasaas/runtime": "workspace:*",
+    "@buildasaas/sandbox": "workspace:*"
   }
 }

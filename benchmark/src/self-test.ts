@@ -6,8 +6,10 @@ import { checksumManifest, checksumManifestHash, verifyChecksums } from './check
 import { resolveConfiguration } from './configurations.js';
 import { CHECKSUMS_FILE, FREEZE_FILE, SPLIT_FILE, authoriseRun, writeFreezeMarker } from './freeze.js';
 import { record, writeTaskFixture } from './fixtures.js';
+import { loadLiveRun, runBudget } from './live-executor.js';
 import { loadTasks } from './manifest.js';
 import { computeMetrics } from './metrics.js';
+import { summarize } from './reporter.js';
 import { computeSplit, verifySplit } from './split.js';
 import { assertNoTestFeedback } from './training.js';
 import { METRIC_NAMES, type ChecksumManifest, type RecordedSplit } from './types.js';
@@ -357,6 +359,91 @@ export function runHarnessSelfTest(options: SelfTestOptions): SelfTestCheck[] {
       'the freeze marker records a hash of the checksum manifest',
       checksumManifestHash(changeChecksums).length === 64,
       `${checksumManifestHash(changeChecksums).slice(0, 16)}...`,
+    );
+
+    // 17-19. the live executor's refusals. Nothing here calls a model.
+    const liveEnv = {
+      LIVE_MODEL: '1',
+      MODEL_API_KEY: 'k',
+      MODEL_BASE_URL: 'https://api.commandcode.ai/provider',
+      MODEL_NAME: 'coder-model',
+      MODEL_FAMILY: 'family-coder',
+      REVIEW_MODEL_API_KEY: 'k2',
+      REVIEW_MODEL_BASE_URL: 'https://api.anthropic.com',
+      REVIEW_MODEL_NAME: 'reviewer-model',
+      REVIEW_MODEL_PROVIDER: 'anthropic',
+      REVIEW_MODEL_FAMILY: 'family-reviewer',
+      LIVE_AGENT_IMAGE: 'node:20',
+      LIVE_AGENT_CHECKS: '[["pnpm","build"]]',
+      LIVE_ACCEPTANCE_COMMAND: '["node","acceptance.mjs"]',
+      LIVE_BUDGET_TOKENS: '1000000',
+      LIVE_BUDGET_CAP_USD: '10',
+    };
+    const liveUngated = refusal(() => {
+      const result = loadLiveRun({ ...liveEnv, LIVE_MODEL: '' }, { root: work, confirmed: true });
+      if (!result.ok) {
+        throw new Error(result.reason);
+      }
+    });
+    add(
+      'a live run is refused without LIVE_MODEL=1',
+      liveUngated !== null && liveUngated.includes('LIVE_MODEL=1'),
+      liveUngated ?? 'not refused',
+    );
+    const unconfirmedLive = refusal(() => {
+      const result = loadLiveRun(liveEnv, { root: work, confirmed: false });
+      if (!result.ok) {
+        throw new Error(result.reason);
+      }
+    });
+    add(
+      'a live run is refused without the owner’s --confirm-live',
+      unconfirmedLive !== null && unconfirmedLive.includes('confirm-live'),
+      unconfirmedLive ?? 'not refused',
+    );
+    const noReviewer = refusal(() => {
+      const result = loadLiveRun({ ...liveEnv, REVIEW_MODEL_NAME: '' }, { root: work, confirmed: true });
+      if (!result.ok) {
+        throw new Error(result.reason);
+      }
+    });
+    add(
+      'a live run is refused when the reviewer route is missing, rather than reviewing with the coder',
+      noReviewer !== null && noReviewer.includes('REVIEW_MODEL_NAME') && !noReviewer.includes('k2'),
+      noReviewer ?? 'not refused',
+    );
+
+    // 20. the budget is one value, and no configuration can change it.
+    const budget = runBudget({
+      budget: { maxTokens: 100, capUsd: 0.5 },
+      coder: { provider: 'openai', model: 'm', family: 'f', apiKey: 'k', baseUrl: 'https://x' },
+      reviewer: { provider: 'openai', model: 'r', family: 'g', apiKey: 'k', baseUrl: 'https://x' },
+    });
+    const budgetRefusal = refusal(() => budget.tokenBudget.reserve(200));
+    add(
+      'the run budget is a fixed ceiling shared by A, B and C, and it refuses a call that would cross it',
+      budgetRefusal !== null && budgetRefusal.includes('token budget exceeded'),
+      budgetRefusal ?? 'not refused',
+    );
+
+    // 21. a live record is a model result; anything else is not.
+    const liveReport = summarize([record({ taskId: 'live-1', executor: 'live' })], {
+      split: 'dev',
+      seed: 's',
+      executor: 'live',
+      generatedAt: '2026-01-01T00:00:00.000Z',
+    });
+    const syntheticReport = summarize([record({ taskId: 'x', executor: 'synthetic' })], {
+      split: 'dev',
+      seed: 's',
+      executor: 'synthetic',
+      generatedAt: '2026-01-01T00:00:00.000Z',
+    });
+    add(
+      'a live-labelled record is never reported as "no model answered", and a synthetic one always is',
+      !liveReport.findings.some((finding) => finding.includes('no model answered')) &&
+        syntheticReport.findings.some((finding) => finding.includes('no model answered')),
+      `live: ${String(liveReport.findings.length)} finding(s); synthetic: ${syntheticReport.findings.length}`,
     );
   } finally {
     if (options.workDir === undefined && existsSync(work)) {

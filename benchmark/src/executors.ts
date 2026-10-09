@@ -108,6 +108,9 @@ export function syntheticExecutor(): Executor {
         wallClockMs: 5000 + Math.round(noise * 25000),
       },
       nullReason,
+      executor: SYNTHETIC_EXECUTOR,
+      retries: 0,
+      malformedOutputs: 0,
     });
   };
 }

@@ -283,6 +283,16 @@ importers:
         version: link:../../packages/workflow
 
   benchmark:
+    dependencies:
+      '@buildasaas/model-gateway':
+        specifier: workspace:*
+        version: link:../packages/model-gateway
+      '@buildasaas/runtime':
+        specifier: workspace:*
+        version: link:../packages/runtime
+      '@buildasaas/sandbox':
+        specifier: workspace:*
+        version: link:../packages/sandbox
     devDependencies:
       '@types/node':
         specifier: ^22.10.0

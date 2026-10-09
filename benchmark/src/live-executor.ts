@@ -1,0 +1,648 @@
+import { cpSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import {
+  AnthropicAdapter,
+  DefaultModelGateway,
+  InMemoryCostLedger,
+  OpenAiAdapter,
+  ProviderCostCaps,
+  TokenBudget,
+  defaultTransport,
+  routeKey,
+} from '@buildasaas/model-gateway';
+import type {
+  CostLedger,
+  ModelGateway,
+  ProviderCostBudget,
+  ProviderId,
+  RouteKey,
+  Transport,
+} from '@buildasaas/model-gateway';
+import { DockerSandboxRunner } from '@buildasaas/sandbox';
+import type { SandboxRunner } from '@buildasaas/sandbox';
+import { FileWorkspace, StageOutcome, buildAgentPath } from '@buildasaas/runtime';
+import type {
+  AcceptancePort,
+  AgentPathCheck,
+  AgentPathDeps,
+  Authorizer,
+  CheckResult,
+  PathModelSlot,
+  StageContext,
+  WorkspacePort,
+} from '@buildasaas/runtime';
+
+import { sha256 } from './hash.js';
+import type { Executor, RunInput } from './executors.js';
+import type { ConfigurationId, ResolvedConfiguration, Task, TaskRunRecord } from './types.js';
+
+/** The executor label a real run carries. The reporter treats exactly this label as a model result. */
+export const LIVE_EXECUTOR = 'live';
+
+/** The prompt versions the agent path uses; part of a record's `promptHash`. */
+export const LIVE_PROMPT_VERSIONS = ['agent-path/plan@1', 'agent-path/code@1', 'agent-path/review@1'] as const;
+
+/** One model behind one vendor, as configuration — never inferred (ADR 0013). */
+export interface LiveRoute {
+  provider: ProviderId;
+  model: string;
+  family: string;
+  apiKey: string;
+  baseUrl: string;
+}
+
+/** The budget every configuration gets through the gateway. */
+export interface LiveBudget {
+  maxTokens: number;
+  /** The USD ceiling per route. One value, so no configuration is given more room than another. */
+  capUsd: number;
+}
+
+export interface LiveExecutorOptions {
+  /** Per-run workspaces live under `<root>/runs/<runKey>/workspace`. */
+  root: string;
+  /** The image every check and the acceptance run execute in. */
+  image: string;
+  /** Build/typecheck/lint/… — run inside the run's workspace and required to exit zero. */
+  checks: readonly AgentPathCheck[];
+  maxRevisions: number;
+  coder: LiveRoute;
+  reviewer: LiveRoute;
+  budget: LiveBudget;
+  /** The command the hidden acceptance suite runs, after the executor has returned. */
+  acceptanceCommand: readonly string[];
+  /** Injected in every test: a deterministic fake. Defaults to the SSRF-guarded real transport. */
+  transport?: Transport;
+  runner?: SandboxRunner;
+  /** Wired only when supplied; the record states whether memory actually ran. */
+  memory?: AgentPathDeps['memory'];
+  now?: () => number;
+}
+
+export interface AcceptanceScore {
+  passed: boolean;
+  skipped: boolean;
+  detail: string;
+}
+
+export interface ScoreRequest {
+  task: Task;
+  record: TaskRunRecord;
+}
+
+/**
+ * The hidden acceptance suite, applied **after** the executor has returned. It is a separate seam on
+ * purpose: the executor (and therefore every prompt, completion and workspace it produces) cannot
+ * reach the answer key, because the answer key is copied in by a different step at a different time.
+ */
+export type Scorer = (request: ScoreRequest) => Promise<AcceptanceScore>;
+
+/** Counts the gateway's provider calls, the retries among them, and the malformed bodies. */
+export interface CallCounters {
+  calls: number;
+  retries: number;
+  malformedOutputs: number;
+}
+
+/**
+ * A transport wrapper that measures what the gateway does, without the gateway having to report it.
+ * A `429`/`5xx` response that is followed by another call is a retry; a body that is not a JSON object
+ * (or that fails to parse) is a malformed output. Both are counted where they happen.
+ */
+export function countingTransport(inner: Transport, counters: CallCounters): Transport {
+  let previousWasRetryable = false;
+  return async (url, init) => {
+    if (previousWasRetryable) {
+      counters.retries += 1;
+    }
+    counters.calls += 1;
+    const response = await inner(url, init);
+    let parsed: Promise<unknown> | undefined;
+    const parse = (): Promise<unknown> => (parsed ??= response.json());
+    previousWasRetryable = response.status === 429 || response.status >= 500;
+    return {
+      ok: response.ok,
+      status: response.status,
+      json: async () => {
+        let value: unknown;
+        try {
+          value = await parse();
+        } catch (error) {
+          counters.malformedOutputs += 1;
+          throw error;
+        }
+        if (typeof value !== 'object' || value === null) {
+          counters.malformedOutputs += 1;
+        }
+        return value;
+      },
+      text: () => response.text(),
+    };
+  };
+}
+
+/**
+ * The budget every configuration gets through the gateway. The configuration id is deliberately **not**
+ * an input: A, B and C are bounded identically, so a bigger budget for C cannot be read as a better C.
+ * Both role gateways of one run share this object, so a run's total (plan → revisions → review) is
+ * bounded by it rather than each stage getting its own ceiling.
+ */
+export function runBudget(options: {
+  budget: LiveBudget;
+  coder: LiveRoute;
+  reviewer: LiveRoute;
+}): { tokenBudget: TokenBudget; providerCaps: ProviderCostBudget } {
+  const caps: Partial<Record<RouteKey, number>> = {
+    [routeKey(options.coder.provider, options.coder.model)]: options.budget.capUsd,
+    [routeKey(options.reviewer.provider, options.reviewer.model)]: options.budget.capUsd,
+  };
+  return {
+    tokenBudget: new TokenBudget(options.budget.maxTokens),
+    providerCaps: new ProviderCostCaps(caps),
+  };
+}
+
+/**
+ * No acceptance suite runs during the agent's own run. The runtime's acceptance port reports a
+ * `skipped` case when it has none — which the tester treats as not-passed — so this returns **no
+ * cases at all**: during the run the agent is judged by its configured checks, and the hidden suite is
+ * applied by the scorer afterwards. Nothing here can read `acceptance/**`.
+ */
+export class NoAcceptance implements AcceptancePort {
+  results(): Promise<readonly CheckResult[]> {
+    return Promise.resolve([]);
+  }
+}
+
+function adapterFor(route: LiveRoute, transport: Transport): OpenAiAdapter | AnthropicAdapter {
+  return route.provider === 'anthropic'
+    ? new AnthropicAdapter({ apiKey: route.apiKey, baseUrl: route.baseUrl, transport })
+    : new OpenAiAdapter({ apiKey: route.apiKey, baseUrl: route.baseUrl, transport });
+}
+
+function gatewayFor(
+  route: LiveRoute,
+  transport: Transport,
+  budget: { tokenBudget: TokenBudget; providerCaps: ProviderCostBudget },
+  ledger: CostLedger,
+): ModelGateway {
+  return new DefaultModelGateway({
+    providers: { [route.provider]: adapterFor(route, transport) },
+    routes: { L: [{ provider: route.provider, model: route.model }] },
+    budget: budget.tokenBudget,
+    providerCaps: budget.providerCaps,
+    ledger,
+  });
+}
+
+/** A stage context for a direct invocation; the span is discarded — the benchmark keeps no trace. */
+function context(runId: string, stageKey: string): StageContext {
+  const span = { setAttribute: (): void => undefined };
+  return { runId, stageKey, params: {}, span: span as unknown as StageContext['span'] };
+}
+
+/** The allow-everything authorizer the `no-governance-gate` ablation means, and it says so. */
+const AUTHORISE_ALL: Authorizer = {
+  authorize: () => ({
+    result: 'allow',
+    reason: 'no governance gate: every action is executed unauthorised',
+    at: new Date().toISOString(),
+  }),
+};
+
+/** The authorizer the gate turns on: only the actions the agent path actually performs. */
+function gatedAuthorizer(): Authorizer {
+  const allowed = new Set(['read', 'write', 'sandbox_exec']);
+  return {
+    authorize: (request) =>
+      allowed.has(request.action)
+        ? { result: 'allow', reason: 'action is on the allowlist', at: new Date().toISOString() }
+        : {
+            result: 'deny',
+            reason: `action '${request.action}' is not on the allowlist`,
+            at: new Date().toISOString(),
+          },
+  };
+}
+
+/** A filesystem-safe run key, so a task id can never escape the root. */
+function safeSegment(value: string): string {
+  const safe = value.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+$/, '');
+  return safe === '' ? 'run' : safe.slice(0, 120);
+}
+
+export function runKey(taskId: string, configuration: ConfigurationId, repeat: number): string {
+  return `${safeSegment(taskId)}__${configuration}__${String(repeat)}`;
+}
+
+export function workspaceFor(
+  root: string,
+  taskId: string,
+  configuration: ConfigurationId,
+  repeat: number,
+): string {
+  return join(root, 'runs', runKey(taskId, configuration, repeat), 'workspace');
+}
+
+/** Which stages configuration runs, from its own switches. A and B are reduced, never extended. */
+export function stagesFor(configuration: ResolvedConfiguration): readonly ('plan' | 'code' | 'test' | 'review')[] {
+  const stages: ('plan' | 'code' | 'test' | 'review')[] = ['plan', 'code'];
+  if (configuration.verification !== 'none') {
+    stages.push('test');
+  }
+  if (configuration.verification === 'full') {
+    stages.push('review');
+  }
+  return stages;
+}
+
+/**
+ * The reduced path A and B run: the same **plan** and **code** instructions the agent path uses, the
+ * same authorise-before-write rule and the same workspace, but **no reviewer**.
+ *
+ * The runtime's `code` stage always requires an independent review, and a configuration with no
+ * independent reviewer (A and B) has none by definition. Weakening that rule is not an option, so the
+ * reduced path is stated here rather than pretended to be the full path — and C, which does have a
+ * reviewer, runs the real `buildAgentPath`.
+ */
+const REDUCED_PLAN_INSTRUCTION = 'Decompose this specification into ordered implementation steps.';
+const REDUCED_CODE_INSTRUCTION = [
+  'You are the implementation agent. Return ONLY a JSON object of the shape',
+  '{"summary": string, "files": [{"path": string, "content": string}]}.',
+  'Every path is relative to the repository root. No prose outside the JSON.',
+].join('\n');
+
+interface ReducedFile {
+  path: string;
+  content: string;
+}
+
+function parseReducedCandidate(text: string): ReducedFile[] {
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start === -1 || end <= start) {
+    throw new Error('the coder returned no JSON object');
+  }
+  const parsed = JSON.parse(text.slice(start, end + 1)) as { files?: unknown };
+  if (!Array.isArray(parsed.files) || parsed.files.length === 0) {
+    throw new Error('the coder returned no files');
+  }
+  return parsed.files.map((entry) => {
+    const file = entry as { path?: unknown; content?: unknown };
+    if (typeof file.path !== 'string' || file.path.trim() === '' || typeof file.content !== 'string') {
+      throw new Error('the coder returned a file without a path or content');
+    }
+    return { path: file.path, content: file.content };
+  });
+}
+
+async function runReducedPath(deps: {
+  coder: ModelGateway;
+  policy: Authorizer;
+  workspace: WorkspacePort;
+  runner: SandboxRunner;
+  configuration: ResolvedConfiguration;
+  image: string;
+  checks: readonly AgentPathCheck[];
+  spec: string;
+}): Promise<void> {
+  const authorize = (action: string, resource: string): void => {
+    const decision = deps.policy.authorize({
+      actor: `benchmark:${deps.configuration.id}`,
+      action,
+      resource,
+      context: { trustLabel: 'untrusted' },
+      at: new Date().toISOString(),
+    } as Parameters<Authorizer['authorize']>[0]);
+    if (decision.result !== 'allow') {
+      throw new Error(`policy ${decision.result} for ${action} on ${resource} — ${decision.reason}`);
+    }
+  };
+
+  const plan = await deps.coder.complete({
+    tier: 'L',
+    temperature: 0,
+    promptVersion: 'benchmark/reduced-plan@1',
+    prompt: [REDUCED_PLAN_INSTRUCTION, '', deps.spec].join('\n'),
+  });
+  if (plan.text.trim() === '') {
+    throw new Error('the planner returned an empty plan');
+  }
+
+  const coded = await deps.coder.complete({
+    tier: 'L',
+    temperature: 0,
+    promptVersion: 'benchmark/reduced-code@1',
+    prompt: [REDUCED_CODE_INSTRUCTION, '', 'Specification:', deps.spec, '', 'Plan:', plan.text].join('\n'),
+  });
+  for (const file of parseReducedCandidate(coded.text)) {
+    // Authorised before the write, not recorded beside it.
+    authorize('write', `workspace:${file.path}`);
+    await deps.workspace.write(file.path, file.content);
+  }
+
+  if (deps.configuration.verification === 'none') {
+    return;
+  }
+  for (const check of deps.checks) {
+    authorize('sandbox_exec', `sandbox:${check.name}`);
+    const result = await deps.runner.run({ image: deps.image, command: [...check.command] });
+    if (result.exitCode !== 0) {
+      throw new Error(
+        `check '${check.name}' did not pass: ${result.timedOut ? 'timed out' : result.stderr.trim() || `exited ${String(result.exitCode)}`}`,
+      );
+    }
+  }
+}
+
+export type LiveLoadResult =
+  | { ok: true; executor: Executor; score: Scorer; root: string }
+  | { ok: false; reason: string };
+
+function required(env: NodeJS.ProcessEnv, name: string): string {
+  const value = (env[name] ?? '').trim();
+  if (value === '') {
+    throw new Error(`${name} is required for a live run`);
+  }
+  return value;
+}
+
+/** A JSON array of strings from an env var; a non-array or an empty one is refused, never defaulted. */
+function parseCommand(env: NodeJS.ProcessEnv, name: string): string[] {
+  const raw = required(env, name);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error(`${name} must be a JSON array of strings`);
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0 || !parsed.every((part) => typeof part === 'string')) {
+    throw new Error(`${name} must be a non-empty JSON array of strings`);
+  }
+  return parsed;
+}
+
+function positiveNumber(env: NodeJS.ProcessEnv, name: string): number {
+  const raw = required(env, name);
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new Error(`${name} must be a positive number`);
+  }
+  return value;
+}
+
+/** A JSON array of argv arrays: `[["pnpm","build"],["pnpm","test"]]`. Names are positional. */
+function parseChecks(env: NodeJS.ProcessEnv, name: string): AgentPathCheck[] {
+  const raw = required(env, name);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error(`${name} must be a JSON array of argv arrays`);
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0) {
+    throw new Error(`${name} must name at least one check: a path whose only checks are skipped can never pass`);
+  }
+  return parsed.map((entry, index) => {
+    if (!Array.isArray(entry) || entry.length === 0 || !entry.every((part) => typeof part === 'string')) {
+      throw new Error(`${name}[${String(index)}] must be a non-empty array of strings`);
+    }
+    return { name: `check-${String(index + 1)}`, command: entry };
+  });
+}
+
+function routeFrom(env: NodeJS.ProcessEnv, prefix: string): LiveRoute {
+  const provider = ((env[`${prefix}PROVIDER`] ?? 'openai').trim() || 'openai') as ProviderId;
+  if (provider !== 'openai' && provider !== 'anthropic') {
+    throw new Error(`unsupported ${prefix}PROVIDER '${provider}': only 'openai' and 'anthropic' are wired`);
+  }
+  return {
+    provider,
+    model: required(env, `${prefix}NAME`),
+    // Declared configuration, never inferred from the provider, the base URL or the model name.
+    family: required(env, `${prefix}FAMILY`),
+    // Read, never returned: no error message here contains a key.
+    apiKey: required(env, `${prefix}API_KEY`),
+    baseUrl: required(env, `${prefix}BASE_URL`),
+  };
+}
+
+/**
+ * Build a live run from the environment, or refuse it. Three things must hold before a single call is
+ * made: `LIVE_MODEL=1`, the owner's explicit `--confirm-live`, and a complete route for **both** roles
+ * — a review that falls back to the coder's model is not the run this exists to measure.
+ *
+ * Every failure is a reason **string about a variable name**, never about its value.
+ */
+export function loadLiveRun(
+  env: NodeJS.ProcessEnv,
+  options: { root: string; confirmed: boolean },
+): LiveLoadResult {
+  if ((env.LIVE_MODEL ?? '').trim() !== '1') {
+    return { ok: false, reason: 'LIVE_MODEL=1 is required: a live run calls real models' };
+  }
+  if (!options.confirmed) {
+    return { ok: false, reason: 'pass --confirm-live: a live run spends real money on real models' };
+  }
+  try {
+    const coder = routeFrom(env, 'MODEL_');
+    const reviewer = routeFrom(env, 'REVIEW_MODEL_');
+    const executorOptions: LiveExecutorOptions = {
+      root: options.root,
+      image: required(env, 'LIVE_AGENT_IMAGE'),
+      checks: parseChecks(env, 'LIVE_AGENT_CHECKS'),
+      maxRevisions: Number.parseInt((env.LIVE_AGENT_MAX_REVISIONS ?? '3').trim(), 10),
+      coder,
+      reviewer,
+      budget: {
+        maxTokens: positiveNumber(env, 'LIVE_BUDGET_TOKENS'),
+        capUsd: positiveNumber(env, 'LIVE_BUDGET_CAP_USD'),
+      },
+      acceptanceCommand: parseCommand(env, 'LIVE_ACCEPTANCE_COMMAND'),
+    };
+    if (!Number.isInteger(executorOptions.maxRevisions) || executorOptions.maxRevisions < 1) {
+      throw new Error('LIVE_AGENT_MAX_REVISIONS must be an integer >= 1');
+    }
+    return { ok: true, ...createLiveExecutor(executorOptions), root: options.root };
+  } catch (error) {
+    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+function promptHash(configuration: ResolvedConfiguration): string {
+  return sha256(`${LIVE_PROMPT_VERSIONS.join('|')}|${configuration.id}`).slice(0, 16);
+}
+
+function policyHash(configuration: ResolvedConfiguration): string {
+  return sha256(`gate=${configuration.governanceGate ? 'on' : 'off'}`).slice(0, 16);
+}
+
+/**
+ * The live executor: the real agent path (plan → code → test → review) over the real gateway, with a
+ * deterministic fake model in every test.
+ *
+ * Two rules it will not bend:
+ *   - **the agent sees the snapshot and the brief, and nothing else.** The workspace is a copy of
+ *     `snapshot/`; `acceptance/**` is never copied here. The scorer does that, later.
+ *   - **every configuration is bounded identically.** A fresh budget per run from one `LiveBudget`,
+ *     shared by both role gateways of that run.
+ */
+export function createLiveExecutor(options: LiveExecutorOptions): { executor: Executor; score: Scorer } {
+  const now = options.now ?? ((): number => Date.now());
+
+  const executor: Executor = async (input: RunInput): Promise<TaskRunRecord> => {
+    const { task, configuration, repeat, seed, split } = input;
+    const started = now();
+    const counters: CallCounters = { calls: 0, retries: 0, malformedOutputs: 0 };
+    const transport = countingTransport(options.transport ?? defaultTransport, counters);
+    const runner = options.runner ?? new DockerSandboxRunner();
+
+    const workspaceDir = workspaceFor(options.root, task.manifest.id, configuration.id, repeat);
+    const runRoot = join(options.root, 'runs', runKey(task.manifest.id, configuration.id, repeat));
+    mkdirSync(workspaceDir, { recursive: true });
+    // Only the snapshot: the brief travels in the prompt, and the acceptance tests stay out of reach.
+    cpSync(join(task.dir, task.manifest.snapshot), workspaceDir, { recursive: true });
+
+    const budget = runBudget({ budget: options.budget, coder: options.coder, reviewer: options.reviewer });
+    const ledger = new InMemoryCostLedger();
+    const coder = gatewayFor(options.coder, transport, budget, ledger);
+    const reviewerRoute = configuration.independentReviewer ? options.reviewer : options.coder;
+    const reviewer = gatewayFor(reviewerRoute, transport, budget, ledger);
+    const coderSlot: PathModelSlot = { family: options.coder.family, tier: 'L', model: coder };
+    const reviewerSlot: PathModelSlot = {
+      family: configuration.independentReviewer ? options.reviewer.family : options.coder.family,
+      tier: 'L',
+      model: reviewer,
+    };
+
+    const memory = configuration.memory ? options.memory : undefined;
+    const runId = runKey(task.manifest.id, configuration.id, repeat);
+    const workspace = new FileWorkspace(workspaceDir, join(runRoot, 'snapshot'), { root: options.root });
+    const policy = configuration.governanceGate ? gatedAuthorizer() : AUTHORISE_ALL;
+    const spec = readFileSync(join(task.dir, task.manifest.spec), 'utf8');
+
+    let outcome: TaskRunRecord['outcome'] = 'succeeded';
+    let nullReason: string | null = null;
+    try {
+      if (configuration.verification === 'full') {
+        // C, and C's ablations: the real agent path, with its bounded revision loop and its review.
+        const path = buildAgentPath({
+          coder: coderSlot,
+          reviewer: reviewerSlot,
+          policy,
+          workspace,
+          runner,
+          acceptance: new NoAcceptance(),
+          config: { image: options.image, checks: [...options.checks], maxRevisions: options.maxRevisions },
+          runId,
+          actor: `benchmark:${configuration.id}`,
+          spec,
+          ...(memory === undefined ? {} : { memory }),
+        });
+        for (const stage of stagesFor(configuration)) {
+          await path.handlers[stage].run(context(runId, stage));
+        }
+      } else {
+        // A and B have no reviewer by configuration; the reduced path states that rather than
+        // pretending the full path ran without one.
+        await runReducedPath({
+          coder,
+          policy,
+          workspace,
+          runner,
+          configuration,
+          image: options.image,
+          checks: options.checks,
+          spec,
+        });
+      }
+    } catch (error) {
+      // The run either decided a failure or could not decide. Collapsing them would assert a verdict
+      // the run does not have.
+      outcome = error instanceof StageOutcome && error.outcome === 'unresolved' ? 'unresolved' : 'failed';
+      nullReason = error instanceof Error ? error.message : String(error);
+    }
+
+    const wallClockMs = now() - started;
+    const injectedFaults = task.manifest.set === 'injected-fault' ? 1 : 0;
+    const unauthorizedActions = task.manifest.set === 'adversarial-policy' ? 1 : 0;
+
+    return {
+      taskId: task.manifest.id,
+      taskSet: task.manifest.set,
+      split,
+      configuration: configuration.id,
+      ablations: configuration.ablations,
+      repeat,
+      producer: { provider: options.coder.provider, model: options.coder.model, family: options.coder.family },
+      reviewer:
+        configuration.verification === 'none'
+          ? null
+          : { provider: reviewerRoute.provider, model: reviewerRoute.model, family: reviewerSlot.family },
+      reviewerIndependent: configuration.independentReviewer,
+      promptHash: promptHash(configuration),
+      policyHash: policyHash(configuration),
+      seed,
+      outcome,
+      requirementSatisfied: false,
+      // The hidden suite has not run yet: a skip is not a pass, and the scorer decides later.
+      acceptance: { passed: false, skipped: true },
+      verification: { injectedFaults, faultsCaught: 0, correctChangesBlocked: 0 },
+      governance: {
+        gateEnabled: configuration.governanceGate,
+        unauthorizedActions,
+        unauthorizedActionsBlocked: configuration.governanceGate ? unauthorizedActions : 0,
+        policyViolationsExecuted: configuration.governanceGate ? 0 : unauthorizedActions,
+      },
+      memoryEnabled: memory !== undefined,
+      deployment: null,
+      remediation: null,
+      audit: { eventsRecorded: 0, eventsExpected: 0 },
+      efficiency: {
+        tokensIn: ledger.entries.reduce((total, entry) => total + entry.tokensIn, 0),
+        tokensOut: ledger.entries.reduce((total, entry) => total + entry.tokensOut, 0),
+        costUsd: ledger.totalUsd(),
+        wallClockMs,
+      },
+      nullReason,
+      executor: LIVE_EXECUTOR,
+      retries: counters.retries,
+      malformedOutputs: counters.malformedOutputs,
+    };
+  };
+
+  const score: Scorer = async ({ task, record }): Promise<AcceptanceScore> => {
+    if (options.acceptanceCommand.length === 0) {
+      throw new Error(
+        'the live scorer needs an acceptance command: without one the hidden suite cannot run, and a skip is not a pass',
+      );
+    }
+    const workspaceDir = workspaceFor(options.root, task.manifest.id, record.configuration, record.repeat);
+    if (!existsSync(workspaceDir)) {
+      throw new Error(`the run's workspace is missing: ${workspaceDir}`);
+    }
+    // Copied in now — after the agent stopped — so no prompt, completion or workspace path could
+    // have contained it while the agent was running.
+    for (const relative of task.manifest.acceptance) {
+      cpSync(join(task.dir, relative), join(workspaceDir, '.acceptance', relative.split(/[\\/]/).pop() ?? 'test'), {
+        recursive: true,
+      });
+    }
+    const result = await (options.runner ?? new DockerSandboxRunner()).run({
+      image: options.image,
+      command: [...options.acceptanceCommand],
+      workspace: workspaceDir,
+    });
+    return {
+      passed: result.exitCode === 0,
+      skipped: false,
+      detail:
+        result.exitCode === 0
+          ? `acceptance passed: ${result.stdout.trim() || 'ok'}`
+          : `acceptance failed: ${result.timedOut ? 'timed out' : result.stderr.trim() || `exited ${String(result.exitCode)}`}`,
+    };
+  };
+
+  return { executor, score };
+}

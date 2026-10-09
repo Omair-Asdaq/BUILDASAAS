@@ -181,6 +181,12 @@ export interface TaskRunRecord {
   efficiency: Efficiency;
   /** Set when the run produced no usable result. Reported as a finding, never dropped. */
   nullReason: string | null;
+  /** Which executor produced this record. Only `live` is a model result. */
+  executor: string;
+  /** Provider calls the gateway retried for this run (429/5xx), measured at the transport. */
+  retries: number;
+  /** Provider responses whose body could not be read as the expected shape, measured the same way. */
+  malformedOutputs: number;
 }
 
 /**

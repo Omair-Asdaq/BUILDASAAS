@@ -1,6 +1,7 @@
 import { assertRunAuthorised, type RunAuthorisation } from './freeze.js';
 import { summarize, type BenchmarkReport } from './reporter.js';
 import type { Executor } from './executors.js';
+import type { AcceptanceScore, Scorer } from './live-executor.js';
 import { SPLIT_NAMES, type ChecksumManifest, type RecordedSplit, type SplitName, type Task, type TaskRunRecord, type ResolvedConfiguration } from './types.js';
 
 /**
@@ -29,6 +30,11 @@ export interface RunOptions {
   /** The owner's explicit confirmation. Never defaulted to true anywhere. */
   confirmed: boolean;
   checksums: ChecksumManifest | null;
+  /**
+   * The hidden acceptance suite. When supplied it runs **after the executor returns** for each run,
+   * so the executor — and every prompt and workspace it produced — never had access to the answer key.
+   */
+  scorer?: Scorer;
   now: () => string;
 }
 
@@ -36,6 +42,20 @@ export interface RunResult {
   records: readonly TaskRunRecord[];
   report: BenchmarkReport;
   authorisation: RunAuthorisation;
+}
+
+/**
+ * Fold the hidden acceptance verdict into the record. A skip is not a pass, and a run whose
+ * requirement was not met is not a success — whatever the agent path declared about itself.
+ */
+export function applyScore(record: TaskRunRecord, score: AcceptanceScore): TaskRunRecord {
+  const satisfied = score.passed && !score.skipped;
+  return {
+    ...record,
+    acceptance: { passed: score.passed, skipped: score.skipped },
+    requirementSatisfied: satisfied,
+    outcome: record.outcome === 'succeeded' && !satisfied ? 'failed' : record.outcome,
+  };
 }
 
 /**
@@ -89,7 +109,11 @@ export async function runSplit(options: RunOptions): Promise<RunResult> {
             `${String(record.repeat)} when asked for ${task.manifest.id} / ${options.configuration.id} / repeat ${String(repeat)}`,
         );
       }
-      records.push(record);
+      records.push(
+        options.scorer === undefined
+          ? record
+          : applyScore(record, await options.scorer({ task, record })),
+      );
     }
   }
 
