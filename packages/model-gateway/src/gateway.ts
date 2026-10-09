@@ -1,7 +1,7 @@
 import type { ModelTier } from '@buildasaas/shared-types';
 
 import { AllProvidersFailedError, GatewayError } from './errors.js';
-import { InMemoryCompletionCache, cacheKey } from './cache.js';
+import { InMemoryCompletionCache, completionCacheKey } from './cache.js';
 import type { CompletionCache } from './cache.js';
 import { InMemoryEmbeddingCache } from './embedding-cache.js';
 import type { EmbeddingCache } from './embedding-cache.js';
@@ -121,7 +121,18 @@ export class DefaultModelGateway implements ModelGateway {
   }
 
   async complete(request: CompletionRequest): Promise<CompletionResult> {
-    const key = cacheKey(request);
+    // The route is resolved first: the provider and the model are part of the completion identity, so
+    // a key computed without them could serve one model's completion to a request routed to another.
+    const targets = this.routes[request.tier];
+    if (targets === undefined || targets.length === 0) {
+      throw new GatewayError(`no route configured for tier ${request.tier}`);
+    }
+    const primary = targets[0];
+    if (primary === undefined) {
+      throw new GatewayError(`no route configured for tier ${request.tier}`);
+    }
+
+    const key = completionCacheKey(request, primary);
     const hit = this.cache.get(key);
     if (hit !== undefined) {
       const result: CompletionResult = {
@@ -156,11 +167,6 @@ export class DefaultModelGateway implements ModelGateway {
 
     // Reserve budget only for calls that will actually hit a provider.
     this.budget?.reserve(estimateTokens(request));
-
-    const targets = this.routes[request.tier];
-    if (targets === undefined || targets.length === 0) {
-      throw new GatewayError(`no route configured for tier ${request.tier}`);
-    }
 
     const attempts: { provider: string; reason: string }[] = [];
 
@@ -211,7 +217,9 @@ export class DefaultModelGateway implements ModelGateway {
           costUsd,
           latencyMs,
         };
-        this.cache.set(key, result);
+        // Stored under the key of the target that answered, so a fallback's completion is never
+        // served to a request whose primary route is a different model.
+        this.cache.set(completionCacheKey(request, target), result);
         if (embedding !== undefined) {
           this.semanticCache?.insert(request, embedding, result);
         }

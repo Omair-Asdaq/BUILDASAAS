@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { InMemoryCompletionCache, TtlLruCache, cacheKey } from './index.js';
+import { InMemoryCompletionCache, TtlLruCache, cacheKey, completionCacheKey } from './index.js';
 import type { CompletionResult } from './index.js';
 
 function result(text: string): CompletionResult {
@@ -88,6 +88,29 @@ describe('cacheKey scope isolation', () => {
     );
     expect(cacheKey({ ...base, cacheScope: 'project-a' })).toBe(
       cacheKey({ ...base, cacheScope: 'project-a' }),
+    );
+  });
+});
+
+/** Phase 3b: the provider and the model are part of the identity, not just the request. */
+describe('completionCacheKey is scoped to the answering route', () => {
+  const request = { tier: 'M' as const, prompt: 'hi', promptVersion: 'p1' };
+
+  it('differs by provider, and by model behind one provider', () => {
+    const anthropic = completionCacheKey(request, { provider: 'anthropic', model: 'claude-sonnet-4-5' });
+    const openai = completionCacheKey(request, { provider: 'openai', model: 'gpt-5' });
+    const otherModel = completionCacheKey(request, { provider: 'anthropic', model: 'claude-opus-4-1' });
+
+    expect(new Set([anthropic, openai, otherModel]).size).toBe(3);
+    expect(anthropic).toBe(
+      completionCacheKey(request, { provider: 'anthropic', model: 'claude-sonnet-4-5' }),
+    );
+  });
+
+  it('still differs when the request differs', () => {
+    const target = { provider: 'anthropic' as const, model: 'claude-sonnet-4-5' };
+    expect(completionCacheKey({ ...request, prompt: 'different' }, target)).not.toBe(
+      completionCacheKey(request, target),
     );
   });
 });

@@ -7,9 +7,14 @@ determinism guarantees of the system.
 
 `packages/model-gateway/src/cache.ts`
 
-- Key (`cacheKey`) covers everything that can change a completion: `tier`, `prompt`, `system`,
-  `maxTokens`, `temperature`, `seed`, `promptVersion`, **`cacheScope`**. Because `promptVersion` is in
-  the key, a prompt change can never reuse a stale completion.
+- Key (`completionCacheKey(request, target)`) is the request **and the route target that answers it**:
+  the request's `tier`, `prompt`, `system`, `maxTokens`, `temperature`, `seed`, `promptVersion` and
+  **`cacheScope`**, plus the resolved provider and model. Because `promptVersion` is in the key, a
+  prompt change can never reuse a stale completion; because the provider and the model are, a
+  completion produced for one route is never served to a request whose route is another — and a
+  fallback stores under the target that answered, so it cannot answer a different route's request
+  either. The route is therefore resolved *before* the cache is consulted, and a request with no route
+  is refused rather than served from cache.
 - `TtlLruCache<V>` — TTL + LRU eviction, injectable `now`, `invalidate(predicate)`, `stats()`.
   `InMemoryCompletionCache` is a thin wrapper, so existing call sites are unchanged.
 - **A non-positive `maxEntries`/`ttlMs` is a configuration error and throws** — a zero-sized cache
@@ -30,7 +35,9 @@ All gates must pass before a semantic hit:
 1. `request.semanticEligible === true` (explicit opt-in);
 2. `temperature === 0`, or a `seed` is set — with sampling, a near-duplicate prompt is a different
    distribution;
-3. identical `tier`, `system`, `maxTokens`, `promptVersion` **and** `cacheScope`;
+3. identical `tier`, `system`, `maxTokens`, `promptVersion` **and** `cacheScope` — and **not yet** the
+   provider or the model, so two routes can still share a semantic hit. That is a named residual: the
+   completion cache is route-scoped, the semantic cache is not.
 4. cosine similarity ≥ `threshold` (default **0.97**).
 
 Bounded by TTL (24 h) and **LRU** eviction (a looked-up entry survives; the least recently used one

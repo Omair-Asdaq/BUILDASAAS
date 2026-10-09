@@ -1,4 +1,4 @@
-import type { CompletionRequest, CompletionResult } from './types.js';
+import type { CompletionRequest, CompletionResult, RouteTarget } from './types.js';
 
 /** How a completion was produced: a provider call, an exact hit, or a semantic hit. */
 export type CacheKind = 'none' | 'exact' | 'semantic';
@@ -117,10 +117,15 @@ export class TtlLruCache<V> {
 }
 
 /**
- * Cache key includes everything that can change a completion: the prompt, the system
- * prompt, decoding parameters, the prompt version, and the cache scope. A cache hit is also the
- * determinism boundary for replay (recorded as `cached: true`). A hit may never cross scopes
- * (§2.4) — two projects must not receive each other's completions.
+ * The request-scoped part of a completion-cache key: the prompt, the system prompt, decoding
+ * parameters, the prompt version, and the cache scope. A cache hit is also the determinism boundary
+ * for replay (recorded as `cached: true`). A hit may never cross scopes (§2.4) — two projects must
+ * not receive each other's completions.
+ *
+ * This is **not** the whole identity. A completion identity is
+ * {@link completionCacheKey}(request, target): two providers, or two models behind one provider, are
+ * not interchangeable, so a key without the answering target lets one family's completion be served
+ * to a request routed to another.
  */
 export function cacheKey(request: CompletionRequest): string {
   return JSON.stringify({
@@ -133,6 +138,15 @@ export function cacheKey(request: CompletionRequest): string {
     promptVersion: request.promptVersion ?? null,
     cacheScope: request.cacheScope ?? null,
   });
+}
+
+/**
+ * The completion-cache identity: **the request and the route target that answers it**. The provider
+ * and the model are part of the key, so changing the route — or answering from a fallback — changes
+ * the key rather than silently reusing another model's completion (Phase 3b).
+ */
+export function completionCacheKey(request: CompletionRequest, target: RouteTarget): string {
+  return `${target.provider}|${target.model}|${cacheKey(request)}`;
 }
 
 /** Thin wrapper over {@link TtlLruCache} so existing call sites keep working unchanged. */
