@@ -118,7 +118,8 @@ export class MemoryGovernor {
   /** §3.9 — builds a ranked, minimized retrieval context and logs what was served. */
   async retrieve(request: RetrievalRequest): Promise<RetrievalContext> {
     const now = this.now();
-    const context = buildRetrievalContext(request, await this.store.allItems(), now);
+    // R62 — retrieval reads through the project-scoped path, never the whole corpus.
+    const context = buildRetrievalContext(request, await this.store.scopedItems(request.projectId), now);
     const served = [...context.items, ...context.negativeKnowledge];
     this.lastRetrieved = served.map((entry) => entry.item.id);
 

@@ -57,8 +57,8 @@ export class PostgresMemoryStore implements MemoryStore {
     try {
       await client.query('BEGIN');
       const inserted = await client.query<MemoryRow>(
-        `INSERT INTO memory (id, kind, summary, source_run_id, provenance_ref, trust_label, pii, ttl_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        `INSERT INTO memory (id, kind, summary, source_run_id, provenance_ref, trust_label, pii, ttl_at, project_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          RETURNING id, kind, summary, source_run_id, provenance_ref, trust_label, pii, ttl_at, consolidated_from, created_at`,
         [
           id,
@@ -69,6 +69,7 @@ export class PostgresMemoryStore implements MemoryStore {
           input.trustLabel,
           pii,
           input.ttlAt ?? null,
+          input.projectId ?? null,
         ],
       );
 
@@ -104,9 +105,16 @@ export class PostgresMemoryStore implements MemoryStore {
     return row === undefined ? null : toRecord(row);
   }
 
-  async search(embedding: number[], limit = 10): Promise<MemorySearchResult[]> {
+  async search(embedding: number[], limit = 10, projectId?: string): Promise<MemorySearchResult[]> {
     if (embedding.length !== VECTOR_DIMS) {
       throw new Error(`embedding dimension ${embedding.length} != expected ${VECTOR_DIMS}`);
+    }
+    // R62 — the scope is part of the query, never a post-filter: an omitted project fails closed to
+    // rows that belong to no project.
+    const scope = projectId === undefined ? 'm.project_id IS NULL' : 'm.project_id = $3';
+    const params: unknown[] = [toVectorLiteral(embedding), limit];
+    if (projectId !== undefined) {
+      params.push(projectId);
     }
     const result = await this.pool.query<MemoryRow & { distance: number }>(
       `SELECT m.id, m.kind, m.summary, m.source_run_id, m.provenance_ref, m.trust_label, m.pii,
@@ -114,18 +122,24 @@ export class PostgresMemoryStore implements MemoryStore {
               e.vector <=> $1::vector AS distance
        FROM memory m
        JOIN embedding e ON e.memory_id = m.id
+       WHERE ${scope}
        ORDER BY e.vector <=> $1::vector
        LIMIT $2`,
-      [toVectorLiteral(embedding), limit],
+      params,
     );
     return result.rows.map((row) => ({ ...toRecord(row), distance: row.distance }));
   }
 
-  async recent(limit = 10): Promise<MemoryRecord[]> {
+  async recent(limit = 10, projectId?: string): Promise<MemoryRecord[]> {
+    const scope = projectId === undefined ? 'project_id IS NULL' : 'project_id = $2';
+    const params: unknown[] = [limit];
+    if (projectId !== undefined) {
+      params.push(projectId);
+    }
     const result = await this.pool.query<MemoryRow>(
       `SELECT id, kind, summary, source_run_id, provenance_ref, trust_label, pii, ttl_at, consolidated_from, created_at
-       FROM memory ORDER BY created_at DESC LIMIT $1`,
-      [limit],
+       FROM memory WHERE ${scope} ORDER BY created_at DESC LIMIT $1`,
+      params,
     );
     return result.rows.map((row) => toRecord(row));
   }

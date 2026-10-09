@@ -92,4 +92,17 @@ describe('RetrievalCache', () => {
     clock = 100;
     expect(cache.get(request, corpus)).toBeUndefined();
   });
+
+  it('keys by project, so a context is never served across projects (R62)', () => {
+    const cache = new RetrievalCache({ now: () => 0 });
+    const corpus = [item({ id: 'a' })];
+
+    const first = cache.getOrBuild({ ...request, projectId: 'p1' }, corpus);
+    const second = cache.getOrBuild({ ...request, projectId: 'p2' }, corpus);
+    const unscoped = cache.getOrBuild(request, corpus);
+
+    expect(second).not.toBe(first);
+    expect(unscoped).not.toBe(first);
+    expect(cache.stats().misses).toBe(3);
+  });
 });

@@ -45,6 +45,7 @@ authority over irreversible, sensitive, and budgeted actions.
 | [0008](docs/adr/0008-model-backed-verification.md) | Model-backed verification, with deterministic fallbacks |
 | [0009](docs/adr/0009-queue-scheduling-api.md) | Queue scheduling belongs to the workflow engine |
 | [0010](docs/adr/0010-run-dispatch.md) | A run's request travels in the job payload |
+| [0011](docs/adr/0011-retrieval-project-scope.md) | Knowledge retrieval is scoped to a project |
 
 ## At a glance
 

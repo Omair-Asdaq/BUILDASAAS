@@ -23,7 +23,14 @@ export interface RetrievalLogEntry {
 export interface MemoryGovernorStore {
   saveItem(item: KnowledgeItem): Promise<void>;
   getItem(id: string): Promise<KnowledgeItem | null>;
+  /** Every row, for maintenance and feedback bookkeeping — not a read path served to an agent. */
   allItems(): Promise<KnowledgeItem[]>;
+  /**
+   * R62 — the project-scoped read. A row is visible when it belongs to the shared layers (`global`,
+   * `external`) or to the given project. With no project id only the shared layers are returned, so
+   * a read that forgot its project is served nothing extra and cannot leak across products.
+   */
+  scopedItems(projectId?: string): Promise<KnowledgeItem[]>;
   deleteItem(id: string): Promise<void>;
   saveContradiction(contradiction: Contradiction): Promise<void>;
   listContradictions(): Promise<Contradiction[]>;
@@ -44,6 +51,18 @@ function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
+/**
+ * R62 — the read invariant. Shared layers are everyone's; a `project`/`working` row belongs to its
+ * project only, so a NULL `project_id` is visible to no scoped caller, and an unscoped read (no
+ * project id) sees the shared layers alone.
+ */
+function visibleToProject(item: KnowledgeItem, projectId: string | undefined): boolean {
+  if (item.layer === 'global' || item.layer === 'external') {
+    return true;
+  }
+  return projectId !== undefined && item.projectId === projectId;
+}
+
 /** In-memory knowledge store for tests and dry runs. */
 export class InMemoryKnowledgeStore implements MemoryGovernorStore {
   private readonly items = new Map<string, KnowledgeItem>();
@@ -62,6 +81,11 @@ export class InMemoryKnowledgeStore implements MemoryGovernorStore {
 
   allItems(): Promise<KnowledgeItem[]> {
     return Promise.resolve([...this.items.values()].map((item) => clone(item)));
+  }
+
+  scopedItems(projectId?: string): Promise<KnowledgeItem[]> {
+    const visible = [...this.items.values()].filter((item) => visibleToProject(item, projectId));
+    return Promise.resolve(visible.map((item) => clone(item)));
   }
 
   deleteItem(id: string): Promise<void> {
@@ -267,12 +291,35 @@ export class PostgresKnowledgeStore implements MemoryGovernorStore {
   }
 
   async allItems(): Promise<KnowledgeItem[]> {
-    const result = await this.pool.query<ItemRow>(
-      `SELECT ${ITEM_COLUMNS} FROM knowledge_item ORDER BY created_at ASC`,
+    return this.selectItems('', []);
+  }
+
+  async scopedItems(projectId?: string): Promise<KnowledgeItem[]> {
+    // R62 — the predicate is the invariant, and it is expressed once: shared layers always, project
+    // layers only for the caller's project. With no project id the first branch alone remains, so an
+    // unscoped read fails closed.
+    const shared = `layer IN ('global','external')`;
+    if (projectId === undefined) {
+      return this.selectItems(`WHERE ${shared}`, []);
+    }
+    return this.selectItems(
+      `WHERE ${shared} OR (layer IN ('working','project') AND project_id = $1)`,
+      [projectId],
     );
+  }
+
+  private async selectItems(where: string, params: readonly unknown[]): Promise<KnowledgeItem[]> {
+    const result = await this.pool.query<ItemRow>(
+      `SELECT ${ITEM_COLUMNS} FROM knowledge_item ${where} ORDER BY created_at ASC`,
+      [...params],
+    );
+    if (result.rows.length === 0) {
+      return [];
+    }
     const evidence = await this.pool.query<EvidenceRow>(
       `SELECT item_id, kind, summary, provenance, trust_label, observed_at
-       FROM knowledge_evidence ORDER BY observed_at ASC`,
+       FROM knowledge_evidence WHERE item_id = ANY($1) ORDER BY observed_at ASC`,
+      [result.rows.map((row) => row.id)],
     );
     const byItem = new Map<string, Evidence[]>();
     for (const row of evidence.rows) {

@@ -162,7 +162,7 @@ describe('MemoryGovernor round trip', () => {
     const observed = await governor.observe(observation({ confidence: 0.6 }));
     await governor.promote(observed, 'project_knowledge', signals());
 
-    const context = await governor.retrieve({ task: 'design payment retries', role: 'coding' });
+    const context = await governor.retrieve({ task: 'design payment retries', role: 'coding', projectId: 'p1' });
     expect(context.items.length).toBeGreaterThan(0);
     expect(store.retrievalLog.length).toBeGreaterThan(0);
 
@@ -195,7 +195,7 @@ describe('MemoryGovernor round trip', () => {
     const observed = await governor.observe(observation({ confidence: 0.6 }));
     await governor.promote(observed, 'project_knowledge', signals());
 
-    await governor.retrieve({ task: 'design payment retries', role: 'coding' });
+    await governor.retrieve({ task: 'design payment retries', role: 'coding', projectId: 'p1' });
     await governor.feedback([], { success: false }); // decays the retrieved items once
 
     const updates = await governor.feedback([], { success: false }); // must be a no-op
@@ -209,7 +209,7 @@ describe('MemoryGovernor round trip', () => {
     const observed = await governor.observe(observation({ confidence: 0.6 }));
     await governor.promote(observed, 'project_knowledge', signals());
 
-    const context = await governor.retrieve({ task: 'design payment retries', role: 'coding' });
+    const context = await governor.retrieve({ task: 'design payment retries', role: 'coding', projectId: 'p1' });
     const served = context.items.length + context.negativeKnowledge.length;
     expect(store.retrievalLog).toHaveLength(served);
     expect(new Set(store.retrievalLog.map((entry) => entry.taskHash)).size).toBe(1);

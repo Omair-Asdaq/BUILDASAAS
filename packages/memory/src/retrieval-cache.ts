@@ -35,6 +35,8 @@ export function corpusFingerprint(corpus: readonly KnowledgeItem[]): string {
 export interface RetrievalCacheKeyInput {
   task: string;
   role: string;
+  /** R62 — the project is part of the identity: a context built for one project is never served to another. */
+  projectId?: string;
   stack?: string[];
   components?: string[];
   constraints?: string[];
@@ -46,6 +48,7 @@ export function retrievalCacheKey(input: RetrievalCacheKeyInput, fingerprint: st
       JSON.stringify({
         task: input.task,
         role: input.role,
+        projectId: input.projectId ?? null,
         stack: input.stack ?? [],
         components: input.components ?? [],
         constraints: input.constraints ?? [],
@@ -140,6 +143,7 @@ export class RetrievalCache {
       {
         task: request.task,
         role: request.role ?? 'default',
+        ...(request.projectId === undefined ? {} : { projectId: request.projectId }),
         ...(request.stack === undefined ? {} : { stack: request.stack }),
         ...(request.components === undefined ? {} : { components: request.components }),
         ...(request.constraints === undefined ? {} : { constraints: request.constraints }),

@@ -294,7 +294,12 @@ export class RunExecutor {
       return;
     }
     try {
-      const context = await memory.retrieve({ task: `${request.kind}:${request.runId}` });
+      // R62 — a run's context is scoped to its product. A run with no product id reads the shared
+      // layers only, which is the fail-closed outcome rather than a corpus-wide leak.
+      const context = await memory.retrieve({
+        task: `${request.kind}:${request.runId}`,
+        ...(request.productId === undefined ? {} : { projectId: request.productId }),
+      });
       span.setAttribute('memory.items', context.items.length);
       span.setAttribute('memory.negative', context.negativeKnowledge.length);
       await this.deps.eventLog.append({

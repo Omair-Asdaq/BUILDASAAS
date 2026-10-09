@@ -596,4 +596,19 @@ CREATE INDEX IF NOT EXISTS deployment_unfinished
   WHERE state IN ('requested','preparing','deploying','verifying','rollback_pending','unresolved');
 `,
   },
+  {
+    id: '0014_knowledge_project_scope',
+    sql: `
+-- R62: project_id was written to knowledge_item but appeared in no WHERE clause, so one product's
+-- knowledge was retrievable as another product's context. The read itself is scoped in code
+-- (PostgresKnowledgeStore.scopedItems); these indexes make the scoped predicate cheap.
+--
+-- The flat "memory" table never had the column at all, so its reads could not be scoped either; this
+-- adds it. Additive only: existing rows keep a NULL project_id, which no project-scoped read returns.
+ALTER TABLE memory ADD COLUMN IF NOT EXISTS project_id text;
+
+CREATE INDEX IF NOT EXISTS knowledge_item_project ON knowledge_item (project_id, layer);
+CREATE INDEX IF NOT EXISTS memory_project ON memory (project_id);
+`,
+  },
 ];

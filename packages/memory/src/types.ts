@@ -24,6 +24,8 @@ export interface RememberInput {
   trustLabel: TrustLabel;
   provenanceRef?: string | null;
   sourceRunId?: string | null;
+  /** R62 — the project this memory belongs to; NULL means it belongs to no project. */
+  projectId?: string | null;
   ttlAt?: string | null;
   embedding?: number[];
   embeddingModel?: string;
@@ -37,8 +39,13 @@ export interface MemorySearchResult extends MemoryRecord {
 export interface MemoryStore {
   remember(input: RememberInput): Promise<MemoryRecord>;
   get(id: string): Promise<MemoryRecord | null>;
-  search(embedding: number[], limit?: number): Promise<MemorySearchResult[]>;
-  recent(limit?: number): Promise<MemoryRecord[]>;
+  /**
+   * R62 — with a project id, only that project's rows; without one, only rows that belong to no
+   * project, so an unscoped read cannot be served another project's memory. The same rule governs
+   * {@link MemoryStore.recent}.
+   */
+  search(embedding: number[], limit?: number, projectId?: string): Promise<MemorySearchResult[]>;
+  recent(limit?: number, projectId?: string): Promise<MemoryRecord[]>;
 }
 
 /**

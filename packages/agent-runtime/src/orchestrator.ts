@@ -212,9 +212,12 @@ export class Orchestrator {
       return undefined;
     }
     try {
+      // R62 — the stage's context is scoped to the orchestrator's project; with no project id only
+      // the shared layers are served.
       const context = await this.memory.retrieve({
         task: `${stage.capability}:${stage.id}`,
         role: retrievalRoleFor(stage.to),
+        ...(this.projectId === undefined ? {} : { projectId: this.projectId }),
       });
       const servedIds = [...context.items, ...context.negativeKnowledge].map((entry) => entry.item.id);
       return { context, servedIds };

@@ -70,7 +70,8 @@ describe.skipIf(databaseUrl === '')('knowledge <-> postgres integration', () => 
     expect(loaded).toMatchObject({ statement: 'prefer idempotency keys on payment retries' });
     expect(loaded?.evidence).toHaveLength(1);
 
-    const context = await governor.retrieve({ task: 'design payment retries', role: 'coding' });
+    // R62 — the read is project-scoped, so it names the project the observation belongs to.
+    const context = await governor.retrieve({ task: 'design payment retries', role: 'coding', projectId: 'p1' });
     expect(context.items.length).toBeGreaterThan(0);
 
     const updates = await governor.feedback([observed.id], { success: true });

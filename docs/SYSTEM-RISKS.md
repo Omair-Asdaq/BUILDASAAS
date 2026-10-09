@@ -47,9 +47,10 @@ not the queue's), R61 (a guard's error is a rejection, not an uncaught throw —
 the sandbox job), and — **for deployments, and only to the extent each entry states** — R25 (a redeploy is
 recorded as a redeploy, not as a rollback), R28 (success requires the environment to confirm the release
 digest), R29 (the audit correlates the approval with the effect) and R30 (by reusing the existing kill
-switch rather than adding a toggle system). Partially closed and marked as such: R22, R23, R26, R39, R40.
-R27 stays **open**. Everything else in this table is open — including **R62**, which is open and was found
-while writing the matrix. Each closure lands with its proof pointer on the risk itself.
+switch rather than adding a toggle system), and R62 (knowledge retrieval is scoped to a project, and the
+unscoped read fails closed). Partially closed and marked as such: R22, R23, R26, R39, R40.
+R27 stays **open**. Everything else in this table is open. Each closure lands with its proof pointer on
+the risk itself.
 
 ---
 
@@ -563,7 +564,17 @@ consulted** by `decide()` (`packages/policy/src/engine.ts:77`) — the policy de
   cross-project source — and add a gated suite that writes two projects' items and asserts neither
   retrieval sees the other.
 - **Signal:** a retrieval result containing an item whose `projectId` is a different product.
-- **Mitigated?** **No** — open, and recorded here rather than left buried in a matrix cell.
+- **Mitigated?** **Yes — closed 2026-10-08.** The read is scoped in SQL: `PostgresKnowledgeStore.scopedItems`
+  returns `layer IN ('global','external')` plus the caller's own `working`/`project` rows, and with no
+  project id it fails closed to the shared layers alone. `MemoryGovernor.retrieve` reads through it,
+  `RetrievalRequest.projectId` and the retrieval-cache key carry the project, the flat `memory` reads
+  are scoped the same way (migration `0014_knowledge_project_scope`), and both real call sites pass it.
+  **Proof pointer:** the gated suite `packages/memory/src/knowledge-scope.integration.test.ts` writes two
+  projects' items and a global item and asserts each project sees its own and the shared layer but never
+  the other's, that a NULL-project row is invisible to a scoped caller, and that an unscoped read returns
+  only `global`/`external`; the cache key difference is asserted in `packages/memory/src/retrieval-cache.test.ts`;
+  the reasoning is recorded in `docs/adr/0011-retrieval-project-scope.md`. Residual: the flat `memory`
+  read scope is proven at the store, not through a product-facing caller (none exists yet).
 
 ---
 

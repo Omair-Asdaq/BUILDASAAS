@@ -202,10 +202,16 @@ this section that is implemented; the rest are still design.
 
 ## 9. Memory
 
-- `memory` — `id · kind(episodic/semantic/procedural) · ref · summary · source_run_id · provenance_ref · trust_label · ttl_at · consolidated_from uuid[] · created_at`
+- `memory` — `id · kind(episodic/semantic/procedural) · ref · summary · source_run_id · provenance_ref · trust_label · project_id · ttl_at · consolidated_from uuid[] · created_at`
 - `embedding` — `id · memory_id · vector vector(N) · model · dims`
 - `adr` — `id · number · title · status(proposed/accepted/superseded) · context · decision · consequences · alternatives jsonb`
 - `trace_link` — `id · from_type · from_id · to_type · to_id · relation` (backbone: requirement→component→test_case→deployment→metric→outcome)
+
+Migration `0014_knowledge_project_scope` (implemented) added `memory.project_id` and the
+`knowledge_item_project (project_id, layer)` and `memory_project (project_id)` indexes — the columns
+and indexes behind R62. Both `memory` reads and `MemoryGovernor.retrieve` are now scoped by project,
+and an unscoped read returns the shared layers only (`global`/`external`) or, for the flat `memory`
+table, rows that belong to no project. See `docs/MEMORY.md` §6 and `docs/adr/0011-retrieval-project-scope.md`.
 
 ## 10. Indexing & retention
 

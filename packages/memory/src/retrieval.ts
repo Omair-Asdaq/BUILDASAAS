@@ -45,6 +45,11 @@ export function retrievalProfile(role: RetrievalRole = 'default'): RetrievalProf
 
 export interface RetrievalRequest {
   task: string;
+  /**
+   * R62 — the project whose knowledge may be served. Omitted means the shared layers only: a read
+   * that forgot its project is refused the other projects' rows rather than being served them.
+   */
+  projectId?: string;
   role?: RetrievalRole;
   stack?: string[];
   components?: string[];

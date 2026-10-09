@@ -88,6 +88,14 @@ recency and feedback weight:
 - **Project overrides global** — `resolveOverrides` shadows a global item that shares a topic with a
   project constraint (global "A and B are viable" vs project "A is mandatory" → the constraint wins).
 - **Negative knowledge is first-class** — failed approaches are returned in their own ranked section.
+- **Project scope (R62)** — a retrieval read returns only rows that belong to the requested project or
+  to everyone: `layer IN ('global','external')`, or `layer IN ('working','project')` **and**
+  `project_id = $1`. With no project id only the shared layers are returned, so a read that forgot
+  its project **fails closed** rather than leaking another product's knowledge. The predicate lives in
+  `PostgresKnowledgeStore.scopedItems`; `allItems()` is the whole-corpus read kept for maintenance and
+  feedback. `RetrievalRequest.projectId` and the retrieval-cache key both carry the project, so a
+  cached context is never served across projects either. Migration `0014_knowledge_project_scope`;
+  the reasoning is in `docs/adr/0011-retrieval-project-scope.md`.
 - **Role profiles** — `coding | security | testing | research | default` set preferred tags, whether
   negative knowledge is included, and whether current external sources outrank internal ones.
 - **Minimization** — dedupe by content key, then cap by `maxItems`/`maxChars`.
@@ -106,13 +114,15 @@ observe(input)                // working → evidence; persists only if worth it
 evaluate(item, signals, to)   // pure decision, no mutation
 promote(item, to, signals)    // applies; global_knowledge → approval gate
 contradict(a, b, resolution)  // records, never overwrites
-retrieve(request)             // ranked + minimized, logs one batch
+retrieve(request)             // project-scoped ranked + minimized (R62), logs one batch
 feedback(used, outcome)       // adjusts weights/scopes
 maintain()                    // dedupe/merge/stale/drop
 ```
 
 `MemoryGovernorStore` has an `InMemoryKnowledgeStore` (tests/dry runs) and a
-`PostgresKnowledgeStore`.
+`PostgresKnowledgeStore`. Its two reads differ in purpose: `scopedItems(projectId?)` is the
+project-scoped read behind `retrieve` (fails closed with no project id), while `allItems()` returns the
+whole corpus for `maintain`/`feedback`.
 
 ## 8. Wiring
 
@@ -166,6 +176,7 @@ maintain()                    // dedupe/merge/stale/drop
 | negative knowledge | `negativeKnowledge` | "retrieves failed approaches" |
 | role profiles | `retrievalProfile` | profile cases |
 | minimization | budget cap | "caps items and chars" |
+| project scope (R62) | `scopedItems`, retrieval-cache key | "never serves one project knowledge to another", "fails closed: an unscoped read returns only global/external rows" |
 | feedback | `applyRetrievalFeedback` | "does not decay a previous retrieval on a later feedback call" |
 | global safeguard | approval gate | "requires approval to move a candidate to global knowledge", "…no approval gate is configured" |
 | wiring | orchestrator/executor | agent-runtime "orchestrator memory wiring (G1)"; runtime "run executor memory wiring (G1)" |
