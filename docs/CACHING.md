@@ -35,9 +35,11 @@ All gates must pass before a semantic hit:
 1. `request.semanticEligible === true` (explicit opt-in);
 2. `temperature === 0`, or a `seed` is set — with sampling, a near-duplicate prompt is a different
    distribution;
-3. identical `tier`, `system`, `maxTokens`, `promptVersion` **and** `cacheScope` — and **not yet** the
-   provider or the model, so two routes can still share a semantic hit. That is a named residual: the
-   completion cache is route-scoped, the semantic cache is not.
+3. identical `tier`, `system`, `maxTokens`, `promptVersion`, `cacheScope`, **and the answering route**
+   (`provider` + `model`). The route is part of the key for the same reason it is part of the exact
+   cache's: two families are not interchangeable, so a near-duplicate prompt must not serve one model's
+   answer to a request routed to another. Phase 3b closed this — before it, two routes could share a
+   semantic hit.
 4. cosine similarity ≥ `threshold` (default **0.97**).
 
 Bounded by TTL (24 h) and **LRU** eviction (a looked-up entry survives; the least recently used one
@@ -88,6 +90,15 @@ just contradicted.
 Budget is reserved only on a **miss**; a cache hit reserves and reconciles nothing, and records
 `savedUsd` rather than `costUsd`.
 
+A **per-provider cost cap** (`ProviderCostCaps`, Phase 3b) bounds money rather than volume: each
+provider is accounted for separately, so one provider's spend cannot consume another's headroom. The
+reservation is an **upper bound** taken before the call — every estimated token priced at the
+provider's *most expensive* rate, using the model's own pricing entry when it has one and the
+provider's highest known rate otherwise, so an unknown model cannot slip past the cap at a computed
+cost of zero. A provider with no pricing entry at all cannot be bounded, so a configured cap refuses
+the call rather than calling it unpriced; the refusal is one attempt's failure and the route's next
+target is tried. A failed attempt releases its reservation. `TokenBudget` still applies, unchanged.
+
 ## 7. Defaults
 
 | Knob | Default |
@@ -98,6 +109,7 @@ Budget is reserved only on a **miss**; a cache hit reserves and reconciles nothi
 | semantic threshold | 0.97 |
 | embedding cache | 5,000 entries / 7 d |
 | retrieval cache | 15 min **or** corpus-fingerprint change |
+| per-provider cost cap | off (`MODEL_COST_CAP_USD` unset) |
 | `cacheHitRateRule` | `< 0.30` → warning |
 
 ## 8. Tests
@@ -131,6 +143,7 @@ they change):
 | `SEMANTIC_CACHE_ENABLED` | enable the semantic cache | off |
 | `SEMANTIC_THRESHOLD` | similarity floor for a semantic hit | 0.97 |
 | `MEMORY_RETENTION_DAYS` | retrieval-log retention (`docs/MEMORY.md`) | 30 |
+| `MODEL_COST_CAP_USD` | per-provider USD ceiling on model spend (agent path) | off |
 
 `apps/orchestrator/src/workers.ts` builds the per-role workers. Role prompts are registered in the
 `PromptRegistry`, so the prompt's content hash is the request's `promptVersion` — which is in the

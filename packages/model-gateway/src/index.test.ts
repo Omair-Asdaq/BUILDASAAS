@@ -7,8 +7,11 @@ import {
   DefaultModelGateway,
   InMemoryCostLedger,
   OpenAiAdapter,
+  ProviderCostCaps,
   TokenBudget,
+  boundingPrice,
   estimateTokens,
+  upperBoundCost,
 } from './index.js';
 import type { HttpResponse, Transport } from './index.js';
 
@@ -257,5 +260,87 @@ describe('model-gateway cache visibility', () => {
     expect(attributes[CACHE_ATTRIBUTES.kind]).toBe('exact');
     expect(attributes[CACHE_ATTRIBUTES.hit]).toBe(true);
     expect(attributes[CACHE_ATTRIBUTES.savedUsd]).toBeCloseTo(0.0006, 10);
+  });
+});
+
+describe('per-provider cost cap (Phase 3b)', () => {
+  const PRICING = [
+    { provider: 'anthropic' as const, model: 'claude-sonnet-4-5', inputPerMillion: 3, outputPerMillion: 15 },
+    { provider: 'openai' as const, model: 'gpt-4.1', inputPerMillion: 2, outputPerMillion: 8 },
+  ];
+
+  it('refuses a reservation that would cross the cap, per provider', () => {
+    const caps = new ProviderCostCaps({ anthropic: 0.01 });
+    caps.reserve('anthropic', 0.005);
+    expect(() => caps.reserve('anthropic', 0.006)).toThrow(/cost cap exceeded for 'anthropic'/);
+    // A different provider has its own accounting and its own headroom.
+    caps.reserve('openai', 5);
+    expect(caps.spentUsd('anthropic')).toBe(0);
+  });
+
+  it('returns a released reservation and records what was spent', () => {
+    const caps = new ProviderCostCaps({ anthropic: 0.01 });
+    caps.reserve('anthropic', 0.008);
+    caps.release('anthropic', 0.008);
+    caps.reconcile('anthropic', 0.002);
+    caps.reserve('anthropic', 0.007);
+    expect(caps.spentUsd('anthropic')).toBeCloseTo(0.002, 10);
+  });
+
+  it('bounds an unpriced model by the provider’s most expensive known rate', () => {
+    const price = boundingPrice(PRICING, 'anthropic', 'claude-opus-5-unknown');
+    expect(price?.model).toBe('claude-sonnet-4-5');
+    expect(boundingPrice(PRICING, 'google', 'gemini')).toBeUndefined();
+    expect(price === undefined ? null : upperBoundCost(price, 1_000_000)).toBeCloseTo(15, 10);
+  });
+
+  it('blocks a call before it reaches a provider whose cap it would cross', async () => {
+    const { transport, calls } = makeTransport();
+    const gateway = new DefaultModelGateway({
+      providers: { anthropic: new AnthropicAdapter({ apiKey: 'k', transport }) },
+      routes: { M: [{ provider: 'anthropic', model: 'claude-sonnet-4-5' }] },
+      providerCaps: new ProviderCostCaps({ anthropic: 0.005 }),
+      pricing: PRICING,
+    });
+
+    await expect(
+      gateway.complete({ tier: 'M', prompt: 'hi', maxTokens: 1000 }),
+    ).rejects.toBeInstanceOf(AllProvidersFailedError);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('falls back to the next provider when one provider’s cap is exhausted', async () => {
+    const { transport } = makeTransport();
+    const gateway = new DefaultModelGateway({
+      providers: {
+        anthropic: new AnthropicAdapter({ apiKey: 'k', transport }),
+        openai: new OpenAiAdapter({ apiKey: 'k', transport }),
+      },
+      routes: {
+        M: [
+          { provider: 'anthropic', model: 'claude-sonnet-4-5' },
+          { provider: 'openai', model: 'gpt-4.1' },
+        ],
+      },
+      // Only the first provider is capped, and its cap is below one reservation.
+      providerCaps: new ProviderCostCaps({ anthropic: 0.005 }),
+      pricing: PRICING,
+    });
+
+    const result = await gateway.complete({ tier: 'M', prompt: 'hi', maxTokens: 1000 });
+    expect(result.provider).toBe('openai');
+  });
+
+  it('refuses an unpriced provider rather than calling it unbounded', async () => {
+    const { transport, calls } = makeTransport();
+    const gateway = new DefaultModelGateway({
+      providers: { anthropic: new AnthropicAdapter({ apiKey: 'k', transport }) },
+      routes: { M: [{ provider: 'anthropic', model: 'claude-sonnet-4-5' }] },
+      providerCaps: new ProviderCostCaps({ anthropic: 1 }),
+      pricing: [{ provider: 'openai', model: 'gpt-4.1', inputPerMillion: 2, outputPerMillion: 8 }],
+    });
+
+    await expect(gateway.complete({ tier: 'M', prompt: 'hi' })).rejects.toThrow(/no pricing for provider/);
+    expect(calls).toHaveLength(0);
   });
 });

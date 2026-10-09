@@ -7,6 +7,7 @@ import {
   AnthropicAdapter,
   DefaultModelGateway,
   OpenAiAdapter,
+  ProviderCostCaps,
   defaultTransport,
 } from '@buildasaas/model-gateway';
 import type { ModelGateway, ProviderAdapter, ProviderId } from '@buildasaas/model-gateway';
@@ -264,23 +265,71 @@ export class SandboxAcceptance implements AcceptancePort {
 }
 
 /** One provider's model environment, read from a prefix (`MODEL_`, `REVIEW_MODEL_`). */
-function readModelEnv(
-  env: NodeJS.ProcessEnv,
-  prefix: string,
-): { provider: ProviderId; apiKey: string; baseUrl: string; model: string } {
+export interface ModelEnv {
+  provider: ProviderId;
+  apiKey: string;
+  baseUrl: string;
+  model: string;
+}
+
+const REQUIRED_PROVIDER_VARS = ['API_KEY', 'BASE_URL', 'NAME'] as const;
+
+function readModelGroup(env: NodeJS.ProcessEnv, prefix: string): ModelEnv | undefined {
+  const required = REQUIRED_PROVIDER_VARS.map((suffix) => `${prefix}${suffix}`);
+  const present = required.filter((name) => (env[name] ?? '').trim() !== '');
+  if (present.length === 0) {
+    return undefined;
+  }
+  if (present.length < required.length) {
+    // `PROVIDER` is the one optional member (`openai` by default); the other three are the group.
+    throw new Error(
+      `${prefix}* must be configured as a group — ${required.join(', ')} (and optionally ${prefix}PROVIDER) — ` +
+        `a partial group is refused (got only ${present.join(', ')}); the key is never echoed`,
+    );
+  }
   const apiKey = (env[`${prefix}API_KEY`] ?? '').trim();
   const baseUrl = (env[`${prefix}BASE_URL`] ?? '').trim();
   const model = (env[`${prefix}NAME`] ?? '').trim();
-  if (apiKey === '' || baseUrl === '' || model === '') {
-    throw new Error(
-      `${prefix}API_KEY, ${prefix}BASE_URL and ${prefix}NAME are all required when the agent path is configured (the value is never echoed)`,
-    );
-  }
   const provider = ((env[`${prefix}PROVIDER`] ?? 'openai').trim() || 'openai') as ProviderId;
   if (provider !== 'openai' && provider !== 'anthropic') {
     throw new Error(`unsupported ${prefix}PROVIDER '${provider}': only 'openai' and 'anthropic' are wired`);
   }
   return { provider, apiKey, baseUrl, model };
+}
+
+/**
+ * The reviewer's model, or `undefined` when it is not configured. `REVIEW_MODEL_*` is accepted as a
+ * **group**: a partial group (some but not all of the required variables) is refused at boot rather
+ * than silently ignored, because "the second provider is half-configured" is not a state a review can
+ * be argued from. `REVIEW_MODEL_API_KEY` matches the scrubber's sensitive-key pattern, so the key can
+ * never appear in telemetry, and it is never included in an error here.
+ */
+export function loadReviewModelConfig(env: NodeJS.ProcessEnv = process.env): ModelEnv | undefined {
+  return readModelGroup(env, 'REVIEW_MODEL_');
+}
+
+/**
+ * A USD ceiling applied to every provider the agent path uses. Each provider is accounted for
+ * separately, so one provider cannot consume the other's headroom; the bound is computed from that
+ * provider's own pricing entries (`docs/CACHING.md` §6).
+ */
+function readCostCaps(
+  env: NodeJS.ProcessEnv,
+  providers: readonly ProviderId[],
+): Partial<Record<ProviderId, number>> | undefined {
+  const raw = (env.MODEL_COST_CAP_USD ?? '').trim();
+  if (raw === '') {
+    return undefined;
+  }
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new Error(`MODEL_COST_CAP_USD must be a positive number of USD (got '${raw}')`);
+  }
+  const caps: Partial<Record<ProviderId, number>> = {};
+  for (const provider of new Set(providers)) {
+    caps[provider] = value;
+  }
+  return caps;
 }
 
 function adapterFor(
@@ -293,9 +342,10 @@ function adapterFor(
 }
 
 function gatewayFor(
-  coder: { provider: ProviderId; apiKey: string; baseUrl: string; model: string },
-  reviewer: { provider: ProviderId; apiKey: string; baseUrl: string; model: string },
+  coder: ModelEnv,
+  reviewer: ModelEnv,
   tier: ModelTier,
+  caps: Partial<Record<ProviderId, number>> | undefined,
 ): ModelGateway {
   const providers: Partial<Record<ProviderId, ProviderAdapter>> = {};
   providers[coder.provider] = adapterFor(coder.provider, coder);
@@ -305,6 +355,7 @@ function gatewayFor(
   return new DefaultModelGateway({
     providers,
     routes: { [tier]: [{ provider: coder.provider, model: coder.model }] },
+    ...(caps === undefined ? {} : { providerCaps: new ProviderCostCaps(caps) }),
   });
 }
 
@@ -325,9 +376,12 @@ export function defaultAgentPathPorts(
   config: AgentPathWorkerConfig,
 ): AgentPathPorts {
   const tier: ModelTier = 'L';
-  const coder = readModelEnv(env, 'MODEL_');
-  const reviewer = (env.REVIEW_MODEL_API_KEY ?? '').trim() === '' ? coder : readModelEnv(env, 'REVIEW_MODEL_');
-  const gateway = gatewayFor(coder, reviewer, tier);
+  const coder = readModelGroup(env, 'MODEL_');
+  if (coder === undefined) {
+    throw new Error('MODEL_API_KEY, MODEL_BASE_URL and MODEL_NAME are required when the agent path is configured');
+  }
+  const reviewer = loadReviewModelConfig(env) ?? coder;
+  const gateway = gatewayFor(coder, reviewer, tier, readCostCaps(env, [coder.provider, reviewer.provider]));
 
   return {
     coder: { family: config.coderFamily, tier, model: gateway },

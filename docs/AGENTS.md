@@ -183,6 +183,15 @@ The mesh improves output by attacking it. Independence is enforced by the orches
 reviewer is **never** the producer, runs on a **different model family** (`modelFamily`), and is
 commissioned by the orchestrator — producers cannot invoke their own reviewers.
 
+Family is **declared configuration and never inferred** from the provider, the base URL or the model
+name. `AgentMesh.register` refuses a card with no declared family; `reviewCandidateFor(producerId)`
+prefers an independent reviewer and, when none exists, returns the best allowed reviewer marked
+`independent: false`. The orchestrator then **refuses** that review (`accepted: false`, never a pass)
+and records `same-family, not independent` on the stage outcome and in memory — the degradation is
+visible, not a silent fallback (`docs/adr/0013-second-provider-and-family-checked-review.md`). The
+agent path's reviewer carries the same rule from the other side: its declared `family` comes from
+`AGENT_PATH_REVIEWER_FAMILY`, and the second provider from the `REVIEW_MODEL_*` group.
+
 1. **Continuous verifier (LLM-as-Verifier)** — take the *expectation over the scoring
    distribution* instead of a discrete score, which removes ties. Quality scales along
    **granularity G**, **repeats K**, and **criteria decomposition C** (`verifyCandidate`).

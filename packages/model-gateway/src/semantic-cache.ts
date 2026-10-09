@@ -1,6 +1,6 @@
 import type { ModelTier } from '@buildasaas/shared-types';
 
-import type { CompletionRequest, CompletionResult } from './types.js';
+import type { CompletionRequest, CompletionResult, RouteTarget } from './types.js';
 
 /** High by default; tune up if any drift is observed (§2.10). */
 export const DEFAULT_SIMILARITY_THRESHOLD = 0.97;
@@ -9,6 +9,9 @@ export interface SemanticCacheEntry {
   embedding: number[];
   result: CompletionResult;
   tier: ModelTier;
+  /** The route that produced the entry. Part of the namespace, exactly as in the exact cache. */
+  provider: string;
+  model: string;
   system: string | null;
   maxTokens: number | null;
   promptVersion: string | null;
@@ -21,8 +24,13 @@ export interface SemanticMatch {
 }
 
 export interface SemanticCache {
-  lookup(request: CompletionRequest, embedding: readonly number[]): SemanticMatch | undefined;
-  insert(request: CompletionRequest, embedding: readonly number[], result: CompletionResult): void;
+  lookup(request: CompletionRequest, embedding: readonly number[], target: RouteTarget): SemanticMatch | undefined;
+  insert(
+    request: CompletionRequest,
+    embedding: readonly number[],
+    target: RouteTarget,
+    result: CompletionResult,
+  ): void;
   invalidate(predicate: (entry: SemanticCacheEntry) => boolean): number;
   clear(): void;
   readonly size: number;
@@ -110,7 +118,11 @@ export class InMemorySemanticCache implements SemanticCache {
     this.now = options.now ?? ((): number => Date.now());
   }
 
-  lookup(request: CompletionRequest, embedding: readonly number[]): SemanticMatch | undefined {
+  lookup(
+    request: CompletionRequest,
+    embedding: readonly number[],
+    target: RouteTarget,
+  ): SemanticMatch | undefined {
     if (!semanticGatesPass(request)) {
       return undefined;
     }
@@ -119,7 +131,7 @@ export class InMemorySemanticCache implements SemanticCache {
     let best: TimedEntry | undefined;
     let bestScore = -1;
     for (const entry of this.entries) {
-      if (!sameNamespace(entry, request)) {
+      if (!sameNamespace(entry, request, target)) {
         continue;
       }
       const score = cosineSimilarity(embedding, entry.embedding);
@@ -135,13 +147,20 @@ export class InMemorySemanticCache implements SemanticCache {
     return { result: best.result, similarity: bestScore };
   }
 
-  insert(request: CompletionRequest, embedding: readonly number[], result: CompletionResult): void {
+  insert(
+    request: CompletionRequest,
+    embedding: readonly number[],
+    target: RouteTarget,
+    result: CompletionResult,
+  ): void {
     this.purgeExpired();
     const at = this.now();
     this.entries.push({
       embedding: [...embedding],
       result,
       tier: request.tier,
+      provider: target.provider,
+      model: target.model,
       system: request.system ?? null,
       maxTokens: request.maxTokens ?? null,
       promptVersion: request.promptVersion ?? null,
@@ -187,9 +206,17 @@ export class InMemorySemanticCache implements SemanticCache {
   }
 }
 
-function sameNamespace(entry: SemanticCacheEntry, request: CompletionRequest): boolean {
+/**
+ * The namespace a semantic hit may not cross: the request shape **and the answering route**. The
+ * provider and model are part of it for the same reason they are part of the exact-cache key — two
+ * families are not interchangeable, so a near-duplicate prompt must not serve one model's answer to
+ * a request routed to another. (Phase 3b; the exact cache was scoped first.)
+ */
+function sameNamespace(entry: SemanticCacheEntry, request: CompletionRequest, target: RouteTarget): boolean {
   return (
     entry.tier === request.tier &&
+    entry.provider === target.provider &&
+    entry.model === target.model &&
     entry.system === (request.system ?? null) &&
     entry.maxTokens === (request.maxTokens ?? null) &&
     entry.promptVersion === (request.promptVersion ?? null) &&

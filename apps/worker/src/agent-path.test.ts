@@ -21,6 +21,7 @@ import {
   SandboxAcceptance,
   createAgentPathHandlers,
   loadAgentPathWorkerConfig,
+  loadReviewModelConfig,
 } from './agent-path.js';
 import type { AgentPathPorts, AgentPathWorkerConfig } from './agent-path.js';
 
@@ -231,6 +232,54 @@ describe('a run through the wired stages', () => {
   it('refuses a run whose stage params carry no specification', () => {
     const handlers = createAgentPathHandlers(config(), ports());
     expect(() => handlers.plan.run(context('run-1', ''))).toThrow(/must carry a non-empty 'spec'/);
+  });
+});
+
+describe('the reviewer model group (Phase 3b)', () => {
+  const group = {
+    REVIEW_MODEL_API_KEY: 'super-secret-key',
+    REVIEW_MODEL_BASE_URL: 'https://api.anthropic.com',
+    REVIEW_MODEL_NAME: 'claude-sonnet-4-5',
+  };
+
+  it('is absent when nothing is configured', () => {
+    expect(loadReviewModelConfig({})).toBeUndefined();
+  });
+
+  it('accepts a complete group and defaults the provider to openai', () => {
+    expect(loadReviewModelConfig(group)).toEqual({
+      provider: 'openai',
+      apiKey: 'super-secret-key',
+      baseUrl: 'https://api.anthropic.com',
+      model: 'claude-sonnet-4-5',
+    });
+    expect(loadReviewModelConfig({ ...group, REVIEW_MODEL_PROVIDER: 'anthropic' })?.provider).toBe('anthropic');
+  });
+
+  it('refuses a partial group rather than ignoring it', () => {
+    expect(() => loadReviewModelConfig({ REVIEW_MODEL_API_KEY: 'k' })).toThrow(/must be configured as a group/);
+    expect(() =>
+      loadReviewModelConfig({ REVIEW_MODEL_BASE_URL: 'https://x', REVIEW_MODEL_NAME: 'm' }),
+    ).toThrow(/must be configured as a group/);
+  });
+
+  it('never echoes the key when it refuses the group', () => {
+    const error = (() => {
+      try {
+        loadReviewModelConfig({ REVIEW_MODEL_API_KEY: 'super-secret-key' });
+        return undefined;
+      } catch (caught) {
+        return caught as Error;
+      }
+    })();
+    expect(error?.message).toMatch(/partial group is refused/);
+    expect(error?.message).not.toContain('super-secret-key');
+  });
+
+  it('refuses a provider with no adapter', () => {
+    expect(() => loadReviewModelConfig({ ...group, REVIEW_MODEL_PROVIDER: 'gemini' })).toThrow(
+      /unsupported REVIEW_MODEL_PROVIDER/,
+    );
   });
 });
 

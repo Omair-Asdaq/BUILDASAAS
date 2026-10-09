@@ -1,7 +1,40 @@
 import { DEFAULT_BACKOFF_MS, DEFAULT_JOB_ATTEMPTS } from '@buildasaas/workflow';
 import { describe, expect, it } from 'vitest';
 
-import { loadAgentPathConfig, loadQueueConfig, DEFAULT_AGENT_PATH_MAX_REVISIONS } from './config.js';
+import {
+  SUPPORTED_PROVIDERS,
+  loadAgentPathConfig,
+  loadModelConfig,
+  loadQueueConfig,
+  DEFAULT_AGENT_PATH_MAX_REVISIONS,
+} from './config.js';
+
+describe('loadModelConfig', () => {
+  const base = {
+    MODEL_API_KEY: 'super-secret-key',
+    MODEL_BASE_URL: 'https://api.example.com',
+    MODEL_NAME: 'some-model',
+  };
+
+  it('accepts the second provider as configuration, not a code change (Phase 3b)', () => {
+    expect(loadModelConfig(base).provider).toBe('openai');
+    expect(loadModelConfig({ ...base, MODEL_PROVIDER: 'anthropic' }).provider).toBe('anthropic');
+  });
+
+  it('refuses a provider with no adapter, and never echoes the key', () => {
+    const error = (() => {
+      try {
+        loadModelConfig({ ...base, MODEL_PROVIDER: 'gemini' });
+        return undefined;
+      } catch (caught) {
+        return caught as Error;
+      }
+    })();
+    expect(error?.message).toContain('unsupported MODEL_PROVIDER');
+    expect(error?.message).not.toContain('super-secret-key');
+    expect(SUPPORTED_PROVIDERS).toEqual(['openai', 'anthropic']);
+  });
+});
 
 describe('loadAgentPathConfig', () => {
   it('defaults the revision bound and reads an override', () => {

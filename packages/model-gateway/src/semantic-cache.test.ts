@@ -12,7 +12,11 @@ import type {
   ProviderAdapter,
   ProviderCompletionRequest,
   ProviderCompletionResponse,
+  RouteTarget,
 } from './index.js';
+
+/** The route the entry was produced by; part of the namespace since Phase 3b. */
+const TARGET: RouteTarget = { provider: 'openai', model: 'fake-model' };
 
 function result(text: string): CompletionResult {
   return {
@@ -90,24 +94,30 @@ describe('semantic gates', () => {
 describe('InMemorySemanticCache', () => {
   it('never returns a hit when the gates fail, even at identical embeddings', () => {
     const cache = new InMemorySemanticCache();
-    cache.insert({ ...base, prompt: 'x', temperature: 0, semanticEligible: true }, [1, 0], result('a'));
-    expect(cache.lookup({ ...base, prompt: 'y', temperature: 0.7, semanticEligible: true }, [1, 0])).toBeUndefined();
-    expect(cache.lookup({ ...base, prompt: 'y', temperature: 0, semanticEligible: false }, [1, 0])).toBeUndefined();
+    cache.insert({ ...base, prompt: 'x', temperature: 0, semanticEligible: true }, [1, 0], TARGET, result('a'));
+    expect(cache.lookup({ ...base, prompt: 'y', temperature: 0.7, semanticEligible: true }, [1, 0], TARGET)).toBeUndefined();
+    expect(cache.lookup({ ...base, prompt: 'y', temperature: 0, semanticEligible: false }, [1, 0], TARGET)).toBeUndefined();
   });
 
   it('respects the similarity threshold and the namespace', () => {
     const cache = new InMemorySemanticCache({ threshold: 0.97 });
     const request: CompletionRequest = { ...base, prompt: 'x', temperature: 0, semanticEligible: true };
-    cache.insert(request, [1, 0], result('a'));
+    cache.insert(request, [1, 0], TARGET, result('a'));
 
-    expect(cache.lookup({ ...request, prompt: 'y' }, [0, 1])).toBeUndefined();
-    const hit = cache.lookup({ ...request, prompt: 'y' }, [1, 0]);
+    expect(cache.lookup({ ...request, prompt: 'y' }, [0, 1], TARGET)).toBeUndefined();
+    const hit = cache.lookup({ ...request, prompt: 'y' }, [1, 0], TARGET);
     expect(hit?.similarity).toBeCloseTo(1, 10);
     expect(hit?.result.text).toBe('a');
 
-    // A different scope / tier / system / promptVersion is a different namespace.
-    expect(cache.lookup({ ...request, prompt: 'y', cacheScope: 'other' }, [1, 0])).toBeUndefined();
-    expect(cache.lookup({ ...request, prompt: 'y', promptVersion: 'p2' }, [1, 0])).toBeUndefined();
+    // A different scope / tier / system / promptVersion / route is a different namespace.
+    expect(cache.lookup({ ...request, prompt: 'y', cacheScope: 'other' }, [1, 0], TARGET)).toBeUndefined();
+    expect(cache.lookup({ ...request, prompt: 'y', promptVersion: 'p2' }, [1, 0], TARGET)).toBeUndefined();
+    expect(
+      cache.lookup({ ...request, prompt: 'y' }, [1, 0], { provider: 'anthropic', model: 'claude-haiku-4-5' }),
+    ).toBeUndefined();
+    expect(
+      cache.lookup({ ...request, prompt: 'y' }, [1, 0], { provider: 'openai', model: 'gpt-4.1' }),
+    ).toBeUndefined();
   });
 });
 
@@ -179,8 +189,8 @@ describe('semantic cache comparability (B2)', () => {
 
   it('refuses a hit when the query embedding has different dimensions', () => {
     const cache = new InMemorySemanticCache({ maxEntries: 4 });
-    cache.insert(req('a'), [1, 0, 0], result('A'));
-    expect(cache.lookup(req('a'), [1, 0])).toBeUndefined();
+    cache.insert(req('a'), [1, 0, 0], TARGET, result('A'));
+    expect(cache.lookup(req('a'), [1, 0], TARGET)).toBeUndefined();
   });
 });
 
@@ -198,28 +208,28 @@ describe('semantic cache bounds (B6)', () => {
   it('evicts the least recently used entry, not the oldest', () => {
     clock = 0;
     const cache = new InMemorySemanticCache({ maxEntries: 2, threshold: 0.9, now: () => clock });
-    cache.insert(req('a'), [1, 0], result('A'));
+    cache.insert(req('a'), [1, 0], TARGET, result('A'));
     clock = 1;
-    cache.insert(req('b'), [0, 1], result('B'));
+    cache.insert(req('b'), [0, 1], TARGET, result('B'));
 
     clock = 2;
-    expect(cache.lookup(req('a'), [1, 0])).toBeDefined(); // touch a → a is now MRU
+    expect(cache.lookup(req('a'), [1, 0], TARGET)).toBeDefined(); // touch a → a is now MRU
 
     clock = 3;
-    cache.insert(req('c'), [1, 0], result('C')); // must evict b (LRU), not a
+    cache.insert(req('c'), [1, 0], TARGET, result('C')); // must evict b (LRU), not a
 
     expect(cache.size).toBe(2);
-    expect(cache.lookup(req('b'), [0, 1])).toBeUndefined();
-    expect(cache.lookup(req('a'), [1, 0])).toBeDefined();
+    expect(cache.lookup(req('b'), [0, 1], TARGET)).toBeUndefined();
+    expect(cache.lookup(req('a'), [1, 0], TARGET)).toBeDefined();
   });
 
   it('expires entries by TTL', () => {
     clock = 0;
     const cache = new InMemorySemanticCache({ ttlMs: 100, now: () => clock });
-    cache.insert(req('a'), [1, 0], result('A'));
-    expect(cache.lookup(req('a'), [1, 0])).toBeDefined();
+    cache.insert(req('a'), [1, 0], TARGET, result('A'));
+    expect(cache.lookup(req('a'), [1, 0], TARGET)).toBeDefined();
 
     clock = 100;
-    expect(cache.lookup(req('a'), [1, 0])).toBeUndefined();
+    expect(cache.lookup(req('a'), [1, 0], TARGET)).toBeUndefined();
   });
 });

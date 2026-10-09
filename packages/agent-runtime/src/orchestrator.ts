@@ -38,7 +38,23 @@ export interface StageOutcome {
   reviewerId: string;
   score: number;
   accepted: boolean;
+  /**
+   * Whether the review came from a **different declared model family**. A same-family review is
+   * refused (`accepted: false`) and named here, so a caller cannot mistake it for a passed review
+   * (Phase 3b).
+   */
+  independent: boolean;
+  /** Why the review reached its verdict — including "same-family, not independent". */
+  reviewDetail: string;
   artifact: Artifact;
+}
+
+export interface ReviewResult {
+  reviewerId: string;
+  score: number;
+  accepted: boolean;
+  independent: boolean;
+  detail: string;
 }
 
 export interface OrchestratorOptions {
@@ -110,23 +126,39 @@ export class Orchestrator {
       reviewerId: review.reviewerId,
       score: review.score,
       accepted: review.accepted,
+      independent: review.independent,
+      reviewDetail: review.detail,
       artifact,
     };
   }
 
   /**
-   * Only the orchestrator commissions reviews. The reviewer agent is dispatched as a mesh task
-   * (so it appears in the run tree); if it does not return a score, the orchestrator falls back
-   * to its own verifier.
+   * Only the orchestrator commissions reviews. The reviewer agent is dispatched as a mesh task (so it
+   * appears in the run tree); if it does not return a score, the orchestrator falls back to its own
+   * verifier.
+   *
+   * **Family difference is enforced, not assumed.** An independent reviewer (a different declared
+   * family) is preferred. When none exists the best allowed reviewer is used and the review is
+   * *refused* — never a pass — with the degradation recorded as "same-family, not independent". A
+   * reviewer with no declared family cannot reach here: `register` refuses such a card.
    */
-  async requestReview(
-    artifact: Artifact,
-    producerId: string,
-  ): Promise<{ reviewerId: string; score: number; accepted: boolean }> {
-    const reviewer = this.mesh.reviewersFor(producerId)[0];
-    if (reviewer === undefined) {
-      throw new Error(`orchestrator: no independent reviewer available for '${producerId}'`);
+  async requestReview(artifact: Artifact, producerId: string): Promise<ReviewResult> {
+    const candidate = this.mesh.reviewCandidateFor(producerId);
+    if (candidate === undefined) {
+      throw new Error(
+        `orchestrator: no independent reviewer available for '${producerId}', and no same-family reviewer either`,
+      );
     }
+    if (!candidate.independent) {
+      return {
+        reviewerId: candidate.reviewer.id,
+        score: 0,
+        accepted: false,
+        independent: false,
+        detail: `same-family, not independent (family '${candidate.reviewer.modelFamily}')`,
+      };
+    }
+    const reviewer = candidate.reviewer;
 
     let dispatched: number | undefined;
     try {
@@ -149,7 +181,13 @@ export class Orchestrator {
         repeats: this.policy.repeats,
         granularity: this.policy.granularity,
       }));
-    return { reviewerId: reviewer.id, score, accepted: score >= this.policy.acceptThreshold };
+    return {
+      reviewerId: reviewer.id,
+      score,
+      accepted: score >= this.policy.acceptThreshold,
+      independent: true,
+      detail: `independent review by '${reviewer.id}' (score ${score.toFixed(3)})`,
+    };
   }
 
   /** Reconcile conflicting outputs — never a silent merge; the decision is recorded. */
@@ -234,7 +272,7 @@ export class Orchestrator {
   private async recordLearning(
     stage: StageSpec,
     producerId: string,
-    review: { reviewerId: string; score: number; accepted: boolean },
+    review: ReviewResult,
     servedIds: readonly string[],
   ): Promise<void> {
     if (this.memory === undefined) {
@@ -245,7 +283,11 @@ export class Orchestrator {
     try {
       await this.memory.observe({
         kind: review.accepted ? 'discovery' : 'failure',
-        statement: `stage '${stage.id}' was ${verdict} by ${review.reviewerId} (score ${review.score.toFixed(3)})`,
+        // A non-independent review is recorded as such: the outcome is evidence about the reviewer's
+        // reach, and a review that could not vouch for the work must not read as a plain rejection.
+        statement:
+          `stage '${stage.id}' was ${verdict} by ${review.reviewerId} (score ${review.score.toFixed(3)})` +
+          (review.independent ? '' : ' — same-family, not independent'),
         topic: stage.capability,
         scope: review.accepted ? 'project' : 'task',
         ...(this.projectId === undefined ? {} : { projectId: this.projectId }),

@@ -1,4 +1,5 @@
 import {
+  AnthropicAdapter,
   DefaultModelGateway,
   InMemoryCompletionCache,
   InMemoryCostLedger,
@@ -7,7 +8,7 @@ import {
   OpenAiAdapter,
   defaultTransport,
 } from '@buildasaas/model-gateway';
-import type { BudgetCheck, ModelGateway, Transport } from '@buildasaas/model-gateway';
+import type { BudgetCheck, ModelGateway, ProviderAdapter, Transport } from '@buildasaas/model-gateway';
 
 import type { ModelConfig } from './config.js';
 
@@ -26,8 +27,17 @@ export interface GatewayOptions {
 /**
  * Builds the model gateway with its three caches. Configuration is a parameter, not read from the
  * environment here, so this stays callable from tests without env setup.
+ *
+ * The adapter follows `MODEL_PROVIDER` — `openai` and `anthropic` are both wired, so configuring the
+ * second provider is a configuration change and not a code change.
  */
 export function buildGateway(config: ModelConfig, options: GatewayOptions = {}): ModelGateway {
+  const transport = options.transport ?? defaultTransport;
+  const adapter: ProviderAdapter =
+    config.provider === 'anthropic'
+      ? new AnthropicAdapter({ apiKey: config.apiKey, baseUrl: config.baseUrl, transport })
+      : new OpenAiAdapter({ apiKey: config.apiKey, baseUrl: config.baseUrl, transport });
+
   const semantic =
     options.semantic === true
       ? {
@@ -38,14 +48,11 @@ export function buildGateway(config: ModelConfig, options: GatewayOptions = {}):
       : {};
 
   return new DefaultModelGateway({
-    providers: {
-      openai: new OpenAiAdapter({
-        apiKey: config.apiKey,
-        baseUrl: config.baseUrl,
-        transport: options.transport ?? defaultTransport,
-      }),
+    providers: { [config.provider]: adapter },
+    routes: {
+      M: [{ provider: config.provider, model: config.model }],
+      L: [{ provider: config.provider, model: config.model }],
     },
-    routes: { M: [{ provider: 'openai', model: config.model }], L: [{ provider: 'openai', model: config.model }] },
     cache: new InMemoryCompletionCache({
       ...(options.cacheMaxEntries === undefined ? {} : { maxEntries: options.cacheMaxEntries }),
       ...(options.cacheTtlMs === undefined ? {} : { ttlMs: options.cacheTtlMs }),
@@ -56,7 +63,7 @@ export function buildGateway(config: ModelConfig, options: GatewayOptions = {}):
     ...semantic,
     pricing: [
       {
-        provider: 'openai',
+        provider: config.provider,
         model: config.model,
         inputPerMillion: options.pricePerMillion?.input ?? 0,
         outputPerMillion: options.pricePerMillion?.output ?? 0,

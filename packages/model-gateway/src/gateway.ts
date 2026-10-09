@@ -7,9 +7,9 @@ import { InMemoryEmbeddingCache } from './embedding-cache.js';
 import type { EmbeddingCache } from './embedding-cache.js';
 import { InMemoryCostLedger, cachedFromKind } from './ledger.js';
 import type { CostLedger } from './ledger.js';
-import { DEFAULT_PRICING, computeCost } from './pricing.js';
+import { DEFAULT_PRICING, boundingPrice, computeCost, upperBoundCost } from './pricing.js';
 import type { ModelPrice } from './pricing.js';
-import type { BudgetCheck } from './budget.js';
+import type { BudgetCheck, ProviderCostBudget } from './budget.js';
 import type { SemanticCache } from './semantic-cache.js';
 import type {
   CompletionRequest,
@@ -62,6 +62,11 @@ export interface ModelGatewayConfig {
   embeddingCache?: EmbeddingCache;
   ledger?: CostLedger;
   budget?: BudgetCheck;
+  /**
+   * A USD ceiling **per provider** (Phase 3b). Off unless provided. When set, a provider whose cost
+   * cannot be bounded — one with no pricing entry at all — is refused rather than called unpriced.
+   */
+  providerCaps?: ProviderCostBudget;
   pricing?: readonly ModelPrice[];
   /** Provider preference order for embeddings. Defaults to the configured providers. */
   embedOrder?: ProviderId[];
@@ -98,6 +103,7 @@ export class DefaultModelGateway implements ModelGateway {
   private readonly embeddingCache: EmbeddingCache;
   private readonly ledger: CostLedger;
   private readonly budget: BudgetCheck | undefined;
+  private readonly providerCaps: ProviderCostBudget | undefined;
   private readonly pricing: readonly ModelPrice[];
   private readonly embedOrder: ProviderId[];
   private readonly now: () => number;
@@ -114,6 +120,7 @@ export class DefaultModelGateway implements ModelGateway {
     this.embeddingCache = config.embeddingCache ?? new InMemoryEmbeddingCache();
     this.ledger = config.ledger ?? new InMemoryCostLedger();
     this.budget = config.budget;
+    this.providerCaps = config.providerCaps;
     this.pricing = config.pricing ?? DEFAULT_PRICING;
     this.embedOrder = config.embedOrder ?? (Object.keys(config.providers) as ProviderId[]);
     this.now = config.now ?? ((): number => Date.now());
@@ -150,7 +157,9 @@ export class DefaultModelGateway implements ModelGateway {
     if (this.semanticCache !== undefined && request.semanticEligible === true) {
       embedding = await this.tryEmbed(request.prompt);
       if (embedding !== undefined) {
-        const match = this.semanticCache.lookup(request, embedding);
+        // Scoped to the route that would answer this request: a near-duplicate prompt must not serve
+        // one model's completion to a request routed to another (Phase 3b).
+        const match = this.semanticCache.lookup(request, embedding, primary);
         if (match !== undefined) {
           const result: CompletionResult = {
             ...match.result,
@@ -177,8 +186,13 @@ export class DefaultModelGateway implements ModelGateway {
         continue;
       }
 
+      // The reservation is an upper bound taken before the call, so this provider's cap can only be
+      // crossed by rounding. A provider whose cost cannot be bounded at all is refused rather than
+      // called unpriced — an unbounded call is the runaway the cap exists to stop (Phase 3b).
+      let reservation: number | undefined;
       const started = this.now();
       try {
+        reservation = this.reserveProviderCost(request, target);
         const response = await adapter.complete(this.toProviderRequest(request, target.model));
         const latencyMs = this.now() - started;
         const costUsd = computeCost(
@@ -190,6 +204,7 @@ export class DefaultModelGateway implements ModelGateway {
         );
 
         this.budget?.reconcile(response.tokensIn + response.tokensOut);
+        this.reconcileProviderCost(target, reservation, costUsd);
         this.ledger.record({
           provider: target.provider,
           model: target.model,
@@ -221,11 +236,16 @@ export class DefaultModelGateway implements ModelGateway {
         // served to a request whose primary route is a different model.
         this.cache.set(completionCacheKey(request, target), result);
         if (embedding !== undefined) {
-          this.semanticCache?.insert(request, embedding, result);
+          this.semanticCache?.insert(request, embedding, target, result);
         }
         this.annotate('none', false, 0, null);
         return result;
       } catch (error) {
+        // The attempt did not reach the provider (the adapter throws on failure), so its reservation
+        // is returned rather than left to consume a later call's headroom.
+        if (reservation !== undefined) {
+          this.providerCaps?.release(target.provider, reservation);
+        }
         attempts.push({
           provider: target.provider,
           reason: error instanceof Error ? error.message : 'unknown error',
@@ -303,6 +323,37 @@ export class DefaultModelGateway implements ModelGateway {
       rate: total === 0 ? 0 : this.embeddingHits / total,
       savedTokens: this.embeddingSavedTokens,
     };
+  }
+
+  /**
+   * Reserves a provider's upper-bound cost, or `undefined` when no cap is configured. The bound uses
+   * the model's own price when it has one and the provider's most expensive known rate otherwise, so
+   * an unknown model cannot slip past the cap at a computed cost of zero. A provider with no pricing
+   * entry at all cannot be bounded, so it is refused rather than called unpriced.
+   */
+  private reserveProviderCost(request: CompletionRequest, target: RouteTarget): number | undefined {
+    const caps = this.providerCaps;
+    if (caps === undefined) {
+      return undefined;
+    }
+    const price = boundingPrice(this.pricing, target.provider, target.model);
+    if (price === undefined) {
+      throw new GatewayError(
+        `no pricing for provider '${target.provider}': a configured cost cap cannot bound an unpriced provider`,
+      );
+    }
+    const estimate = upperBoundCost(price, estimateTokens(request));
+    caps.reserve(target.provider, estimate);
+    return estimate;
+  }
+
+  /** Replaces a reservation with what the provider actually charged. */
+  private reconcileProviderCost(target: RouteTarget, reservation: number | undefined, costUsd: number): void {
+    if (reservation === undefined) {
+      return;
+    }
+    this.providerCaps?.release(target.provider, reservation);
+    this.providerCaps?.reconcile(target.provider, costUsd);
   }
 
   private recordHit(

@@ -33,3 +33,32 @@ export function computeCost(
   }
   return (tokensIn / 1_000_000) * price.inputPerMillion + (tokensOut / 1_000_000) * price.outputPerMillion;
 }
+
+/**
+ * The price that **bounds** a provider's cost when the model has no entry of its own: the provider's
+ * most expensive known rate. A cost cap computed from a 0-cost unknown model would never trigger —
+ * which is exactly the runaway it exists to stop — so a cap uses this instead of `computeCost`.
+ * `undefined` means the provider has no pricing at all, which a configured cap refuses to guess at.
+ */
+export function boundingPrice(
+  pricing: readonly ModelPrice[],
+  provider: ProviderId,
+  model: string,
+): ModelPrice | undefined {
+  const exact = pricing.find((entry) => entry.provider === provider && entry.model === model);
+  if (exact !== undefined) {
+    return exact;
+  }
+  const known = pricing.filter((entry) => entry.provider === provider);
+  if (known.length === 0) {
+    return undefined;
+  }
+  return known.reduce((max, entry) =>
+    entry.inputPerMillion + entry.outputPerMillion > max.inputPerMillion + max.outputPerMillion ? entry : max,
+  );
+}
+
+/** The upper bound of a call's cost, in USD: every estimated token priced at the output rate. */
+export function upperBoundCost(price: ModelPrice, estimatedTokens: number): number {
+  return (estimatedTokens / 1_000_000) * Math.max(price.inputPerMillion, price.outputPerMillion);
+}

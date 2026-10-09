@@ -1,6 +1,9 @@
 import type { ProviderId } from '@buildasaas/model-gateway';
 import { DEFAULT_BACKOFF_MS, DEFAULT_JOB_ATTEMPTS } from '@buildasaas/workflow';
 
+/** The providers the adapters implement. A name outside this set is refused, never guessed at. */
+export const SUPPORTED_PROVIDERS: readonly ProviderId[] = ['openai', 'anthropic'];
+
 /** Model access configuration, read from the environment (never logged, never committed). */
 export interface ModelConfig {
   provider: ProviderId;
@@ -28,10 +31,12 @@ export function loadModelConfig(env: NodeJS.ProcessEnv = process.env): ModelConf
     throw new Error('MODEL_NAME is required (the provider model id)');
   }
   const provider = (env.MODEL_PROVIDER ?? 'openai').trim();
-  if (provider !== 'openai') {
-    throw new Error(`unsupported MODEL_PROVIDER '${provider}': only 'openai'-compatible gateways are wired`);
+  if (!SUPPORTED_PROVIDERS.includes(provider as ProviderId)) {
+    throw new Error(
+      `unsupported MODEL_PROVIDER '${provider}': supported providers are ${SUPPORTED_PROVIDERS.join(', ')}`,
+    );
   }
-  return { provider, apiKey, baseUrl, model };
+  return { provider: provider as ProviderId, apiKey, baseUrl, model };
 }
 
 /** Queue retry policy, read from the environment (R1, R36). */

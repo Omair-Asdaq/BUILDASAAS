@@ -109,7 +109,12 @@ responsibility across the typed Phase-4 API contract.
 
 Independence is enforced by the orchestrator: a reviewer is **never** the producer, runs on a
 **different model family**, and is commissioned by the orchestrator — producers cannot review
-themselves. Four mechanisms, cheapest first:
+themselves. Family is **declared configuration, never inferred** from the provider, the base URL or the
+model name, and `register` refuses a card that declares none. `reviewCandidateFor(producerId)` prefers
+an independent reviewer; when none exists it returns the best allowed reviewer marked
+`independent: false`, and the orchestrator **refuses** that review (`accepted: false`, never a pass)
+and records `same-family, not independent` on the outcome and in memory. See
+`docs/adr/0013-second-provider-and-family-checked-review.md`. Four mechanisms, cheapest first:
 
 1. **Continuous verifier (LLM-as-Verifier).** Rather than a discrete score, take the
    *expectation over the scoring distribution*. A discrete 1–5 judge tied on the same candidate

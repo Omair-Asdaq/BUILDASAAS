@@ -96,6 +96,13 @@ export class AgentMesh {
     if (worker.card.role === 'orchestrator' && worker.card.id !== this.orchestratorId) {
       throw new Error(`mesh: exactly one orchestrator is allowed (got '${worker.card.id}')`);
     }
+    // Independence is judged by the declared family, so a card that leaves it blank cannot be
+    // admitted: an absent family is not "unknown, assume different" (Phase 3b).
+    if (typeof worker.card.modelFamily !== 'string' || worker.card.modelFamily.trim() === '') {
+      throw new Error(
+        `mesh: agent '${worker.card.id}' has no declared modelFamily; independence cannot be judged`,
+      );
+    }
     this.workers.set(worker.card.id, worker);
   }
 
@@ -113,23 +120,51 @@ export class AgentMesh {
   }
 
   /**
-   * Independent reviewers for a producer: adversarial roles (or roles they are allowed to
-   * review), excluding the producer itself and the producer's model family.
+   * Every reviewer permitted to review this producer's role, **regardless of family**: adversarial
+   * roles (or roles they are allowed to review), excluding the producer itself. The family filter is
+   * applied on top by {@link reviewersFor}; this is the whole candidate set, kept separate so a
+   * same-family fallback can be named instead of being silently dropped.
    */
-  reviewersFor(producerId: string): AgentCard[] {
+  allowedReviewersFor(producerId: string): AgentCard[] {
     const producer = this.workers.get(producerId)?.card;
     if (producer === undefined) {
       return [];
     }
     return this.cards()
       .filter((card) => card.id !== producer.id)
-      .filter((card) => card.modelFamily !== producer.modelFamily)
       .filter(
         (card) =>
           card.role === 'critic' ||
           card.role === 'red-team' ||
           card.reviewsRoles.includes(producer.role),
       );
+  }
+
+  /**
+   * Independent reviewers for a producer: allowed reviewers **not** in the producer's declared model
+   * family. Family is configuration, never inferred from a provider, a base URL or a model name.
+   */
+  reviewersFor(producerId: string): AgentCard[] {
+    const producer = this.workers.get(producerId)?.card;
+    if (producer === undefined) {
+      return [];
+    }
+    return this.allowedReviewersFor(producerId).filter((card) => card.modelFamily !== producer.modelFamily);
+  }
+
+  /**
+   * The reviewer to commission, and whether it is independent. An independent reviewer is preferred;
+   * when none exists the first allowed reviewer is used and marked **not independent**. The caller
+   * refuses such a review (it is never a pass) and records the degradation — "no second family" is a
+   * fact it must be able to see, not a silent fallback to the producer's own family (Phase 3b).
+   */
+  reviewCandidateFor(producerId: string): { reviewer: AgentCard; independent: boolean } | undefined {
+    const independent = this.reviewersFor(producerId)[0];
+    if (independent !== undefined) {
+      return { reviewer: independent, independent: true };
+    }
+    const fallback = this.allowedReviewersFor(producerId)[0];
+    return fallback === undefined ? undefined : { reviewer: fallback, independent: false };
   }
 
   tasks(): readonly MeshTask[] {

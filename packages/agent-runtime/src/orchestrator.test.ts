@@ -184,3 +184,92 @@ describe('orchestrator memory wiring (G1)', () => {
     expect(outcome.producerId).toBe('agent:backend');
   });
 });
+
+describe('family-checked review (Phase 3b)', () => {
+  function card(overrides: Partial<AgentCard> & Pick<AgentCard, 'id' | 'role' | 'modelFamily'>): AgentCard {
+    return {
+      displayName: overrides.id,
+      capabilities: [],
+      skills: [],
+      tools: [],
+      tier: 'M',
+      trustInput: 'trusted',
+      reviewsRoles: [],
+      signed: true,
+      ...overrides,
+    };
+  }
+
+  const orchestratorCard = card({ id: 'agent:orchestrator', role: 'orchestrator', modelFamily: 'family-o' });
+  const coder = card({
+    id: 'agent:backend',
+    role: 'backend',
+    modelFamily: 'family-a',
+    capabilities: ['implement-api'],
+    skills: [{ id: 'build-api', description: 'build', inputSchema: '{}', outputSchema: '{}' }],
+  });
+  const criticBase: Pick<AgentCard, 'id' | 'role' | 'reviewsRoles' | 'skills'> = {
+    id: 'agent:critic',
+    role: 'critic',
+    reviewsRoles: ['backend'],
+    skills: [{ id: 'review-artifact', description: 'review', inputSchema: '{}', outputSchema: '{}' }],
+  };
+
+  function familyMesh(criticFamily: string): AgentMesh {
+    const critic = card({ ...criticBase, modelFamily: criticFamily });
+    const built = new AgentMesh(orchestratorCard.id, undefined, {
+      resolveProvenance: () => Promise.resolve(null),
+    });
+    for (const entry of [orchestratorCard, coder, critic]) {
+      built.register(worker(entry));
+    }
+    return built;
+  }
+
+  const buildStage = { id: 'build-api', capability: 'implement-api', skillId: 'build-api', payload: {} };
+
+  it('accepts a review from a different family', async () => {
+    const orchestrator = new Orchestrator(familyMesh('family-c'), pointVerifier(0.9));
+    const outcome = await orchestrator.runStage(buildStage);
+    expect(outcome.independent).toBe(true);
+    expect(outcome.accepted).toBe(true);
+  });
+
+  it('refuses a same-family review, records it, and never passes it', async () => {
+    const orchestrator = new Orchestrator(familyMesh('family-a'), pointVerifier(0.9));
+    const outcome = await orchestrator.runStage(buildStage);
+
+    expect(outcome.independent).toBe(false);
+    expect(outcome.accepted).toBe(false);
+    expect(outcome.reviewDetail).toMatch(/same-family, not independent/);
+    // A perfect verifier score cannot rescue it: the review could not vouch for the work.
+    expect(outcome.score).toBe(0);
+    expect(orchestrator.gate([outcome]).advanced).toBe(false);
+  });
+
+  it('prefers an independent reviewer when one exists', () => {
+    const mesh = familyMesh('family-a');
+    const independentCritic = card({ ...criticBase, id: 'agent:critic-independent', modelFamily: 'family-d' });
+    mesh.register(worker(independentCritic));
+
+    expect(mesh.reviewCandidateFor('agent:backend')).toEqual({
+      reviewer: independentCritic,
+      independent: true,
+    });
+    // The allowed set still names the same-family reviewer, so the fallback is visible rather than lost.
+    expect(mesh.allowedReviewersFor('agent:backend').map((entry) => entry.id).sort()).toEqual([
+      'agent:critic',
+      'agent:critic-independent',
+    ]);
+  });
+
+  it('refuses to admit a card that declares no family', () => {
+    const built = new AgentMesh(orchestratorCard.id, undefined, {
+      resolveProvenance: () => Promise.resolve(null),
+    });
+    built.register(worker(orchestratorCard));
+    expect(() => built.register(worker(card({ id: 'agent:ghost', role: 'backend', modelFamily: '  ' })))).toThrow(
+      /no declared modelFamily/,
+    );
+  });
+});
