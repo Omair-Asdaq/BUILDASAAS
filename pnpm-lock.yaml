@@ -482,6 +482,10 @@ importers:
         version: 22.20.4
 
   packages/research:
+    dependencies:
+      '@buildasaas/model-gateway':
+        specifier: workspace:*
+        version: link:../model-gateway
     devDependencies:
       '@types/node':
         specifier: ^22.10.0

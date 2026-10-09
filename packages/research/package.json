@@ -18,6 +18,9 @@
     "test": "vitest run",
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\""
   },
+  "dependencies": {
+    "@buildasaas/model-gateway": "workspace:*"
+  },
   "devDependencies": {
     "@types/node": "^22.10.0"
   }

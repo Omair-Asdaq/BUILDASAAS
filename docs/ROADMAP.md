@@ -164,6 +164,18 @@ Goal: defensible claims. Agent: Researcher (M). Tools: citation linker. Method: 
 sources/quotes to each claim and score. Output: `evidence_bundle`. Gate: 100% claims
 have ≥1 source. Telemetry: unsourced claim count.
 
+**Status (2026-10-09).** `packages/research/src/engineering.ts` carries the thin research-engineering
+rules: a finding is admitted only with a resolvable citation; a citation that has gone stale cannot
+carry an admission, and an unparseable date counts as stale; corroboration is counted over distinct
+hosts, so two pages on one host are one source and the depth is recorded as `single-source` when it
+is not reached; and two admitted findings that disagree on one topic are recorded as dissent with
+both sides kept. `GuardedSourceFetcher` is the only fetcher the package offers, and it runs the same
+outbound guard as the model gateway (`assertSafeOutboundUrl`) **before** the delegate, so a blocked
+url never becomes a request. Proof: `packages/research/src/engineering.test.ts` — 17 tests over
+fixtures, no live network. **Not done:** nothing yet calls `admitFinding`, so the pipeline's own
+evidence path is still the `gate()` check it always was, and no source is fetched in production
+because the real fetcher is injected by an application that does not exist.
+
 **Gate 1:** ranked, evidence-backed opportunity list approved by a human.
 
 ---
