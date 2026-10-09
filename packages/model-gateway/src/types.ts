@@ -44,6 +44,17 @@ export interface RouteTarget {
   model: string;
 }
 
+/**
+ * The identity of a route: the provider **and** the model that answers it. Two models behind one
+ * provider are two routes, so per-route accounting (`ProviderCostCaps`) and the cache keys treat
+ * them as distinct rather than interchangeable.
+ */
+export type RouteKey = `${ProviderId}|${string}`;
+
+export function routeKey(provider: ProviderId, model: string): RouteKey {
+  return `${provider}|${model}`;
+}
+
 export interface ProviderCompletionRequest {
   model: string;
   prompt: string;

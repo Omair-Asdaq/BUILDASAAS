@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { PolicyEngine } from '@buildasaas/policy';
 import { Tracer } from '@buildasaas/observability';
 import type { Span } from '@buildasaas/observability';
+import { routeKey } from '@buildasaas/model-gateway';
+import type { ProviderCostBudget, Transport } from '@buildasaas/model-gateway';
 import type {
   AcceptancePort,
   CheckResult,
@@ -20,10 +22,11 @@ import {
   AGENT_PATH_STAGES,
   SandboxAcceptance,
   createAgentPathHandlers,
+  createPathGateways,
   loadAgentPathWorkerConfig,
   loadReviewModelConfig,
 } from './agent-path.js';
-import type { AgentPathPorts, AgentPathWorkerConfig } from './agent-path.js';
+import type { AgentPathPorts, AgentPathWorkerConfig, ModelEnv } from './agent-path.js';
 
 const dirs: string[] = [];
 
@@ -280,6 +283,89 @@ describe('the reviewer model group (Phase 3b)', () => {
     expect(() => loadReviewModelConfig({ ...group, REVIEW_MODEL_PROVIDER: 'gemini' })).toThrow(
       /unsupported REVIEW_MODEL_PROVIDER/,
     );
+  });
+});
+
+describe('the reviewer route is wired to the reviewer’s model (Phase L1)', () => {
+  const coder: ModelEnv = {
+    provider: 'openai',
+    apiKey: 'k',
+    baseUrl: 'https://api.commandcode.ai',
+    model: 'coder-model',
+  };
+  const reviewer: ModelEnv = {
+    provider: 'anthropic',
+    apiKey: 'k',
+    baseUrl: 'https://api.anthropic.com',
+    model: 'reviewer-model',
+  };
+
+  function routedTransport(): { transport: Transport; urls: string[] } {
+    const urls: string[] = [];
+    const transport: Transport = (url) => {
+      urls.push(url);
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () =>
+          Promise.resolve({
+            choices: [{ message: { content: 'from-openai' } }],
+            content: [{ type: 'text', text: 'from-anthropic' }],
+            usage: { prompt_tokens: 1, completion_tokens: 1, input_tokens: 1, output_tokens: 1 },
+          }),
+        text: () => Promise.resolve(''),
+      });
+    };
+    return { transport, urls };
+  }
+
+  it('resolves a coder call to the coder’s model and a review call to the reviewer’s', async () => {
+    const { transport, urls } = routedTransport();
+    const gateways = createPathGateways({ coder, reviewer, tier: 'L', transport });
+
+    const coded = await gateways.coder.complete({ tier: 'L', prompt: 'code it' });
+    expect(coded.provider).toBe('openai');
+    expect(coded.model).toBe('coder-model');
+
+    const reviewed = await gateways.reviewer.complete({ tier: 'L', prompt: 'review it' });
+    expect(reviewed.provider).toBe('anthropic');
+    expect(reviewed.model).toBe('reviewer-model');
+
+    expect(urls).toEqual([
+      'https://api.commandcode.ai/v1/chat/completions',
+      'https://api.anthropic.com/v1/messages',
+    ]);
+  });
+
+  it('accounts both roles against one shared per-route budget, not one budget each', async () => {
+    const { transport } = routedTransport();
+    const same: ModelEnv = { provider: 'openai', apiKey: 'k', baseUrl: 'https://api.commandcode.ai', model: 'shared-model' };
+    const seen: string[] = [];
+    const caps: ProviderCostBudget = {
+      reserve: (route) => {
+        seen.push(`reserve:${route}`);
+      },
+      release: (route) => {
+        seen.push(`release:${route}`);
+      },
+      reconcile: (route) => {
+        seen.push(`reconcile:${route}`);
+      },
+    };
+    const gateways = createPathGateways({ coder: same, reviewer: same, tier: 'L', providerCaps: caps, transport });
+
+    await gateways.coder.complete({ tier: 'L', prompt: 'a' });
+    await gateways.reviewer.complete({ tier: 'L', prompt: 'b' });
+
+    const route = routeKey('openai', 'shared-model');
+    expect(seen).toEqual([
+      `reserve:${route}`,
+      `release:${route}`,
+      `reconcile:${route}`,
+      `reserve:${route}`,
+      `release:${route}`,
+      `reconcile:${route}`,
+    ]);
   });
 });
 

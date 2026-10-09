@@ -49,6 +49,7 @@ authority over irreversible, sensitive, and budgeted actions.
 | [0011](docs/adr/0011-retrieval-project-scope.md) | Knowledge retrieval is scoped to a project |
 | [0012](docs/adr/0012-agent-path.md) | The real agent path runs as stage handlers, with a bounded revision loop |
 | [0013](docs/adr/0013-second-provider-and-family-checked-review.md) | A second provider, family-checked review, and route-scoped caches |
+| [0014](docs/adr/0014-real-provider-gateway.md) | Per-route cost, reasoning tokens, bounded retries, and two wired routes |
 
 ## At a glance
 

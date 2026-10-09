@@ -168,7 +168,10 @@ without a container or a provider. `apps/worker/src/agent-path.ts` wires them in
 handler registry (the same registry `WORKER_HANDLERS` populates), composing a path **per run** so a
 run's plan, baseline and evidence stay together; the worker registers `plan`/`code`/`test`/`review`
 only when `AGENT_PATH_ROOT` is configured, and each run gets its own workspace under
-`<AGENT_PATH_ROOT>/runs/<runId>/`. The gated legs are:
+`<AGENT_PATH_ROOT>/runs/<runId>/`. The coder and the reviewer get **two gateways**, each routed at its
+own `{provider, model}` (`createPathGateways`), so a review call actually reaches the reviewer's model
+rather than the coder's; both share one per-route cost cap. See
+`docs/adr/0014-real-provider-gateway.md`. The gated legs are:
 
 - `apps/worker/src/agent-path.integration.test.ts` — the path through the worker against live Postgres
   and Redis (a fake model, sandbox and acceptance: this leg is about the durable path).

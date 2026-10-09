@@ -10,6 +10,11 @@ export interface ModelCallEntry {
   cached: boolean;
   /** How this call was served; `cached` is derived from `cacheKind !== 'none'`. */
   cacheKind: CacheKind;
+  /**
+   * Whether the call produced a completion. An attempt that failed *after* the provider answered is
+   * recorded as `'failed'` too, so the tokens a retry was charged for are visible rather than lost.
+   */
+  outcome: 'succeeded' | 'failed';
   /** Cost the provider would have charged for this response, had it been generated here. */
   savedUsd: number;
   savedTokensIn: number;
@@ -48,16 +53,21 @@ export class InMemoryCostLedger implements CostLedger {
     return this.entries.reduce((sum, entry) => sum + entry.tokensIn + entry.tokensOut, 0);
   }
 
+  // A failed attempt is a spend record, not a cache outcome, so it is excluded from the hit rate.
   hits(): number {
-    return this.entries.filter((entry) => entry.cacheKind !== 'none').length;
+    return this.entries.filter((entry) => entry.outcome === 'succeeded' && entry.cacheKind !== 'none')
+      .length;
   }
 
   misses(): number {
-    return this.entries.filter((entry) => entry.cacheKind === 'none').length;
+    return this.entries.filter((entry) => entry.outcome === 'succeeded' && entry.cacheKind === 'none')
+      .length;
   }
 
   hitRate(): number {
-    return this.entries.length === 0 ? 0 : this.hits() / this.entries.length;
+    // Over succeeded calls only: a failed attempt is a spend record, not a cache miss.
+    const succeeded = this.hits() + this.misses();
+    return succeeded === 0 ? 0 : this.hits() / succeeded;
   }
 
   /** Savings are additive: they are never folded into `totalUsd()`. */

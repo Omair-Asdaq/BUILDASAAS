@@ -74,8 +74,8 @@ const DEFAULT_TTL_MS = 15 * 60 * 1000;
 const MAX_ENTRIES = 500;
 
 /**
- * TTL cache keyed by `hash(task | role | stack | components | constraints | corpusFingerprint)`. The
- * fingerprint is the real invariant; the TTL is only a memory bound.
+ * TTL cache keyed by `hash(task | role | projectId | stack | components | constraints |
+ * corpusFingerprint)`. The fingerprint is the real invariant; the TTL is only a memory bound.
  */
 export class RetrievalCache {
   private readonly store = new Map<string, { value: RetrievalContext; at: number }>();

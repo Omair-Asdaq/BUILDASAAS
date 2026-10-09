@@ -11,6 +11,7 @@ import {
   TokenBudget,
   boundingPrice,
   estimateTokens,
+  routeKey,
   upperBoundCost,
 } from './index.js';
 import type { HttpResponse, Transport } from './index.js';
@@ -263,28 +264,69 @@ describe('model-gateway cache visibility', () => {
   });
 });
 
-describe('per-provider cost cap (Phase 3b)', () => {
+describe('per-route cost cap (Phase L1)', () => {
   const PRICING = [
     { provider: 'anthropic' as const, model: 'claude-sonnet-4-5', inputPerMillion: 3, outputPerMillion: 15 },
     { provider: 'openai' as const, model: 'gpt-4.1', inputPerMillion: 2, outputPerMillion: 8 },
+    { provider: 'openai' as const, model: 'gpt-4.1-mini', inputPerMillion: 0.4, outputPerMillion: 1.6 },
   ];
+  const CLAUDE = routeKey('anthropic', 'claude-sonnet-4-5');
+  const GPT = routeKey('openai', 'gpt-4.1');
+  const MINI = routeKey('openai', 'gpt-4.1-mini');
 
-  it('refuses a reservation that would cross the cap, per provider', () => {
-    const caps = new ProviderCostCaps({ anthropic: 0.01 });
-    caps.reserve('anthropic', 0.005);
-    expect(() => caps.reserve('anthropic', 0.006)).toThrow(/cost cap exceeded for 'anthropic'/);
-    // A different provider has its own accounting and its own headroom.
-    caps.reserve('openai', 5);
-    expect(caps.spentUsd('anthropic')).toBe(0);
+  it('refuses a reservation that would cross the cap, per route', () => {
+    const caps = new ProviderCostCaps({ [CLAUDE]: 0.01 });
+    caps.reserve(CLAUDE, 0.005);
+    expect(() => caps.reserve(CLAUDE, 0.006)).toThrow(/cost cap exceeded for 'anthropic\|claude-sonnet-4-5'/);
+    // A different route has its own accounting and its own headroom.
+    caps.reserve(GPT, 5);
+    expect(caps.spentUsd(CLAUDE)).toBe(0);
   });
 
-  it('returns a released reservation and records what was spent', () => {
-    const caps = new ProviderCostCaps({ anthropic: 0.01 });
-    caps.reserve('anthropic', 0.008);
-    caps.release('anthropic', 0.008);
-    caps.reconcile('anthropic', 0.002);
-    caps.reserve('anthropic', 0.007);
-    expect(caps.spentUsd('anthropic')).toBeCloseTo(0.002, 10);
+  it('keeps two models on one provider apart: separate caps, separate totals', () => {
+    const caps = new ProviderCostCaps({ [GPT]: 0.01, [MINI]: 0.02 });
+    caps.reserve(GPT, 0.006);
+    caps.release(GPT, 0.006);
+    caps.reconcile(GPT, 0.006);
+    caps.reserve(MINI, 0.015);
+    caps.release(MINI, 0.015);
+    caps.reconcile(MINI, 0.004);
+
+    expect(caps.spentUsd(GPT)).toBeCloseTo(0.006, 10);
+    expect(caps.spentUsd(MINI)).toBeCloseTo(0.004, 10);
+    // The GPT route is now at 0.006 of its 0.01; MINI's spend does not consume that headroom.
+    expect(() => caps.reserve(GPT, 0.005)).toThrow(/cost cap exceeded/);
+    caps.reserve(MINI, 0.015);
+  });
+
+  it('stops a runaway on one route at its own cap and leaves the other route alone', async () => {
+    const { transport, calls } = makeTransport();
+    const caps = new ProviderCostCaps({ [GPT]: 0.001 });
+    const ledger = new InMemoryCostLedger();
+    const gateway = new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport }) },
+      routes: {
+        M: [{ provider: 'openai', model: 'gpt-4.1' }],
+        L: [{ provider: 'openai', model: 'gpt-4.1-mini' }],
+      },
+      providerCaps: caps,
+      ledger,
+      pricing: PRICING,
+    });
+
+    // The run on the capped route is stopped before it reaches the provider.
+    await expect(gateway.complete({ tier: 'M', prompt: 'hi', maxTokens: 1000 })).rejects.toBeInstanceOf(
+      AllProvidersFailedError,
+    );
+    expect(calls).toHaveLength(0);
+    expect(caps.spentUsd(GPT)).toBe(0);
+
+    // The other model behind the same provider still has its own, untouched headroom.
+    const ok = await gateway.complete({ tier: 'L', prompt: 'hi', maxTokens: 1000 });
+    expect(ok.model).toBe('gpt-4.1-mini');
+    expect(calls).toHaveLength(1);
+    expect(caps.spentUsd(MINI)).toBeGreaterThan(0);
+    expect(caps.spentUsd(GPT)).toBe(0);
   });
 
   it('bounds an unpriced model by the provider’s most expensive known rate', () => {
@@ -299,7 +341,7 @@ describe('per-provider cost cap (Phase 3b)', () => {
     const gateway = new DefaultModelGateway({
       providers: { anthropic: new AnthropicAdapter({ apiKey: 'k', transport }) },
       routes: { M: [{ provider: 'anthropic', model: 'claude-sonnet-4-5' }] },
-      providerCaps: new ProviderCostCaps({ anthropic: 0.005 }),
+      providerCaps: new ProviderCostCaps({ [CLAUDE]: 0.005 }),
       pricing: PRICING,
     });
 
@@ -322,8 +364,8 @@ describe('per-provider cost cap (Phase 3b)', () => {
           { provider: 'openai', model: 'gpt-4.1' },
         ],
       },
-      // Only the first provider is capped, and its cap is below one reservation.
-      providerCaps: new ProviderCostCaps({ anthropic: 0.005 }),
+      // Only the first route is capped, and its cap is below one reservation.
+      providerCaps: new ProviderCostCaps({ [CLAUDE]: 0.005 }),
       pricing: PRICING,
     });
 
@@ -336,11 +378,187 @@ describe('per-provider cost cap (Phase 3b)', () => {
     const gateway = new DefaultModelGateway({
       providers: { anthropic: new AnthropicAdapter({ apiKey: 'k', transport }) },
       routes: { M: [{ provider: 'anthropic', model: 'claude-sonnet-4-5' }] },
-      providerCaps: new ProviderCostCaps({ anthropic: 1 }),
+      providerCaps: new ProviderCostCaps({ [CLAUDE]: 1 }),
       pricing: [{ provider: 'openai', model: 'gpt-4.1', inputPerMillion: 2, outputPerMillion: 8 }],
     });
 
     await expect(gateway.complete({ tier: 'M', prompt: 'hi' })).rejects.toThrow(/no pricing for provider/);
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe('reasoning tokens (Phase L1)', () => {
+  const PRICING = [
+    { provider: 'openai' as const, model: 'gpt-4.1', inputPerMillion: 2, outputPerMillion: 8 },
+  ];
+
+  it('counts reasoning tokens as output tokens in the result, the ledger and the budget', async () => {
+    const transport: Transport = () =>
+      Promise.resolve(
+        jsonResponse(200, {
+          choices: [{ message: { content: 'hello' } }],
+          usage: {
+            prompt_tokens: 100,
+            completion_tokens: 10,
+            completion_tokens_details: { reasoning_tokens: 40 },
+          },
+        }),
+      );
+    const ledger = new InMemoryCostLedger();
+    const budget = new TokenBudget(1_000_000);
+    const gateway = new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport }) },
+      routes: { M: [{ provider: 'openai', model: 'gpt-4.1' }] },
+      ledger,
+      budget,
+      pricing: PRICING,
+    });
+
+    const result = await gateway.complete({ tier: 'M', prompt: 'hi' });
+
+    expect(result.tokensOut).toBe(50);
+    // 100/1e6 * 2 + 50/1e6 * 8 = 0.0002 + 0.0004
+    expect(result.costUsd).toBeCloseTo(0.0006, 10);
+    expect(ledger.entries[0]?.tokensOut).toBe(50);
+    expect(ledger.totalUsd()).toBeCloseTo(0.0006, 10);
+    // The budget sees them too: a budget blind to reasoning under-counts every call.
+    expect(budget.spentTokens).toBe(150);
+    expect(budget.reservedTokens).toBe(0);
+  });
+});
+
+describe('429/5xx retry with backoff (Phase L1)', () => {
+  const PRICING = [
+    { provider: 'openai' as const, model: 'gpt-4.1', inputPerMillion: 2, outputPerMillion: 8 },
+  ];
+  const GPT = routeKey('openai', 'gpt-4.1');
+  const ok = (promptTokens: number, completionTokens: number): HttpResponse =>
+    jsonResponse(200, {
+      choices: [{ message: { content: 'hello' } }],
+      usage: { prompt_tokens: promptTokens, completion_tokens: completionTokens },
+    });
+
+  function background(): { sleeps: number[]; sleep: (ms: number) => Promise<void> } {
+    const sleeps: number[] = [];
+    return { sleeps, sleep: (ms: number): Promise<void> => {
+      sleeps.push(ms);
+      return Promise.resolve();
+    } };
+  }
+
+  it('retries a 429, charges both attempts, and records both in the ledger and the cap', async () => {
+    const { sleeps, sleep } = background();
+    const calls: number[] = [];
+    const transport: Transport = () => {
+      calls.push(1);
+      return Promise.resolve(
+        calls.length === 1
+          ? jsonResponse(429, {
+              error: { message: 'rate limited' },
+              usage: { prompt_tokens: 20, completion_tokens: 2 },
+            })
+          : ok(100, 10),
+      );
+    };
+    const ledger = new InMemoryCostLedger();
+    const caps = new ProviderCostCaps({ [GPT]: 1 });
+    const gateway = new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport }) },
+      routes: { M: [{ provider: 'openai', model: 'gpt-4.1' }] },
+      ledger,
+      providerCaps: caps,
+      pricing: PRICING,
+      retry: { maxAttempts: 3, baseDelayMs: 100 },
+      sleep,
+    });
+
+    const result = await gateway.complete({ tier: 'M', prompt: 'hi' });
+    expect(result.tokensOut).toBe(10);
+    expect(calls).toHaveLength(2);
+    // Exponential backoff, once, and only inside the bounded retry policy.
+    expect(sleeps).toEqual([100]);
+
+    // Both attempts are recorded: the failed one is a spend record, never a free retry.
+    expect(ledger.entries).toHaveLength(2);
+    expect(ledger.entries[0]?.outcome).toBe('failed');
+    expect(ledger.entries[0]?.tokensIn).toBe(20);
+    expect(ledger.entries[1]?.outcome).toBe('succeeded');
+    const expected = (20 / 1e6) * 2 + (2 / 1e6) * 8 + (100 / 1e6) * 2 + (10 / 1e6) * 8;
+    expect(ledger.totalUsd()).toBeCloseTo(expected, 10);
+    expect(caps.spentUsd(GPT)).toBeCloseTo(expected, 10);
+    // Neither reservation leaked: a settled attempt leaves no headroom consumed but its real cost.
+    expect(caps.spentUsd(GPT)).toBeLessThan(1);
+  });
+
+  it('throws once the retries are exhausted, and the attempts stay bounded', async () => {
+    const { sleeps, sleep } = background();
+    let calls = 0;
+    const transport: Transport = () => {
+      calls += 1;
+      return Promise.resolve(jsonResponse(429, { error: { message: 'rate limited' } }));
+    };
+    const gateway = new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport }) },
+      routes: { M: [{ provider: 'openai', model: 'gpt-4.1' }] },
+      pricing: PRICING,
+      retry: { maxAttempts: 3, baseDelayMs: 100 },
+      sleep,
+    });
+
+    await expect(gateway.complete({ tier: 'M', prompt: 'hi' })).rejects.toBeInstanceOf(
+      AllProvidersFailedError,
+    );
+    expect(calls).toBe(3);
+    expect(sleeps).toEqual([100, 200]);
+  });
+
+  it('never retries a malformed body: it is a failed step, not a flake', async () => {
+    let calls = 0;
+    const transport: Transport = () => {
+      calls += 1;
+      return Promise.resolve(jsonResponse(200, 'not an object'));
+    };
+    const gateway = new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport }) },
+      routes: { M: [{ provider: 'openai', model: 'gpt-4.1' }] },
+      pricing: PRICING,
+    });
+
+    await expect(gateway.complete({ tier: 'M', prompt: 'hi' })).rejects.toThrow(/malformed response body/);
+    expect(calls).toBe(1);
+  });
+
+  it('retries a 5xx as well', async () => {
+    const { sleeps, sleep } = background();
+    let calls = 0;
+    const transport: Transport = () => {
+      calls += 1;
+      return Promise.resolve(
+        calls === 1 ? jsonResponse(503, { error: { message: 'unavailable' } }) : ok(10, 5),
+      );
+    };
+    const gateway = new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport }) },
+      routes: { M: [{ provider: 'openai', model: 'gpt-4.1' }] },
+      pricing: PRICING,
+      retry: { maxAttempts: 2, baseDelayMs: 10 },
+      sleep,
+    });
+
+    const result = await gateway.complete({ tier: 'M', prompt: 'hi' });
+    expect(result.text).toBe('hello');
+    expect(calls).toBe(2);
+    expect(sleeps).toEqual([10]);
+  });
+
+  it('refuses an invalid retry policy at construction', () => {
+    expect(
+      () =>
+        new DefaultModelGateway({
+          providers: {},
+          routes: {},
+          retry: { maxAttempts: 0, baseDelayMs: 10 },
+        }),
+    ).toThrow(/retry.maxAttempts must be an integer >= 1/);
   });
 });

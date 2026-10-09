@@ -1,4 +1,5 @@
 import { ProviderError } from '../errors.js';
+import type { ProviderUsage } from '../errors.js';
 import type { ProviderAdapter, ProviderCompletionRequest, ProviderCompletionResponse } from '../types.js';
 import { toFiniteInt } from '../transport.js';
 import type { Transport } from '../transport.js';
@@ -10,15 +11,37 @@ export interface OpenAiAdapterConfig {
   embedModel?: string;
 }
 
+interface OpenAiUsage {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  /** Reasoning tokens are billed like output tokens and are reported *beside* `completion_tokens`. */
+  completion_tokens_details?: { reasoning_tokens?: number };
+}
+
 interface ChatCompletionResponse {
   choices?: { message?: { content?: string } }[];
-  usage?: { prompt_tokens?: number; completion_tokens?: number };
+  usage?: OpenAiUsage;
   error?: { message?: string };
 }
 
 interface EmbeddingResponse {
   data?: { embedding?: number[] }[];
   error?: { message?: string };
+}
+
+/**
+ * The usage a response reports, or `null` when it reports none. Reasoning tokens are folded into
+ * `tokensOut`: they are charged at the output rate but are absent from `completion_tokens`, so a
+ * budget, cap or ledger that ignored them would under-count every reasoning call.
+ */
+function usageOf(usage: OpenAiUsage | undefined): ProviderUsage | null {
+  if (usage === undefined || usage === null) {
+    return null;
+  }
+  const tokensIn = toFiniteInt(usage.prompt_tokens);
+  const tokensOut =
+    toFiniteInt(usage.completion_tokens) + toFiniteInt(usage.completion_tokens_details?.reasoning_tokens);
+  return tokensIn === 0 && tokensOut === 0 ? null : { tokensIn, tokensOut };
 }
 
 /** OpenAI chat-completions + embeddings adapter. */
@@ -63,19 +86,26 @@ export class OpenAiAdapter implements ProviderAdapter {
 
     const raw = await response.json();
     if (typeof raw !== 'object' || raw === null) {
-      throw new ProviderError('openai', response.status, 'malformed response body');
+      throw new ProviderError('openai', response.status, 'malformed response body', null, true);
     }
     const data = raw as ChatCompletionResponse;
 
     if (!response.ok) {
-      throw new ProviderError('openai', response.status, data.error?.message ?? 'openai request failed');
+      // A provider that answers with an error can still report usage; it is kept so it is charged.
+      throw new ProviderError(
+        'openai',
+        response.status,
+        data.error?.message ?? 'openai request failed',
+        usageOf(data.usage),
+      );
     }
 
     const content = data.choices?.[0]?.message?.content;
+    const usage = usageOf(data.usage);
     return {
       text: typeof content === 'string' ? content : '',
-      tokensIn: toFiniteInt(data.usage?.prompt_tokens),
-      tokensOut: toFiniteInt(data.usage?.completion_tokens),
+      tokensIn: usage?.tokensIn ?? 0,
+      tokensOut: usage?.tokensOut ?? 0,
     };
   }
 
@@ -91,7 +121,7 @@ export class OpenAiAdapter implements ProviderAdapter {
 
     const raw = await response.json();
     if (typeof raw !== 'object' || raw === null) {
-      throw new ProviderError('openai', response.status, 'malformed response body');
+      throw new ProviderError('openai', response.status, 'malformed response body', null, true);
     }
     const data = raw as EmbeddingResponse;
 

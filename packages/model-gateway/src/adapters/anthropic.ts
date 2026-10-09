@@ -1,4 +1,5 @@
 import { ProviderError } from '../errors.js';
+import type { ProviderUsage } from '../errors.js';
 import type { ProviderAdapter, ProviderCompletionRequest, ProviderCompletionResponse } from '../types.js';
 import { toFiniteInt } from '../transport.js';
 import type { Transport } from '../transport.js';
@@ -13,6 +14,16 @@ interface AnthropicMessagesResponse {
   content?: { type?: string; text?: string }[];
   usage?: { input_tokens?: number; output_tokens?: number };
   error?: { message?: string };
+}
+
+/** The usage a response reports, or `null` when it reports none. */
+function usageOf(usage: AnthropicMessagesResponse['usage']): ProviderUsage | null {
+  if (usage === undefined || usage === null) {
+    return null;
+  }
+  const tokensIn = toFiniteInt(usage.input_tokens);
+  const tokensOut = toFiniteInt(usage.output_tokens);
+  return tokensIn === 0 && tokensOut === 0 ? null : { tokensIn, tokensOut };
 }
 
 /** Anthropic Messages API adapter. */
@@ -50,7 +61,7 @@ export class AnthropicAdapter implements ProviderAdapter {
 
     const raw = await response.json();
     if (typeof raw !== 'object' || raw === null) {
-      throw new ProviderError('anthropic', response.status, 'malformed response body');
+      throw new ProviderError('anthropic', response.status, 'malformed response body', null, true);
     }
     const data = raw as AnthropicMessagesResponse;
 
@@ -60,6 +71,7 @@ export class AnthropicAdapter implements ProviderAdapter {
         'anthropic',
         response.status,
         data.error?.message ?? 'anthropic request failed',
+        usageOf(data.usage),
       );
     }
 

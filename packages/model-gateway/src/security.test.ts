@@ -68,6 +68,25 @@ describe('token budget validation', () => {
     const budget = new TokenBudget(1000);
     expect(() => budget.reserve(Number.NaN)).toThrow(/invalid token estimate/);
     expect(() => budget.reserve(-10)).toThrow(/invalid token estimate/);
-    expect(() => budget.reconcile(Number.NaN)).toThrow(/invalid token usage/);
+    expect(() => budget.release(Number.NaN)).toThrow(/invalid token estimate/);
+    expect(() => budget.reconcile(10, Number.NaN)).toThrow(/invalid token usage/);
+  });
+
+  it('returns a released reservation so a failed attempt does not consume headroom', () => {
+    const budget = new TokenBudget(100);
+    budget.reserve(80);
+    budget.release(80);
+    budget.reserve(80); // would throw if the first reservation had leaked
+    expect(() => budget.reserve(80)).toThrow(/token budget exceeded/);
+  });
+
+  it('settles a reservation on reconcile and leaves nothing reserved', () => {
+    const budget = new TokenBudget(100);
+    budget.reserve(80);
+    budget.reconcile(80, 50);
+    expect(budget.reservedTokens).toBe(0);
+    expect(budget.spentTokens).toBe(50);
+    budget.reserve(50);
+    expect(budget.reservedTokens).toBe(50);
   });
 });

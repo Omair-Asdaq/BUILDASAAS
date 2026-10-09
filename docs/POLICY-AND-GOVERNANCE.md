@@ -85,6 +85,12 @@ These always require a human decision (irreversible, sensitive, or costly):
 - Every `model_call`, sandbox, and infra cost writes a `budget_entry`.
 - Approaching a cap raises an alert; exceeding it blocks further spend and requests
   approval. No agent can raise its own budget.
+- **At the gateway**, the cap is per **route** (`provider|model`) and is a hard ceiling taken as an
+  upper bound *before* the call: a reservation that would cross it refuses the call rather than
+  spending. Every attempt settles its own reservation, and an attempt that failed after the provider
+  answered is charged for the usage it reported — so a retry is never free. Reasoning tokens count as
+  output tokens. A malformed response is a failed step, never a retried one
+  (`docs/adr/0014-real-provider-gateway.md`).
 
 ## 5. Secrets
 

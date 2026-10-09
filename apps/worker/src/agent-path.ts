@@ -9,8 +9,16 @@ import {
   OpenAiAdapter,
   ProviderCostCaps,
   defaultTransport,
+  routeKey,
 } from '@buildasaas/model-gateway';
-import type { ModelGateway, ProviderAdapter, ProviderId } from '@buildasaas/model-gateway';
+import type {
+  ModelGateway,
+  ProviderAdapter,
+  ProviderCostBudget,
+  ProviderId,
+  RouteKey,
+  Transport,
+} from '@buildasaas/model-gateway';
 import { DockerSandboxRunner } from '@buildasaas/sandbox';
 import type { SandboxRunner } from '@buildasaas/sandbox';
 import { FileWorkspace, buildAgentPath } from '@buildasaas/runtime';
@@ -309,14 +317,14 @@ export function loadReviewModelConfig(env: NodeJS.ProcessEnv = process.env): Mod
 }
 
 /**
- * A USD ceiling applied to every provider the agent path uses. Each provider is accounted for
- * separately, so one provider cannot consume the other's headroom; the bound is computed from that
- * provider's own pricing entries (`docs/CACHING.md` §6).
+ * A USD ceiling applied to every route the agent path uses. Each route (`provider|model`) is
+ * accounted for separately, so one model cannot consume another's headroom; the bound is computed
+ * from that route's own pricing entries (`docs/CACHING.md` §6).
  */
 function readCostCaps(
   env: NodeJS.ProcessEnv,
-  providers: readonly ProviderId[],
-): Partial<Record<ProviderId, number>> | undefined {
+  routes: readonly RouteKey[],
+): Partial<Record<RouteKey, number>> | undefined {
   const raw = (env.MODEL_COST_CAP_USD ?? '').trim();
   if (raw === '') {
     return undefined;
@@ -325,9 +333,9 @@ function readCostCaps(
   if (!Number.isFinite(value) || value <= 0) {
     throw new Error(`MODEL_COST_CAP_USD must be a positive number of USD (got '${raw}')`);
   }
-  const caps: Partial<Record<ProviderId, number>> = {};
-  for (const provider of new Set(providers)) {
-    caps[provider] = value;
+  const caps: Partial<Record<RouteKey, number>> = {};
+  for (const route of new Set(routes)) {
+    caps[route] = value;
   }
   return caps;
 }
@@ -335,28 +343,44 @@ function readCostCaps(
 function adapterFor(
   provider: ProviderId,
   config: { apiKey: string; baseUrl: string },
+  transport: Transport,
 ): ProviderAdapter {
   return provider === 'anthropic'
-    ? new AnthropicAdapter({ apiKey: config.apiKey, baseUrl: config.baseUrl, transport: defaultTransport })
-    : new OpenAiAdapter({ apiKey: config.apiKey, baseUrl: config.baseUrl, transport: defaultTransport });
+    ? new AnthropicAdapter({ apiKey: config.apiKey, baseUrl: config.baseUrl, transport })
+    : new OpenAiAdapter({ apiKey: config.apiKey, baseUrl: config.baseUrl, transport });
 }
 
 function gatewayFor(
-  coder: ModelEnv,
-  reviewer: ModelEnv,
+  model: ModelEnv,
   tier: ModelTier,
-  caps: Partial<Record<ProviderId, number>> | undefined,
+  providerCaps: ProviderCostBudget | undefined,
+  transport: Transport,
 ): ModelGateway {
-  const providers: Partial<Record<ProviderId, ProviderAdapter>> = {};
-  providers[coder.provider] = adapterFor(coder.provider, coder);
-  if (reviewer.provider !== coder.provider || reviewer.apiKey !== coder.apiKey || reviewer.baseUrl !== coder.baseUrl) {
-    providers[reviewer.provider] = adapterFor(reviewer.provider, reviewer);
-  }
   return new DefaultModelGateway({
-    providers,
-    routes: { [tier]: [{ provider: coder.provider, model: coder.model }] },
-    ...(caps === undefined ? {} : { providerCaps: new ProviderCostCaps(caps) }),
+    providers: { [model.provider]: adapterFor(model.provider, model, transport) },
+    routes: { [tier]: [{ provider: model.provider, model: model.model }] },
+    ...(providerCaps === undefined ? {} : { providerCaps }),
   });
+}
+
+/**
+ * Two gateways — one per role — each routed at its own `{provider, model}`. A single gateway routed
+ * at the coder's model answers a **review** call with the coder's model, so the declared-family
+ * independence claim describes configuration that the call does not follow (L0 gap; Phase L1). Both
+ * gateways share one `providerCaps` so a run's ceilings hold across roles, not per role.
+ */
+export function createPathGateways(input: {
+  coder: ModelEnv;
+  reviewer: ModelEnv;
+  tier: ModelTier;
+  providerCaps?: ProviderCostBudget;
+  transport?: Transport;
+}): { coder: ModelGateway; reviewer: ModelGateway } {
+  const transport = input.transport ?? defaultTransport;
+  return {
+    coder: gatewayFor(input.coder, input.tier, input.providerCaps, transport),
+    reviewer: gatewayFor(input.reviewer, input.tier, input.providerCaps, transport),
+  };
 }
 
 export interface AgentPathRuntimeDeps {
@@ -365,10 +389,10 @@ export interface AgentPathRuntimeDeps {
 }
 
 /**
- * The default ports: the real gateway, the Docker sandbox, Postgres-backed memory. The reviewer's
- * slot uses `REVIEW_MODEL_*` when it is configured and the coder's model otherwise — a declared
- * family that shares a model is still reported "not independent" by the path, so the degraded case
- * cannot pass.
+ * The default ports: two gateways (coder and reviewer, each routed at its own model), the Docker
+ * sandbox, Postgres-backed memory. The reviewer's slot uses `REVIEW_MODEL_*` when it is configured
+ * and the coder's model otherwise — a declared family that shares a model is still reported "not
+ * independent" by the path, so the degraded case cannot pass.
  */
 export function defaultAgentPathPorts(
   env: NodeJS.ProcessEnv,
@@ -381,11 +405,20 @@ export function defaultAgentPathPorts(
     throw new Error('MODEL_API_KEY, MODEL_BASE_URL and MODEL_NAME are required when the agent path is configured');
   }
   const reviewer = loadReviewModelConfig(env) ?? coder;
-  const gateway = gatewayFor(coder, reviewer, tier, readCostCaps(env, [coder.provider, reviewer.provider]));
+  const caps = readCostCaps(env, [
+    routeKey(coder.provider, coder.model),
+    routeKey(reviewer.provider, reviewer.model),
+  ]);
+  const gateways = createPathGateways({
+    coder,
+    reviewer,
+    tier,
+    ...(caps === undefined ? {} : { providerCaps: new ProviderCostCaps(caps) }),
+  });
 
   return {
-    coder: { family: config.coderFamily, tier, model: gateway },
-    reviewer: { family: config.reviewerFamily, tier, model: gateway },
+    coder: { family: config.coderFamily, tier, model: gateways.coder },
+    reviewer: { family: config.reviewerFamily, tier, model: gateways.reviewer },
     policy: deps.policy,
     runner: new DockerSandboxRunner(),
     acceptance: new SandboxAcceptance(

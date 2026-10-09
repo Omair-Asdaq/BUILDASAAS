@@ -1,6 +1,6 @@
 import type { ModelTier } from '@buildasaas/shared-types';
 
-import { AllProvidersFailedError, GatewayError } from './errors.js';
+import { AllProvidersFailedError, GatewayError, ProviderError } from './errors.js';
 import { InMemoryCompletionCache, completionCacheKey } from './cache.js';
 import type { CompletionCache } from './cache.js';
 import { InMemoryEmbeddingCache } from './embedding-cache.js';
@@ -11,6 +11,7 @@ import { DEFAULT_PRICING, boundingPrice, computeCost, upperBoundCost } from './p
 import type { ModelPrice } from './pricing.js';
 import type { BudgetCheck, ProviderCostBudget } from './budget.js';
 import type { SemanticCache } from './semantic-cache.js';
+import { routeKey } from './types.js';
 import type {
   CompletionRequest,
   CompletionResult,
@@ -63,16 +64,41 @@ export interface ModelGatewayConfig {
   ledger?: CostLedger;
   budget?: BudgetCheck;
   /**
-   * A USD ceiling **per provider** (Phase 3b). Off unless provided. When set, a provider whose cost
-   * cannot be bounded — one with no pricing entry at all — is refused rather than called unpriced.
+   * A USD ceiling **per route** (`provider|model`, Phase L1). Off unless provided. When set, a route
+   * whose cost cannot be bounded — one with no pricing entry at all — is refused rather than called
+   * unpriced.
    */
   providerCaps?: ProviderCostBudget;
   pricing?: readonly ModelPrice[];
   /** Provider preference order for embeddings. Defaults to the configured providers. */
   embedOrder?: ProviderId[];
+  /** 429/5xx retry policy. Defaults to {@link DEFAULT_RETRY_POLICY}. */
+  retry?: RetryPolicy;
+  /** Injectable sleep so a test can exercise backoff without waiting. */
+  sleep?: (ms: number) => Promise<void>;
   now?: () => number;
   /** Optional trace span the gateway annotates with `cache.*` attributes. */
   span?: CacheSpan;
+}
+
+/** Bounded retry for a target that answered 429 or 5xx. */
+export interface RetryPolicy {
+  /** Total attempts per target, including the first. 1 disables retrying. */
+  maxAttempts: number;
+  /** Base delay for exponential backoff: the nth retry waits `baseDelayMs * 2 ** (n - 1)`. */
+  baseDelayMs: number;
+}
+
+export const DEFAULT_RETRY_POLICY: RetryPolicy = { maxAttempts: 3, baseDelayMs: 250 };
+
+/**
+ * A 429 or a 5xx is worth another attempt — the provider is briefly unable, not wrong. A malformed
+ * body and every other status are **failed steps**: retrying them would only spend twice.
+ */
+function isRetryable(error: unknown): boolean {
+  return (
+    error instanceof ProviderError && !error.malformed && (error.status === 429 || error.status >= 500)
+  );
 }
 
 export interface ModelGateway {
@@ -106,6 +132,8 @@ export class DefaultModelGateway implements ModelGateway {
   private readonly providerCaps: ProviderCostBudget | undefined;
   private readonly pricing: readonly ModelPrice[];
   private readonly embedOrder: ProviderId[];
+  private readonly retry: RetryPolicy;
+  private readonly sleep: (ms: number) => Promise<void>;
   private readonly now: () => number;
   private readonly span: CacheSpan | undefined;
   private embeddingSavedTokens = 0;
@@ -123,6 +151,15 @@ export class DefaultModelGateway implements ModelGateway {
     this.providerCaps = config.providerCaps;
     this.pricing = config.pricing ?? DEFAULT_PRICING;
     this.embedOrder = config.embedOrder ?? (Object.keys(config.providers) as ProviderId[]);
+    const retry = config.retry ?? DEFAULT_RETRY_POLICY;
+    if (!Number.isInteger(retry.maxAttempts) || retry.maxAttempts < 1) {
+      throw new GatewayError(`retry.maxAttempts must be an integer >= 1 (got ${String(retry.maxAttempts)})`);
+    }
+    if (!Number.isFinite(retry.baseDelayMs) || retry.baseDelayMs < 0) {
+      throw new GatewayError(`retry.baseDelayMs must be non-negative (got ${String(retry.baseDelayMs)})`);
+    }
+    this.retry = retry;
+    this.sleep = config.sleep ?? ((ms): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms)));
     this.now = config.now ?? ((): number => Date.now());
     this.span = config.span;
   }
@@ -174,9 +211,8 @@ export class DefaultModelGateway implements ModelGateway {
       }
     }
 
-    // Reserve budget only for calls that will actually hit a provider.
-    this.budget?.reserve(estimateTokens(request));
-
+    // Reserve budget only for calls that will actually hit a provider. The reservation is taken per
+    // attempt inside `callTarget`, so a retry's own tokens are bounded as well.
     const attempts: { provider: string; reason: string }[] = [];
 
     for (const target of targets) {
@@ -186,12 +222,44 @@ export class DefaultModelGateway implements ModelGateway {
         continue;
       }
 
-      // The reservation is an upper bound taken before the call, so this provider's cap can only be
-      // crossed by rounding. A provider whose cost cannot be bounded at all is refused rather than
-      // called unpriced — an unbounded call is the runaway the cap exists to stop (Phase 3b).
-      let reservation: number | undefined;
+      // May throw `BudgetExceededError`: a hard token ceiling refuses the call rather than letting a
+      // fallback chain spend beside an exhausted budget.
+      const estimate = estimateTokens(request);
+      this.budget?.reserve(estimate);
+
+      const outcome = await this.callTarget(request, target, adapter, estimate, embedding);
+      if (outcome.ok) {
+        return outcome.result;
+      }
+      attempts.push({ provider: target.provider, reason: outcome.reason });
+    }
+
+    throw new AllProvidersFailedError(attempts);
+  }
+
+  /**
+   * One target, retried up to `retry.maxAttempts` on a 429 or 5xx with exponential backoff. Every
+   * attempt settles its own reservation: a success is charged at its real cost, a failure that still
+   * reported usage is charged for those tokens, and an attempt that never reached the provider
+   * returns its reservation. A malformed body is never retried — it is a failed step, not a flake.
+   */
+  private async callTarget(
+    request: CompletionRequest,
+    target: RouteTarget,
+    adapter: ProviderAdapter,
+    estimate: number,
+    embedding: number[] | undefined,
+  ): Promise<{ ok: true; result: CompletionResult } | { ok: false; reason: string }> {
+    const route = routeKey(target.provider, target.model);
+    let reason = 'unknown error';
+
+    for (let attempt = 1; attempt <= this.retry.maxAttempts; attempt += 1) {
       const started = this.now();
+      let reservation: number | undefined;
       try {
+        // The reservation is an upper bound taken before the call, so this route's cap can only be
+        // crossed by rounding. A route whose cost cannot be bounded at all is refused rather than
+        // called unpriced — an unbounded call is the runaway the cap exists to stop (Phase 3b).
         reservation = this.reserveProviderCost(request, target);
         const response = await adapter.complete(this.toProviderRequest(request, target.model));
         const latencyMs = this.now() - started;
@@ -203,7 +271,7 @@ export class DefaultModelGateway implements ModelGateway {
           response.tokensOut,
         );
 
-        this.budget?.reconcile(response.tokensIn + response.tokensOut);
+        this.budget?.reconcile(estimate, response.tokensIn + response.tokensOut);
         this.reconcileProviderCost(target, reservation, costUsd);
         this.ledger.record({
           provider: target.provider,
@@ -212,6 +280,7 @@ export class DefaultModelGateway implements ModelGateway {
           tokensOut: response.tokensOut,
           cached: cachedFromKind('none'),
           cacheKind: 'none',
+          outcome: 'succeeded',
           savedUsd: 0,
           savedTokensIn: 0,
           savedTokensOut: 0,
@@ -239,21 +308,53 @@ export class DefaultModelGateway implements ModelGateway {
           this.semanticCache?.insert(request, embedding, target, result);
         }
         this.annotate('none', false, 0, null);
-        return result;
+        return { ok: true, result };
       } catch (error) {
-        // The attempt did not reach the provider (the adapter throws on failure), so its reservation
-        // is returned rather than left to consume a later call's headroom.
-        if (reservation !== undefined) {
-          this.providerCaps?.release(target.provider, reservation);
+        const latencyMs = this.now() - started;
+        const reported = error instanceof ProviderError ? error.usage : null;
+        if (reported !== null) {
+          // The provider answered, so it charged for those tokens even though the call failed.
+          // Releasing the reservation without reconciling would have made the retry free (L0 gap (e)).
+          this.budget?.reconcile(estimate, reported.tokensIn + reported.tokensOut);
+          const costUsd = computeCost(
+            this.pricing,
+            target.provider,
+            target.model,
+            reported.tokensIn,
+            reported.tokensOut,
+          );
+          this.reconcileProviderCost(target, reservation, costUsd);
+          this.ledger.record({
+            provider: target.provider,
+            model: target.model,
+            tokensIn: reported.tokensIn,
+            tokensOut: reported.tokensOut,
+            cached: false,
+            cacheKind: 'none',
+            outcome: 'failed',
+            savedUsd: 0,
+            savedTokensIn: 0,
+            savedTokensOut: 0,
+            latencyMs,
+            costUsd,
+            promptVersion: request.promptVersion ?? null,
+          });
+        } else {
+          // The attempt did not spend: return its reservation rather than leave it to occupy a later
+          // call's headroom.
+          this.budget?.release(estimate);
+          if (reservation !== undefined) {
+            this.providerCaps?.release(route, reservation);
+          }
         }
-        attempts.push({
-          provider: target.provider,
-          reason: error instanceof Error ? error.message : 'unknown error',
-        });
+        reason = error instanceof Error ? error.message : 'unknown error';
+        if (!isRetryable(error) || attempt === this.retry.maxAttempts) {
+          break;
+        }
+        await this.sleep(this.retry.baseDelayMs * 2 ** (attempt - 1));
       }
     }
-
-    throw new AllProvidersFailedError(attempts);
+    return { ok: false, reason };
   }
 
   async embed(text: string): Promise<number[]> {
@@ -326,9 +427,9 @@ export class DefaultModelGateway implements ModelGateway {
   }
 
   /**
-   * Reserves a provider's upper-bound cost, or `undefined` when no cap is configured. The bound uses
+   * Reserves a route's upper-bound cost, or `undefined` when no cap is configured. The bound uses
    * the model's own price when it has one and the provider's most expensive known rate otherwise, so
-   * an unknown model cannot slip past the cap at a computed cost of zero. A provider with no pricing
+   * an unknown model cannot slip past the cap at a computed cost of zero. A route with no pricing
    * entry at all cannot be bounded, so it is refused rather than called unpriced.
    */
   private reserveProviderCost(request: CompletionRequest, target: RouteTarget): number | undefined {
@@ -339,11 +440,11 @@ export class DefaultModelGateway implements ModelGateway {
     const price = boundingPrice(this.pricing, target.provider, target.model);
     if (price === undefined) {
       throw new GatewayError(
-        `no pricing for provider '${target.provider}': a configured cost cap cannot bound an unpriced provider`,
+        `no pricing for provider '${target.provider}' (model '${target.model}') — a configured cost cap cannot bound an unpriced route`,
       );
     }
     const estimate = upperBoundCost(price, estimateTokens(request));
-    caps.reserve(target.provider, estimate);
+    caps.reserve(routeKey(target.provider, target.model), estimate);
     return estimate;
   }
 
@@ -352,8 +453,9 @@ export class DefaultModelGateway implements ModelGateway {
     if (reservation === undefined) {
       return;
     }
-    this.providerCaps?.release(target.provider, reservation);
-    this.providerCaps?.reconcile(target.provider, costUsd);
+    const route = routeKey(target.provider, target.model);
+    this.providerCaps?.release(route, reservation);
+    this.providerCaps?.reconcile(route, costUsd);
   }
 
   private recordHit(
@@ -370,6 +472,7 @@ export class DefaultModelGateway implements ModelGateway {
       tokensOut: 0,
       cached: cachedFromKind(result.cacheKind),
       cacheKind: result.cacheKind,
+      outcome: 'succeeded',
       savedUsd,
       savedTokensIn,
       savedTokensOut,
