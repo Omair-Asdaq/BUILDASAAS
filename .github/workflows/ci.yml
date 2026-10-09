@@ -53,9 +53,15 @@ jobs:
       # A doc sentence the code can check is a claim. Check them, and falsify the checker.
       - run: pnpm verify:docs
       - run: node scripts/verify-docs.mjs --self-test
+      # The benchmark harness is a gate too: its self-test must reject a malformed task, a changed test
+      # task and an unauthorised test-split run. It never runs the test split.
+      - run: pnpm verify:benchmark
 
-  # The sandbox suite is gated behind SANDBOX_DOCKER because it needs a Docker daemon and pulls an
-  # image; GitHub's runners have one, so it gets its own job rather than being skipped forever.
+  # The Docker-gated suites need a Docker daemon, so they are gated behind an environment variable and
+  # would otherwise never run. GitHub's runners have a daemon, so each gets its own job.
+  #
+  # `test:pkg` goes through Turbo, so a workspace dependency is built before it is used; a bare
+  # `pnpm --filter <pkg> test` resolves the dependency's dist and can test stale code (M17).
   sandbox:
     runs-on: ubuntu-latest
     env:
@@ -68,5 +74,22 @@ jobs:
           node-version: 20
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @buildasaas/sandbox build
-      - run: pnpm --filter @buildasaas/sandbox test
+      # The sandbox itself, and the agent path's Docker leg, which the sandbox suite's gate also covers.
+      - run: pnpm test:pkg @buildasaas/sandbox
+      - run: pnpm test:pkg @buildasaas/runtime
+
+  deployment:
+    runs-on: ubuntu-latest
+    env:
+      DEPLOYMENT_DOCKER: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The real Compose provider against a real daemon: brings an image up, observes it by digest,
+      # rolls back as a redeploy. The images are pinned to ones the runner can pull.
+      - run: pnpm test:pkg @buildasaas/deployment

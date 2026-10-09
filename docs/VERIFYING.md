@@ -25,8 +25,9 @@ Cheapest first. Stop at the tier the change needs — but never claim tier 3 fro
 
 ## The docs gate (`pnpm verify:docs`)
 
-Documentation is an unverified assertion unless something checks it, and 23 markdown files were
-checked by nothing. This gate checks only the claims the **code owns** — paths, links, `pnpm` script
+Documentation is an unverified assertion unless something checks it, and before this gate 23 markdown
+files were checked by nothing — 18 today (`docs/*.md` plus `README.md`). This gate checks only the
+claims the **code owns** — paths, links, `pnpm` script
 names, migration ids and the README indexes — and deliberately does not check rationale or intent,
 because a gate that argues with prose gets disabled.
 
@@ -73,12 +74,13 @@ assertion to the rows it created. Never `TRUNCATE` or `DELETE` a table another s
 `event_log`, `stage_effect` and the `knowledge_*` tables are all shared. Prefer counting your own rows
 over a global count.
 
-## The two CI jobs, and how much of them is verified locally
+## The three CI jobs, and how much of them is verified locally
 
 | Job | Steps | Verified locally? |
 |---|---|---|
-| `verify` | `install --frozen-lockfile`, build, typecheck, lint, test, `verify:db`, the db self-test, `verify:docs`, the docs self-test — with Postgres and Redis as service containers | **Yes** — every step has been run here against the same images and credentials the workflow declares |
-| `sandbox` | install, `--filter @buildasaas/sandbox build`, `--filter @buildasaas/sandbox test` with `SANDBOX_DOCKER=1` | **Yes** — and running it found a real defect (R61) that had been invisible precisely because nothing ran it |
+| `verify` | `install --frozen-lockfile`, build, typecheck, lint, test, `verify:db`, the db self-test, `verify:docs`, the docs self-test, `verify:benchmark` — with Postgres and Redis as service containers | **Yes** — every step has been run here against the same images and credentials the workflow declares |
+| `sandbox` | install, `pnpm test:pkg @buildasaas/sandbox` and `pnpm test:pkg @buildasaas/runtime` with `SANDBOX_DOCKER=1` | **Yes** — and running the sandbox suite found a real defect (R61) that had been invisible precisely because nothing ran it. 21 and 51 tests passed locally |
+| `deployment` | install, `pnpm test:pkg @buildasaas/deployment` with `DEPLOYMENT_DOCKER=1` | **Yes** — 58 passed locally, including the three Compose tests that bring an image up and observe it by digest |
 
 What remains unproven is the **runner**, not the commands: the GitHub-hosted environment, its Node 20
 toolchain (a local machine is likely to be newer), the `services:` container provisioning, and the
@@ -156,8 +158,11 @@ When that variable is unset the suite is reported as `GATED OFF  docker.integrat
 SANDBOX_DOCKER=1` and does not fail the run — a deliberate gate is named, never silently passed. When
 the variable *is* set, the suite must run.
 
-Current coverage: 14 gated suites RAN across 4 discovered packages (memory, workflow, worker, policy),
-plus the sandbox Docker suite gated off unless `SANDBOX_DOCKER=1`.
+Current coverage (measured 2026-10-09): **22 gated suites discovered across 6 discovered packages**,
+19 RAN (deployment, memory, runtime, sandbox, workflow, worker) and 3 named as GATED OFF —
+`docker.integration.test.ts` and `agent-path-sandbox.integration.test.ts` (needs `SANDBOX_DOCKER=1`)
+and `docker-compose.integration.test.ts` (needs `DEPLOYMENT_DOCKER=1`), each of which the matching CI
+job runs.
 
 **Prove the gate can fail** — because a gate nobody has seen fail is not evidence:
 
@@ -200,6 +205,7 @@ runs on a clean machine, so a local pass is not a substitute for it.
 |---|---|
 | `DATABASE_URL` | every `*.integration.test.ts` in `packages/memory` |
 | `REDIS_URL` | `packages/workflow/src/redis.integration.test.ts` |
-| `SANDBOX_DOCKER=1` | `packages/sandbox/src/docker.integration.test.ts` (pulls an image) |
+| `SANDBOX_DOCKER=1` | `packages/sandbox/src/docker.integration.test.ts` (pulls an image) and `packages/runtime/src/agent-path-sandbox.integration.test.ts` |
+| `DEPLOYMENT_DOCKER=1` | `packages/deployment/src/docker-compose.integration.test.ts` (brings a Compose service up) |
 | `LIVE_MODEL=1` | `packages/model-gateway/src/live.test.ts` |
 | `MODEL_API_KEY` / `MODEL_BASE_URL` / `MODEL_NAME` | app gateway configuration (`apps/orchestrator/src/config.ts`) |

@@ -4,6 +4,7 @@
     "DATABASE_URL",
     "REDIS_URL",
     "SANDBOX_DOCKER",
+    "DEPLOYMENT_DOCKER",
     "MODEL_API_KEY",
     "MODEL_BASE_URL",
     "MODEL_NAME",

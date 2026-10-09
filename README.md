@@ -91,7 +91,10 @@ Workspace layout:
 - `packages/` — `shared-types`, `workflow`, `model-gateway`, `memory`, `policy`,
   `sandbox`, `observability`, `agent-runtime`, `approvals`, `evaluation`, `runtime`,
   `research`, `concepts`, `spec`, `architecture`, `implementation`, `verification`,
-  `operations`, `growth`, `pipeline`.
+  `operations`, `growth`, `pipeline`, `deployment`.
+- `benchmark/` — the measurement harness: the task corpus, the dev/test split with its checksum
+  manifest and freeze marker, the configurations and ablations, the metrics, the runner and reporter,
+  and the dev-only training pipeline. A workspace project, not a shipped package.
 
 `@buildasaas/pipeline` runs the entire loop (Phases 1→8) end to end, feeding each phase's
 artifacts into the next and reporting whether every phase gate passed.

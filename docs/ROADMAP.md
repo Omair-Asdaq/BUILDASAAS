@@ -102,6 +102,16 @@ monthly for drift; regression-gate every prompt change in CI. Output: `prompt_ve
 `eval_case`, `eval_run`. Gate: a prompt change must pass its suite; judge calibrated to
 target and drift-checked. Policy: eval data PII-scrubbed. Telemetry: pass rate, kappa, drift.
 
+**Status (2026-10-09).** In `packages/evaluation`: the two-tier `EvalHarness` (deterministic
+checks on every case, a sampled judge), prompt versioning and the judge-calibration helpers.
+At the repository root: the **benchmark harness** in `benchmark/` — task manifests with hidden
+acceptance tests, a deterministic dev/test split recorded by hash with a checksum manifest and a
+freeze marker a test-split run is refused without, configurations A/B/C and their ablations, the
+metrics, a runner and reporter, a dev-only training pipeline, and a 21-check self-test
+(`pnpm verify:benchmark`). See `docs/EVALUATION-BENCHMARK.md`. **Not done:** no live executor is
+wired to the runner, the task set is seeded rather than filled, and the test split has never been
+run — so the regression gate is mechanically in place but no prompt change has been gated by it.
+
 **Gate 0:** one authorized, executed, recorded, fully traced task end-to-end.
 
 ---

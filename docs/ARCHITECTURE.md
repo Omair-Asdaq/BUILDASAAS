@@ -191,6 +191,13 @@ agreement measured by Cohen's kappa against a human-labelled set and re-checked 
 Critics run on a different model family than producers to avoid correlated blind spots.
 See `docs/ARCHITECTURE-IMPROVEMENTS.md` §3.
 
+Implemented today (2026-10-09): `packages/evaluation` carries the two-tier harness, prompt
+versioning and the calibration helpers; the repository-root `benchmark/` tree carries the task
+corpus, the dev/test split with its checksum manifest and freeze marker, configurations A/B/C and
+their ablations, the metrics, a runner and reporter, and a dev-only training pipeline. The split is
+held out: a test-split run is refused without a freeze and the owner's confirmation, and the test
+split has never been run. See `docs/EVALUATION-BENCHMARK.md`.
+
 ### 4.10 Cost governance
 
 Budgets are a strategy, not only a cap. A cost governor enforces two-phase budget control
