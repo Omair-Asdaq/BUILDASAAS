@@ -467,10 +467,17 @@ consulted** by `decide()` (`packages/policy/src/engine.ts:77`) — the policy de
 - **Applies to:** `packages/operations`, `docker-compose.yml`
 - **Suggestion:** document the steps, then automate them one at a time, keeping the documented version as the fallback.
 - **Signal:** a deploy that only one person can perform.
-- **Mitigated?** **No** (2026-10-06). The deployment path itself is automated — a release run's `deploy`
-  stage authorizes, preflights, deploys, verifies and reconciles without a human step-by-step — but there
-  is no real provider to deploy through and no documented manual procedure it replaces, which is what
-  this risk is about. `docs/DEPLOYMENT.md` §6 records both gaps.
+- **Mitigated?** **Partially** (2026-10-09). The deployment path itself is automated — a release run's
+  `deploy` stage authorizes, preflights, deploys, verifies and reconciles without a human step-by-step —
+  and there is now both a real provider and a documented manual procedure it replaces:
+  `DEPLOYMENT_PROVIDER=docker-compose` brings the release's image up through a Compose stack, reports
+  what is running by image and container (`packages/deployment/src/docker-compose-provider.ts`), and
+  `docs/DEPLOYMENT.md` §7.2 documents the same steps by hand. Proven by the Docker-gated suite
+  `packages/deployment/src/docker-compose.integration.test.ts` (`DEPLOYMENT_DOCKER=1`), which deploys two
+  real releases and verifies one.
+  **What is still not proven:** the provider targets a **local Docker daemon**, not a managed staging or
+  production environment; there is no CI/CD pipeline driving it, and no run has deployed to anything but
+  the test's own Compose project. The risk is closed only to that depth.
 
 ### R28 — Deployment is not done until production says so · medium · [book]
 - **Evidence:** `After all, we should never consider our code deployment or production change to be done until it is operating as designed in the production environment.` — DevOps ch.28 part 2

@@ -114,21 +114,86 @@ verified. `rollback` is a `live-system` action in policy, so it needs its own au
 
 | Variable | Meaning |
 |---|---|
-| `DEPLOYMENT_PROVIDER` | required to run deployment stages; currently only `simulated` is implemented |
+| `DEPLOYMENT_PROVIDER` | required to run deployment stages; `simulated` or `docker-compose`. An unknown name is refused |
 | `DEPLOYMENT_ACTOR` | the principal deployments act as — required, so a deployment never acts anonymously |
 | `DEPLOYMENT_PROVENANCE_ID` | the provenance that substantiates that principal's trust; absent, no deploy is authorised |
 | `DEPLOYMENT_ENVIRONMENTS` | comma-separated environments this principal may deploy into; absent, none |
 | `DEPLOYMENT_STAGES` | comma-separated stage keys that run deployments; default `deploy` |
+| `DEPLOYMENT_COMPOSE_FILE` | the Compose file the `docker-compose` provider drives — required for that provider |
+| `DEPLOYMENT_COMPOSE_SERVICE` | the service in that file that runs the release — required for that provider |
+| `DEPLOYMENT_COMPOSE_PROJECT` | the Compose project name, so one target's containers never collide with another's |
+| `DEPLOYMENT_COMPOSE_BEHAVIOURAL_CHECK` | comma-separated argv run **inside** the container after the health check |
 
 Unset, the worker registers nothing deployment-related and a deployment stage is a missing handler,
 which fails loudly — the same fail-closed shape as `WORKER_HANDLERS`.
 
+### 7.1 The `docker-compose` provider (Phase 4)
+
+A real mechanism behind the same boundary: preflight, the four authorization questions, verification and
+reconciliation are unchanged. It brings the service up on the release's image and reports what is
+actually running.
+
+- The release names the image. `ReleaseIdentity.source` is documented as an immutable origin (a commit
+  SHA, an image digest, a build id), so it is the image reference; a deployment whose releases carry
+  something else injects `imageForRelease`.
+- The service image is passed to Compose as **`RELEASE_IMAGE`** on every invocation, so the Compose file
+  stays release-agnostic:
+
+  ```yaml
+  services:
+    web:
+      image: ${RELEASE_IMAGE}
+      healthcheck:
+        test: ["CMD", "true"]
+  ```
+
+- `deploy` runs `docker compose -f <file> -p <project> up -d --no-build <service>`. `--no-build` is
+  load-bearing: this provider deploys an **artifact**, never source.
+- `capabilities().rollback` is **`redeploy-artifact`**, so a rollback is a *new* deployment that reaches
+  the old state — never recorded as an atomic switch. `idempotentDeploy` is `true`: Compose reconciles to
+  the requested image, which is what lets a lost acknowledgement be recovered by asking again.
+- **Unreachable is deferred, not failed.** Docker absent, a Compose failure, or an inspect that does not
+  answer throws a plain error, so the outcome stays *unknown* and the reconciler resolves it. A
+  `ProviderRejection` is reserved for a definite refusal, which this provider never claims.
+- `verifyDeployment`'s identity check works because `observe` returns the **requested** release identity
+  when the requested image is the one running — so "deployed" is confirmed from the environment, not
+  from the exit code of the command that asked for it. When a different image is running, it reports
+  `other-release` and the identity check fails.
+
+### 7.2 The manual procedure
+
+```bash
+# 1. one Compose file per target; the image is supplied at deploy time
+export DEPLOYMENT_PROVIDER=docker-compose
+export DEPLOYMENT_ACTOR=agent:devops
+export DEPLOYMENT_ENVIRONMENTS=staging
+export DEPLOYMENT_COMPOSE_FILE=./compose.staging.yml
+export DEPLOYMENT_COMPOSE_SERVICE=web
+export DEPLOYMENT_COMPOSE_PROJECT=myapp-staging
+export DEPLOYMENT_COMPOSE_BEHAVIOURAL_CHECK=wget,-q,-T,5,-O-,http://127.0.0.1:3000/healthz
+
+# 2. put a release in place and verify it (the deployment stage does both)
+docker compose -f "$DEPLOYMENT_COMPOSE_FILE" -p "$DEPLOYMENT_COMPOSE_PROJECT" \
+  up -d --no-build "$DEPLOYMENT_COMPOSE_SERVICE"          # with RELEASE_IMAGE=<image> exported
+docker compose -f "$DEPLOYMENT_COMPOSE_FILE" -p "$DEPLOYMENT_COMPOSE_PROJECT" \
+  ps -q "$DEPLOYMENT_COMPOSE_SERVICE"                      # the container id: the provider handle
+docker inspect --format '{{.Config.Image}}' <container>    # what is running, by image
+
+# 3. roll back = re-apply the previous image (a redeploy, not a switch)
+RELEASE_IMAGE=<previous-image> docker compose -f "$DEPLOYMENT_COMPOSE_FILE" \
+  -p "$DEPLOYMENT_COMPOSE_PROJECT" up -d --no-build "$DEPLOYMENT_COMPOSE_SERVICE"
+
+# 4. tear down
+docker compose -f "$DEPLOYMENT_COMPOSE_FILE" -p "$DEPLOYMENT_COMPOSE_PROJECT" down -v --remove-orphans
+```
+
 ## 8. Tests
 
 ```bash
-pnpm --filter @buildasaas/deployment test        # 34 unit + 7 Postgres integration
+pnpm --filter @buildasaas/deployment test        # unit + 7 Postgres integration
 pnpm --filter @buildasaas/worker test            # the sweep job's wiring
 pnpm verify:db                                   # the integration suite, with services
+DEPLOYMENT_DOCKER=1 pnpm --filter @buildasaas/deployment test   # the real Compose provider
 ```
 
 The suite covers the happy path, an invalid/mutable release, an unverified release, an unauthorized
@@ -136,3 +201,8 @@ environment, a policy denial, an unsubstantiated trust claim, approval blocking 
 rejection, provider timeout, lost acknowledgement (and its reconciliation), an unanswerable health
 check, a target running the wrong release, rollback by traffic switch, rollback by redeploy, rollback
 refusal, rollback that does not verify, the audit payloads, project isolation, and the retry table.
+
+The `docker-compose` provider has its own unit suite (with a fake command runner: deploy, observe by
+image, health with and without a behavioural check, and every deferred path) and a Docker-gated
+integration suite (`docker-compose.integration.test.ts`) that deploys two real releases, verifies one by
+identity/health/behaviour, observes `other-release` for the other, and re-applies a previous image.

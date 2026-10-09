@@ -1,0 +1,227 @@
+import { lastLine, spawnRunner } from './command.js';
+import type { CommandResult, CommandRunner } from './command.js';
+import type {
+  DeployRequest,
+  DeploymentProvider,
+  ObserveInput,
+  ProviderCapabilities,
+  ProviderDeployment,
+  ProviderHealth,
+  ProviderObservation,
+} from './provider.js';
+import type { ReleaseIdentity } from './types.js';
+
+/**
+ * A real deployment mechanism: a **Docker Compose staging stack**, behind the existing provider
+ * boundary. Nothing else in the subsystem changes — preflight, the four authorization questions,
+ * verification and reconciliation all run exactly as they did against the simulated provider.
+ *
+ * What it honestly is, and is not:
+ * - **It re-applies an artifact; it does not switch traffic.** `capabilities().rollback` is
+ *   `redeploy-artifact`, so a rollback is recorded as a *new* deployment that happened to reach the
+ *   old state — never as an atomic return to it (R25).
+ * - **`deploy` is idempotent for the same target and release**: `docker compose up` reconciles the
+ *   service to the requested image, so re-issuing it does not duplicate the effect. That is what makes
+ *   a lost acknowledgement recoverable by asking again.
+ * - **Unreachable is deferred, not failed.** Anything the provider cannot establish (Docker absent, a
+ *   compose failure, an inspect that does not answer) is thrown as a plain error, so the service leaves
+ *   the outcome *unknown* and the reconciler resolves it later. A `ProviderRejection` is reserved for a
+ *   definite refusal, and this provider never claims one.
+ *
+ * The release names the image it runs. `ReleaseIdentity.source` is documented as "an immutable origin: a
+ * commit SHA, an image digest, a build id", so it is the image reference by default; a deployment whose
+ * releases carry something else supplies `imageForRelease`.
+ */
+export interface DockerComposeProviderOptions {
+  /** The compose file describing the staging stack. */
+  composeFile: string;
+  /** The service in that file that runs the release. Its image is supplied as `RELEASE_IMAGE`. */
+  service: string;
+  /** The compose project name, so one target's containers never collide with another's. */
+  project?: string;
+  /** `docker` binary; defaults to `docker`. */
+  dockerBinary?: string;
+  /** An optional behavioural check run inside the container after the health check, as an argv. */
+  behaviouralCheck?: readonly string[];
+  /** How a release names the image to run. Defaults to `release.source`. */
+  imageForRelease?: (release: ReleaseIdentity) => string;
+  /** Injected so the provider is testable without a Docker daemon. */
+  run?: CommandRunner;
+}
+
+export const DEFAULT_COMPOSE_PROJECT = 'buildasaas-staging';
+
+export class DockerComposeProvider implements DeploymentProvider {
+  readonly name = 'docker-compose';
+  private readonly options: DockerComposeProviderOptions;
+  private readonly run: CommandRunner;
+
+  constructor(options: DockerComposeProviderOptions) {
+    if (options.composeFile.trim() === '') {
+      throw new Error('docker-compose provider: composeFile is required');
+    }
+    if (options.service.trim() === '') {
+      throw new Error('docker-compose provider: service is required');
+    }
+    this.options = options;
+    this.run = options.run ?? spawnRunner();
+  }
+
+  capabilities(): ProviderCapabilities {
+    // A compose "rollback" is a redeploy of an earlier image, not a traffic switch — stated here so
+    // every caller records the weaker guarantee.
+    return { rollback: 'redeploy-artifact', idempotentDeploy: true };
+  }
+
+  async deploy(request: DeployRequest): Promise<ProviderDeployment> {
+    const image = this.imageFor(request.release);
+    const up = await this.compose(['up', '-d', '--no-build', this.options.service], {
+      RELEASE_IMAGE: image,
+    });
+    if (up.exitCode !== 0) {
+      // Unknown, not refused: the container may have started and not been reported. Deferring is the
+      // only claim the evidence supports.
+      throw new Error(
+        `docker compose up failed (exit ${String(up.exitCode)}): ${lastLine(up.stderr) || lastLine(up.stdout)}`,
+      );
+    }
+    const containerId = await this.containerId(image);
+    if (containerId === null) {
+      throw new Error(`docker compose reported success but no '${this.options.service}' container is running`);
+    }
+    return { providerDeploymentId: containerId, release: request.release };
+  }
+
+  async observe(input: ObserveInput): Promise<ProviderObservation> {
+    const expected = this.imageFor(input.release);
+    const containerId = input.providerDeploymentId ?? (await this.containerId(expected));
+    if (containerId === null) {
+      return {
+        kind: 'absent',
+        providerDeploymentId: null,
+        release: null,
+        detail: `no '${this.options.service}' container is running in project '${this.project()}'`,
+      };
+    }
+    const image = await this.runningImage(containerId);
+    if (image === expected) {
+      return {
+        kind: 'running',
+        providerDeploymentId: containerId,
+        release: input.release,
+        detail: `container ${containerId} is running ${image} (release ${input.release.releaseId})`,
+      };
+    }
+    return {
+      kind: 'other-release',
+      providerDeploymentId: containerId,
+      release: observedIdentity(image, `sha256:${image}`),
+      detail: `container ${containerId} is running ${image}, expected ${expected}`,
+    };
+  }
+
+  async health(request: DeployRequest): Promise<ProviderHealth> {
+    const image = this.imageFor(request.release);
+    const containerId = await this.containerId(image);
+    if (containerId === null) {
+      return { healthy: false, detail: `no '${this.options.service}' container is running` };
+    }
+    const state = await this.run([this.dockerBinary(), 'inspect', '--format', STATE_FORMAT, containerId]);
+    if (state.exitCode !== 0) {
+      throw new Error(`docker inspect failed (exit ${String(state.exitCode)}): ${lastLine(state.stderr)}`);
+    }
+    const status = state.stdout.trim();
+    const up = status === 'healthy' || status === 'running';
+    if (!up) {
+      return { healthy: false, detail: `container ${containerId} is ${status}` };
+    }
+    const check = this.options.behaviouralCheck;
+    if (check === undefined) {
+      return { healthy: true, detail: `container ${containerId} is ${status} (no behavioural check configured)` };
+    }
+    const ran = await this.compose(['exec', '-T', this.options.service, ...check], {
+      RELEASE_IMAGE: image,
+    });
+    return ran.exitCode === 0
+      ? { healthy: true, detail: `container ${containerId} is ${status}; behavioural check passed` }
+      : { healthy: false, detail: `behavioural check failed: ${lastLine(ran.stderr) || lastLine(ran.stdout)}` };
+  }
+
+  /**
+   * The provider's declared rollback is `redeploy-artifact`, so the service calls `deploy` for it. This
+   * is the same operation, spelled out: re-applying an immutable image is a new deployment that reaches
+   * the old state, and it is named that way rather than as an atomic rollback.
+   */
+  rollback(request: DeployRequest): Promise<ProviderDeployment> {
+    return this.deploy(request);
+  }
+
+  private project(): string {
+    return this.options.project ?? DEFAULT_COMPOSE_PROJECT;
+  }
+
+  private dockerBinary(): string {
+    return this.options.dockerBinary ?? 'docker';
+  }
+
+  private imageFor(release: ReleaseIdentity): string {
+    return this.options.imageForRelease?.(release) ?? release.source;
+  }
+
+  private compose(args: readonly string[], env?: Record<string, string>): Promise<CommandResult> {
+    return this.run(
+      [
+        this.dockerBinary(),
+        'compose',
+        '-f',
+        this.options.composeFile,
+        '-p',
+        this.project(),
+        ...args,
+      ],
+      env,
+    );
+  }
+
+  /**
+   * The running container's id, or `null` when the service is not up. `image` is passed on every
+   * compose invocation because the file is release-agnostic — it references `${RELEASE_IMAGE}` — so
+   * compose cannot even validate the project without it.
+   */
+  private async containerId(image: string): Promise<string | null> {
+    const listed = await this.compose(['ps', '-q', this.options.service], { RELEASE_IMAGE: image });
+    if (listed.exitCode !== 0) {
+      // Compose is unreachable or the file is unusable: an exception, not an observation.
+      throw new Error(`docker compose ps failed (exit ${String(listed.exitCode)}): ${lastLine(listed.stderr)}`);
+    }
+    const id = listed.stdout.trim().split('\n')[0]?.trim() ?? '';
+    return id === '' ? null : id;
+  }
+
+  private async runningImage(containerId: string): Promise<string> {
+    const inspected = await this.run([
+      this.dockerBinary(),
+      'inspect',
+      '--format',
+      '{{.Config.Image}}',
+      containerId,
+    ]);
+    if (inspected.exitCode !== 0) {
+      throw new Error(`docker inspect failed (exit ${String(inspected.exitCode)}): ${lastLine(inspected.stderr)}`);
+    }
+    return inspected.stdout.trim();
+  }
+}
+
+const STATE_FORMAT = '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}';
+
+/** The identity of a release that was observed but not requested. Its digest is the running image's. */
+function observedIdentity(image: string, digest: string): ReleaseIdentity {
+  return {
+    releaseId: image,
+    artifactId: image,
+    digest,
+    source: image,
+    verification: { passed: true, reference: 'provider: observed running image' },
+  };
+}

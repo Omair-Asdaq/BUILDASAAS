@@ -1,17 +1,26 @@
+import { DockerComposeProvider } from './docker-compose-provider.js';
 import type { DeploymentProvider } from './provider.js';
 import { SimulatedDeploymentProvider } from './simulated-provider.js';
 
 /**
  * The providers this repository can actually construct.
  *
- * One entry, and it changes nothing outside its own memory. That is the honest state of the
- * repository: it contains no Dockerfile, no IaC, no CI deploy job and no cloud SDK, so there is no
- * deployment mechanism to bind to. The loader therefore refuses an unknown name rather than silently
- * falling back, and the deployment refuses to wire itself unless a provider is named explicitly — the
- * same fail-closed shape as `WORKER_HANDLERS` refusing an empty registry.
+ * `simulated` changes nothing outside its own memory. `docker-compose` is a **real** mechanism: it
+ * brings a Compose service up on the release's image and reports what is running. A name outside this
+ * list is refused rather than silently falling back, and the deployment refuses to wire itself unless a
+ * provider is named explicitly — the same fail-closed shape as `WORKER_HANDLERS` refusing an empty
+ * registry.
  */
-export const DEPLOYMENT_PROVIDERS = ['simulated'] as const;
+export const DEPLOYMENT_PROVIDERS = ['simulated', 'docker-compose'] as const;
 export type DeploymentProviderName = (typeof DEPLOYMENT_PROVIDERS)[number];
+
+/** Where the compose provider finds its stack. Required for — and only read by — that provider. */
+export interface ComposeConfig {
+  file: string;
+  service: string;
+  project?: string;
+  behaviouralCheck?: string[];
+}
 
 export interface DeploymentConfig {
   provider: DeploymentProviderName;
@@ -19,6 +28,14 @@ export interface DeploymentConfig {
   actor: string;
   /** The provenance that substantiates that principal's trust. Absent, no deploy can be authorised. */
   provenanceId?: string;
+  compose?: ComposeConfig;
+}
+
+function readList(value: string | undefined): string[] {
+  return (value ?? '')
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
 }
 
 /** `undefined` when deployment is not configured at all, so a worker can leave it unwired. */
@@ -37,7 +54,7 @@ export function loadDeploymentConfig(env: NodeJS.ProcessEnv = process.env): Depl
   }
   if (!(DEPLOYMENT_PROVIDERS as readonly string[]).includes(name)) {
     throw new Error(
-      `unknown DEPLOYMENT_PROVIDER '${name}'; implemented: ${DEPLOYMENT_PROVIDERS.join(', ')}. A real provider must be implemented before this subsystem can put a release anywhere (docs/DEPLOYMENT.md)`,
+      `unknown DEPLOYMENT_PROVIDER '${name}'; implemented: ${DEPLOYMENT_PROVIDERS.join(', ')}. An unknown name is refused, never fallen back on (docs/DEPLOYMENT.md)`,
     );
   }
   const actor = (env.DEPLOYMENT_ACTOR ?? '').trim();
@@ -51,6 +68,27 @@ export function loadDeploymentConfig(env: NodeJS.ProcessEnv = process.env): Depl
     provider: name as DeploymentProviderName,
     actor,
     ...(provenanceId.length === 0 ? {} : { provenanceId }),
+    ...(name === 'docker-compose' ? { compose: loadComposeConfig(env) } : {}),
+  };
+}
+
+/** The Compose stack the `docker-compose` provider drives. Required for that provider only. */
+function loadComposeConfig(env: NodeJS.ProcessEnv): ComposeConfig {
+  const file = (env.DEPLOYMENT_COMPOSE_FILE ?? '').trim();
+  if (file === '') {
+    throw new Error('DEPLOYMENT_COMPOSE_FILE is required when DEPLOYMENT_PROVIDER=docker-compose');
+  }
+  const service = (env.DEPLOYMENT_COMPOSE_SERVICE ?? '').trim();
+  if (service === '') {
+    throw new Error('DEPLOYMENT_COMPOSE_SERVICE is required when DEPLOYMENT_PROVIDER=docker-compose');
+  }
+  const project = (env.DEPLOYMENT_COMPOSE_PROJECT ?? '').trim();
+  const behaviouralCheck = readList(env.DEPLOYMENT_COMPOSE_BEHAVIOURAL_CHECK);
+  return {
+    file,
+    service,
+    ...(project === '' ? {} : { project }),
+    ...(behaviouralCheck.length === 0 ? {} : { behaviouralCheck }),
   };
 }
 
@@ -58,5 +96,17 @@ export function createDeploymentProvider(config: DeploymentConfig): DeploymentPr
   switch (config.provider) {
     case 'simulated':
       return new SimulatedDeploymentProvider();
+    case 'docker-compose': {
+      const compose = config.compose;
+      if (compose === undefined) {
+        throw new Error('docker-compose provider: compose configuration is missing');
+      }
+      return new DockerComposeProvider({
+        composeFile: compose.file,
+        service: compose.service,
+        ...(compose.project === undefined ? {} : { project: compose.project }),
+        ...(compose.behaviouralCheck === undefined ? {} : { behaviouralCheck: compose.behaviouralCheck }),
+      });
+    }
   }
 }

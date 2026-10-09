@@ -40,9 +40,8 @@ export interface SimulatedProviderOptions {
  *
  * It exists for two reasons: the subsystem needs to be testable without a deployment mechanism, and a
  * deployment needs to be able to run the whole lifecycle as a dry run. It is **not** a deployment
- * mechanism — there is no Dockerfile, IaC or CI deploy job in this repository to bind to — so a real
- * provider has to be written before this subsystem puts anything anywhere. `docs/DEPLOYMENT.md` records
- * that gap rather than implying it away.
+ * mechanism: it changes nothing outside its own memory. `DockerComposeProvider` is the real one
+ * (`docs/DEPLOYMENT.md` §7.1); this stays as the deterministic double the suites and dry runs use.
  *
  * It still models the properties the subsystem depends on, which is what makes it useful: it applies
  * changes only when the outcome says it did, so `observe` reports the truth after a `lost-ack`.
