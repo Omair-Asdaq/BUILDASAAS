@@ -263,6 +263,9 @@ importers:
       '@buildasaas/observability':
         specifier: workspace:*
         version: link:../../packages/observability
+      '@buildasaas/operations':
+        specifier: workspace:*
+        version: link:../../packages/operations
       '@buildasaas/policy':
         specifier: workspace:*
         version: link:../../packages/policy
@@ -413,6 +416,19 @@ importers:
         version: 22.20.4
 
   packages/operations:
+    dependencies:
+      '@buildasaas/observability':
+        specifier: workspace:*
+        version: link:../observability
+      '@buildasaas/policy':
+        specifier: workspace:*
+        version: link:../policy
+      '@buildasaas/runtime':
+        specifier: workspace:*
+        version: link:../runtime
+      '@buildasaas/shared-types':
+        specifier: workspace:*
+        version: link:../shared-types
     devDependencies:
       '@types/node':
         specifier: ^22.10.0

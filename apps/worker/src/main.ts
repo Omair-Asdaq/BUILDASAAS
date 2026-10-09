@@ -1,13 +1,21 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { deploymentStageHandlers, createDeploymentProvider, loadDeploymentConfigIfConfigured } from '@buildasaas/deployment';
+import {
+  DeploymentService,
+  createDeploymentProvider,
+  deploymentStageHandlers,
+  loadDeploymentConfigIfConfigured,
+} from '@buildasaas/deployment';
 import type { DeploymentServiceDeps, Environment } from '@buildasaas/deployment';
 import {
+  MemoryGovernor,
   PostgresApprovalStore,
   PostgresDeploymentStore,
   PostgresEffectLedger,
   PostgresEventLog,
+  PostgresKillSwitchStore,
+  PostgresKnowledgeStore,
   PostgresProvenanceStore,
   PostgresRunStore,
   createPool,
@@ -18,7 +26,7 @@ import { Tracer, describeError } from '@buildasaas/observability';
 import { loadPolicyEngine } from '@buildasaas/policy';
 import { RunExecutor } from '@buildasaas/runtime';
 import type { RunRequest, StageHandler } from '@buildasaas/runtime';
-import { WORKFLOW_QUEUE, createWorker, loadRedisUrl } from '@buildasaas/workflow';
+import { BullMqEngine, WORKFLOW_QUEUE, createWorker, loadRedisUrl } from '@buildasaas/workflow';
 
 import { createAgentPathHandlers, defaultAgentPathPorts, loadAgentPathWorkerConfig } from './agent-path.js';
 import { buildProcessor, eventLogAlertSink } from './index.js';
@@ -29,6 +37,12 @@ import {
   runDeploymentReconciliation,
   scheduleDeploymentReconciliation,
 } from './deployment-reconcile-job.js';
+import {
+  REMEDIATION_JOB,
+  runScheduledRemediation,
+  scheduleRemediation,
+} from './remediation-job.js';
+import type { RepairQueue, RemediationJobDeps } from './remediation-job.js';
 
 type WorkerHandle = ReturnType<typeof createWorker<RunRequest>>;
 
@@ -101,7 +115,8 @@ export async function bootstrapWorker(
   // The agent path is a subsystem like deployment: it contributes plan/code/test/review to the same
   // registry the worker loads through WORKER_HANDLERS, so the path is reachable from a running worker.
   // A duplicate key is a coin toss about which handler ran, so it is refused the same way.
-  for (const [stage, handler] of Object.entries(buildAgentPathWiring(env, pool, policy) ?? {})) {
+  const agentPath = buildAgentPathWiring(env, pool, policy);
+  for (const [stage, handler] of Object.entries(agentPath ?? {})) {
     if (handlers[stage] !== undefined) {
       throw new Error(`worker: stage '${stage}' is registered by more than one subsystem or handler module`);
     }
@@ -122,6 +137,34 @@ export async function bootstrapWorker(
     resolveProvenance: (provenanceId) => provenance.taintOf(provenanceId),
   });
 
+  // The alert consumer (R26/R40). A producer connection of its own, because a repair task is a new
+  // run: it is enqueued on the same queue, under the invariant that the intent row is written first
+  // (R55) and the request travels in the payload (ADR 0010).
+  const remediationEngine = new BullMqEngine<RunRequest>(redisUrl, queueName);
+  const repairQueue: RepairQueue = {
+    request: (input) => runs.request(input),
+    start: (input) => remediationEngine.start(input),
+  };
+  const remediationDeps: RemediationJobDeps = {
+    eventLog,
+    policy,
+    killSwitches: new PostgresKillSwitchStore(pool),
+    approvals: new PostgresApprovalStore(pool),
+    knowledge: new MemoryGovernor({ store: new PostgresKnowledgeStore(pool) }),
+    // The rollback path exists only when a provider is configured; the repair path only when the
+    // agent path is. Absent, the loop recommends and stops rather than improvising an action.
+    ...(deployment === undefined
+      ? {}
+      : {
+          rollback: {
+            service: deployment.service,
+            store: deployment.deployments,
+            ...(deployment.provenanceId === undefined ? {} : { provenanceId: deployment.provenanceId }),
+          },
+        }),
+    ...(agentPath === undefined ? {} : { repair: repairQueue }),
+  };
+
   const namedJobs: Record<string, () => Promise<void>> = {
     [RECONCILE_JOB]: () => runReconciliation({ runs, eventLog }).then(() => undefined),
     ...(deployment === undefined
@@ -134,6 +177,9 @@ export async function bootstrapWorker(
               eventLog,
             }).then(() => undefined),
         }),
+    // Serialized by an advisory lock inside: the loop's handled markers make a redelivery
+    // idempotent, but only once the first worker has finished.
+    [REMEDIATION_JOB]: () => runScheduledRemediation(pool, remediationDeps).then(() => undefined),
   };
 
   // Retry attempts and backoff are applied by the producer when it adds the job; the consumer does
@@ -146,6 +192,7 @@ export async function bootstrapWorker(
   if (deployment !== undefined) {
     await scheduleDeploymentReconciliation(redisUrl, queueName);
   }
+  await scheduleRemediation(redisUrl, queueName);
 
   return {
     queueName,
@@ -158,6 +205,7 @@ export async function bootstrapWorker(
     handlers,
     close: async () => {
       await worker.close();
+      await remediationEngine.close();
       await pool.end();
     },
   };
@@ -166,6 +214,10 @@ export async function bootstrapWorker(
 interface DeploymentWiring {
   provider: ReturnType<typeof createDeploymentProvider>;
   deployments: PostgresDeploymentStore;
+  /** The lifecycle service itself, so the alert consumer can perform a rollback through it. */
+  service: DeploymentService;
+  /** The deployment principal's provenance, reused for a rollback's live-system claim. */
+  provenanceId?: string;
   handlers: Record<string, StageHandler>;
 }
 
@@ -241,6 +293,10 @@ function buildDeployment(
   return {
     provider,
     deployments,
+    // `DeploymentService` is stateless — every fact it reads is in `deps.store` — so the instance the
+    // alert consumer holds is equivalent to the one each stage handler builds for itself.
+    service: new DeploymentService(deps),
+    ...(config.provenanceId === undefined ? {} : { provenanceId: config.provenanceId }),
     handlers: deploymentStageHandlers(deps, {
       stages: stages.length === 0 ? ['deploy'] : stages,
       actor: config.actor,

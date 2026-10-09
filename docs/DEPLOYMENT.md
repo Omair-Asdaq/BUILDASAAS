@@ -100,8 +100,12 @@ verified. `rollback` is a `live-system` action in policy, so it needs its own au
   a real provider must be written before this subsystem puts a release anywhere. `loadDeploymentConfig`
   refuses an unknown name rather than falling back.
 - **No monitoring consumer.** A verified deployment emits `deployment.verified` with the signal and KPI
-  to watch, and a failed or unknown one raises an alert through the existing `AlertSink`. Nothing
-  consumes that alert yet (R26, R40), so "nobody observes subsequent failure" remains open.
+  to watch, and a failed or unknown one raises an alert through the existing `AlertSink`. The alert
+  consumer exists now (Phase 5: `apps/worker/src/remediation-job.ts` schedules
+  `packages/operations/src/remediation.ts`), so an alert is read and a **rollback can be attempted** —
+  but only when the loop's own action is allowlisted, the kill switch is off, the breaker is closed, and
+  a recorded approval names both the alert and the operation. Nothing here *proves* an operator sees the
+  alert: there is still no notification channel (R26, R40 partially closed; see `docs/SYSTEM-RISKS.md`).
 - **No feature-toggle system.** R30 is answered by reusing the existing kill switch: a kill switch
   scoped to product or global makes the policy decision a denial before the provider is reached.
 - **No canary or progressive rollout.** `strategy` is recorded from the release plan and never

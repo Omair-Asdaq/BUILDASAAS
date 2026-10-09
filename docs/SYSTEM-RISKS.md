@@ -48,9 +48,8 @@ the sandbox job), and — **for deployments, and only to the extent each entry s
 recorded as a redeploy, not as a rollback), R28 (success requires the environment to confirm the release
 digest), R29 (the audit correlates the approval with the effect) and R30 (by reusing the existing kill
 switch rather than adding a toggle system), and R62 (knowledge retrieval is scoped to a project, and the
-unscoped read fails closed). Partially closed and marked as such: R22, R23, R26, R39, R40.
-R27 stays **open**. Everything else in this table is open. Each closure lands with its proof pointer on
-the risk itself.
+unscoped read fails closed). Partially closed and marked as such: R22, R23, R26, R27, R39, R40.
+Everything else in this table is open. Each closure lands with its proof pointer on the risk itself.
 
 ---
 
@@ -457,10 +456,25 @@ consulted** by `decide()` (`packages/policy/src/engine.ts:77`) — the policy de
 - **Applies to:** `packages/operations`, `packages/observability`
 - **Suggestion:** a generated product's release includes the health signal that would trigger its automatic revert.
 - **Signal:** a canary whose only gate is "the deploy succeeded".
-- **Mitigated?** **Partially** (2026-10-06). A verified deployment now emits `deployment.verified`
-  carrying the signal to watch and `KPI.deployFailures`, and a failed or unverified one raises a
-  critical alert through the existing `AlertSink`. What is still missing is the reader: nothing consumes
-  that alert (R40), and there is no automatic revert — so "nobody notices" is still true in practice.
+- **Mitigated?** **Partially, to a stated depth** (2026-10-09). A verified deployment emits
+  `deployment.verified` carrying the signal to watch and `KPI.deployFailures`, and a failed or unverified
+  one raises a critical alert through the existing `AlertSink`. Since Phase 5 there is also a **reader**:
+  the bounded remediation loop in `packages/operations/src/remediation.ts`, scheduled as a queue job by
+  `apps/worker/src/remediation-job.ts`, consumes `alert.raised` events, diagnoses them rules-first,
+  authorizes its own action through policy (deny-by-default, so an absent allowlist means *recommend
+  only*), requires a recorded approval before a rollback, acts through `DeploymentService.rollback` or by
+  queueing a Phase 3 repair run, and verifies the result — an applied action that cannot be confirmed is
+  recorded `unresolved`, never as success. Bounded attempts and a consecutive-failure breaker stop a
+  broken remediation from being re-run, a kill switch stops the loop outright, and the outcome is recorded
+  as knowledge.
+  **Proof:** `packages/operations/src/remediation.test.ts` and `apps/worker/src/remediation-job.test.ts`
+  (unit: detection, rules-first diagnosis, the allowlist gate, approval, act/verify, the attempt bound,
+  the breaker, the kill switch, knowledge); `apps/worker/src/remediation.integration.test.ts` (gated on
+  `DATABASE_URL`) reads a real `alert.raised` row, rolls back through the real `DeploymentService` against
+  real Postgres, and asserts the new `rolled_back` record, its `rollback_of`, the `remediation.*` events
+  and the knowledge row.
+  **Still open:** there is no notification channel a human actually watches, and no run has been driven by
+  a machine-generated alert outside a test — the loop is proven against seeded state, not a real incident.
 
 ### R27 — Automate the manual deploy steps, in order · medium · [book]
 - **Evidence:** `Once we have the process documented, our goal is to simplify and automate as many of the manual steps as possible, such as:` — DevOps ch.23 part 3
@@ -629,8 +643,15 @@ consulted** by `decide()` (`packages/policy/src/engine.ts:77`) — the policy de
 - **Signal:** an incident discovered by a customer.
 - **Correction:** see R39 — the alert rules have no caller, so this risk is currently total rather
   than partial.
-- **Mitigated?** **Partially** (2026-10-03): alerts and breaker trips now reach a durable reader
-  (`alert.raised` events). Still open: no channel a human actually watches, and no scheduled review.
+- **Mitigated?** **Partially, to a stated depth** (2026-10-09). Alerts and breaker trips reach a durable
+  reader (`alert.raised` events), and since Phase 5 they also reach a **consumer**: the bounded remediation
+  loop (`packages/operations/src/remediation.ts`, scheduled by
+  `apps/worker/src/remediation-job.ts`) reads the log, decides, acts and records what it did as an
+  auditable event and as knowledge. **Proof:** `packages/operations/src/remediation.test.ts`,
+  `apps/worker/src/remediation-job.test.ts` and the gated `apps/worker/src/remediation.integration.test.ts`.
+  **Still open:** no channel a human actually watches, and no scheduled *review* of the rules themselves —
+  the loop triages each alert, which is not the same thing as someone reading the register, and it only
+  reads what its own diagnosis rules match (an unmatched alert becomes a recorded recommendation).
 
 ### R57 — `run.started` is emitted per delivery, so the log cannot tell deliveries from runs · medium · [repo-observed]
 - **Risk:** the audit trail overstates how many runs happened, and no effect can be attributed to a

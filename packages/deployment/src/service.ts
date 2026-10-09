@@ -127,7 +127,7 @@ export class DeploymentService {
     // 1. The subsystem's own record decides what a repeat means. This is the idempotency mechanism:
     //    there is no provider guarantee to lean on, and a redelivered job must not deploy twice.
     const existing = await this.deps.store.findByKey(keyOf(request));
-    if (existing !== null && this.repeats(existing)) {
+    if (existing !== null && this.repeats(request, existing)) {
       await this.event(request, 'deployment.repeated', existing, `already recorded as '${existing.state}'`);
       return { record: existing, requestedOperation: operation };
     }
@@ -314,13 +314,23 @@ export class DeploymentService {
    * A repeat is a request where repeating it would either duplicate an effect or ask a question that
    * has already been answered. A `blocked` record is *not* a repeat — it is waiting for a human, and
    * the same record is resumed rather than replaced.
+   *
+   * A **rollback** is measured against the deployment it reverts, not against the release it returns
+   * to. Returning to a release that succeeded earlier is exactly what "known-good" means, so treating
+   * that earlier success as a repeat of this rollback would make the rollback a no-op — the request
+   * would be answered with a record of the *original* deployment and the environment would be left
+   * running the release that failed. Proven by `service.test.ts`'s "a rollback to a release that
+   * succeeded earlier is performed, not answered as a repeat".
    */
-  private repeats(record: DeploymentRecord): boolean {
+  private repeats(request: DeploymentRequest, record: DeploymentRecord): boolean {
     if (record.state === 'blocked') {
       return false;
     }
     if (isInFlight(record.state)) {
       return true;
+    }
+    if (request.rollbackOf !== undefined && record.rollbackOf !== request.rollbackOf) {
+      return false;
     }
     // 'succeeded' and 'unresolved' must never be re-deployed — one because it is done, the other
     // because the environment may already have changed and re-running could duplicate it. 'failed' and

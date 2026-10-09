@@ -1,0 +1,401 @@
+import { PolicyEngine } from '@buildasaas/policy';
+import { describe, expect, it } from 'vitest';
+
+import {
+  ALERT_RAISED,
+  REMEDIATION_ATTEMPTED,
+  REMEDIATION_HANDLED,
+  REMEDIATION_STOPPED,
+  diagnose,
+  runRemediation,
+} from './remediation.js';
+import type {
+  ActionInput,
+  ActionOutcome,
+  RaisedAlert,
+  RemediationDeps,
+  RemediationKnowledgeEntry,
+  RemediationLogEntry,
+  RemediationLogPort,
+} from './remediation.js';
+
+/** The log, in memory. `append`/`read` match `PostgresEventLog` structurally. */
+class FakeLog implements RemediationLogPort {
+  readonly entries: RemediationLogEntry[] = [];
+  private nextSeq = 1;
+
+  append(input: { actor: string; type: string; payload: unknown; at?: string }): Promise<{ seq: number; hash: string }> {
+    const seq = this.nextSeq;
+    this.nextSeq += 1;
+    this.entries.push({
+      seq,
+      type: input.type,
+      payload: input.payload,
+      at: input.at ?? '2026-01-01T00:00:00.000Z',
+    });
+    return Promise.resolve({ seq, hash: `hash-${String(seq)}` });
+  }
+
+  read(limit = 1000): Promise<readonly RemediationLogEntry[]> {
+    return Promise.resolve(this.entries.slice(-limit));
+  }
+
+  /** Records a fired alert the way `apps/worker`'s `eventLogAlertSink` does. */
+  raise(alert: Omit<RaisedAlert, 'seq' | 'at'>, at = '2026-01-01T00:00:00.000Z'): Promise<{ seq: number; hash: string }> {
+    return this.append({ actor: 'system', type: ALERT_RAISED, payload: alert, at });
+  }
+
+  types(): string[] {
+    return this.entries.map((entry) => entry.type);
+  }
+}
+
+class FakeKnowledge {
+  readonly recorded: RemediationKnowledgeEntry[] = [];
+
+  record(entry: RemediationKnowledgeEntry): Promise<void> {
+    this.recorded.push(entry);
+    return Promise.resolve();
+  }
+}
+
+const ALLOWING_POLICY = new PolicyEngine({ allowedActions: ['remediate'] });
+/** The default: an empty allowlist denies everything, which is the production default. */
+const DENYING_POLICY = new PolicyEngine({ allowedActions: [] });
+
+function applied(detail = 'done', extra: Partial<ActionOutcome> = {}): ActionOutcome {
+  return { status: 'applied', detail, ...extra };
+}
+
+function baseDeps(log: FakeLog): RemediationDeps {
+  return { log, policy: ALLOWING_POLICY };
+}
+
+describe('remediation loop — detect', () => {
+  it('reads alert.raised events and ignores a malformed payload', async () => {
+    const log = new FakeLog();
+    await log.append({ actor: 'system', type: ALERT_RAISED, payload: { rule: 'span.error' } });
+    await log.append({ actor: 'system', type: 'run.started', payload: { runId: 'r1' } });
+
+    const report = await runRemediation(baseDeps(log));
+
+    // The malformed alert (no severity/message) is not evidence, and a non-alert event is not read.
+    expect(report.detected).toBe(0);
+    // With no action port wired, a well-formed alert would only be recommended; nothing was acted on.
+    expect(log.types()).toEqual([ALERT_RAISED, 'run.started']);
+  });
+
+  it('does not act on an alert that was already handled (redelivery is idempotent)', async () => {
+    const log = new FakeLog();
+    const raised = await log.raise({ rule: 'span.error', severity: 'critical', message: 'span.error: code' });
+    const acted: number[] = [];
+    const deps: RemediationDeps = {
+      ...baseDeps(log),
+      actions: {
+        repair: (input: ActionInput) => {
+          acted.push(input.alert.seq);
+          return Promise.resolve(applied('repaired', { reference: 'run-repair-1' }));
+        },
+      },
+    };
+
+    const first = await runRemediation(deps);
+    const second = await runRemediation(deps);
+
+    expect(raised.seq).toBe(1);
+    expect(first.handled).toBe(1);
+    expect(second.handled).toBe(0);
+    expect(acted).toEqual([1]);
+  });
+});
+
+describe('remediation loop — diagnose (rules first)', () => {
+  it('maps a deployment outcome alert to a rollback and a span error to a repair task', () => {
+    expect(
+      diagnose({ seq: 1, rule: 'deployment.outcome', severity: 'critical', message: 'x', at: '' }).action,
+    ).toBe('rollback');
+    expect(diagnose({ seq: 2, rule: 'span.error', severity: 'critical', message: 'x', at: '' }).action).toBe(
+      'repair-task',
+    );
+    expect(diagnose({ seq: 3, rule: 'cache.hit_rate', severity: 'warning', message: 'x', at: '' }).action).toBe(
+      'recommend',
+    );
+  });
+});
+
+describe('remediation loop — decide', () => {
+  it('recommends only when the action allowlist is empty (deny-by-default)', async () => {
+    const log = new FakeLog();
+    await log.raise({ rule: 'span.error', severity: 'critical', message: 'span.error: code' });
+    const knowledge = new FakeKnowledge();
+
+    const report = await runRemediation({
+      log,
+      policy: DENYING_POLICY,
+      knowledge,
+      actions: { repair: () => Promise.resolve(applied()) },
+    });
+
+    expect(report.results[0]?.outcome).toBe('recommended');
+    expect(report.results[0]?.detail).toMatch(/policy deny/);
+    expect(log.types()).not.toContain(REMEDIATION_ATTEMPTED);
+    expect(knowledge.recorded[0]?.outcome).toBe('recommended');
+  });
+
+  it('blocks a rollback that has no recorded approval', async () => {
+    const log = new FakeLog();
+    await log.raise({ rule: 'deployment.outcome', severity: 'critical', message: 'unverified', runId: 'run-1' });
+
+    const report = await runRemediation({
+      ...baseDeps(log),
+      approvals: () => Promise.resolve({ approved: false, by: null }),
+      actions: { rollback: () => Promise.resolve(applied()) },
+    });
+
+    expect(report.results[0]?.outcome).toBe('blocked');
+    expect(log.types()).not.toContain(REMEDIATION_ATTEMPTED);
+  });
+
+  it('acts on a rollback once a scripted approver approves it', async () => {
+    const log = new FakeLog();
+    await log.raise({ rule: 'deployment.outcome', severity: 'critical', message: 'unverified', runId: 'run-1' });
+    const seen: { runId: string; operations: readonly string[] }[] = [];
+
+    const report = await runRemediation({
+      ...baseDeps(log),
+      approvals: (input) => {
+        seen.push(input);
+        return Promise.resolve({ approved: true, by: 'scripted-approver' });
+      },
+      actions: { rollback: () => Promise.resolve(applied('reverted', { reference: 'dep-0' })) },
+      verify: () => Promise.resolve({ outcome: 'verified', detail: 'running rel-0' }),
+    });
+
+    expect(report.results[0]?.outcome).toBe('remediated');
+    expect(seen[0]?.runId).toBe('run-1');
+    expect(seen[0]?.operations[0]).toMatch(/rollback/);
+  });
+});
+
+describe('remediation loop — act and verify', () => {
+  it('reports an applied action that cannot be verified as unresolved, never remediated', async () => {
+    const log = new FakeLog();
+    await log.raise({ rule: 'span.error', severity: 'critical', message: 'span.error: code' });
+
+    const report = await runRemediation({
+      ...baseDeps(log),
+      actions: { repair: () => Promise.resolve(applied('job queued', { reference: 'run-repair-1' })) },
+    });
+
+    expect(report.results[0]?.outcome).toBe('unresolved');
+    expect(report.results[0]?.detail).toMatch(/not verified/);
+  });
+
+  it('treats an action the port refused as a recommendation', async () => {
+    const log = new FakeLog();
+    await log.raise({ rule: 'deployment.outcome', severity: 'critical', message: 'unverified', runId: 'run-1' });
+
+    const report = await runRemediation({
+      ...baseDeps(log),
+      approvals: () => Promise.resolve({ approved: true, by: 'a' }),
+      actions: {
+        rollback: () => Promise.resolve({ status: 'refused', detail: 'no known-good release to return to' }),
+      },
+    });
+
+    expect(report.results[0]?.outcome).toBe('recommended');
+  });
+});
+
+describe('remediation loop — the bound and the breaker', () => {
+  it('stops after the bounded number of attempts for one alert', async () => {
+    const log = new FakeLog();
+    await log.raise({ rule: 'span.error', severity: 'critical', message: 'span.error: code' });
+    let calls = 0;
+
+    const report = await runRemediation({
+      ...baseDeps(log),
+      // A single alert, but the handled marker is cleared so the bound is what stops it.
+      maxAttempts: 2,
+      actions: {
+        repair: () => {
+          calls += 1;
+          return Promise.resolve({ status: 'failed', detail: 'still broken' });
+        },
+      },
+      // Simulate two prior attempts on this alert without a handled marker.
+    });
+
+    expect(calls).toBe(1);
+    expect(report.results[0]?.outcome).toBe('failed');
+
+    // Re-run with a fresh log that already carries two attempts: the bound refuses a third.
+    const boundLog = new FakeLog();
+    const alert = await boundLog.raise({ rule: 'span.error', severity: 'critical', message: 'span.error: code' });
+    for (let index = 0; index < 2; index += 1) {
+      await boundLog.append({
+        actor: 'system',
+        type: REMEDIATION_ATTEMPTED,
+        payload: { alertSeq: alert.seq, action: 'repair-task' },
+      });
+    }
+    let thirdCall = false;
+    const bounded = await runRemediation({
+      log: boundLog,
+      policy: ALLOWING_POLICY,
+      maxAttempts: 2,
+      actions: {
+        repair: () => {
+          thirdCall = true;
+          return Promise.resolve(applied());
+        },
+      },
+    });
+    expect(bounded.results[0]?.outcome).toBe('exhausted');
+    expect(thirdCall).toBe(false);
+  });
+
+  it('opens its breaker after consecutive failures and acts on nothing', async () => {
+    const log = new FakeLog();
+    // Two alerts, both remediations failed, recorded as handled within the window.
+    await log.append({
+      actor: 'system',
+      type: REMEDIATION_HANDLED,
+      payload: { alertSeq: 900, outcome: 'failed' },
+      at: '2026-01-01T00:00:00.000Z',
+    });
+    await log.append({
+      actor: 'system',
+      type: REMEDIATION_HANDLED,
+      payload: { alertSeq: 901, outcome: 'unresolved' },
+      at: '2026-01-01T00:00:10.000Z',
+    });
+    await log.raise({ rule: 'span.error', severity: 'critical', message: 'span.error: code' }, '2026-01-01T00:00:20.000Z');
+    let acted = false;
+
+    const report = await runRemediation({
+      ...baseDeps(log),
+      now: () => '2026-01-01T00:01:00.000Z',
+      breakerThreshold: 2,
+      breakerWindowMs: 60 * 60 * 1000,
+      actions: {
+        repair: () => {
+          acted = true;
+          return Promise.resolve(applied());
+        },
+      },
+    });
+
+    expect(report.breakerOpen).toBe(true);
+    expect(report.handled).toBe(0);
+    expect(acted).toBe(false);
+    expect(log.types()).toContain(REMEDIATION_STOPPED);
+  });
+
+  it('re-closes the breaker once the failures fall outside the window', async () => {
+    const log = new FakeLog();
+    await log.append({
+      actor: 'system',
+      type: REMEDIATION_HANDLED,
+      payload: { alertSeq: 900, outcome: 'failed' },
+      at: '2026-01-01T00:00:00.000Z',
+    });
+    await log.append({
+      actor: 'system',
+      type: REMEDIATION_HANDLED,
+      payload: { alertSeq: 901, outcome: 'failed' },
+      at: '2026-01-01T00:00:10.000Z',
+    });
+    await log.raise({ rule: 'span.error', severity: 'critical', message: 'span.error: code' }, '2026-01-01T03:00:00.000Z');
+
+    const report = await runRemediation({
+      ...baseDeps(log),
+      now: () => '2026-01-01T03:00:30.000Z',
+      breakerThreshold: 2,
+      breakerWindowMs: 60 * 60 * 1000,
+      actions: { repair: () => Promise.resolve(applied('repaired')) },
+      verify: () => Promise.resolve({ outcome: 'verified', detail: 'suite green' }),
+    });
+
+    expect(report.breakerOpen).toBe(false);
+    expect(report.results[0]?.outcome).toBe('remediated');
+  });
+});
+
+describe('remediation loop — the kill switch', () => {
+  it('stops before acting when a switch is enabled', async () => {
+    const log = new FakeLog();
+    await log.raise({ rule: 'span.error', severity: 'critical', message: 'span.error: code' });
+    let acted = false;
+
+    const report = await runRemediation({
+      ...baseDeps(log),
+      killSwitches: { isEnabled: () => Promise.resolve(true) },
+      actions: {
+        repair: () => {
+          acted = true;
+          return Promise.resolve(applied());
+        },
+      },
+    });
+
+    expect(report.results[0]?.outcome).toBe('stopped');
+    expect(acted).toBe(false);
+  });
+
+  it('stops when the kill-switch store cannot answer (fail closed)', async () => {
+    const log = new FakeLog();
+    await log.raise({ rule: 'span.error', severity: 'critical', message: 'span.error: code' });
+
+    const report = await runRemediation({
+      ...baseDeps(log),
+      killSwitches: {
+        isEnabled: () => Promise.reject(new Error('store unreachable')),
+      },
+      actions: { repair: () => Promise.resolve(applied()) },
+    });
+
+    expect(report.results[0]?.outcome).toBe('stopped');
+  });
+});
+
+describe('remediation loop — the outcome as knowledge', () => {
+  it('records a failed remediation as negative knowledge with its root cause', async () => {
+    const log = new FakeLog();
+    await log.raise({ rule: 'deployment.outcome', severity: 'critical', message: 'did not verify', runId: 'run-9' });
+    const knowledge = new FakeKnowledge();
+
+    await runRemediation({
+      ...baseDeps(log),
+      knowledge,
+      approvals: () => Promise.resolve({ approved: true, by: 'a' }),
+      actions: {
+        rollback: () => Promise.resolve({ status: 'failed', detail: 'provider refused', projectId: 'proj-1' }),
+      },
+    });
+
+    const entry = knowledge.recorded[0];
+    expect(entry?.kind).toBe('failure');
+    expect(entry?.projectId).toBe('proj-1');
+    expect(entry?.scope).toBe('project');
+    expect(entry?.failure?.rootCause).toMatch(/release did not verify/);
+    expect(entry?.failure?.alternativeThatWorked).toBeNull();
+  });
+
+  it('records a verified remediation as a discovery', async () => {
+    const log = new FakeLog();
+    await log.raise({ rule: 'span.error', severity: 'critical', message: 'span.error: code' });
+    const knowledge = new FakeKnowledge();
+
+    await runRemediation({
+      ...baseDeps(log),
+      knowledge,
+      actions: { repair: () => Promise.resolve(applied('repaired', { projectId: 'proj-2' })) },
+      verify: () => Promise.resolve({ outcome: 'verified', detail: 'suite green' }),
+    });
+
+    expect(knowledge.recorded[0]?.kind).toBe('discovery');
+    expect(knowledge.recorded[0]?.outcome).toBe('remediated');
+    expect(knowledge.recorded[0]?.projectId).toBe('proj-2');
+  });
+});

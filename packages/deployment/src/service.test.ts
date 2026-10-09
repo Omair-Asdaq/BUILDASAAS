@@ -494,6 +494,32 @@ describe('rollback is performed as the provider actually supports it', () => {
     expect(record.verification?.outcome).toBe('verified');
   });
 
+  it('a rollback to a release that succeeded earlier is performed, not answered as a repeat', async () => {
+    reset();
+    const provider = new SimulatedDeploymentProvider({ capabilities: { rollback: 'traffic-switch' } });
+    const { service } = build({ provider });
+    const previous = release({ releaseId: 'rel-41', artifactId: 'art-41', digest: digest(41) });
+
+    // The situation a rollback exists for: the release now known good was deployed successfully, and
+    // the bad release replaced it afterwards.
+    const good = await service.deploy(request({ release: previous }));
+    const bad = await service.deploy(request());
+    expect(good.record.state).toBe('succeeded');
+    expect(bad.record.state).toBe('succeeded');
+
+    const { record } = await service.rollback({
+      ...request({ release: previous }),
+      rollbackOf: bad.record.deploymentId,
+    });
+
+    expect(record.state).toBe('rolled_back');
+    expect(record.mechanism).toBe('traffic-switch');
+    expect(provider.calls().rollback).toHaveLength(1);
+    // A new record: the rollback is its own deployment, not the original one reported back.
+    expect(record.deploymentId).not.toBe(good.record.deploymentId);
+    expect(record.rollbackOf).toBe(bad.record.deploymentId);
+  });
+
   it('models a redeploy of a known-good artifact as redeploy-artifact, not as a rollback', async () => {
     reset();
     const provider = new SimulatedDeploymentProvider({ capabilities: { rollback: 'redeploy-artifact' } });

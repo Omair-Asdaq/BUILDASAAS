@@ -277,6 +277,36 @@ export class PostgresDeploymentStore {
     return row === undefined ? null : toRecord(row);
   }
 
+  /**
+   * Every deployment recorded for one run, most recent first.
+   *
+   * This is the remediation loop's entry point: an alert names a run, and this answers what that run
+   * deployed, so the loop can find the release that needs returning from. It is a read used by the
+   * sweep, so — like `listUnfinished` — it is not project-scoped; the caller is the system.
+   */
+  async listByRun(runId: string): Promise<DeploymentRecordData[]> {
+    const rows = await this.pool.query<DeploymentRow>(
+      `SELECT ${COLUMNS} FROM deployment WHERE run_id = $1 ORDER BY created_at DESC`,
+      [runId],
+    );
+    return rows.rows.map(toRecord);
+  }
+
+  /**
+   * The deployment history for one target, most recent first — how the loop finds the last
+   * **known-good** release to return to, which the failed deployment alone cannot name.
+   */
+  async listByTarget(target: PersistedDeploymentTarget, limit = 20): Promise<DeploymentRecordData[]> {
+    const rows = await this.pool.query<DeploymentRow>(
+      `SELECT ${COLUMNS} FROM deployment
+        WHERE project_id = $1 AND environment = $2 AND service = $3
+        ORDER BY created_at DESC
+        LIMIT $4`,
+      [target.projectId, target.environment, target.service, Math.max(1, Math.floor(limit))],
+    );
+    return rows.rows.map(toRecord);
+  }
+
   /** Deployments that have not settled — the reconciler's work list. `blocked` is not one of these. */
   async listUnfinished(olderThanMs: number): Promise<DeploymentRecordData[]> {
     const rows = await this.pool.query<DeploymentRow>(

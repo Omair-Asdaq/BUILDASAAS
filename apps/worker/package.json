@@ -17,6 +17,7 @@
     "@buildasaas/memory": "workspace:*",
     "@buildasaas/model-gateway": "workspace:*",
     "@buildasaas/observability": "workspace:*",
+    "@buildasaas/operations": "workspace:*",
     "@buildasaas/policy": "workspace:*",
     "@buildasaas/runtime": "workspace:*",
     "@buildasaas/sandbox": "workspace:*",
