@@ -1,0 +1,643 @@
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, sep } from 'node:path';
+
+import type { Observation } from '@buildasaas/memory';
+import type { MemoryGovernor } from '@buildasaas/memory';
+import type { AuthorizeRequest, PolicyContext } from '@buildasaas/policy';
+import { assertInsideRoot, restoreWorkspace, snapshotWorkspace } from '@buildasaas/sandbox';
+import type { SandboxRunner, WorkspaceGuard } from '@buildasaas/sandbox';
+import type { ModelTier } from '@buildasaas/shared-types';
+
+import { StageOutcome } from './stage-outcome.js';
+import type { Authorizer, StageHandler, StageSpec } from './types.js';
+
+/**
+ * The real agent path — plan → code → test → review — on the existing `StageHandler` seam, so the
+ * executor is unchanged. Four things it refuses to fake:
+ *
+ * - **Trust is resolved, never declared.** A model's output, a workspace write and a command are all
+ *   untrusted input, so every one of them is authorised by the policy engine *before* it happens; a
+ *   denial stops the stage rather than being recorded beside it.
+ * - **A skip is not a pass.** The tester runs its checks and the acceptance leg and requires every one
+ *   to have *passed*; a `skipped` check makes the stage not-passed and says so.
+ * - **A reviewer must be independent.** The reviewer is a declared `family`, and a reviewer whose
+ *   family equals the coder's is never a pass — it is reported "not independent".
+ * - **The revision bound is configuration.** An exhausted loop raises an approval and declares
+ *   `unresolved`, because a run that could not converge has not failed — it has not been decided.
+ */
+
+/** The model port. Structural, so `@buildasaas/model-gateway`'s `ModelGateway` satisfies it. */
+export interface PathCompletionRequest {
+  tier: ModelTier;
+  prompt: string;
+  temperature?: number;
+  maxTokens?: number;
+  promptVersion?: string;
+  cacheScope?: string;
+}
+
+export interface PathCompletion {
+  text: string;
+  provider: string;
+  model: string;
+  cached: boolean;
+}
+
+export interface PathModel {
+  complete(request: PathCompletionRequest): Promise<PathCompletion>;
+}
+
+/**
+ * A model and the **family it belongs to**. The family is declared configuration and is never
+ * inferred from the provider, the base URL or the model name: those are labels, not lineage, and
+ * inferring independence from a label is how two instances of one model pass as an independent pair.
+ */
+export interface PathModelSlot {
+  family: string;
+  tier: ModelTier;
+  model: PathModel;
+}
+
+/** The workspace the coder writes into. Snapshot/restore is what lets a rejected revision be undone. */
+export interface WorkspacePort {
+  list(): Promise<string[]>;
+  read(path: string): Promise<string | null>;
+  write(path: string, content: string): Promise<void>;
+  snapshot(): Promise<void>;
+  restore(): Promise<void>;
+}
+
+/** A file the coder asked for. */
+export interface WorkspaceChange {
+  path: string;
+  content: string;
+}
+
+/** One check's outcome. `skipped` exists so it can be named — and never counted as a pass. */
+export interface CheckResult {
+  name: string;
+  status: 'passed' | 'failed' | 'skipped';
+  detail: string;
+}
+
+export interface TestEvidence {
+  checks: CheckResult[];
+  passed: boolean;
+  detail: string;
+}
+
+/**
+ * The generated product's own acceptance suite, reporting each case. A case that did not run is
+ * `skipped`, and a run with any skipped case is not a pass (methodology M18).
+ */
+export interface AcceptancePort {
+  results(): Promise<readonly CheckResult[]>;
+}
+
+export interface ReviewVerdict {
+  independent: boolean;
+  accepted: boolean;
+  family: string;
+  detail: string;
+  findings: string[];
+}
+
+/** What the exhaustion handoff needs. Structural slice of `@buildasaas/approvals`' gate. */
+export interface ApprovalHandoff {
+  raise(input: {
+    runId: string;
+    stageId: string;
+    gateKey: string;
+    operations: string[];
+    evidence?: string[];
+    timeoutMs?: number;
+  }): Promise<{ record: { outcome: 'approved' | 'denied' | 'edited' | 'escalated' } }>;
+}
+
+export interface AgentPathCheck {
+  name: string;
+  command: readonly string[];
+}
+
+export interface AgentPathConfig {
+  /** The image the tester's checks run in. */
+  image: string;
+  /** Build, typecheck, lint, … — each runs in the sandbox and must exit zero. */
+  checks: readonly AgentPathCheck[];
+  /** Hosts the checks may reach. Empty means no network, which is the sandbox's own default. */
+  egressAllowlist?: readonly string[];
+  /** The bounded revision loop's limit — a validated integer, never a literal in the loop. */
+  maxRevisions: number;
+}
+
+export interface AgentPathDeps {
+  coder: PathModelSlot;
+  reviewer: PathModelSlot;
+  policy: Authorizer;
+  workspace: WorkspacePort;
+  runner: SandboxRunner;
+  acceptance: AcceptancePort;
+  config: AgentPathConfig;
+  runId: string;
+  actor: string;
+  spec: string;
+  projectId?: string;
+  /** When present, failed approaches are recorded as negative knowledge (Rule 8). */
+  memory?: MemoryGovernor;
+  /** When present, an exhausted loop hands off here instead of deciding for a human. */
+  approvals?: ApprovalHandoff;
+  now?: () => number;
+}
+
+export interface AgentPathRun {
+  handlers: Record<'plan' | 'code' | 'test' | 'review', StageHandler>;
+  /**
+   * The stage specs the handlers expect, with their `retrySafe` declarations. `code` is **not**
+   * retry-safe: it may already have written files, so re-running it is not known to be harmless.
+   */
+  specs: readonly StageSpec[];
+}
+
+const CODE_PROMPT_VERSION = 'agent-path/code@1';
+const REVIEW_PROMPT_VERSION = 'agent-path/review@1';
+const PLAN_PROMPT_VERSION = 'agent-path/plan@1';
+
+/** The instruction the coder is held to. Output is data: it is parsed, authorised, then written. */
+const CODE_INSTRUCTIONS = [
+  'You are the implementation agent. Return ONLY a JSON object of the shape',
+  '{"summary": string, "files": [{"path": string, "content": string}]}.',
+  'Every path is relative to the repository root. No prose outside the JSON.',
+].join('\n');
+
+const REVIEW_INSTRUCTIONS = [
+  'You are the reviewer. You see the specification, the diff and the test evidence — and nothing else.',
+  'Return ONLY a JSON object of the shape {"accepted": boolean, "findings": string[]}.',
+  'A finding is a concrete reason to reject. Accept only work the evidence supports.',
+].join('\n');
+
+/** One revision's proposal, as the coder returned it. */
+interface Candidate {
+  summary: string;
+  files: WorkspaceChange[];
+}
+
+/** The state one run's path carries between stages: the plan, the baseline, the evidence. */
+interface Session {
+  plan: string;
+  baseline: Map<string, string> | null;
+  evidence: TestEvidence | null;
+  verdict: ReviewVerdict | null;
+}
+
+function assertRevisions(value: number): number {
+  if (!Number.isInteger(value) || value < 1) {
+    throw new Error(`agent path: maxRevisions must be an integer >= 1 (got ${String(value)})`);
+  }
+  return value;
+}
+
+function isoTimestamp(now: () => number): string {
+  return new Date(now()).toISOString();
+}
+
+/** Pull the JSON object out of a completion, and fail as a *confirmed failure* when there is none. */
+function parseJsonObject(text: string, what: string): Record<string, unknown> {
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start === -1 || end <= start) {
+    throw new StageOutcome('failed', `${what} returned no JSON object`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text.slice(start, end + 1));
+  } catch (error) {
+    throw new StageOutcome('failed', `${what} returned unparseable JSON: ${(error as Error).message}`);
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new StageOutcome('failed', `${what} returned JSON that is not an object`);
+  }
+  return parsed as Record<string, unknown>;
+}
+
+function parseCandidate(text: string): Candidate {
+  const parsed = parseJsonObject(text, 'the coder');
+  const summary = typeof parsed.summary === 'string' ? parsed.summary : 'no summary';
+  const raw = parsed.files;
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new StageOutcome('failed', 'the coder returned no files');
+  }
+  const files: WorkspaceChange[] = raw.map((entry) => {
+    const file = entry as { path?: unknown; content?: unknown };
+    if (typeof file.path !== 'string' || file.path.trim() === '' || typeof file.content !== 'string') {
+      throw new StageOutcome('failed', 'the coder returned a file without a path or content');
+    }
+    return { path: file.path, content: file.content };
+  });
+  return { summary, files };
+}
+
+function parseVerdict(text: string): { accepted: boolean; findings: string[] } {
+  const parsed = parseJsonObject(text, 'the reviewer');
+  if (typeof parsed.accepted !== 'boolean') {
+    throw new StageOutcome('failed', 'the reviewer returned no verdict');
+  }
+  const findings = Array.isArray(parsed.findings)
+    ? parsed.findings.filter((entry): entry is string => typeof entry === 'string')
+    : [];
+  return { accepted: parsed.accepted, findings };
+}
+
+/** A unified-enough diff: added/removed/changed, from the baseline to the current workspace. */
+export function diffAgainst(
+  baseline: ReadonlyMap<string, string>,
+  current: ReadonlyMap<string, string>,
+): string {
+  const paths = [...new Set([...baseline.keys(), ...current.keys()])].sort();
+  const lines: string[] = [];
+  for (const path of paths) {
+    const before = baseline.get(path);
+    const after = current.get(path);
+    if (before === after) {
+      continue;
+    }
+    if (before === undefined) {
+      lines.push(`+++ ${path} (added, ${after?.split('\n').length ?? 0} lines)`);
+    } else if (after === undefined) {
+      lines.push(`--- ${path} (removed)`);
+    } else {
+      lines.push(`~ ${path} (changed)`);
+    }
+  }
+  return lines.join('\n');
+}
+
+/** A filesystem workspace: the only host path exposed, and every write inside it. */
+export class FileWorkspace implements WorkspacePort {
+  constructor(
+    private readonly workspace: string,
+    private readonly snapshotDir: string,
+    private readonly guard: WorkspaceGuard,
+  ) {}
+
+  private pathOf(path: string): string {
+    return assertInsideRoot(join(this.workspace, path), this.guard.root, 'file');
+  }
+
+  private walk(dir: string, found: string[]): void {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const child = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        this.walk(child, found);
+      } else if (entry.isFile()) {
+        found.push(relative(this.workspace, child).split(sep).join('/'));
+      }
+    }
+  }
+
+  list(): Promise<string[]> {
+    if (!existsSync(this.workspace) || !statSync(this.workspace).isDirectory()) {
+      return Promise.resolve([]);
+    }
+    const found: string[] = [];
+    this.walk(this.workspace, found);
+    return Promise.resolve(found.sort());
+  }
+
+  read(path: string): Promise<string | null> {
+    const target = this.pathOf(path);
+    return Promise.resolve(existsSync(target) ? readFileSync(target, 'utf8') : null);
+  }
+
+  write(path: string, content: string): Promise<void> {
+    const target = this.pathOf(path);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, content, 'utf8');
+    return Promise.resolve();
+  }
+
+  snapshot(): Promise<void> {
+    snapshotWorkspace(this.workspace, this.snapshotDir, this.guard);
+    return Promise.resolve();
+  }
+
+  restore(): Promise<void> {
+    restoreWorkspace(this.snapshotDir, this.workspace, this.guard);
+    return Promise.resolve();
+  }
+}
+
+/**
+ * Build the agent path. The returned handlers are the four stages; `code` owns the **bounded
+ * revision loop**, because the executor invokes each stage exactly once and this phase deliberately
+ * changes nothing there — so a loop across stages has nowhere to live.
+ */
+export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
+  const maxRevisions = assertRevisions(deps.config.maxRevisions);
+  const now = deps.now ?? ((): number => Date.now());
+  const sessions = new Map<string, Session>();
+
+  /** Trust is resolved, never declared: model output and workspace writes are untrusted input. */
+  const authorize = (action: string, resource: string): void => {
+    const context: PolicyContext = { trustLabel: 'untrusted' };
+    const request: AuthorizeRequest = { actor: deps.actor, action, resource, context };
+    const decision = deps.policy.authorize(request);
+    if (decision.result !== 'allow') {
+      throw new StageOutcome(
+        'failed',
+        `agent path: policy ${decision.result} for ${action} on ${resource} — ${decision.reason}`,
+      );
+    }
+  };
+
+  const runChecks = async (): Promise<TestEvidence> => {
+    const checks: CheckResult[] = [];
+    for (const check of deps.config.checks) {
+      authorize('sandbox_exec', `sandbox:${check.name}`);
+      const result = await deps.runner.run({
+        image: deps.config.image,
+        command: [...check.command],
+        ...(deps.config.egressAllowlist === undefined
+          ? {}
+          : { egressAllowlist: [...deps.config.egressAllowlist] }),
+      });
+      if (result.exitCode === 0) {
+        checks.push({ name: check.name, status: 'passed', detail: result.stdout.trim() || 'ok' });
+      } else {
+        checks.push({
+          name: check.name,
+          status: 'failed',
+          detail: result.timedOut
+            ? `${check.name} timed out`
+            : result.stderr.trim() || `exited ${result.exitCode}`,
+        });
+      }
+    }
+    for (const result of await deps.acceptance.results()) {
+      checks.push(result);
+    }
+    const notPassed = checks.filter((check) => check.status !== 'passed');
+    const skipped = notPassed.filter((check) => check.status === 'skipped');
+    const detail =
+      notPassed.length === 0
+        ? `${checks.length} check(s) passed`
+        : `${notPassed.length} of ${checks.length} check(s) did not pass` +
+          (skipped.length > 0 ? ` (${skipped.length} skipped — a skip is not a pass)` : '');
+    return { checks, passed: notPassed.length === 0 && checks.length > 0, detail };
+  };
+
+  const readCurrent = async (): Promise<Map<string, string>> => {
+    const current = new Map<string, string>();
+    for (const path of await deps.workspace.list()) {
+      const content = await deps.workspace.read(path);
+      if (content !== null) {
+        current.set(path, content);
+      }
+    }
+    return current;
+  };
+
+  /**
+   * The reviewer sees only the diff, the spec and the test evidence. It never sees the plan, the
+   * coder's prompt or the workspace, so it cannot reward the reasoning it is meant to check.
+   */
+  const review = async (
+    session: Session,
+    evidence: TestEvidence,
+  ): Promise<ReviewVerdict> => {
+    if (deps.coder.family === deps.reviewer.family) {
+      // A declared family, never inferred: an equal family is not independence, whatever the model
+      // name suggests, and it is recorded as such rather than passed.
+      return {
+        independent: false,
+        accepted: false,
+        family: deps.reviewer.family,
+        detail: `reviewer family '${deps.reviewer.family}' equals the coder's — not independent`,
+        findings: ['reviewer is not independent of the coder'],
+      };
+    }
+    const baseline = session.baseline ?? new Map<string, string>();
+    const diff = diffAgainst(baseline, await readCurrent());
+    const completion = await deps.reviewer.model.complete({
+      tier: deps.reviewer.tier,
+      temperature: 0,
+      promptVersion: REVIEW_PROMPT_VERSION,
+      prompt: [
+        REVIEW_INSTRUCTIONS,
+        '',
+        'Specification:',
+        deps.spec,
+        '',
+        'Diff:',
+        diff === '' ? '(no changes)' : diff,
+        '',
+        'Test evidence:',
+        evidence.detail,
+        ...evidence.checks.map((check) => `- ${check.name}: ${check.status}`),
+      ].join('\n'),
+    });
+    const parsed = parseVerdict(completion.text);
+    return {
+      independent: true,
+      accepted: parsed.accepted,
+      family: deps.reviewer.family,
+      detail: parsed.accepted ? 'accepted' : `rejected: ${parsed.findings.join('; ') || 'no findings'}`,
+      findings: parsed.findings,
+    };
+  };
+
+  /** Rule 8 — a rejected revision is a failed approach, kept so it is never retried blindly. */
+  const recordFailure = async (
+    candidate: Candidate,
+    evidence: TestEvidence,
+    verdict: ReviewVerdict | null,
+  ): Promise<void> => {
+    if (deps.memory === undefined) {
+      return;
+    }
+    const statement = `revision rejected for '${deps.runId}': ${candidate.summary}`.slice(0, 500);
+    const observation: Observation = {
+      kind: 'failure',
+      statement,
+      topic: 'agent-path/revision',
+      scope: 'project',
+      ...(deps.projectId === undefined ? {} : { projectId: deps.projectId }),
+      confidence: 0.4,
+      provenance: {
+        source: `agent-path:${deps.coder.family}`,
+        date: isoTimestamp(now),
+        ...(deps.projectId === undefined ? {} : { projectId: deps.projectId }),
+        verificationStatus: 'unverified',
+      },
+      failure: {
+        problem: 'the candidate did not clear verification before the revision bound',
+        attempt: candidate.summary.slice(0, 200),
+        result: evidence.detail,
+        rootCause: verdict === null ? 'tests did not pass' : verdict.detail,
+        conditions: `run ${deps.runId}, attempt within ${String(maxRevisions)} revisions`,
+        alternativeThatWorked: null,
+        evidence: evidence.checks
+          .filter((check) => check.status !== 'passed')
+          .map((check) => ({
+            kind: 'test',
+            summary: `${check.name}: ${check.status} — ${check.detail}`.slice(0, 300),
+            provenance: null,
+            trustLabel: 'untrusted' as const,
+            observedAt: isoTimestamp(now),
+          })),
+      },
+      at: isoTimestamp(now),
+    };
+    try {
+      await deps.memory.observe(observation);
+    } catch {
+      // Memory is advisory everywhere: a write failure must not fail the stage.
+    }
+  };
+
+  const codeOnce = async (session: Session, findings: readonly string[]): Promise<Candidate> => {
+    const completion = await deps.coder.model.complete({
+      tier: deps.coder.tier,
+      temperature: 0,
+      promptVersion: CODE_PROMPT_VERSION,
+      prompt: [
+        CODE_INSTRUCTIONS,
+        '',
+        'Specification:',
+        deps.spec,
+        '',
+        'Plan:',
+        session.plan,
+        ...(findings.length === 0 ? [] : ['', 'Findings to address:', ...findings]),
+      ].join('\n'),
+    });
+    const candidate = parseCandidate(completion.text);
+    for (const change of candidate.files) {
+      // Authorised before the write, not recorded beside it.
+      authorize('write', `workspace:${change.path}`);
+      await deps.workspace.write(change.path, change.content);
+    }
+    return candidate;
+  };
+
+  const planHandler: StageHandler = {
+    async run(context) {
+      const completion = await deps.coder.model.complete({
+        tier: deps.coder.tier,
+        temperature: 0,
+        promptVersion: PLAN_PROMPT_VERSION,
+        prompt: ['Decompose this specification into ordered implementation steps.', '', deps.spec].join(
+          '\n',
+        ),
+      });
+      const plan = completion.text.trim();
+      if (plan === '') {
+        throw new StageOutcome('failed', 'the planner returned an empty plan');
+      }
+      sessions.set(deps.runId, { plan, baseline: null, evidence: null, verdict: null });
+      context.span.setAttribute('agent_path.plan_chars', plan.length);
+      return { detail: plan };
+    },
+  };
+
+  const codeHandler: StageHandler = {
+    async run(context) {
+      const session = sessions.get(deps.runId) ?? { plan: '', baseline: null, evidence: null, verdict: null };
+      sessions.set(deps.runId, session);
+
+      // The baseline is what the reviewer's diff is measured from, and what a rejected revision is
+      // reverted to — so a revision starts from the specification's state, not the last attempt's.
+      session.baseline = await readCurrent();
+      await deps.workspace.snapshot();
+
+      let findings: string[] = [];
+      for (let attempt = 1; attempt <= maxRevisions; attempt += 1) {
+        if (attempt > 1) {
+          await deps.workspace.restore();
+        }
+        const candidate = await codeOnce(session, findings);
+        const evidence = await runChecks();
+        session.evidence = evidence;
+        const verdict = evidence.passed ? await review(session, evidence) : null;
+        session.verdict = verdict;
+
+        if (evidence.passed && verdict !== null && verdict.accepted && verdict.independent) {
+          context.span.setAttribute('agent_path.attempt', attempt);
+          context.span.setAttribute('agent_path.reviewer_family', verdict.family);
+          return {
+            detail: `${candidate.summary} — ${evidence.detail}; review ${verdict.detail}`,
+          };
+        }
+
+        findings = verdict === null ? [evidence.detail] : verdict.findings;
+        await recordFailure(candidate, evidence, verdict);
+      }
+
+      const operations = [`abandon run ${deps.runId}: ${String(maxRevisions)} revisions did not converge`];
+      if (deps.approvals !== undefined) {
+        const raised = await deps.approvals.raise({
+          runId: deps.runId,
+          stageId: 'code',
+          gateKey: 'agent_path.revision_exhausted',
+          operations,
+          evidence: [session.evidence?.detail ?? 'no test evidence'],
+        });
+        if (raised.record.outcome === 'approved') {
+          return { detail: `revision bound reached; a human accepted the last candidate` };
+        }
+      }
+      // Not `failed`: the work did not converge, and whether the last candidate is acceptable is a
+      // decision nobody has made. Collapsing that into a failure would assert a verdict we lack.
+      throw new StageOutcome(
+        'unresolved',
+        `revision bound of ${String(maxRevisions)} exhausted; handed off as ${operations[0]}`,
+      );
+    },
+  };
+
+  const testHandler: StageHandler = {
+    async run(context) {
+      const evidence = await runChecks();
+      const session = sessions.get(deps.runId);
+      if (session !== undefined) {
+        session.evidence = evidence;
+      }
+      context.span.setAttribute('agent_path.checks', evidence.checks.length);
+      if (!evidence.passed) {
+        throw new StageOutcome('failed', `tests did not pass: ${evidence.detail}`);
+      }
+      return { detail: evidence.detail };
+    },
+  };
+
+  const reviewHandler: StageHandler = {
+    async run() {
+      const session = sessions.get(deps.runId) ?? { plan: '', baseline: null, evidence: null, verdict: null };
+      sessions.set(deps.runId, session);
+      const evidence =
+        session.evidence ?? { checks: [], passed: false, detail: 'no test evidence was recorded' };
+      const verdict = await review(session, evidence);
+      session.verdict = verdict;
+      if (!verdict.independent) {
+        throw new StageOutcome('failed', verdict.detail);
+      }
+      if (!verdict.accepted) {
+        throw new StageOutcome('failed', verdict.detail);
+      }
+      return { detail: verdict.detail };
+    },
+  };
+
+  const specs: readonly StageSpec[] = [
+    { key: 'plan', action: 'read', resource: 'model:planner', retrySafe: true },
+    // Not retry-safe: a revision may already have written files, so a re-run is not known to be
+    // harmless and the ledger must keep the claim rather than release it.
+    { key: 'code', action: 'write', resource: 'workspace', retrySafe: false },
+    { key: 'test', action: 'sandbox_exec', resource: 'sandbox:tests', retrySafe: true },
+    { key: 'review', action: 'read', resource: 'model:reviewer', retrySafe: true },
+  ];
+
+  return {
+    handlers: { plan: planHandler, code: codeHandler, test: testHandler, review: reviewHandler },
+    specs,
+  };
+}

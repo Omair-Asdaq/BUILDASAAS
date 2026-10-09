@@ -46,6 +46,7 @@ authority over irreversible, sensitive, and budgeted actions.
 | [0009](docs/adr/0009-queue-scheduling-api.md) | Queue scheduling belongs to the workflow engine |
 | [0010](docs/adr/0010-run-dispatch.md) | A run's request travels in the job payload |
 | [0011](docs/adr/0011-retrieval-project-scope.md) | Knowledge retrieval is scoped to a project |
+| [0012](docs/adr/0012-agent-path.md) | The real agent path runs as stage handlers, with a bounded revision loop |
 
 ## At a glance
 

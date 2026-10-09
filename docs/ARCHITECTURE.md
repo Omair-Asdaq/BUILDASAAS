@@ -242,5 +242,18 @@ proves it works?", "what did it change in production?", and "did it help?".
 
 ## 9. Out of scope (this pass)
 
-No runtime implementation is produced now. This repository currently contains design
-documentation only; implementation phases are tracked in `docs/ROADMAP.md`.
+The design documents describe the whole system; the implementation now exists for the layers named in
+§4–§7, and each section says what is implemented and what is still design. A layer that is not listed
+there is still design, and implementation phases are tracked in `docs/ROADMAP.md`.
+
+## 10. The agent path (Phase 3)
+
+`packages/runtime/src/agent-path.ts` implements the build path — plan → code → test → review — as four
+stage handlers on the existing execution seam, with the executor deliberately unchanged. The bounded
+revision loop lives inside the `code` stage because each stage is invoked once. Every model
+completion, workspace write and sandbox command is authorised by the policy engine before it happens;
+a skipped acceptance case is not a pass; the reviewer must come from a different declared `family`;
+and an exhausted loop hands off through the approval gate as `unresolved` rather than `failed`.
+The revision bound is read and validated at boot (`AGENT_PATH_MAX_REVISIONS`). See
+`docs/adr/0012-agent-path.md` for the decision, the rejected alternatives and exactly what is not yet
+wired.

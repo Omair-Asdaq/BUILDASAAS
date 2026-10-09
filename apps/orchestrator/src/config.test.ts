@@ -1,7 +1,23 @@
 import { DEFAULT_BACKOFF_MS, DEFAULT_JOB_ATTEMPTS } from '@buildasaas/workflow';
 import { describe, expect, it } from 'vitest';
 
-import { loadQueueConfig } from './config.js';
+import { loadAgentPathConfig, loadQueueConfig, DEFAULT_AGENT_PATH_MAX_REVISIONS } from './config.js';
+
+describe('loadAgentPathConfig', () => {
+  it('defaults the revision bound and reads an override', () => {
+    expect(loadAgentPathConfig({}).maxRevisions).toBe(DEFAULT_AGENT_PATH_MAX_REVISIONS);
+    expect(loadAgentPathConfig({ AGENT_PATH_MAX_REVISIONS: '5' }).maxRevisions).toBe(5);
+  });
+
+  it('refuses a bound under which no revision could happen', () => {
+    expect(() => loadAgentPathConfig({ AGENT_PATH_MAX_REVISIONS: '0' })).toThrow(
+      'AGENT_PATH_MAX_REVISIONS must be an integer >= 1',
+    );
+    expect(() => loadAgentPathConfig({ AGENT_PATH_MAX_REVISIONS: 'two' })).toThrow(
+      'AGENT_PATH_MAX_REVISIONS must be an integer >= 1',
+    );
+  });
+});
 
 describe('loadQueueConfig', () => {
   it('defaults to a retrying policy, not a single attempt', () => {

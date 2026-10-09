@@ -64,3 +64,22 @@ export function loadQueueConfig(env: NodeJS.ProcessEnv = process.env): QueueConf
     backoffMs: readInt(env, 'QUEUE_BACKOFF_MS', DEFAULT_BACKOFF_MS, 0),
   };
 }
+
+/** The agent path's boot configuration (Phase 3). */
+export interface AgentPathBootConfig {
+  /** The bounded revision loop's limit. Below 1 no revision can happen. */
+  maxRevisions: number;
+}
+
+export const DEFAULT_AGENT_PATH_MAX_REVISIONS = 3;
+
+/**
+ * Reads the agent path's configuration. The revision bound is validated **here**, at boot, rather
+ * than in the loop: a stage that discovers its own bound is invalid mid-run has already spent the
+ * revision it was told it had.
+ */
+export function loadAgentPathConfig(env: NodeJS.ProcessEnv = process.env): AgentPathBootConfig {
+  return {
+    maxRevisions: readInt(env, 'AGENT_PATH_MAX_REVISIONS', DEFAULT_AGENT_PATH_MAX_REVISIONS, 1),
+  };
+}

@@ -1,0 +1,458 @@
+import { describe, expect, it } from 'vitest';
+import { InMemoryKnowledgeStore, MemoryGovernor } from '@buildasaas/memory';
+import { PolicyEngine } from '@buildasaas/policy';
+import type { SandboxRunRequest, SandboxRunResult, SandboxRunner } from '@buildasaas/sandbox';
+import { Tracer } from '@buildasaas/observability';
+
+import {
+  buildAgentPath,
+  diffAgainst,
+} from './agent-path.js';
+import type {
+  AcceptancePort,
+  AgentPathDeps,
+  ApprovalHandoff,
+  CheckResult,
+  PathCompletion,
+  PathCompletionRequest,
+  PathModel,
+  WorkspacePort,
+} from './agent-path.js';
+import { StageOutcome } from './stage-outcome.js';
+import type { Span } from '@buildasaas/observability';
+
+/** Runs nothing, records everything: the coder/test boundary without a container. */
+class FakeWorkspace implements WorkspacePort {
+  private files = new Map<string, string>();
+  private snapshotFiles: Map<string, string> | null = null;
+  snapshots = 0;
+  restores = 0;
+  readonly writes: string[] = [];
+
+  seed(seed: Record<string, string>): void {
+    this.files = new Map(Object.entries(seed));
+  }
+
+  list(): Promise<string[]> {
+    return Promise.resolve([...this.files.keys()].sort());
+  }
+
+  read(path: string): Promise<string | null> {
+    return Promise.resolve(this.files.get(path) ?? null);
+  }
+
+  write(path: string, content: string): Promise<void> {
+    this.writes.push(path);
+    this.files.set(path, content);
+    return Promise.resolve();
+  }
+
+  snapshot(): Promise<void> {
+    this.snapshots += 1;
+    this.snapshotFiles = new Map(this.files);
+    return Promise.resolve();
+  }
+
+  restore(): Promise<void> {
+    this.restores += 1;
+    this.files =
+      this.snapshotFiles === null ? new Map<string, string>() : new Map(this.snapshotFiles);
+    return Promise.resolve();
+  }
+
+  content(path: string): string | undefined {
+    return this.files.get(path);
+  }
+}
+
+/** A deterministic model: the reply is a pure function of the prompt and the call index. */
+class FakeModel implements PathModel {
+  readonly prompts: string[] = [];
+  constructor(private readonly reply: (prompt: string, call: number) => string) {}
+
+  complete(request: PathCompletionRequest): Promise<PathCompletion> {
+    const call = this.prompts.length;
+    this.prompts.push(request.prompt);
+    return Promise.resolve({
+      text: this.reply(request.prompt, call),
+      provider: 'fake',
+      model: 'fake-1',
+      cached: false,
+    });
+  }
+}
+
+class FakeRunner implements SandboxRunner {
+  readonly commands: string[][] = [];
+  constructor(private readonly exit: () => number = () => 0) {}
+
+  run(request: SandboxRunRequest): Promise<SandboxRunResult> {
+    this.commands.push([...request.command]);
+    const exitCode = this.exit();
+    return Promise.resolve({
+      exitCode,
+      stdout: exitCode === 0 ? 'ok' : '',
+      stderr: exitCode === 0 ? '' : 'check failed',
+      timedOut: false,
+      durationMs: 1,
+    });
+  }
+}
+
+class FakeAcceptance implements AcceptancePort {
+  private index = 0;
+  constructor(private readonly runs: readonly (readonly CheckResult[])[]) {}
+
+  results(): Promise<readonly CheckResult[]> {
+    const run = this.runs[Math.min(this.index, this.runs.length - 1)] ?? [];
+    this.index += 1;
+    return Promise.resolve(run);
+  }
+}
+
+class FakeApprovals implements ApprovalHandoff {
+  readonly raised: { operations: string[]; gateKey: string }[] = [];
+  constructor(private readonly outcome: 'approved' | 'denied' | 'edited' | 'escalated' = 'denied') {}
+
+  raise(input: {
+    runId: string;
+    stageId: string;
+    gateKey: string;
+    operations: string[];
+  }): Promise<{ record: { outcome: 'approved' | 'denied' | 'edited' | 'escalated' } }> {
+    this.raised.push({ operations: input.operations, gateKey: input.gateKey });
+    return Promise.resolve({ record: { outcome: this.outcome } });
+  }
+}
+
+const PASSED: CheckResult = { name: 'acceptance:export', status: 'passed', detail: 'ok' };
+const SKIPPED: CheckResult = { name: 'acceptance:export', status: 'skipped', detail: 'database not configured' };
+const FAILED: CheckResult = { name: 'acceptance:export', status: 'failed', detail: 'expected 2, got 3' };
+
+const patch = (label: string): string =>
+  JSON.stringify({ summary: label, files: [{ path: 'src/a.ts', content: label }] });
+
+function span(): Span {
+  return new Tracer().startTrace('run-path').root('stage');
+}
+
+function base(overrides: Partial<AgentPathDeps> = {}): AgentPathDeps {
+  return {
+    coder: { family: 'family-a', tier: 'L', model: new FakeModel(() => patch('first')) },
+    reviewer: { family: 'family-b', tier: 'L', model: new FakeModel(() => JSON.stringify({ accepted: true, findings: [] })) },
+    policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec'] }),
+    workspace: new FakeWorkspace(),
+    runner: new FakeRunner(),
+    acceptance: new FakeAcceptance([[PASSED]]),
+    config: { image: 'node:20', checks: [{ name: 'build', command: ['pnpm', 'build'] }], maxRevisions: 2 },
+    runId: 'run-path',
+    actor: 'agent:orchestrator',
+    spec: 'the export endpoint must return the invoice as a PDF',
+    ...overrides,
+  };
+}
+
+describe('agent path stage specs', () => {
+  it('declares the code stage not retry-safe and the rest retry-safe', () => {
+    const { specs } = buildAgentPath(base());
+    const byKey = new Map(specs.map((spec) => [spec.key, spec]));
+    expect(byKey.get('plan')?.retrySafe).toBe(true);
+    expect(byKey.get('test')?.retrySafe).toBe(true);
+    expect(byKey.get('review')?.retrySafe).toBe(true);
+    // Re-running code may re-write files, so the ledger must keep the claim rather than release it.
+    expect(byKey.get('code')?.retrySafe).toBe(false);
+  });
+
+  it('refuses a revision bound that is not a positive integer', () => {
+    expect(() => buildAgentPath(base({ config: { image: 'node:20', checks: [], maxRevisions: 0 } }))).toThrow(
+      /maxRevisions/,
+    );
+    expect(() =>
+      buildAgentPath(base({ config: { image: 'node:20', checks: [], maxRevisions: 1.5 } })),
+    ).toThrow(/maxRevisions/);
+  });
+});
+
+describe('the happy path', () => {
+  it('plans, writes the patch, runs the checks and accepts a review from another family', async () => {
+    const workspace = new FakeWorkspace();
+    const runner = new FakeRunner();
+    const planner = new FakeModel((prompt) =>
+      prompt.includes('Decompose this specification')
+        ? '1. add the endpoint\n2. add the test'
+        : patch('first'),
+    );
+    const { handlers } = buildAgentPath(
+      base({ workspace, runner, coder: { family: 'family-a', tier: 'L', model: planner } }),
+    );
+
+    const planned = await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+    expect(planned.detail).toContain('add the endpoint');
+
+    const coded = await handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() });
+
+    expect(coded.detail).toContain('review accepted');
+    expect(workspace.content('src/a.ts')).toBe('first');
+    expect(runner.commands).toEqual([['pnpm', 'build']]);
+    // The reviewer saw the diff and the evidence, and the coder saw the plan.
+    expect(planner.prompts[1]).toContain('Plan:');
+    expect(planner.prompts[1]).toContain('add the endpoint');
+  });
+
+  it('never shows the reviewer the plan or the coder prompt', async () => {
+    const reviewer = new FakeModel(() => JSON.stringify({ accepted: true, findings: [] }));
+    const { handlers } = buildAgentPath(
+      base({ reviewer: { family: 'family-b', tier: 'L', model: reviewer } }),
+    );
+
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+    await handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() });
+
+    expect(reviewer.prompts).toHaveLength(1);
+    const prompt = reviewer.prompts[0] ?? '';
+    expect(prompt).toContain('Specification:');
+    expect(prompt).toContain('Diff:');
+    expect(prompt).toContain('Test evidence:');
+    expect(prompt).not.toContain('Plan:');
+    expect(prompt).not.toContain('Findings to address');
+    expect(prompt).toContain('+++ src/a.ts');
+  });
+});
+
+describe('a skip is not a pass', () => {
+  it('fails closed on a skipped acceptance case and never reports success', async () => {
+    const acceptance = new FakeAcceptance([[SKIPPED]]);
+    const { handlers } = buildAgentPath(base({ acceptance }));
+
+    const error = await handlers.test
+      .run({ runId: 'run-path', stageKey: 'test', params: {}, span: span() })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(StageOutcome);
+    expect((error as StageOutcome).outcome).toBe('failed');
+    expect((error as StageOutcome).message).toMatch(/skip is not a pass/);
+  });
+
+  it('does not accept a run whose acceptance case was skipped', async () => {
+    const acceptance = new FakeAcceptance([[SKIPPED]]);
+    const { handlers } = buildAgentPath(
+      base({
+        acceptance,
+        config: { image: 'node:20', checks: [{ name: 'build', command: ['pnpm', 'build'] }], maxRevisions: 1 },
+      }),
+    );
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+
+    const error = await handlers.code
+      .run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(StageOutcome);
+    expect((error as StageOutcome).outcome).toBe('unresolved');
+  });
+
+  it('reports a failing check as a confirmed failure', async () => {
+    const runner = new FakeRunner(() => 2);
+    const { handlers } = buildAgentPath(base({ runner }));
+
+    const error = await handlers.test
+      .run({ runId: 'run-path', stageKey: 'test', params: {}, span: span() })
+      .catch((caught: unknown) => caught);
+
+    expect((error as StageOutcome).outcome).toBe('failed');
+    expect((error as StageOutcome).message).toMatch(/tests did not pass/);
+  });
+});
+
+describe('the revision loop', () => {
+  it('reverts a rejected revision before the next attempt, and accepts the revision', async () => {
+    const workspace = new FakeWorkspace();
+    const coder = new FakeModel((prompt) =>
+      patch(prompt.includes('Findings to address') ? 'revision' : 'first'),
+    );
+    const reviewer = new FakeModel(() => JSON.stringify({ accepted: true, findings: [] }));
+    const acceptance = new FakeAcceptance([[FAILED], [PASSED]]);
+    const { handlers } = buildAgentPath(
+      base({
+        workspace,
+        acceptance,
+        coder: { family: 'family-a', tier: 'L', model: coder },
+        reviewer: { family: 'family-b', tier: 'L', model: reviewer },
+      }),
+    );
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+
+    const result = await handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() });
+
+    expect(result.detail).toContain('review accepted');
+    // The second attempt started from the snapshot, not from the first attempt's writes.
+    expect(workspace.snapshots).toBe(1);
+    expect(workspace.restores).toBe(1);
+    expect(workspace.content('src/a.ts')).toBe('revision');
+    // The failed checks were handed back to the coder as findings on the next attempt.
+    const revisionPrompt = coder.prompts.find((prompt) => prompt.includes('Findings to address'));
+    expect(revisionPrompt).toBeDefined();
+    expect(revisionPrompt).toContain('did not pass');
+  });
+
+  it('records each rejected attempt as negative knowledge, then hands off unresolved', async () => {
+    const store = new InMemoryKnowledgeStore();
+    const memory = new MemoryGovernor({ store, now: () => Date.parse('2026-10-09T00:00:00.000Z') });
+    const approvals = new FakeApprovals('denied');
+    const acceptance = new FakeAcceptance([[FAILED]]);
+    const { handlers } = buildAgentPath(
+      base({
+        acceptance,
+        memory,
+        approvals,
+        config: { image: 'node:20', checks: [{ name: 'build', command: ['pnpm', 'build'] }], maxRevisions: 2 },
+      }),
+    );
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+
+    const error = await handlers.code
+      .run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() })
+      .catch((caught: unknown) => caught);
+
+    // Unresolved, not failed: nothing established that the last candidate is wrong, only that it did
+    // not clear the bar before the bound.
+    expect((error as StageOutcome).outcome).toBe('unresolved');
+    expect((error as StageOutcome).message).toMatch(/revision bound of 2/);
+
+    const items = await store.allItems();
+    expect(items).toHaveLength(2);
+    expect(items[0]?.failure?.rootCause).toBeDefined();
+    expect(items[0]?.provenance.source).toBe('agent-path:family-a');
+
+    expect(approvals.raised).toHaveLength(1);
+    expect(approvals.raised[0]?.gateKey).toBe('agent_path.revision_exhausted');
+    expect(approvals.raised[0]?.operations[0]).toMatch(/abandon run run-path/);
+  });
+
+  it('returns the candidate when a human accepts the handoff', async () => {
+    const approvals = new FakeApprovals('approved');
+    const acceptance = new FakeAcceptance([[FAILED]]);
+    const { handlers } = buildAgentPath(
+      base({
+        acceptance,
+        approvals,
+        config: { image: 'node:20', checks: [{ name: 'build', command: ['pnpm', 'build'] }], maxRevisions: 1 },
+      }),
+    );
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+
+    const result = await handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() });
+
+    expect(result.detail).toMatch(/a human accepted/);
+  });
+});
+
+describe('review independence', () => {
+  it('never accepts a reviewer from the same family as the coder', async () => {
+    const approvals = new FakeApprovals('denied');
+    const { handlers } = buildAgentPath(
+      base({
+        approvals,
+        coder: { family: 'family-a', tier: 'L', model: new FakeModel(() => patch('first')) },
+        reviewer: { family: 'family-a', tier: 'L', model: new FakeModel(() => JSON.stringify({ accepted: true, findings: [] })) },
+        config: { image: 'node:20', checks: [{ name: 'build', command: ['pnpm', 'build'] }], maxRevisions: 1 },
+      }),
+    );
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+
+    const error = await handlers.code
+      .run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() })
+      .catch((caught: unknown) => caught);
+
+    expect((error as StageOutcome).outcome).toBe('unresolved');
+  });
+
+  it('refuses a same-family review as a stage failure, saying why', async () => {
+    const { handlers } = buildAgentPath(
+      base({
+        coder: { family: 'family-a', tier: 'L', model: new FakeModel(() => patch('first')) },
+        reviewer: { family: 'family-a', tier: 'L', model: new FakeModel(() => JSON.stringify({ accepted: true, findings: [] })) },
+      }),
+    );
+
+    const error = await handlers.review
+      .run({ runId: 'run-path', stageKey: 'review', params: {}, span: span() })
+      .catch((caught: unknown) => caught);
+
+    expect((error as StageOutcome).outcome).toBe('failed');
+    expect((error as StageOutcome).message).toMatch(/not independent/);
+  });
+});
+
+describe('authority', () => {
+  it('refuses a write the policy does not allow, and writes nothing', async () => {
+    const workspace = new FakeWorkspace();
+    const { handlers } = buildAgentPath(
+      base({ workspace, policy: new PolicyEngine({ allowedActions: ['read', 'sandbox_exec'] }) }),
+    );
+
+    const error = await handlers.code
+      .run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() })
+      .catch((caught: unknown) => caught);
+
+    expect((error as StageOutcome).outcome).toBe('failed');
+    expect((error as StageOutcome).message).toMatch(/policy deny for write/);
+    expect(workspace.writes).toEqual([]);
+    expect(workspace.content('src/a.ts')).toBeUndefined();
+  });
+
+  it('authorises each check before running it, and refuses when the action is not allowed', async () => {
+    const runner = new FakeRunner();
+    const { handlers } = buildAgentPath(
+      base({ runner, policy: new PolicyEngine({ allowedActions: ['read', 'write'] }) }),
+    );
+
+    const error = await handlers.test
+      .run({ runId: 'run-path', stageKey: 'test', params: {}, span: span() })
+      .catch((caught: unknown) => caught);
+
+    expect((error as StageOutcome).message).toMatch(/policy deny for sandbox_exec/);
+    expect(runner.commands).toEqual([]);
+  });
+});
+
+describe('the plan stage', () => {
+  it('fails as a confirmed failure on an empty plan', async () => {
+    const { handlers } = buildAgentPath(
+      base({ coder: { family: 'family-a', tier: 'L', model: new FakeModel(() => '   ') } }),
+    );
+
+    const error = await handlers.plan
+      .run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() })
+      .catch((caught: unknown) => caught);
+
+    expect((error as StageOutcome).outcome).toBe('failed');
+    expect((error as StageOutcome).message).toMatch(/empty plan/);
+  });
+
+  it('fails when the coder returns no parseable patch', async () => {
+    const { handlers } = buildAgentPath(
+      base({ coder: { family: 'family-a', tier: 'L', model: new FakeModel(() => 'I will write the code') } }),
+    );
+
+    const error = await handlers.code
+      .run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() })
+      .catch((caught: unknown) => caught);
+
+    expect((error as StageOutcome).outcome).toBe('failed');
+    expect((error as StageOutcome).message).toMatch(/no JSON object/);
+  });
+});
+
+describe('diffAgainst', () => {
+  it('names an added, a removed and a changed path', () => {
+    const diff = diffAgainst(
+      new Map([['keep.ts', 'same'], ['gone.ts', 'x'], ['edit.ts', 'old']]),
+      new Map([['keep.ts', 'same'], ['edit.ts', 'new'], ['new.ts', 'y']]),
+    );
+    expect(diff).toContain('+++ new.ts (added');
+    expect(diff).toContain('--- gone.ts (removed)');
+    expect(diff).toContain('~ edit.ts (changed)');
+    expect(diff).not.toContain('keep.ts');
+  });
+});

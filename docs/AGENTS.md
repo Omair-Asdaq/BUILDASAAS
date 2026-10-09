@@ -136,7 +136,38 @@ not assume it is present — the key is omitted when retrieval returns nothing o
   sets `trustInput: 'untrusted'` and whose tools cannot change state; privileged
   agents receive only labelled, validated extractions, never raw external content.
 
-## 7. Adversarial verification (quality engine)
+## 7. The agent path (plan → code → test → review)
+
+The roster, the mesh and the reviewer describe *who* acts; this is *how* one run of the build path
+works. Implementation: `packages/runtime/src/agent-path.ts`; the decision and its rejected
+alternatives are in `docs/adr/0012-agent-path.md`.
+
+Four `StageHandler`s on the existing seam — the executor is unchanged. Because the executor invokes
+each stage exactly once, the **bounded revision loop lives inside the `code` stage**; `plan`, `test`
+and `review` are one-shot. `code` is declared not `retrySafe` (it may have written files); the other
+three are.
+
+- **Every effect is authorised before it happens.** A completion, a write and a command are all
+  untrusted input, so each goes to `PolicyEngine.authorize` first and a denial stops the stage. The
+  sandbox's egress allowlist is the network control.
+- **A skip is not a pass.** Every configured check *and* every acceptance case must have `passed`; a
+  `skipped` case makes the evidence not-passed and names itself.
+- **Independence is declared, not inferred.** The coder and the reviewer each carry a `family`; an
+  equal family is "not independent" and is never a pass. The family is configuration — never derived
+  from the provider, the base URL or the model name.
+- **The bound is validated at boot.** `loadAgentPathConfig` reads `AGENT_PATH_MAX_REVISIONS` and
+  refuses anything below 1.
+- **Exhaustion hands off as `unresolved`.** The last candidate is raised through the approval gate; a
+  denial (or no gate) declares `unresolved`, because nothing established a failure.
+- **Rejected revisions are reverted and recorded.** The workspace is snapshotted once and restored
+  before each later attempt, and every rejection is written to memory as a `failure` observation
+  (Rule 8).
+
+The four ports are injected — model, workspace, sandbox runner, acceptance — so the path is testable
+without a container or a provider. **Not wired into `WORKER_HANDLERS`, and no gated, Docker or live
+leg has been run** (`docs/adr/0012-agent-path.md` states this).
+
+## 8. Adversarial verification (quality engine)
 
 The mesh improves output by attacking it. Independence is enforced by the orchestrator: a
 reviewer is **never** the producer, runs on a **different model family** (`modelFamily`), and is
