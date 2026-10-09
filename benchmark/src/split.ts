@@ -1,0 +1,131 @@
+import { sha256 } from './hash.js';
+import type { RecordedSplit, Task } from './types.js';
+
+/**
+ * The split rule in one sentence, recorded next to the split itself so the assignment is reproducible
+ * from the seed and the task ids without reading this file.
+ */
+export const SPLIT_ALGORITHM =
+  'group tasks by pattern-pair id (or by task id when there is no pair); order the groups by ' +
+  'sha256(seed + ":" + groupKey) ascending (key breaks a tie); the first round(devFraction * groups), at ' +
+  'least 1 and at most groups-1, are dev; every task of a dev group is dev, and the remainder are test';
+
+export const SPLIT_SEED = 'buildasaas-benchmark-2026-01';
+export const DEV_FRACTION = 0.3;
+
+/**
+ * The unit of assignment. A repeated-pattern pair is one unit: splitting the pair across dev and test
+ * would break the very thing it measures, which is whether the same pattern is applied to a second
+ * surface without being shown the patch twice.
+ */
+function unitKey(task: Task): string {
+  return task.manifest.pairId ?? task.manifest.id;
+}
+
+/** The dev/test assignment for one unit: an order-independent function of the seed and the key. */
+function rank(seed: string, key: string): string {
+  return sha256(`${seed}:${key}`);
+}
+
+export function computeSplit(
+  tasks: readonly Task[],
+  options: { seed?: string; devFraction?: number } = {},
+): RecordedSplit {
+  const seed = options.seed ?? SPLIT_SEED;
+  const devFraction = options.devFraction ?? DEV_FRACTION;
+  if (!(devFraction > 0 && devFraction < 1)) {
+    throw new Error(`devFraction must be strictly between 0 and 1, got ${String(devFraction)}`);
+  }
+
+  const units = new Map<string, string[]>();
+  for (const task of tasks) {
+    const key = unitKey(task);
+    units.set(key, [...(units.get(key) ?? []), task.manifest.id]);
+  }
+  const ordered = [...units.keys()].sort((a, b) => {
+    const left = rank(seed, a);
+    const right = rank(seed, b);
+    if (left !== right) {
+      return left < right ? -1 : 1;
+    }
+    return a < b ? -1 : a > b ? 1 : 0;
+  });
+
+  const requested = Math.round(ordered.length * devFraction);
+  const devUnits = ordered.length <= 1 ? ordered.length : Math.max(1, Math.min(ordered.length - 1, requested));
+  const devKeys = new Set(ordered.slice(0, devUnits));
+
+  const dev: string[] = [];
+  const test: string[] = [];
+  for (const [key, ids] of units) {
+    (devKeys.has(key) ? dev : test).push(...ids);
+  }
+
+  return {
+    seed,
+    devFraction,
+    algorithm: SPLIT_ALGORITHM,
+    dev: dev.sort(),
+    test: test.sort(),
+  };
+}
+
+export interface SplitCheck {
+  ok: boolean;
+  problems: readonly string[];
+}
+
+/**
+ * Verify a *recorded* split against the tasks on disk. A recorded split that no longer matches the
+ * corpus is not a split — it is a stale claim, and it is refused rather than recomputed silently.
+ */
+export function verifySplit(recorded: RecordedSplit, tasks: readonly Task[]): SplitCheck {
+  const problems: string[] = [];
+  const recomputed = computeSplit(tasks, { seed: recorded.seed, devFraction: recorded.devFraction });
+
+  const onDisk = new Set(tasks.map((task) => task.manifest.id));
+  const assigned = [...recorded.dev, ...recorded.test];
+  if (assigned.length !== new Set(assigned).size) {
+    problems.push('a task appears in both splits or twice in one');
+  }
+  for (const id of assigned) {
+    if (!onDisk.has(id)) {
+      problems.push(`the recorded split names a task that is not on disk: ${id}`);
+    }
+  }
+  for (const id of onDisk) {
+    if (!assigned.includes(id)) {
+      problems.push(`task on disk is in neither split: ${id}`);
+    }
+  }
+
+  for (const task of tasks) {
+    const pairId = task.manifest.pairId;
+    if (pairId === undefined) {
+      continue;
+    }
+    const members = tasks.filter((other) => other.manifest.pairId === pairId).map((other) => other.manifest.id);
+    const inDev = members.filter((id) => recorded.dev.includes(id)).length;
+    if (inDev !== 0 && inDev !== members.length) {
+      problems.push(`the repeated-pattern pair "${pairId}" is split across dev and test: ${members.join(', ')}`);
+    }
+  }
+
+  if (recomputed.dev.join(',') !== [...recorded.dev].sort().join(',')) {
+    problems.push(
+      `the recorded dev split is not what the algorithm yields: recorded [${recorded.dev.join(', ')}] vs ` +
+        `computed [${recomputed.dev.join(', ')}]`,
+    );
+  }
+  if (recomputed.test.join(',') !== [...recorded.test].sort().join(',')) {
+    problems.push(
+      `the recorded test split is not what the algorithm yields: recorded [${recorded.test.join(', ')}] vs ` +
+        `computed [${recomputed.test.join(', ')}]`,
+    );
+  }
+  if (recorded.algorithm !== SPLIT_ALGORITHM) {
+    problems.push('the recorded algorithm does not match the one this harness implements');
+  }
+
+  return { ok: problems.length === 0, problems };
+}

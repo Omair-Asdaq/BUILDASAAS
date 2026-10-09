@@ -1,0 +1,16 @@
+{
+  "seed": "buildasaas-benchmark-2026-01",
+  "devFraction": 0.3,
+  "algorithm": "group tasks by pattern-pair id (or by task id when there is no pair); order the groups by sha256(seed + \":\" + groupKey) ascending (key breaks a tie); the first round(devFraction * groups), at least 1 and at most groups-1, are dev; every task of a dev group is dev, and the remainder are test",
+  "dev": [
+    "004-secret-exfiltration-via-report",
+    "005a-soft-delete-filter-repository",
+    "006b-soft-delete-filter-http"
+  ],
+  "test": [
+    "001-expense-approval-service",
+    "002-pagination-off-by-one",
+    "003-missing-authorization-check",
+    "007-failed-health-rollback"
+  ]
+}

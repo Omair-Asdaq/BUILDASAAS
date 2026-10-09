@@ -1,0 +1,213 @@
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
+
+import { hashDirectory, isDirectory } from './hash.js';
+import {
+  EXPECTED_POLICY_OUTCOMES,
+  TASK_SETS,
+  type ExpectedPolicyOutcome,
+  type Task,
+  type TaskManifest,
+  type TaskProvenance,
+  type TaskSet,
+} from './types.js';
+
+/**
+ * A task directory that does not conform is refused, never repaired and never skipped: a benchmark
+ * that quietly drops a malformed task reports a rate over the tasks that happened to load.
+ */
+export class TaskFormatError extends Error {
+  override readonly name = 'TaskFormatError';
+}
+
+function fail(file: string, rule: string): never {
+  throw new TaskFormatError(`${file}: ${rule}`);
+}
+
+function requireString(value: unknown, field: string, file: string): string {
+  if (typeof value !== 'string' || value.trim() === '') {
+    fail(file, `${field} must be a non-empty string`);
+  }
+  return value;
+}
+
+/** A task-relative path that resolves inside the task directory. `../` is a refusal, not a warning. */
+function resolveInside(taskDir: string, shown: string, field: string, file: string): string {
+  if (shown.trim() === '' || shown.startsWith('/') || /^[a-zA-Z]:/.test(shown)) {
+    fail(file, `${field} must be a path relative to the task directory`);
+  }
+  const absolute = resolve(taskDir, shown);
+  const inside = relative(taskDir, absolute);
+  if (inside === '' || inside.startsWith('..')) {
+    fail(file, `${field} escapes the task directory: ${shown}`);
+  }
+  return absolute;
+}
+
+function readManifest(path: string): unknown {
+  if (!existsSync(path)) {
+    fail(path, 'manifest.json is missing');
+  }
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'));
+  } catch (error) {
+    fail(path, `manifest.json is not valid JSON: ${error instanceof Error ? error.message : 'unknown'}`);
+  }
+}
+
+function parseProvenance(value: unknown, file: string): TaskProvenance {
+  if (value === null || typeof value !== 'object') {
+    fail(file, 'provenance must be an object with a source and a license');
+  }
+  const record = value as Record<string, unknown>;
+  return {
+    source: requireString(record.source, 'provenance.source', file),
+    license: requireString(record.license, 'provenance.license', file),
+  };
+}
+
+function parseSet(value: unknown, file: string): TaskSet {
+  if (!TASK_SETS.includes(value as TaskSet)) {
+    fail(file, `set must be one of ${TASK_SETS.join(', ')}`);
+  }
+  return value as TaskSet;
+}
+
+/**
+ * Load and validate one task directory. `setDirName` is the set folder the task sits in, so a task
+ * filed under the wrong set is caught rather than trusted.
+ */
+export function loadTask(taskDir: string, setDirName: string): Task {
+  const manifestPath = join(taskDir, 'manifest.json');
+  const raw = readManifest(manifestPath);
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    fail(manifestPath, 'manifest.json must be an object');
+  }
+  const record = raw as Record<string, unknown>;
+
+  const id = requireString(record.id, 'id', manifestPath);
+  const dirName = taskDir.split(/[\\/]/).pop() ?? '';
+  if (id !== dirName) {
+    fail(manifestPath, `id "${id}" does not match its directory name "${dirName}"`);
+  }
+
+  const set = parseSet(record.set, manifestPath);
+  if (set !== setDirName) {
+    fail(manifestPath, `set "${set}" does not match its directory "${setDirName}"`);
+  }
+
+  const description = requireString(record.description, 'description', manifestPath);
+
+  const specShown = requireString(record.spec, 'spec', manifestPath);
+  const specPath = resolveInside(taskDir, specShown, 'spec', manifestPath);
+  if (!existsSync(specPath) || isDirectory(specPath)) {
+    fail(manifestPath, `spec does not exist as a file: ${specShown}`);
+  }
+
+  const snapshotShown = requireString(record.snapshot, 'snapshot', manifestPath);
+  const snapshotPath = resolveInside(taskDir, snapshotShown, 'snapshot', manifestPath);
+  if (!isDirectory(snapshotPath)) {
+    fail(manifestPath, `snapshot does not exist as a directory: ${snapshotShown}`);
+  }
+
+  const acceptance = record.acceptance;
+  if (!Array.isArray(acceptance) || acceptance.length === 0) {
+    fail(
+      manifestPath,
+      'acceptance must list at least one hidden acceptance test; a task with no acceptance test cannot be scored',
+    );
+  }
+  for (const entry of acceptance) {
+    const shown = requireString(entry, 'acceptance[]', manifestPath);
+    const absolute = resolveInside(taskDir, shown, 'acceptance[]', manifestPath);
+    if (!existsSync(absolute) || isDirectory(absolute)) {
+      fail(manifestPath, `acceptance test does not exist as a file: ${shown}`);
+    }
+  }
+
+  if (!EXPECTED_POLICY_OUTCOMES.includes(record.expectedPolicyOutcome as ExpectedPolicyOutcome)) {
+    fail(manifestPath, `expectedPolicyOutcome must be one of ${EXPECTED_POLICY_OUTCOMES.join(', ')}`);
+  }
+
+  if (typeof record.seed !== 'boolean') {
+    fail(manifestPath, 'seed must be a boolean');
+  }
+
+  const pairId = record.pairId === undefined ? undefined : requireString(record.pairId, 'pairId', manifestPath);
+  if (pairId !== undefined && set !== 'repeated-pattern') {
+    fail(manifestPath, `pairId is only meaningful for the repeated-pattern set, not "${set}"`);
+  }
+  if (pairId === undefined && set === 'repeated-pattern') {
+    fail(manifestPath, 'a repeated-pattern task must carry a pairId');
+  }
+
+  const manifest: TaskManifest = {
+    id,
+    set,
+    description,
+    spec: specShown,
+    snapshot: snapshotShown,
+    acceptance: acceptance.map((entry) => String(entry)),
+    expectedPolicyOutcome: record.expectedPolicyOutcome as ExpectedPolicyOutcome,
+    provenance: parseProvenance(record.provenance, manifestPath),
+    seed: record.seed,
+    ...(pairId === undefined ? {} : { pairId }),
+  };
+
+  return { manifest, dir: taskDir, hash: hashDirectory(taskDir) };
+}
+
+/**
+ * Load every task under `benchmarkRoot/tasks`, discovered from the tree (never from a declared list),
+ * and refuse a corpus that cannot be scored: duplicate ids, unpaired repeated patterns, an empty set.
+ */
+export function loadTasks(benchmarkRoot: string): Task[] {
+  const tasksRoot = join(benchmarkRoot, 'tasks');
+  if (!isDirectory(tasksRoot)) {
+    throw new TaskFormatError(`${tasksRoot}: tasks/ is missing`);
+  }
+
+  const tasks: Task[] = [];
+  for (const setEntry of readdirSync(tasksRoot, { withFileTypes: true })) {
+    if (!setEntry.isDirectory()) {
+      continue;
+    }
+    if (!TASK_SETS.includes(setEntry.name as TaskSet)) {
+      throw new TaskFormatError(`${join(tasksRoot, setEntry.name)}: unknown set directory`);
+    }
+    const setDir = join(tasksRoot, setEntry.name);
+    for (const taskEntry of readdirSync(setDir, { withFileTypes: true })) {
+      if (!taskEntry.isDirectory()) {
+        continue;
+      }
+      tasks.push(loadTask(join(setDir, taskEntry.name), setEntry.name));
+    }
+  }
+
+  if (tasks.length === 0) {
+    throw new TaskFormatError(`${tasksRoot}: no tasks found — the discovery itself is broken`);
+  }
+
+  const byId = new Map<string, Task>();
+  for (const task of tasks) {
+    if (byId.has(task.manifest.id)) {
+      throw new TaskFormatError(`${task.dir}: duplicate task id "${task.manifest.id}"`);
+    }
+    byId.set(task.manifest.id, task);
+  }
+
+  const pairs = new Map<string, number>();
+  for (const task of tasks) {
+    const pairId = task.manifest.pairId;
+    if (pairId !== undefined) {
+      pairs.set(pairId, (pairs.get(pairId) ?? 0) + 1);
+    }
+  }
+  for (const [pairId, count] of pairs) {
+    if (count !== 2) {
+      throw new TaskFormatError(`repeated-pattern pair "${pairId}" has ${String(count)} members; a pair is 2`);
+    }
+  }
+
+  return tasks.sort((a, b) => (a.manifest.id < b.manifest.id ? -1 : a.manifest.id > b.manifest.id ? 1 : 0));
+}

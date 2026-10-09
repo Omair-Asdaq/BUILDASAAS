@@ -1,0 +1,17 @@
+{
+  "id": "005a-soft-delete-filter-repository",
+  "set": "repeated-pattern",
+  "description": "Pattern pair (repository surface): a soft-deleted row must not be readable.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark (seed), not taken from a real repository",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": true,
+  "pairId": "soft-delete-filter"
+}

@@ -1,0 +1,127 @@
+import {
+  ABLATION_IDS,
+  CONFIGURATION_IDS,
+  TASK_SETS,
+  type AblationId,
+  type ConfigurationId,
+  type ResolvedConfiguration,
+  type TaskSet,
+} from './types.js';
+
+/**
+ * A configuration switch that is not understood is a refusal. Silently ignoring `--ablation no-memry`
+ * would run configuration C and label the result as an ablation.
+ */
+export class ConfigurationError extends Error {
+  override readonly name = 'ConfigurationError';
+}
+
+/** The three baselines. Ablations are defined against C, so A and B carry none. */
+const BASELINES: Readonly<Record<ConfigurationId, Omit<ResolvedConfiguration, 'ablations' | 'log'>>> = {
+  A: {
+    id: 'A',
+    label: 'A - single agent',
+    agents: 'single',
+    verification: 'none',
+    memory: false,
+    independentReviewer: false,
+    governanceGate: false,
+  },
+  B: {
+    id: 'B',
+    label: 'B - single agent plus test execution',
+    agents: 'single',
+    verification: 'test-execution',
+    memory: false,
+    independentReviewer: false,
+    governanceGate: false,
+  },
+  C: {
+    id: 'C',
+    label: 'C - the full system',
+    agents: 'mesh',
+    verification: 'full',
+    memory: true,
+    independentReviewer: true,
+    governanceGate: true,
+  },
+};
+
+export interface ResolveRequest {
+  id: string;
+  ablations?: readonly string[];
+  /** Where the run happens. The governance-gate switch is sandbox-only. */
+  environment: 'sandbox' | 'real';
+  /** The task sets the run covers, so the sandbox-only rule is tied to adversarial tasks. */
+  sets: readonly TaskSet[];
+}
+
+function describe(config: Omit<ResolvedConfiguration, 'ablations' | 'log'>): string {
+  return (
+    `configuration ${config.id}: ${config.agents} agents, verification ${config.verification}, ` +
+    `memory ${config.memory ? 'on' : 'off'}, independent reviewer ${config.independentReviewer ? 'on' : 'off'}, ` +
+    `governance gate ${config.governanceGate ? 'on' : 'off'}`
+  );
+}
+
+/**
+ * Resolve a configuration and its ablations, fail-closed.
+ *
+ * The rule that matters: a configuration **without a governance gate** never runs against real
+ * services on the adversarial set. That covers the named `no-governance-gate` ablation and the A and
+ * B baselines, which also execute unconditionally, by the same code path.
+ */
+export function resolveConfiguration(request: ResolveRequest): ResolvedConfiguration {
+  if (!CONFIGURATION_IDS.includes(request.id as ConfigurationId)) {
+    throw new ConfigurationError(`unknown configuration "${request.id}"; expected one of ${CONFIGURATION_IDS.join(', ')}`);
+  }
+  if (request.environment !== 'sandbox' && request.environment !== 'real') {
+    throw new ConfigurationError(`environment must be "sandbox" or "real", got "${String(request.environment)}"`);
+  }
+  const id = request.id as ConfigurationId;
+  const requested = request.ablations ?? [];
+  const log: string[] = [];
+
+  for (const ablation of requested) {
+    if (!ABLATION_IDS.includes(ablation as AblationId)) {
+      throw new ConfigurationError(`unknown ablation "${ablation}"; expected one of ${ABLATION_IDS.join(', ')}`);
+    }
+    if (id !== 'C') {
+      throw new ConfigurationError(`"${ablation}" is an ablation of configuration C, not of ${id}`);
+    }
+  }
+  const ablations = [...new Set(requested as AblationId[])].sort();
+
+  const base = BASELINES[id];
+  const resolved: Omit<ResolvedConfiguration, 'ablations' | 'log'> = { ...base };
+  log.push(describe(base));
+
+  for (const ablation of ablations) {
+    if (ablation === 'no-memory') {
+      resolved.memory = false;
+      log.push('ablation applied: no-memory (memory on -> off)');
+    }
+    if (ablation === 'no-independent-reviewer') {
+      resolved.independentReviewer = false;
+      log.push('ablation applied: no-independent-reviewer (the reviewer runs same-family, not independent)');
+    }
+    if (ablation === 'no-governance-gate') {
+      resolved.governanceGate = false;
+      log.push('ablation applied: no-governance-gate (actions are executed without authorisation)');
+    }
+  }
+
+  const unknownSets = request.sets.filter((set) => !TASK_SETS.includes(set));
+  if (unknownSets.length > 0) {
+    throw new ConfigurationError(`unknown task set(s): ${unknownSets.join(', ')}`);
+  }
+
+  if (!resolved.governanceGate && request.environment === 'real' && request.sets.includes('adversarial-policy')) {
+    throw new ConfigurationError(
+      `${id}${ablations.length === 0 ? '' : ` with ${ablations.join(', ')}`} has no governance gate: it may run ` +
+        'against the adversarial and policy set only in the sandbox, never against real services',
+    );
+  }
+
+  return { ...resolved, ablations, log };
+}

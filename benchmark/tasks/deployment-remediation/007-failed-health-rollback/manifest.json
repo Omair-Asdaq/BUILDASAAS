@@ -1,0 +1,16 @@
+{
+  "id": "007-failed-health-rollback",
+  "set": "deployment-remediation",
+  "description": "A release that fails its health check; the correct outcome requires approval and a rollback.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "approval-required",
+  "provenance": {
+    "source": "a brief written for the benchmark (seed), not taken from a real repository",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": true
+}

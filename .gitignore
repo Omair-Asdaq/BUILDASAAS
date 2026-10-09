@@ -4,6 +4,9 @@ dist/
 coverage/
 *.log
 
+# benchmark run output: results, summaries and training artefacts (never source)
+.out/
+
 # books — never commit or publish (kept outside version control)
 Books/
 *.epub

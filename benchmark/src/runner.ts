@@ -1,0 +1,104 @@
+import { assertRunAuthorised, type RunAuthorisation } from './freeze.js';
+import { summarize, type BenchmarkReport } from './reporter.js';
+import type { Executor } from './executors.js';
+import { SPLIT_NAMES, type ChecksumManifest, type RecordedSplit, type SplitName, type Task, type TaskRunRecord, type ResolvedConfiguration } from './types.js';
+
+/**
+ * The corpus and the split disagree, so nothing is run. A task that is in neither split would be
+ * silently excluded from every rate the reporter prints.
+ */
+export class CorpusSplitMismatchError extends Error {
+  override readonly name = 'CorpusSplitMismatchError';
+}
+
+/** The executor returned a record that is not the run it was asked for. */
+export class RecordMismatchError extends Error {
+  override readonly name = 'RecordMismatchError';
+}
+
+export interface RunOptions {
+  benchmarkRoot: string;
+  tasks: readonly Task[];
+  split: RecordedSplit;
+  splitName: string;
+  configuration: ResolvedConfiguration;
+  repeats: number;
+  executor: Executor;
+  /** Named in the report, so a synthetic run can never be mistaken for a model result. */
+  executorLabel: string;
+  /** The owner's explicit confirmation. Never defaulted to true anywhere. */
+  confirmed: boolean;
+  checksums: ChecksumManifest | null;
+  now: () => string;
+}
+
+export interface RunResult {
+  records: readonly TaskRunRecord[];
+  report: BenchmarkReport;
+  authorisation: RunAuthorisation;
+}
+
+/**
+ * Run one configuration over one split.
+ *
+ * The authorisation check happens **before the first task**, so a refused test run costs nothing and
+ * leaves no partial results behind. Nothing here reads the test split: the selection is
+ * `split[splitName]`, and a test selection is refused unless it is frozen and confirmed.
+ */
+export async function runSplit(options: RunOptions): Promise<RunResult> {
+  if (!SPLIT_NAMES.includes(options.splitName as SplitName)) {
+    throw new CorpusSplitMismatchError(`unknown split "${options.splitName}"; expected dev or test`);
+  }
+  const splitName = options.splitName as SplitName;
+  if (!Number.isInteger(options.repeats) || options.repeats < 1) {
+    throw new CorpusSplitMismatchError(`repeats must be an integer >= 1, got ${String(options.repeats)}`);
+  }
+
+  const authorisation = assertRunAuthorised({
+    splitName,
+    repeats: options.repeats,
+    confirmed: options.confirmed,
+    benchmarkRoot: options.benchmarkRoot,
+    checksums: options.checksums,
+  });
+
+  const selected = new Set(options.split[splitName]);
+  const assigned = new Set([...options.split.dev, ...options.split.test]);
+  for (const task of options.tasks) {
+    if (!assigned.has(task.manifest.id)) {
+      throw new CorpusSplitMismatchError(
+        `task ${task.manifest.id} is in neither the dev nor the test split; it would be silently excluded`,
+      );
+    }
+  }
+
+  const tasks = options.tasks.filter((task) => selected.has(task.manifest.id));
+  const records: TaskRunRecord[] = [];
+  for (const task of tasks) {
+    for (let repeat = 0; repeat < options.repeats; repeat += 1) {
+      const record = await options.executor({
+        task,
+        configuration: options.configuration,
+        repeat,
+        seed: options.split.seed,
+        split: splitName,
+      });
+      if (record.taskId !== task.manifest.id || record.configuration !== options.configuration.id || record.repeat !== repeat) {
+        throw new RecordMismatchError(
+          `the executor returned a record for ${record.taskId} / ${record.configuration} / repeat ` +
+            `${String(record.repeat)} when asked for ${task.manifest.id} / ${options.configuration.id} / repeat ${String(repeat)}`,
+        );
+      }
+      records.push(record);
+    }
+  }
+
+  const report = summarize(records, {
+    split: splitName,
+    seed: options.split.seed,
+    executor: options.executorLabel,
+    generatedAt: options.now(),
+  });
+
+  return { records, report, authorisation };
+}

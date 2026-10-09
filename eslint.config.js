@@ -13,6 +13,9 @@ export default tseslint.config(
       'eslint.config.js',
       // Standalone Node ops scripts live outside the typed workspace projects.
       'scripts/**',
+      // Benchmark task material (briefs, workspace snapshots, hidden acceptance fixtures) is data
+      // the harness loads, not workspace code, so it belongs to no tsconfig.
+      'benchmark/tasks/**',
     ],
   },
   ...tseslint.configs.recommendedTypeChecked,

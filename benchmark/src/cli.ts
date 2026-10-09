@@ -1,0 +1,357 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { checksumManifest, checksumManifestHash, verifyChecksums } from './checksums.js';
+import { resolveConfiguration } from './configurations.js';
+import { replayExecutor, syntheticExecutor, type Executor } from './executors.js';
+import {
+  CHECKSUMS_FILE,
+  FREEZE_FILE,
+  SPLIT_FILE,
+  TEST_RUN_REPEATS,
+  authoriseRun,
+  freezeState,
+  writeFreezeMarker,
+} from './freeze.js';
+import { loadTasks } from './manifest.js';
+import { renderReport, writeReports } from './reporter.js';
+import { runSplit } from './runner.js';
+import { runHarnessSelfTest } from './self-test.js';
+import { computeSplit, verifySplit } from './split.js';
+import { runTrainingPipeline, type PromptCandidate, type RouteOption } from './training.js';
+import { SET_PLAN, type RecordedSplit, type SplitName, type TaskSet } from './types.js';
+
+/** `/…/benchmark/dist/cli.js` and `/…/benchmark/src/cli.ts` both resolve to `/…/benchmark`. */
+const PACKAGE_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+
+interface Args {
+  command: string;
+  flags: Map<string, string>;
+}
+
+function parseArgs(argv: readonly string[]): Args {
+  const [command = 'help', ...rest] = argv;
+  const flags = new Map<string, string>();
+  for (let index = 0; index < rest.length; index += 1) {
+    const token = rest[index];
+    if (token === undefined || !token.startsWith('--')) {
+      continue;
+    }
+    const [name = '', inline] = token.slice(2).split('=');
+    if (inline !== undefined) {
+      flags.set(name, inline);
+      continue;
+    }
+    const next = rest[index + 1];
+    if (next !== undefined && !next.startsWith('--')) {
+      flags.set(name, next);
+      index += 1;
+    } else {
+      flags.set(name, 'true');
+    }
+  }
+  return { command, flags };
+}
+
+function readJsonFile<T>(path: string): T {
+  if (!existsSync(path)) {
+    throw new Error(`${path} does not exist`);
+  }
+  return JSON.parse(readFileSync(path, 'utf8')) as T;
+}
+
+function usage(): string {
+  return [
+    'usage: node benchmark/dist/cli.js <command> [--root <dir>] [flags]',
+    '',
+    '  tasks                    list the tasks, their set and their split',
+    '  record                   compute and write split.json and checksums.json',
+    '  check                    verify the recorded split, checksums and freeze state',
+    '  freeze --confirm-freeze  write the freeze marker over the checksum manifest',
+    '  run                      run one configuration over a split (needs an executor)',
+    '  train                    the dev-only training pipeline, over dev traces',
+    '  self-test                run the harness self-test; exit 1 on any failure',
+    '',
+    'run flags: --split dev|test  --config A|B|C  --ablations a,b  --environment sandbox|real',
+    '           --repeats <n>  --executor synthetic|replay:<file>  --out <dir>  --confirm-test',
+    'train flags: --traces <results.json>  --routes <routes.json>  --out <dir>',
+  ].join('\n');
+}
+
+function rootOf(flags: Map<string, string>): string {
+  const shown = flags.get('root');
+  return shown === undefined ? PACKAGE_ROOT : resolve(shown);
+}
+
+function commandTasks(root: string): number {
+  const tasks = loadTasks(root);
+  const recorded = existsSync(join(root, SPLIT_FILE));
+  const split = recorded ? readJsonFile<RecordedSplit>(join(root, SPLIT_FILE)) : computeSplit(tasks);
+  const inSplit = (id: string): SplitName => (split.test.includes(id) ? 'test' : 'dev');
+  const planned = Object.entries(SET_PLAN)
+    .map(([set, size]) => `${set} ~${String(size)}`)
+    .join(', ');
+  console.log(`benchmark at ${root}`);
+  console.log(`seed ${split.seed}, devFraction ${String(split.devFraction)}${recorded ? '' : ' (not recorded yet)'}`);
+  console.log(`planned set sizes (plans, not results): ${planned}`);
+  for (const task of tasks) {
+    console.log(
+      `  ${inSplit(task.manifest.id).padEnd(4)}  ${task.manifest.set.padEnd(22)}  ${task.manifest.id}` +
+        `${task.manifest.seed ? '  (seed task)' : ''}  ${task.hash.slice(0, 8)}`,
+    );
+  }
+  console.log(`${String(tasks.length)} task(s) on disk; the full benchmark is planned at ` +
+    `${String(Object.values(SET_PLAN).reduce((total, size) => total + size, 0))}`);
+  return 0;
+}
+
+function commandRecord(root: string): number {
+  const tasks = loadTasks(root);
+  const split = computeSplit(tasks);
+  const check = verifySplit(split, tasks);
+  if (!check.ok) {
+    console.error(`record FAILED — the computed split does not verify: ${check.problems.join('; ')}`);
+    return 1;
+  }
+  const checksums = checksumManifest(tasks, split);
+  writeFileSync(join(root, SPLIT_FILE), `${JSON.stringify(split, null, 2)}\n`, 'utf8');
+  writeFileSync(join(root, CHECKSUMS_FILE), `${JSON.stringify(checksums, null, 2)}\n`, 'utf8');
+  console.log(`recorded benchmark/${SPLIT_FILE}: dev [${split.dev.join(', ')}] test [${split.test.join(', ')}]`);
+  console.log(`recorded benchmark/${CHECKSUMS_FILE}: test split ${checksums.testSplit}`);
+  console.log(
+    `dev tasks are for tuning; the test split is held out, and a change to it invalidates this manifest. ` +
+      `A freeze marker is NOT written by this command.`,
+  );
+  return 0;
+}
+
+function commandCheck(root: string): number {
+  const tasks = loadTasks(root);
+  const split = readJsonFile<RecordedSplit>(join(root, SPLIT_FILE));
+  const checksums = readJsonFile<Parameters<typeof verifyChecksums>[0]>(join(root, CHECKSUMS_FILE));
+  let failed = false;
+
+  const splitCheck = verifySplit(split, tasks);
+  console.log(`split: ${splitCheck.ok ? 'OK' : 'FAILED'} — dev ${String(split.dev.length)}, test ${String(split.test.length)}`);
+  for (const problem of splitCheck.problems) {
+    console.error(`  ${problem}`);
+    failed = true;
+  }
+
+  const checksumCheck = verifyChecksums(checksums, tasks, split);
+  console.log(`checksums: ${checksumCheck.ok ? 'OK' : 'FAILED'} — test split ${checksums.testSplit}`);
+  for (const problem of checksumCheck.problems) {
+    console.error(`  ${problem}`);
+    failed = true;
+  }
+
+  const freeze = freezeState(root, checksums);
+  console.log(`freeze: ${freeze.frozen ? 'FROZEN' : 'NOT FROZEN'} — ${freeze.reason}`);
+  console.log(`checksum manifest hash ${checksumManifestHash(checksums)}`);
+
+  const unauthorised = authoriseRun({
+    splitName: 'test',
+    repeats: TEST_RUN_REPEATS,
+    confirmed: true,
+    benchmarkRoot: root,
+    checksums,
+  });
+  console.log(
+    `a test-split run is ${unauthorised.authorised ? 'AUTHORISED' : 'REFUSED'} — ` +
+      `${unauthorised.reasons.join('; ')}`,
+  );
+  return failed ? 1 : 0;
+}
+
+function commandFreeze(root: string, flags: Map<string, string>): number {
+  if (flags.get('confirm-freeze') !== 'true') {
+    console.error(
+      'freeze refused — pass --confirm-freeze. Freezing is what makes the held-out test split claimable, ' +
+        'and it is never a side effect of another command.',
+    );
+    return 1;
+  }
+  const tasks = loadTasks(root);
+  const split = readJsonFile<RecordedSplit>(join(root, SPLIT_FILE));
+  const checksums = readJsonFile<Parameters<typeof verifyChecksums>[0]>(join(root, CHECKSUMS_FILE));
+  const check = verifyChecksums(checksums, tasks, split);
+  if (!check.ok) {
+    console.error(`freeze refused — the checksum manifest does not match the corpus: ${check.problems.join('; ')}`);
+    return 1;
+  }
+  const at = new Date().toISOString();
+  const marker = writeFreezeMarker(root, checksums, at);
+  console.log(`wrote benchmark/${FREEZE_FILE}: ${marker.testSplit} at ${marker.at}`);
+  console.log('the test split is frozen. Running it still requires the owner to confirm that run.');
+  return 0;
+}
+
+async function commandRun(root: string, flags: Map<string, string>): Promise<number> {
+  const splitName = flags.get('split') ?? 'dev';
+  const executorFlag = flags.get('executor') ?? 'synthetic';
+  const repeats = Number.parseInt(flags.get('repeats') ?? (splitName === 'test' ? String(TEST_RUN_REPEATS) : '1'), 10);
+  const environment = (flags.get('environment') ?? 'sandbox') as 'sandbox' | 'real';
+
+  const tasks = loadTasks(root);
+  const split = readJsonFile<RecordedSplit>(join(root, SPLIT_FILE));
+  const checksums = existsSync(join(root, CHECKSUMS_FILE)) ? readJsonFile<Parameters<typeof verifyChecksums>[0]>(join(root, CHECKSUMS_FILE)) : null;
+  const selected = splitName === 'test' ? split.test : split.dev;
+  const sets = [...new Set(tasks.filter((task) => selected.includes(task.manifest.id)).map((task) => task.manifest.set))] as TaskSet[];
+
+  const configuration = resolveConfiguration({
+    id: flags.get('config') ?? 'C',
+    ...(flags.has('ablations') ? { ablations: (flags.get('ablations') ?? '').split(',').filter((part) => part !== '') } : {}),
+    environment,
+    sets,
+  });
+
+  let executor: Executor;
+  let label: string;
+  if (executorFlag.startsWith('replay:')) {
+    const path = executorFlag.slice('replay:'.length);
+    executor = replayExecutor(readJsonFile<Parameters<typeof replayExecutor>[0]>(path));
+    label = `replay:${path}`;
+  } else if (executorFlag === 'synthetic') {
+    executor = syntheticExecutor();
+    label = 'synthetic';
+  } else if (executorFlag === 'live') {
+    console.error(
+      'run refused — a live executor would call a model, and that needs the owner’s confirmation and a stated ' +
+        'token cap. Nothing here is wired to the agent path; use --executor replay:<results.json> to re-score a ' +
+        'recorded run.',
+    );
+    return 1;
+  } else {
+    console.error(`run refused — unknown executor "${executorFlag}"`);
+    return 1;
+  }
+
+  const result = await runSplit({
+    benchmarkRoot: root,
+    tasks,
+    split,
+    splitName,
+    configuration,
+    repeats,
+    executor,
+    executorLabel: label,
+    confirmed: flags.get('confirm-test') === 'true',
+    checksums,
+    now: () => new Date().toISOString(),
+  });
+
+  const outDir = flags.get('out') ?? join(root, '.out', `${label.replace(/[:\\/]/g, '-')}-${splitName}-${configuration.id}`);
+  const written = writeReports(outDir, result.records, result.report);
+  console.log(renderReport(result.report));
+  console.log(`results: ${written.resultsPath}`);
+  console.log(`summary: ${written.summaryPath}`);
+  return 0;
+}
+
+async function commandTrain(root: string, flags: Map<string, string>): Promise<number> {
+  const tracesPath = flags.get('traces');
+  if (tracesPath === undefined) {
+    console.error('train refused — pass --traces <results.json> from a dev run');
+    return 1;
+  }
+  const ports = flags.get('ports') ?? 'stub';
+  if (ports !== 'stub') {
+    console.error(
+      `train refused — the "${ports}" ports would re-run a failed task through the agent path and measure dev ` +
+        'prompts with live model calls. That is a live dev run: it needs the owner’s confirmation and a token cap.',
+    );
+    return 1;
+  }
+
+  const tasks = loadTasks(root);
+  const split = readJsonFile<RecordedSplit>(join(root, SPLIT_FILE));
+  const traces = readJsonFile<Parameters<typeof runTrainingPipeline>[0]['traces']>(resolve(tracesPath));
+  const routesPath = flags.get('routes');
+  const routes: RouteOption[] = routesPath === undefined ? [] : readJsonFile<RouteOption[]>(resolve(routesPath));
+  const candidates: PromptCandidate[] = [
+    { id: 'stub-candidate', template: 'a candidate written by the stub port, never measured against a model' },
+  ];
+
+  const run = await runTrainingPipeline({
+    traces,
+    split,
+    // The stub ports are named as such: nothing validated a lesson and nothing measured a prompt, so
+    // every lesson is dropped and no prompt refinement is accepted. That is the honest default.
+    validateLesson: () => Promise.resolve(false),
+    candidates,
+    measureDev: () => Promise.resolve(0),
+    routes,
+    qualityFloor: 0.5,
+    capUsd: Number.parseFloat(flags.get('cap-usd') ?? '0'),
+    memorySnapshot: `stub snapshot over ${String(tasks.length)} task(s)`,
+    policy: 'stub policy',
+    now: () => new Date().toISOString(),
+  });
+
+  for (const line of run.log) {
+    console.log(`  ${line}`);
+  }
+  const outDir = flags.get('out') ?? join(root, '.out', 'training');
+  mkdirSync(outDir, { recursive: true });
+  const path = join(outDir, 'training.json');
+  writeFileSync(path, `${JSON.stringify({ ...run, ports }, null, 2)}\n`, 'utf8');
+  console.log(`training: ${path}`);
+  console.log(
+    'training is dev-only: no test-split failure can enter the lessons store, and no foundation model is trained.',
+  );
+  return 0;
+}
+
+function commandSelfTest(root: string): number {
+  const checks = runHarnessSelfTest({ benchmarkRoot: root });
+  console.log('benchmark harness self-test:');
+  let failed = 0;
+  for (const check of checks) {
+    console.log(`  ${check.ok ? 'OK  ' : 'FAIL'}  ${check.name}`);
+    if (!check.ok) {
+      failed += 1;
+      console.error(`        ${check.detail}`);
+    }
+  }
+  if (failed > 0) {
+    console.error(`benchmark self-test FAILED — ${String(failed)} of ${String(checks.length)} check(s) failed.`);
+    return 1;
+  }
+  console.log(
+    `benchmark self-test OK — ${String(checks.length)} check(s) passed, including the refusals. ` +
+      'The test split was not run.',
+  );
+  return 0;
+}
+
+async function main(): Promise<number> {
+  const { command, flags } = parseArgs(process.argv.slice(2));
+  const root = rootOf(flags);
+  switch (command) {
+    case 'tasks':
+      return commandTasks(root);
+    case 'record':
+      return commandRecord(root);
+    case 'check':
+      return commandCheck(root);
+    case 'freeze':
+      return commandFreeze(root, flags);
+    case 'run':
+      return commandRun(root, flags);
+    case 'train':
+      return commandTrain(root, flags);
+    case 'self-test':
+      return commandSelfTest(root);
+    default:
+      console.log(usage());
+      return command === 'help' || command === '--help' ? 0 : 1;
+  }
+}
+
+try {
+  process.exitCode = await main();
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exitCode = 1;
+}

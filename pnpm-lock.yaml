@@ -282,6 +282,12 @@ importers:
         specifier: workspace:*
         version: link:../../packages/workflow
 
+  benchmark:
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.0
+        version: 22.20.4
+
   packages/agent-runtime:
     dependencies:
       '@buildasaas/evaluation':

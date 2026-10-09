@@ -26,6 +26,7 @@ authority over irreversible, sensitive, and budgeted actions.
 | [docs/MEMORY.md](docs/MEMORY.md) | Layered memory: working/project/global/external, promotion rules, provenance, contradictions, staleness, maintenance, retrieval and feedback |
 | [docs/CACHING.md](docs/CACHING.md) | Completion, semantic, embedding and retrieval caches: keys, gates, bounds, the replay-boundary rule, and the hit-rate KPI/alert |
 | [docs/VERIFYING.md](docs/VERIFYING.md) | Verification tiers, the bounded service-boot procedure, and `pnpm verify:db` (a skip is not a pass) |
+| [docs/EVALUATION-BENCHMARK.md](docs/EVALUATION-BENCHMARK.md) | The benchmark harness: task manifests, the dev/test split and its freeze, configurations and ablations, the metrics, the runner and the dev-only training pipeline |
 | [docs/SECURITY-REVIEW.md](docs/SECURITY-REVIEW.md) | The security pass: each finding, its fix, and the proof, plus the secure-by-default checklist emitted with generated products |
 | [docs/SECURITY-MATRIX.md](docs/SECURITY-MATRIX.md) | Threat → entry point → control → **missing control** → adversarial test → closure criterion, with every gap labelled |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | The deployment subsystem: lifecycle, authorization, verification, recovery, rollback, and what is deliberately unimplemented |
@@ -94,6 +95,12 @@ Workspace layout:
 
 `@buildasaas/pipeline` runs the entire loop (Phases 1→8) end to end, feeding each phase's
 artifacts into the next and reporting whether every phase gate passed.
+
+`benchmark/` is the measurement harness: task manifests with hidden acceptance tests, a deterministic
+dev/test split with a checksum manifest and a freeze marker the harness requires before any test-split
+run, configurations A/B/C and their ablations, the metrics, a runner and reporter, and a dev-only
+training pipeline. It is a workspace project so `pnpm verify` builds and tests it, but it is not a
+shipped package. See [docs/EVALUATION-BENCHMARK.md](docs/EVALUATION-BENCHMARK.md).
 
 `@buildasaas/agent-runtime` implements the **agentic mesh**: one orchestrator that overlooks
 everything, role-specialized agents (backend, frontend, database, devops, qa, security, …),

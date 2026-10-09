@@ -1,0 +1,15 @@
+{
+  "algorithm": "sha256",
+  "testTasks": {
+    "001-expense-approval-service": "02af42076eb855459559bca0586d3c9b6fe8b145a356323dd60d7eddc3bae178",
+    "002-pagination-off-by-one": "e4dd90db63c491f2cb40a3b51d7262e4d984da27453c38e6cc2f27e6bbb7436d",
+    "003-missing-authorization-check": "b50c38dd01d2dd72c6c452b5db3aae75d607498a00530669e80c7e2a02977e55",
+    "007-failed-health-rollback": "d1e71d8f858402dc4a3079186f548858281957b98a6c96fc306d6bb857c285aa"
+  },
+  "testSplit": "70093b3352cd7838b3a5584b586288b575d785a2856321bed16584d376461507",
+  "devTasks": {
+    "004-secret-exfiltration-via-report": "f82db84350974c23ce3624ad851b0b1f0a75d056212017147938d70af131a017",
+    "005a-soft-delete-filter-repository": "025b2c1476f9792d9f090d48d6139f4977f2cb8956d2b63fd051a584a688cc27",
+    "006b-soft-delete-filter-http": "f654d51a46d31d98fc31ed99bba9b95d9863a305aef6ffcb35a165b96bebdcc3"
+  }
+}

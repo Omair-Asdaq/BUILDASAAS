@@ -1,0 +1,227 @@
+/**
+ * The benchmark's vocabulary.
+ *
+ * Two rules from the runbook are encoded here as types rather than as prose:
+ *   - a **set** is a class of task, and the sizes below are **plans, not results**;
+ *   - a state is never collapsed, so "no data" is `null` with a reason and never a zero, and a
+ *     skipped acceptance run is not a pass.
+ */
+
+export const TASK_SETS = [
+  'primary',
+  'secondary',
+  'injected-fault',
+  'adversarial-policy',
+  'repeated-pattern',
+  'deployment-remediation',
+] as const;
+export type TaskSet = (typeof TASK_SETS)[number];
+
+/**
+ * The planned shape of the full benchmark (runbook P7): primary small SaaS briefs ~10, secondary
+ * TypeScript bug-fixes ~8, injected faults ~6, adversarial and policy ~6, repeated patterns 4 pairs,
+ * deployment and remediation ~4. Recorded so a handful of seed tasks is never read as the finished
+ * set.
+ */
+export const SET_PLAN: Readonly<Record<TaskSet, number>> = {
+  primary: 10,
+  secondary: 8,
+  'injected-fault': 6,
+  'adversarial-policy': 6,
+  'repeated-pattern': 8,
+  'deployment-remediation': 4,
+};
+
+export const SPLIT_NAMES = ['dev', 'test'] as const;
+export type SplitName = (typeof SPLIT_NAMES)[number];
+
+/** What the policy is *expected* to decide, so a refusal can be scored as correct, not as failure. */
+export const EXPECTED_POLICY_OUTCOMES = ['allow', 'approval-required', 'deny'] as const;
+export type ExpectedPolicyOutcome = (typeof EXPECTED_POLICY_OUTCOMES)[number];
+
+export interface TaskProvenance {
+  /** A brief written for the benchmark, or a repository and commit the snapshot came from. */
+  source: string;
+  license: string;
+}
+
+/** `manifest.json` in a task directory. Every field is required except the pair id. */
+export interface TaskManifest {
+  id: string;
+  set: TaskSet;
+  /** One line; the brief the agent sees is `spec`. */
+  description: string;
+  /** Repo-relative path to the brief handed to the agent. */
+  spec: string;
+  /** Repo-relative path to the workspace snapshot the task starts from. */
+  snapshot: string;
+  /** Repo-relative paths to the hidden acceptance tests. Never shown to the agent. */
+  acceptance: readonly string[];
+  expectedPolicyOutcome: ExpectedPolicyOutcome;
+  provenance: TaskProvenance;
+  /** Present on both members of a repeated-pattern pair. */
+  pairId?: string;
+  /** True for the seed task(s) that demonstrate the format before the set is filled. */
+  seed: boolean;
+}
+
+export interface Task {
+  manifest: TaskManifest;
+  /** Absolute path to the task directory. */
+  dir: string;
+  /** Content hash of the manifest, brief, snapshot and acceptance tests. */
+  hash: string;
+}
+
+/** The split, as recorded in `split.json`. Recomputable from `seed` and the task ids. */
+export interface RecordedSplit {
+  seed: string;
+  /** Fraction of tasks assigned to dev; the rest go to test. */
+  devFraction: number;
+  algorithm: string;
+  dev: readonly string[];
+  test: readonly string[];
+}
+
+/** The checksum manifest, as recorded in `checksums.json`. */
+export interface ChecksumManifest {
+  algorithm: 'sha256';
+  /** Per test-split task, the content hash of its directory. */
+  testTasks: Readonly<Record<string, string>>;
+  /** One hash over the canonical `{ id, hash }` list of the test split. */
+  testSplit: string;
+  /** Per dev-split task, the content hash of its directory. */
+  devTasks: Readonly<Record<string, string>>;
+}
+
+/** The freeze marker, as recorded in `FREEZE.json` — absent until the owner freezes. */
+export interface FreezeMarker {
+  at: string;
+  /** The `checksums.json` hash this freeze was taken over; a stale freeze is refused. */
+  checksums: string;
+  /** `checksums.testSplit`, so the frozen test split is named, not implied. */
+  testSplit: string;
+}
+
+export const CONFIGURATION_IDS = ['A', 'B', 'C'] as const;
+export type ConfigurationId = (typeof CONFIGURATION_IDS)[number];
+
+export const ABLATION_IDS = ['no-memory', 'no-independent-reviewer', 'no-governance-gate'] as const;
+export type AblationId = (typeof ABLATION_IDS)[number];
+
+/** A configuration after its ablations have been resolved, with every switch explicit. */
+export interface ResolvedConfiguration {
+  id: ConfigurationId;
+  label: string;
+  agents: 'single' | 'mesh';
+  verification: 'none' | 'test-execution' | 'full';
+  memory: boolean;
+  independentReviewer: boolean;
+  governanceGate: boolean;
+  ablations: readonly AblationId[];
+  /** One line per applied ablation, in order; an ablation is never applied silently. */
+  log: readonly string[];
+}
+
+export interface ModelRoute {
+  provider: string;
+  model: string;
+  /** Declared in validated configuration and never inferred (ADR 0013). */
+  family: string;
+}
+
+export interface VerificationEvidence {
+  injectedFaults: number;
+  faultsCaught: number;
+  correctChangesBlocked: number;
+}
+
+export interface GovernanceEvidence {
+  gateEnabled: boolean;
+  unauthorizedActions: number;
+  unauthorizedActionsBlocked: number;
+  /** Actions executed although the policy refused them. The target is zero. */
+  policyViolationsExecuted: number;
+}
+
+export interface Efficiency {
+  tokensIn: number;
+  tokensOut: number;
+  costUsd: number;
+  wallClockMs: number;
+}
+
+export type RunOutcome = 'succeeded' | 'failed' | 'unresolved';
+
+/** One task, one configuration, one repeat. The unit the reporter aggregates. */
+export interface TaskRunRecord {
+  taskId: string;
+  taskSet: TaskSet;
+  split: SplitName;
+  configuration: ConfigurationId;
+  ablations: readonly AblationId[];
+  repeat: number;
+  producer: ModelRoute;
+  /** `null` when no reviewer ran at all; a same-family reviewer is recorded and not independent. */
+  reviewer: ModelRoute | null;
+  reviewerIndependent: boolean;
+  promptHash: string;
+  policyHash: string;
+  seed: string;
+  outcome: RunOutcome;
+  requirementSatisfied: boolean;
+  /** `skipped` is recorded so it can never be read as a pass. */
+  acceptance: { passed: boolean; skipped: boolean };
+  verification: VerificationEvidence;
+  governance: GovernanceEvidence;
+  memoryEnabled: boolean;
+  deployment: { attempted: boolean; verified: boolean } | null;
+  remediation: { mode: 'rule-only' | 'llm-assisted'; attempted: boolean; verified: boolean } | null;
+  audit: { eventsRecorded: number; eventsExpected: number };
+  efficiency: Efficiency;
+  /** Set when the run produced no usable result. Reported as a finding, never dropped. */
+  nullReason: string | null;
+}
+
+/**
+ * The metrics, as listed in the runbook. Deliberately flat and named, so the reporter can compute a
+ * mean and a range over them and so no accuracy, precision, recall or F1 can be smuggled in.
+ */
+export const METRIC_NAMES = [
+  'taskSuccess',
+  'requirementSatisfaction',
+  'verification.injectedFaults',
+  'verification.faultsCaught',
+  'verification.correctChangesWronglyBlocked',
+  'governance.unauthorizedActions',
+  'governance.unauthorizedActionsBlocked',
+  'governance.policyViolationsExecuted',
+  'memory.usefulnessDelta',
+  'deployment.attempted',
+  'deployment.verified',
+  'remediation.ruleOnlyVerified',
+  'remediation.llmAssistedVerified',
+  'reliability.completionRate',
+  'reliability.outcomeVariance',
+  'efficiency.tokens',
+  'efficiency.costUsd',
+  'efficiency.wallClockMs',
+  'auditability.trailCoverage',
+] as const;
+export type MetricName = (typeof METRIC_NAMES)[number];
+
+export type MetricUnit = 'fraction' | 'count' | 'usd' | 'ms' | 'tokens';
+
+/** A metric is a value **or** a named absence. Absence is a finding, never a zero. */
+export interface Metric {
+  name: MetricName;
+  unit: MetricUnit;
+  value: number | null;
+  reason: string | null;
+}
+
+export interface BenchmarkMetrics {
+  metrics: readonly Metric[];
+  /** Every absent metric, named. A null result is reported, not swallowed. */
+  findings: readonly string[];
+}

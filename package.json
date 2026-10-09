@@ -18,6 +18,7 @@
     "verify": "pnpm build && pnpm typecheck && pnpm lint && pnpm test && pnpm verify:docs",
     "verify:db": "node scripts/verify-db.mjs",
     "verify:docs": "node scripts/verify-docs.mjs",
+    "verify:benchmark": "pnpm --filter @buildasaas/benchmark build && node benchmark/dist/cli.js self-test",
     "test:pkg": "turbo run test --filter"
   },
   "devDependencies": {

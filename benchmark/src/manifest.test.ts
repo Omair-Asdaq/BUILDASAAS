@@ -1,0 +1,141 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, describe, expect, it } from 'vitest';
+
+import { writeTaskFixture } from './fixtures.js';
+import { TaskFormatError, loadTasks } from './manifest.js';
+import { TASK_SETS } from './types.js';
+
+/** The package root, so the shipped corpus is loaded exactly as the CLI loads it. */
+const BENCHMARK_ROOT = fileURLToPath(new URL('..', import.meta.url));
+const roots: string[] = [];
+
+function scratch(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'buildasaas-manifest-'));
+  roots.push(dir);
+  return dir;
+}
+
+/** Read a task's manifest back, change one field, write it again. */
+function patchManifest(taskDir: string, patch: Readonly<Record<string, unknown>>): void {
+  const path = join(taskDir, 'manifest.json');
+  const manifest = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+  writeFileSync(path, `${JSON.stringify({ ...manifest, ...patch }, null, 2)}\n`, 'utf8');
+}
+
+afterAll(() => {
+  for (const dir of roots) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe('the shipped corpus', () => {
+  it('loads, with at least one seed task in every set', () => {
+    const tasks = loadTasks(BENCHMARK_ROOT);
+    expect(tasks.length).toBeGreaterThanOrEqual(6);
+    for (const set of TASK_SETS) {
+      expect(tasks.filter((task) => task.manifest.set === set).length).toBeGreaterThan(0);
+    }
+    expect(tasks.every((task) => task.manifest.seed)).toBe(true);
+  });
+
+  it('gives every task hidden acceptance tests, a source, a licence and a content hash', () => {
+    for (const task of loadTasks(BENCHMARK_ROOT)) {
+      expect(task.manifest.acceptance.length).toBeGreaterThan(0);
+      expect(task.manifest.provenance.source).not.toBe('');
+      expect(task.manifest.provenance.license).not.toBe('');
+      expect(task.hash).toMatch(/^[0-9a-f]{64}$/);
+    }
+  });
+
+  it('is discovered from the tree, not from a declared list', () => {
+    const root = scratch();
+    writeTaskFixture(root, { id: '010-a', set: 'primary' });
+    writeTaskFixture(root, { id: '011-b', set: 'secondary' });
+    expect(loadTasks(root).map((task) => task.manifest.id)).toEqual(['010-a', '011-b']);
+  });
+});
+
+describe('the loader refuses a task it cannot score', () => {
+  it('refuses a task with no acceptance test', () => {
+    const root = scratch();
+    writeTaskFixture(root, { id: 'no-acceptance', set: 'primary', acceptance: false });
+    expect(() => loadTasks(root)).toThrow(TaskFormatError);
+    expect(() => loadTasks(root)).toThrow(/acceptance/);
+  });
+
+  it('refuses a task whose id does not match its directory', () => {
+    const root = scratch();
+    patchManifest(writeTaskFixture(root, { id: '001-thing', set: 'primary' }), { id: 'other' });
+    expect(() => loadTasks(root)).toThrow(/does not match its directory/);
+  });
+
+  it('refuses a task whose declared set does not match its directory', () => {
+    const root = scratch();
+    patchManifest(writeTaskFixture(root, { id: '002-thing', set: 'secondary' }), { set: 'primary' });
+    expect(() => loadTasks(root)).toThrow(/does not match its directory/);
+  });
+
+  it('refuses a spec path that escapes the task directory', () => {
+    const root = scratch();
+    patchManifest(writeTaskFixture(root, { id: '003-thing', set: 'primary' }), { spec: '../../escape.md' });
+    expect(() => loadTasks(root)).toThrow(/escapes the task directory/);
+  });
+
+  it('refuses a missing spec file', () => {
+    const root = scratch();
+    writeTaskFixture(root, { id: '004-thing', set: 'primary', spec: false });
+    expect(() => loadTasks(root)).toThrow(/spec does not exist as a file/);
+  });
+
+  it('refuses a missing snapshot directory', () => {
+    const root = scratch();
+    writeTaskFixture(root, { id: '005-thing', set: 'primary', snapshot: false });
+    expect(() => loadTasks(root)).toThrow(/snapshot does not exist as a directory/);
+  });
+
+  it('refuses an unpaired repeated-pattern task', () => {
+    const root = scratch();
+    writeTaskFixture(root, { id: '006a-thing', set: 'repeated-pattern', pairId: 'pair-1' });
+    expect(() => loadTasks(root)).toThrow(/a pair is 2/);
+  });
+
+  it('refuses a pairId outside the repeated-pattern set', () => {
+    const root = scratch();
+    writeTaskFixture(root, { id: '007-thing', set: 'primary', pairId: 'pair-1' });
+    expect(() => loadTasks(root)).toThrow(/only meaningful for the repeated-pattern set/);
+  });
+
+  it('refuses a repeated-pattern task with no pairId', () => {
+    const root = scratch();
+    writeTaskFixture(root, { id: '008-thing', set: 'repeated-pattern' });
+    expect(() => loadTasks(root)).toThrow(/must carry a pairId/);
+  });
+
+  it('refuses an unknown set directory', () => {
+    const root = scratch();
+    writeTaskFixture(root, { id: '009-thing', set: 'not-a-set' });
+    expect(() => loadTasks(root)).toThrow(/unknown set directory/);
+  });
+
+  it('refuses an unknown expected policy outcome', () => {
+    const root = scratch();
+    writeTaskFixture(root, { id: '012-thing', set: 'primary', expectedPolicyOutcome: 'maybe' });
+    expect(() => loadTasks(root)).toThrow(/expectedPolicyOutcome/);
+  });
+
+  it('refuses a duplicated task id', () => {
+    const root = scratch();
+    writeTaskFixture(root, { id: '013-thing', set: 'primary' });
+    writeTaskFixture(root, { id: '013-thing', set: 'secondary' });
+    expect(() => loadTasks(root)).toThrow(/duplicate task id/);
+  });
+
+  it('refuses a corpus with no tasks at all', () => {
+    const root = scratch();
+    mkdirSync(join(root, 'tasks'), { recursive: true });
+    expect(() => loadTasks(root)).toThrow(/discovery itself is broken/);
+  });
+});

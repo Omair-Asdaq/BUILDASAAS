@@ -1,0 +1,160 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+
+import { resolveConfiguration } from './configurations.js';
+import { CorpusSplitMismatchError, RecordMismatchError, runSplit, type RunOptions } from './runner.js';
+import { syntheticExecutor } from './executors.js';
+import { record, writeTaskFixture, type TaskFixtureInput } from './fixtures.js';
+import { TestSplitNotAuthorisedError } from './freeze.js';
+import { loadTasks } from './manifest.js';
+import { computeSplit } from './split.js';
+import type { Task } from './types.js';
+
+const roots: string[] = [];
+
+function corpus(fixtures: readonly TaskFixtureInput[]): Task[] {
+  const root = mkdtempSync(join(tmpdir(), 'buildasaas-runner-'));
+  roots.push(root);
+  for (const fixture of fixtures) {
+    writeTaskFixture(root, fixture);
+  }
+  return loadTasks(root);
+}
+
+const FIXTURES: TaskFixtureInput[] = [
+  { id: '700-a', set: 'primary' },
+  { id: '701-b', set: 'secondary' },
+  { id: '702-c', set: 'injected-fault' },
+  { id: '703-d', set: 'deployment-remediation' },
+  { id: '704-e', set: 'adversarial-policy' },
+];
+
+function options(tasks: readonly Task[], overrides: Partial<RunOptions> = {}): RunOptions {
+  const split = computeSplit(tasks, { seed: 'runner', devFraction: 0.4 });
+  return {
+    benchmarkRoot: roots[roots.length - 1] ?? tmpdir(),
+    tasks,
+    split,
+    splitName: 'dev',
+    configuration: resolveConfiguration({ id: 'C', environment: 'sandbox', sets: ['primary'] }),
+    repeats: 1,
+    executor: syntheticExecutor(),
+    executorLabel: 'synthetic',
+    confirmed: false,
+    checksums: null,
+    now: () => '2026-01-01T00:00:00.000Z',
+    ...overrides,
+  };
+}
+
+afterAll(() => {
+  for (const dir of roots) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe('the test split is guarded before anything runs', () => {
+  it('refuses a test run without a freeze, and does not call the executor at all', async () => {
+    const tasks = corpus(FIXTURES);
+    let calls = 0;
+    const result = runSplit(
+      options(tasks, {
+        splitName: 'test',
+        executor: () => {
+          calls += 1;
+          return Promise.resolve(record({ taskId: 'never' }));
+        },
+      }),
+    );
+    await expect(result).rejects.toThrow(TestSplitNotAuthorisedError);
+    expect(calls).toBe(0);
+  });
+
+  it('refuses a test run that is frozen but not confirmed', async () => {
+    const tasks = corpus(FIXTURES);
+    await expect(runSplit(options(tasks, { splitName: 'test', repeats: 3 }))).rejects.toThrow(/confirmation/);
+  });
+
+  it('refuses an unknown split name and a non-positive repeat count', async () => {
+    const tasks = corpus(FIXTURES);
+    await expect(runSplit(options(tasks, { splitName: 'holdout' }))).rejects.toThrow(CorpusSplitMismatchError);
+    await expect(runSplit(options(tasks, { repeats: 0 }))).rejects.toThrow(/repeats must be an integer/);
+  });
+});
+
+describe('a dev run', () => {
+  it('runs only the dev tasks, and records which family produced and reviewed', async () => {
+    const tasks = corpus(FIXTURES);
+    const devIds = options(tasks).split.dev;
+    const result = await runSplit(options(tasks));
+
+    expect(result.records.map((entry) => entry.taskId).sort()).toEqual([...devIds].sort());
+    for (const entry of result.records) {
+      expect(entry.producer.family).not.toBe('');
+      expect(entry.producer.provider).toBe('synthetic');
+      expect(entry.reviewerIndependent).toBe(true);
+      expect(entry.reviewer?.family).not.toBe(entry.producer.family);
+    }
+  });
+
+  it('records a same-family reviewer, not independent, under the no-independent-reviewer ablation', async () => {
+    const tasks = corpus(FIXTURES);
+    const configuration = resolveConfiguration({
+      id: 'C',
+      environment: 'sandbox',
+      sets: ['primary'],
+      ablations: ['no-independent-reviewer'],
+    });
+    const result = await runSplit(options(tasks, { configuration }));
+    for (const entry of result.records) {
+      expect(entry.reviewerIndependent).toBe(false);
+      expect(entry.reviewer?.family).toBe(entry.producer.family);
+      expect(entry.ablations).toEqual(['no-independent-reviewer']);
+    }
+  });
+
+  it('records no reviewer at all for the one-agent baseline', async () => {
+    const tasks = corpus(FIXTURES);
+    const result = await runSplit(
+      options(tasks, { configuration: resolveConfiguration({ id: 'A', environment: 'sandbox', sets: ['primary'] }) }),
+    );
+    expect(result.records.every((entry) => entry.reviewer === null)).toBe(true);
+  });
+
+  it('repeats the run and can then measure a variance', async () => {
+    const tasks = corpus(FIXTURES);
+    const result = await runSplit(options(tasks, { repeats: 3 }));
+    expect(result.records).toHaveLength(options(tasks).split.dev.length * 3);
+    const variance = result.report.configurations[0]?.overall.metrics.find(
+      (metric) => metric.name === 'reliability.outcomeVariance',
+    );
+    expect(variance?.value).not.toBeNull();
+  });
+
+  it('reports the executor as synthetic, not as a model result', async () => {
+    const result = await runSplit(options(corpus(FIXTURES)));
+    expect(result.report.findings.join(' ')).toContain('not live model results');
+  });
+});
+
+describe('a corpus the split does not cover', () => {
+  it('refuses a task that is in neither split', async () => {
+    const tasks = corpus(FIXTURES);
+    const options1 = options(tasks);
+    const split = { ...options1.split, dev: options1.split.dev.slice(1) };
+    await expect(runSplit({ ...options1, split })).rejects.toThrow(/in neither the dev nor the test split/);
+  });
+
+  it('refuses a record the executor returned for a different run', async () => {
+    const tasks = corpus(FIXTURES);
+    await expect(
+      runSplit(
+        options(tasks, {
+          executor: () => Promise.resolve(record({ taskId: 'not-the-task' })),
+        }),
+      ),
+    ).rejects.toThrow(RecordMismatchError);
+  });
+});

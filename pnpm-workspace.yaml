@@ -1,6 +1,9 @@
 packages:
   - "apps/*"
   - "packages/*"
+  # The benchmark harness is a workspace project so `pnpm verify` builds, typechecks and tests it,
+  # but it is not a shipped package (see docs/EVALUATION-BENCHMARK.md).
+  - "benchmark"
 
 allowBuilds:
   esbuild: true
