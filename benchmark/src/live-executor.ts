@@ -1,5 +1,5 @@
-import { cpSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
 import {
   AnthropicAdapter,
@@ -43,6 +43,16 @@ export const LIVE_EXECUTOR = 'live';
 /** The prompt versions the agent path uses; part of a record's `promptHash`. */
 export const LIVE_PROMPT_VERSIONS = ['agent-path/plan@1', 'agent-path/code@1', 'agent-path/review@1'] as const;
 
+/**
+ * The image this repository builds from `benchmark/acceptance/`, and the one a hidden acceptance suite
+ * runs in unless `LIVE_ACCEPTANCE_IMAGE` names another.
+ *
+ * A hidden test imports `vitest` and is TypeScript, and the sandbox runs an image with no network and a
+ * read-only rootfs, so the suite can only run in an image that already contains a runner. The harness
+ * self-test fails if this tag drifts from the build script in `benchmark/package.json`.
+ */
+export const ACCEPTANCE_IMAGE = 'buildasaas-acceptance:1';
+
 /** One model behind one vendor, as configuration — never inferred (ADR 0013). */
 export interface LiveRoute {
   provider: ProviderId;
@@ -68,10 +78,16 @@ export interface LiveExecutorOptions {
   checks: readonly AgentPathCheck[];
   maxRevisions: number;
   coder: LiveRoute;
-  reviewer: LiveRoute;
+  /**
+   * Absent is not an error at load: A and B review nothing. It is required by exactly the
+   * configurations whose review stage is *independent*, and that is refused before any call.
+   */
+  reviewer?: LiveRoute | undefined;
   budget: LiveBudget;
   /** The command the hidden acceptance suite runs, after the executor has returned. */
   acceptanceCommand: readonly string[];
+  /** Defaults to the image this repository builds; a snapshot with its own toolchain names its own. */
+  acceptanceImage?: string;
   /** Injected in every test: a deterministic fake. Defaults to the SSRF-guarded real transport. */
   transport?: Transport;
   runner?: SandboxRunner;
@@ -243,6 +259,58 @@ export function workspaceFor(
   repeat: number,
 ): string {
   return join(root, 'runs', runKey(taskId, configuration, repeat), 'workspace');
+}
+
+/**
+ * Where the hidden suite is scored: a sibling of the run's workspace, built after the agent stopped.
+ * It is separate from the workspace so that scoring can rebuild the task directory's own layout
+ * without writing into the tree the agent produced.
+ */
+export function scoreDirFor(
+  root: string,
+  taskId: string,
+  configuration: ConfigurationId,
+  repeat: number,
+): string {
+  return join(root, 'runs', runKey(taskId, configuration, repeat), 'score');
+}
+
+/**
+ * Is a reviewer route of its own required? An independent review needs one: a review that fell back to
+ * the coder's model would measure something the run does not claim. The review stage can also run
+ * *without* one — the `no-independent-reviewer` ablation — because that configuration declares the
+ * reviewer to be the coder's family, which the record states.
+ */
+export function needsReviewerRoute(configuration: ResolvedConfiguration): boolean {
+  return configuration.independentReviewer && stagesFor(configuration).includes('review');
+}
+
+const REVIEWER_ROUTE_REQUIRED =
+  'no reviewer route is configured: set REVIEW_MODEL_NAME, REVIEW_MODEL_BASE_URL and REVIEW_MODEL_API_KEY ' +
+  "(and REVIEW_MODEL_FAMILY). An independent review is refused here, never reviewed by the coder's model";
+
+/**
+ * The route the review runs on. The coder's own route is the reviewer only for a configuration that
+ * declares the review non-independent; anything else is refused — before a workspace exists and before
+ * the first call, so a refusal costs nothing.
+ */
+function reviewerRouteFor(configuration: ResolvedConfiguration, options: LiveExecutorOptions): LiveRoute {
+  if (!needsReviewerRoute(configuration)) {
+    return options.coder;
+  }
+  const reviewer = options.reviewer;
+  if (reviewer === undefined) {
+    throw new Error(`configuration ${configuration.id}: ${REVIEWER_ROUTE_REQUIRED}`);
+  }
+  return reviewer;
+}
+
+/**
+ * The docker runner needs the root it is allowed to mount, or it refuses every request that carries a
+ * workspace — which is every acceptance run. The checks and the scorer therefore share this one.
+ */
+function runnerFor(options: LiveExecutorOptions): SandboxRunner {
+  return options.runner ?? new DockerSandboxRunner({ workspaceRoot: options.root });
 }
 
 /** Which stages configuration runs, from its own switches. A and B are reduced, never extended. */
@@ -429,15 +497,40 @@ function routeFrom(env: NodeJS.ProcessEnv, prefix: string): LiveRoute {
 }
 
 /**
+ * The reviewer route: all of it, or none of it. None is allowed — A and B review nothing — unless the
+ * resolved configuration reviews independently, and then it is refused by the variable's name. A
+ * partial group is refused by `routeFrom`, so half a route is never completed from the coder's.
+ */
+function reviewerRouteFrom(env: NodeJS.ProcessEnv, required: boolean): LiveRoute | undefined {
+  const named = ['NAME', 'BASE_URL', 'API_KEY', 'FAMILY'].filter(
+    (field) => (env[`REVIEW_MODEL_${field}`] ?? '').trim() !== '',
+  );
+  if (named.length === 0) {
+    if (required) {
+      throw new Error(
+        'REVIEW_MODEL_NAME is required for a configuration whose review stage is independent: ' +
+          "a live run is never reviewed by the coder's model",
+      );
+    }
+    return undefined;
+  }
+  return routeFrom(env, 'REVIEW_MODEL_');
+}
+
+/**
  * Build a live run from the environment, or refuse it. Three things must hold before a single call is
- * made: `LIVE_MODEL=1`, the owner's explicit `--confirm-live`, and a complete route for **both** roles
- * — a review that falls back to the coder's model is not the run this exists to measure.
+ * made: `LIVE_MODEL=1`, the owner's explicit `--confirm-live`, and a route for the roles the run uses.
+ *
+ * The reviewer route is optional here and required by `needsReviewerRoute` — the caller's resolved
+ * configuration answers whether its review stage is independent. A configuration that never reviews
+ * loads with only `MODEL_*`; one that reviews independently is refused without `REVIEW_MODEL_*`, at
+ * load and again at run time.
  *
  * Every failure is a reason **string about a variable name**, never about its value.
  */
 export function loadLiveRun(
   env: NodeJS.ProcessEnv,
-  options: { root: string; confirmed: boolean },
+  options: { root: string; confirmed: boolean; needsReviewerRoute: boolean },
 ): LiveLoadResult {
   if ((env.LIVE_MODEL ?? '').trim() !== '1') {
     return { ok: false, reason: 'LIVE_MODEL=1 is required: a live run calls real models' };
@@ -447,14 +540,16 @@ export function loadLiveRun(
   }
   try {
     const coder = routeFrom(env, 'MODEL_');
-    const reviewer = routeFrom(env, 'REVIEW_MODEL_');
+    const reviewer = reviewerRouteFrom(env, options.needsReviewerRoute);
+    const acceptanceImage = (env.LIVE_ACCEPTANCE_IMAGE ?? '').trim();
     const executorOptions: LiveExecutorOptions = {
       root: options.root,
       image: required(env, 'LIVE_AGENT_IMAGE'),
       checks: parseChecks(env, 'LIVE_AGENT_CHECKS'),
       maxRevisions: Number.parseInt((env.LIVE_AGENT_MAX_REVISIONS ?? '3').trim(), 10),
       coder,
-      reviewer,
+      ...(reviewer === undefined ? {} : { reviewer }),
+      ...(acceptanceImage === '' ? {} : { acceptanceImage }),
       budget: {
         maxTokens: positiveNumber(env, 'LIVE_BUDGET_TOKENS'),
         capUsd: positiveNumber(env, 'LIVE_BUDGET_CAP_USD'),
@@ -493,10 +588,13 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
 
   const executor: Executor = async (input: RunInput): Promise<TaskRunRecord> => {
     const { task, configuration, repeat, seed, split } = input;
+    // First, and before a workspace, a budget or a gateway exists: a configuration whose review is
+    // independent is refused when it has no reviewer route of its own.
+    const reviewerRoute = reviewerRouteFor(configuration, options);
     const started = now();
     const counters: CallCounters = { calls: 0, retries: 0, malformedOutputs: 0 };
     const transport = countingTransport(options.transport ?? defaultTransport, counters);
-    const runner = options.runner ?? new DockerSandboxRunner();
+    const runner = runnerFor(options);
 
     const workspaceDir = workspaceFor(options.root, task.manifest.id, configuration.id, repeat);
     const runRoot = join(options.root, 'runs', runKey(task.manifest.id, configuration.id, repeat));
@@ -504,17 +602,12 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
     // Only the snapshot: the brief travels in the prompt, and the acceptance tests stay out of reach.
     cpSync(join(task.dir, task.manifest.snapshot), workspaceDir, { recursive: true });
 
-    const budget = runBudget({ budget: options.budget, coder: options.coder, reviewer: options.reviewer });
+    const budget = runBudget({ budget: options.budget, coder: options.coder, reviewer: reviewerRoute });
     const ledger = new InMemoryCostLedger();
     const coder = gatewayFor(options.coder, transport, budget, ledger);
-    const reviewerRoute = configuration.independentReviewer ? options.reviewer : options.coder;
     const reviewer = gatewayFor(reviewerRoute, transport, budget, ledger);
     const coderSlot: PathModelSlot = { family: options.coder.family, tier: 'L', model: coder };
-    const reviewerSlot: PathModelSlot = {
-      family: configuration.independentReviewer ? options.reviewer.family : options.coder.family,
-      tier: 'L',
-      model: reviewer,
-    };
+    const reviewerSlot: PathModelSlot = { family: reviewerRoute.family, tier: 'L', model: reviewer };
 
     const memory = configuration.memory ? options.memory : undefined;
     const runId = runKey(task.manifest.id, configuration.id, repeat);
@@ -622,25 +715,40 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
     if (!existsSync(workspaceDir)) {
       throw new Error(`the run's workspace is missing: ${workspaceDir}`);
     }
-    // Copied in now — after the agent stopped — so no prompt, completion or workspace path could
-    // have contained it while the agent was running.
+    // The task directory's own layout, rebuilt here and nowhere near the agent: the run's workspace
+    // under the manifest's snapshot name, and each hidden test at its task-relative path. That is what
+    // makes an acceptance file's `../<snapshot>/…` import resolve exactly as it does inside
+    // `benchmark/tasks/<set>/<id>/`. Nothing exists here while the agent runs, and a stale score root
+    // from an earlier run of the same key is removed rather than scored.
+    const scoreDir = scoreDirFor(options.root, task.manifest.id, record.configuration, record.repeat);
+    rmSync(scoreDir, { recursive: true, force: true });
+    cpSync(workspaceDir, join(scoreDir, task.manifest.snapshot), { recursive: true });
     for (const relative of task.manifest.acceptance) {
-      cpSync(join(task.dir, relative), join(workspaceDir, '.acceptance', relative.split(/[\\/]/).pop() ?? 'test'), {
-        recursive: true,
-      });
+      const target = join(scoreDir, relative);
+      mkdirSync(dirname(target), { recursive: true });
+      cpSync(join(task.dir, relative), target);
     }
-    const result = await (options.runner ?? new DockerSandboxRunner()).run({
-      image: options.image,
-      command: [...options.acceptanceCommand],
-      workspace: workspaceDir,
+
+    const result = await runnerFor(options).run({
+      image: options.acceptanceImage ?? ACCEPTANCE_IMAGE,
+      // The tests named on the command line are the ones the manifest declares, so the runner is given
+      // no glob that could match a test the task does not own.
+      command: [...options.acceptanceCommand, ...task.manifest.acceptance],
+      workspace: scoreDir,
     });
     return {
       passed: result.exitCode === 0,
       skipped: false,
+      // A failed suite is named by its own report, which is on stdout; stderr carries the warnings
+      // around it. Preferring stderr would report a warning as the reason for a failure.
       detail:
         result.exitCode === 0
           ? `acceptance passed: ${result.stdout.trim() || 'ok'}`
-          : `acceptance failed: ${result.timedOut ? 'timed out' : result.stderr.trim() || `exited ${String(result.exitCode)}`}`,
+          : `acceptance failed: ${
+              result.timedOut
+                ? 'timed out'
+                : result.stdout.trim() || result.stderr.trim() || `exited ${String(result.exitCode)}`
+            }`,
     };
   };
 

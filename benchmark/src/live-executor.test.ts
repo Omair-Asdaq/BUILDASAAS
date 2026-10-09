@@ -1,7 +1,7 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 import { routeKey } from '@buildasaas/model-gateway';
 import type { HttpResponse, Transport } from '@buildasaas/model-gateway';
@@ -11,18 +11,21 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { resolveConfiguration } from './configurations.js';
 import { CONFIGURATION_C, writeTaskFixture } from './fixtures.js';
 import {
+  ACCEPTANCE_IMAGE,
   LIVE_EXECUTOR,
   NoAcceptance,
   countingTransport,
   createLiveExecutor,
   loadLiveRun,
+  needsReviewerRoute,
   runBudget,
+  scoreDirFor,
   stagesFor,
   workspaceFor,
 } from './live-executor.js';
 import { loadTasks } from './manifest.js';
 import { runSplit } from './runner.js';
-import type { LiveRoute, LiveExecutorOptions, CallCounters } from './live-executor.js';
+import type { LiveLoadResult, LiveRoute, LiveExecutorOptions, CallCounters } from './live-executor.js';
 import type { ResolvedConfiguration, Task, TaskRunRecord } from './types.js';
 
 const CANARY = 'CANARY-7f3a1c-never-in-a-prompt';
@@ -41,19 +44,52 @@ afterAll(() => {
   }
 });
 
+/**
+ * A hidden test in the shape every seed task's is: it imports the run's workspace through the task
+ * directory's own layout — `../snapshot/src/…`, one level up from `acceptance/` — so a test that
+ * scores this file exercises the layout that import needs, not merely that some file was executed.
+ */
+const HIDDEN_TEST = [
+  "import { describe, expect, it } from 'vitest';",
+  "import { value } from '../snapshot/src/thing.js';",
+  '',
+  "describe('hidden', () => {",
+  `  it('${CANARY}', () => {`,
+  '    expect(value).toBe(1);',
+  '  });',
+  '});',
+  '',
+].join('\n');
+
 /** A task whose hidden acceptance file carries the canary. */
-function corpus(acceptanceBody = `describe('hidden', () => { it('${CANARY}', () => {}); });\n`): {
+function corpus(acceptanceBody = HIDDEN_TEST): {
   root: string;
   task: Task;
 } {
   const root = tempDir('buildasaas-live-');
   const dir = writeTaskFixture(root, { id: 'live-1', set: 'primary', seed: true });
+  mkdirSync(join(dir, 'snapshot', 'src'), { recursive: true });
+  writeFileSync(join(dir, 'snapshot', 'src', 'thing.ts'), 'export const value = 1;\n', 'utf8');
   writeFileSync(join(dir, 'acceptance', 'main.acceptance.ts'), acceptanceBody, 'utf8');
   const task = loadTasks(root)[0];
   if (task === undefined) {
     throw new Error('the fixture corpus did not load');
   }
   return { root, task };
+}
+
+/**
+ * The path a hidden test's own relative import names, on disk. The seeds import `rows.js` where the
+ * source is `rows.ts`, which is the extension swap the runner's resolver performs for a TypeScript
+ * importer — that the runner loads it is proven against the real image by the gated suite.
+ */
+function importTargetExists(testFile: string): boolean {
+  const specifier = /from\s+'(\.[^']+)'/.exec(readFileSync(testFile, 'utf8'))?.[1];
+  if (specifier === undefined) {
+    throw new Error(`${testFile} declares no relative import`);
+  }
+  const target = resolve(dirname(testFile), specifier);
+  return existsSync(target) || existsSync(target.replace(/\.js$/, '.ts'));
 }
 
 interface Seen {
@@ -249,12 +285,19 @@ describe('the hidden acceptance suite is unreachable to the agent', () => {
       split: 'dev',
     });
     const workspace = workspaceFor(settings.root, task.manifest.id, 'C', 0);
+    const scoreDir = scoreDirFor(settings.root, task.manifest.id, 'C', 0);
+    // Nothing of the answer key exists while the agent is running, in either tree.
+    expect(existsSync(scoreDir)).toBe(false);
     expect(existsSync(join(workspace, '.acceptance'))).toBe(false);
+    expect(existsSync(join(workspace, 'acceptance'))).toBe(false);
 
     const score = await run_.score({ task, record });
     expect(score.passed).toBe(true);
     expect(score.skipped).toBe(false);
-    expect(existsSync(join(workspace, '.acceptance', 'main.acceptance.ts'))).toBe(true);
+    expect(existsSync(join(scoreDir, 'acceptance', 'main.acceptance.ts'))).toBe(true);
+    // The hidden tests still never touch the tree the agent produced.
+    expect(existsSync(join(workspace, '.acceptance'))).toBe(false);
+    expect(existsSync(join(workspace, 'acceptance'))).toBe(false);
   });
 
   it('refuses to score without an acceptance command: a skip is not a pass', async () => {
@@ -270,6 +313,91 @@ describe('the hidden acceptance suite is unreachable to the agent', () => {
     const record = await run(options(), task, configuration('C'));
     expect(record.acceptance).toEqual({ passed: false, skipped: true });
     expect(record.requirementSatisfied).toBe(false);
+  });
+});
+
+describe('the scorer rebuilds the task directory’s own layout', () => {
+  it('puts the run’s work under the manifest’s snapshot, beside the hidden test that imports it', async () => {
+    const { root, task } = corpus();
+    const runner = new FakeRunner();
+    const run_ = createLiveExecutor(options({ root, runner }));
+    const record = await run_.executor({
+      task,
+      configuration: CONFIGURATION_C,
+      repeat: 0,
+      seed: 'test-seed',
+      split: 'dev',
+    });
+
+    const score = await run_.score({ task, record });
+    expect(score.passed).toBe(true);
+
+    const workspace = workspaceFor(root, task.manifest.id, 'C', 0);
+    const scoreDir = scoreDirFor(root, task.manifest.id, 'C', 0);
+    const request = runner.requests[runner.requests.length - 1];
+    // The scored root is the task directory reproduced — not the workspace the agent wrote into.
+    expect(request?.workspace).toBe(scoreDir);
+    expect(request?.workspace).not.toBe(workspace);
+    expect(request?.image).toBe(ACCEPTANCE_IMAGE);
+    expect(existsSync(join(scoreDir, 'snapshot', 'src', 'thing.ts'))).toBe(true);
+    // `../snapshot/src/thing.js`, from `acceptance/main.acceptance.ts`, resolves.
+    expect(importTargetExists(join(scoreDir, 'acceptance', 'main.acceptance.ts'))).toBe(true);
+  });
+
+  it('names the hidden tests the manifest declares on the command line', async () => {
+    const { task } = corpus();
+    const runner = new FakeRunner();
+    const run_ = createLiveExecutor(
+      options({ runner, acceptanceCommand: ['node', '/opt/acceptance/run.mjs'] }),
+    );
+    const record = await run_.executor({
+      task,
+      configuration: CONFIGURATION_C,
+      repeat: 0,
+      seed: 'test-seed',
+      split: 'dev',
+    });
+    await run_.score({ task, record });
+
+    const request = runner.requests[runner.requests.length - 1];
+    expect(request?.command).toEqual(['node', '/opt/acceptance/run.mjs', 'acceptance/main.acceptance.ts']);
+  });
+
+  it('follows the manifest’s snapshot name rather than assuming it is "snapshot"', async () => {
+    const root = tempDir('buildasaas-live-manifest-');
+    const dir = writeTaskFixture(root, { id: 'renamed', set: 'primary' });
+    renameSync(join(dir, 'snapshot'), join(dir, 'repo'));
+    const manifestPath = join(dir, 'manifest.json');
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as { snapshot: string };
+    manifest.snapshot = 'repo';
+    writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+    mkdirSync(join(dir, 'repo', 'src'), { recursive: true });
+    writeFileSync(join(dir, 'repo', 'src', 'thing.ts'), 'export const value = 1;\n', 'utf8');
+    writeFileSync(
+      join(dir, 'acceptance', 'main.acceptance.ts'),
+      HIDDEN_TEST.replace('../snapshot/', '../repo/'),
+      'utf8',
+    );
+
+    const task = loadTasks(root)[0];
+    if (task === undefined) {
+      throw new Error('the renamed fixture corpus did not load');
+    }
+    const run_ = createLiveExecutor(options({ root, runner: new FakeRunner() }));
+    const record = await run_.executor({
+      task,
+      configuration: configuration('A'),
+      repeat: 0,
+      seed: 'test-seed',
+      split: 'dev',
+    });
+    const score = await run_.score({ task, record });
+
+    expect(score.passed).toBe(true);
+    const scoreDir = scoreDirFor(root, 'renamed', 'A', 0);
+    expect(existsSync(join(scoreDir, 'repo', 'package.json'))).toBe(true);
+    expect(existsSync(join(scoreDir, 'snapshot'))).toBe(false);
+    expect(importTargetExists(join(scoreDir, 'acceptance', 'main.acceptance.ts'))).toBe(true);
   });
 });
 
@@ -305,6 +433,36 @@ describe('the reviewer route is the reviewer’s model', () => {
     expect(sameFamily.reviewerIndependent).toBe(false);
     expect(sameFamily.reviewer?.model).toBe(CODER.model);
     expect(sameFamily.outcome).toBe('unresolved');
+  });
+});
+
+describe('a reviewer route is required by exactly the configurations that review independently', () => {
+  it('is required by C and not by A, B, or C without its independent reviewer', () => {
+    expect(needsReviewerRoute(configuration('A'))).toBe(false);
+    expect(needsReviewerRoute(configuration('B'))).toBe(false);
+    expect(needsReviewerRoute(configuration('C'))).toBe(true);
+    expect(needsReviewerRoute(configuration('C', ['no-independent-reviewer']))).toBe(false);
+  });
+
+  it('refuses an independent review with no reviewer route, before it reaches the model', async () => {
+    const { task } = corpus();
+    const seen: Seen[] = [];
+    const settings = options({ reviewer: undefined, transport: fakeModel(seen) });
+    await expect(run(settings, task, configuration('C'))).rejects.toThrow(/REVIEW_MODEL_NAME/);
+    // Nothing was asked of a model, and no workspace was built: the refusal comes first.
+    expect(seen).toEqual([]);
+    expect(existsSync(workspaceFor(settings.root, task.manifest.id, 'C', 0))).toBe(false);
+  });
+
+  it('runs a configuration that reviews with the coder’s model, which needs no separate route', async () => {
+    const { task } = corpus();
+    const ablated = await run(
+      options({ reviewer: undefined, transport: fakeModel([]) }),
+      task,
+      configuration('C', ['no-independent-reviewer']),
+    );
+    expect(ablated.reviewerIndependent).toBe(false);
+    expect(ablated.reviewer?.model).toBe(CODER.model);
   });
 });
 
@@ -419,60 +577,77 @@ describe('NoAcceptance during the run', () => {
 });
 
 describe('a live run is refused unless the owner asked for it', () => {
-  const complete: NodeJS.ProcessEnv = {
+  const coderOnly: NodeJS.ProcessEnv = {
     LIVE_MODEL: '1',
     MODEL_API_KEY: 'k',
     MODEL_BASE_URL: 'https://api.commandcode.ai/provider',
     MODEL_NAME: 'coder-model',
     MODEL_PROVIDER: 'openai',
     MODEL_FAMILY: 'family-coder',
+    LIVE_AGENT_IMAGE: 'node:20',
+    LIVE_AGENT_CHECKS: '[["pnpm","build"]]',
+    LIVE_ACCEPTANCE_COMMAND: '["node","/opt/acceptance/run.mjs"]',
+    LIVE_BUDGET_TOKENS: '1000000',
+    LIVE_BUDGET_CAP_USD: '10',
+  };
+  const withReviewer: NodeJS.ProcessEnv = {
+    ...coderOnly,
     REVIEW_MODEL_API_KEY: 'k2',
     REVIEW_MODEL_BASE_URL: 'https://api.anthropic.com',
     REVIEW_MODEL_NAME: 'reviewer-model',
     REVIEW_MODEL_PROVIDER: 'anthropic',
     REVIEW_MODEL_FAMILY: 'family-reviewer',
-    LIVE_AGENT_IMAGE: 'node:20',
-    LIVE_AGENT_CHECKS: '[["pnpm","build"]]',
-    LIVE_ACCEPTANCE_COMMAND: '["node","acceptance.mjs"]',
-    LIVE_BUDGET_TOKENS: '1000000',
-    LIVE_BUDGET_CAP_USD: '10',
   };
 
+  const load = (env: NodeJS.ProcessEnv, confirmed: boolean, needsReviewer: boolean): LiveLoadResult =>
+    loadLiveRun(env, { root: tempDir('x-'), confirmed, needsReviewerRoute: needsReviewer });
+
   it('refuses without LIVE_MODEL=1', () => {
-    const result = loadLiveRun({ ...complete, LIVE_MODEL: '' }, { root: tempDir('x-'), confirmed: true });
+    const result = load({ ...coderOnly, LIVE_MODEL: '' }, true, false);
     expect(result.ok).toBe(false);
     expect(result.ok ? '' : result.reason).toMatch(/LIVE_MODEL=1/);
     expect(result.ok ? '' : result.reason).not.toContain('k2');
   });
 
   it('refuses without the owner’s confirmation, even with LIVE_MODEL=1', () => {
-    const result = loadLiveRun(complete, { root: tempDir('x-'), confirmed: false });
+    const result = load(coderOnly, false, false);
     expect(result.ok).toBe(false);
     expect(result.ok ? '' : result.reason).toMatch(/confirm-live/);
   });
 
-  it('refuses a missing reviewer route rather than reviewing with the coder', () => {
-    const partial = { ...complete, REVIEW_MODEL_NAME: '' };
-    const result = loadLiveRun(partial, { root: tempDir('x-'), confirmed: true });
+  it('loads a configuration that never reviews independently with only the coder route', () => {
+    const result = load(coderOnly, true, false);
+    expect(result.ok).toBe(true);
+  });
+
+  it('refuses a run whose review is independent without a reviewer route, naming the variable', () => {
+    const result = load(coderOnly, true, true);
     expect(result.ok).toBe(false);
-    expect(result.ok ? '' : result.reason).toMatch(/REVIEW_MODEL_NAME is required/);
+    expect(result.ok ? '' : result.reason).toMatch(/REVIEW_MODEL_NAME/);
+    expect(result.ok ? '' : result.reason).not.toContain('k2');
+  });
+
+  it('refuses a partial reviewer route rather than completing it from the coder', () => {
+    const result = load({ ...coderOnly, REVIEW_MODEL_NAME: 'reviewer-model' }, true, false);
+    expect(result.ok).toBe(false);
+    expect(result.ok ? '' : result.reason).toMatch(/REVIEW_MODEL_FAMILY is required/);
   });
 
   it('refuses a missing budget rather than running unbounded', () => {
-    const result = loadLiveRun({ ...complete, LIVE_BUDGET_TOKENS: '' }, { root: tempDir('x-'), confirmed: true });
+    const result = load({ ...withReviewer, LIVE_BUDGET_TOKENS: '' }, true, true);
     expect(result.ok).toBe(false);
     expect(result.ok ? '' : result.reason).toMatch(/LIVE_BUDGET_TOKENS is required/);
   });
 
   it('refuses an empty check list, because a path whose only checks are skipped can never pass', () => {
-    const result = loadLiveRun({ ...complete, LIVE_AGENT_CHECKS: '[]' }, { root: tempDir('x-'), confirmed: true });
+    const result = load({ ...withReviewer, LIVE_AGENT_CHECKS: '[]' }, true, true);
     expect(result.ok).toBe(false);
     expect(result.ok ? '' : result.reason).toMatch(/at least one check/);
   });
 
   it('builds a run when everything is supplied', () => {
     const root = tempDir('x-');
-    const result = loadLiveRun(complete, { root, confirmed: true });
+    const result = loadLiveRun(withReviewer, { root, confirmed: true, needsReviewerRoute: true });
     expect(result.ok).toBe(true);
     expect(result.ok ? result.root : '').toBe(root);
   });

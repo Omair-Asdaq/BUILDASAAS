@@ -166,6 +166,16 @@ exists to measure) **and** a stated budget.
   checks; `acceptance/**` is copied in and run by a **`Scorer` the runner owns, after the executor has
   returned**. A test places a canary in a hidden test file and proves it never appears in any prompt, request
   body, recorded result or workspace.
+- **The scorer rebuilds the task's own directory layout inside the sandbox**, so a hidden test's relative
+  import (e.g. `../snapshot/src/rows.js`) resolves exactly as it does in `benchmark/tasks/<set>/<id>/`: the
+  run's workspace is mounted under the manifest's snapshot name, and each hidden test at its task-relative
+  path. The suite is executed by `benchmark/acceptance/run.mjs` in the image `buildasaas-acceptance:1`, built
+  once from `benchmark/acceptance/` (`pnpm --filter @buildasaas/benchmark acceptance:image`) with vitest and
+  TypeScript baked in — the sandbox has **no network at run time**, so nothing can be installed during a
+  score. The end-to-end proof is `benchmark/src/acceptance-image.integration.test.ts`, gated behind
+  `LIVE_ACCEPTANCE_DOCKER=1`: it scores a real seed task with the real runner and image, and shows the suite
+  **failing against the unfixed snapshot at the assertion** (not at an unresolved import) and **passing
+  against a correct implementation** with the corpus on disk unchanged.
 - **Retries and malformed output are measured at the transport** (`retries`, `malformedOutputs` on the
   record), so the numbers come from where the events happen rather than from the gateway's own report.
 - **Nothing is inflated.** The record carries `executor`; a live record says `live`, a synthetic one says

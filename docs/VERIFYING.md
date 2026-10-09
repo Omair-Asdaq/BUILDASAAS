@@ -161,11 +161,12 @@ When that variable is unset the suite is reported as `GATED OFF  docker.integrat
 SANDBOX_DOCKER=1` and does not fail the run — a deliberate gate is named, never silently passed. When
 the variable *is* set, the suite must run.
 
-Current coverage (measured 2026-10-09): **22 gated suites discovered across 6 discovered packages**,
-19 RAN (deployment, memory, runtime, sandbox, workflow, worker) and 3 named as GATED OFF —
+Current coverage (measured 2026-10-09): **22 gated suites executed** across 6 packages (deployment,
+memory, runtime, sandbox, workflow, worker), with **3 further suites named GATED OFF** —
 `docker.integration.test.ts` and `agent-path-sandbox.integration.test.ts` (needs `SANDBOX_DOCKER=1`)
 and `docker-compose.integration.test.ts` (needs `DEPLOYMENT_DOCKER=1`), each of which the matching CI
-job runs.
+job runs. The header counts the suites that *ran*, never the files discovered — count the `RAN` and
+`GATED OFF` lines, not the headline number.
 
 **Prove the gate can fail** — because a gate nobody has seen fail is not evidence:
 
@@ -211,4 +212,5 @@ runs on a clean machine, so a local pass is not a substitute for it.
 | `SANDBOX_DOCKER=1` | `packages/sandbox/src/docker.integration.test.ts` (pulls an image) and `packages/runtime/src/agent-path-sandbox.integration.test.ts` |
 | `DEPLOYMENT_DOCKER=1` | `packages/deployment/src/docker-compose.integration.test.ts` (brings a Compose service up) |
 | `LIVE_MODEL=1` | `packages/model-gateway/src/live.test.ts` |
+| `LIVE_ACCEPTANCE_DOCKER=1` | `benchmark/src/acceptance-image.integration.test.ts` — scores a real seed task with the real acceptance image (build it first: `pnpm --filter @buildasaas/benchmark acceptance:image`; it is not discovered by `pnpm verify:db`, which walks only `packages/*` and `apps/*`) |
 | `MODEL_API_KEY` / `MODEL_BASE_URL` / `MODEL_NAME` | app gateway configuration (`apps/orchestrator/src/config.ts`) |

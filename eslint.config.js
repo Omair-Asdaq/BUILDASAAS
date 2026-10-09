@@ -18,6 +18,9 @@ export default tseslint.config(
       'benchmark/tasks/**',
       // The authoring templates are the same kind of material: a starting point to copy into tasks/.
       'benchmark/templates/**',
+      // The acceptance image's own material. It is built and run inside a container, not compiled by
+      // any workspace tsconfig, so it belongs to no project the linter can type.
+      'benchmark/acceptance/**',
     ],
   },
   ...tseslint.configs.recommendedTypeChecked,

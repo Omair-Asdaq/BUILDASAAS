@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { checksumManifest, checksumManifestHash, verifyChecksums } from './checksums.js';
 import { resolveConfiguration } from './configurations.js';
 import { SYNTHETIC_EXECUTOR, replayExecutor, syntheticExecutor, type Executor } from './executors.js';
-import { LIVE_EXECUTOR, loadLiveRun } from './live-executor.js';
+import { LIVE_EXECUTOR, loadLiveRun, needsReviewerRoute } from './live-executor.js';
 import type { Scorer } from './live-executor.js';
 import {
   CHECKSUMS_FILE,
@@ -222,10 +222,16 @@ async function commandRun(root: string, flags: Map<string, string>): Promise<num
     executor = syntheticExecutor();
     label = SYNTHETIC_EXECUTOR;
   } else if (executorFlag === 'live') {
-    // A live run calls real models: it needs LIVE_MODEL=1, the owner's --confirm-live, a complete
-    // route for both roles, and a stated budget. Everything it needs is refused, never defaulted.
+    // A live run calls real models: it needs LIVE_MODEL=1, the owner's --confirm-live, a route for
+    // every role the configuration actually uses, and a stated budget. Everything it needs is
+    // refused, never defaulted — including the reviewer route, which only an independent review
+    // requires and which the resolved configuration decides.
     const liveRoot = (process.env.LIVE_ROOT ?? '').trim() || join(root, '.out', 'live-runs');
-    const live = loadLiveRun(process.env, { root: liveRoot, confirmed: flags.get('confirm-live') === 'true' });
+    const live = loadLiveRun(process.env, {
+      root: liveRoot,
+      confirmed: flags.get('confirm-live') === 'true',
+      needsReviewerRoute: needsReviewerRoute(configuration),
+    });
     if (!live.ok) {
       console.error(`run refused — ${live.reason}`);
       return 1;
@@ -315,8 +321,8 @@ async function commandTrain(root: string, flags: Map<string, string>): Promise<n
   return 0;
 }
 
-function commandSelfTest(root: string): number {
-  const checks = runHarnessSelfTest({ benchmarkRoot: root });
+async function commandSelfTest(root: string): Promise<number> {
+  const checks = await runHarnessSelfTest({ benchmarkRoot: root });
   console.log('benchmark harness self-test:');
   let failed = 0;
   for (const check of checks) {
@@ -370,7 +376,7 @@ async function main(): Promise<number> {
     case 'train':
       return commandTrain(root, flags);
     case 'self-test':
-      return commandSelfTest(root);
+      return await commandSelfTest(root);
     default:
       console.log(usage());
       return command === 'help' || command === '--help' ? 0 : 1;

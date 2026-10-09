@@ -1,12 +1,23 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+
+import type { Transport } from '@buildasaas/model-gateway';
+import type { SandboxRunRequest, SandboxRunResult, SandboxRunner } from '@buildasaas/sandbox';
 
 import { checksumManifest, checksumManifestHash, verifyChecksums } from './checksums.js';
 import { resolveConfiguration } from './configurations.js';
 import { CHECKSUMS_FILE, FREEZE_FILE, SPLIT_FILE, authoriseRun, writeFreezeMarker } from './freeze.js';
 import { record, writeTaskFixture } from './fixtures.js';
-import { loadLiveRun, runBudget } from './live-executor.js';
+import {
+  ACCEPTANCE_IMAGE,
+  createLiveExecutor,
+  loadLiveRun,
+  runBudget,
+  scoreDirFor,
+  workspaceFor,
+} from './live-executor.js';
+import type { LiveExecutorOptions, LiveRoute } from './live-executor.js';
 import { lintCorpus } from './lint.js';
 import { loadTasks } from './manifest.js';
 import { computeMetrics } from './metrics.js';
@@ -47,6 +58,85 @@ function refusal(fn: () => unknown): string | null {
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
   }
+}
+
+/** The same, for a call that returns a promise. */
+async function refusalAsync(fn: () => Promise<unknown>): Promise<string | null> {
+  try {
+    await fn();
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+/**
+ * The route a live run's checks use. Its base URL is under `.invalid` and every check that runs an
+ * executor injects the fake transport below, so no configuration of this self-test can reach a network.
+ */
+const SELF_TEST_ROUTE: LiveRoute = {
+  provider: 'openai',
+  model: 'self-test-model',
+  family: 'self-test-family',
+  apiKey: 'self-test-key-never-sent',
+  baseUrl: 'https://self-test.invalid',
+};
+
+/** A runner that records what it was asked to run and reports exit 0. No container is started. */
+class ScoringRunner implements SandboxRunner {
+  readonly requests: SandboxRunRequest[] = [];
+
+  run(request: SandboxRunRequest): Promise<SandboxRunResult> {
+    this.requests.push(request);
+    return Promise.resolve({ exitCode: 0, stdout: 'ok', stderr: '', timedOut: false, durationMs: 1 });
+  }
+}
+
+/**
+ * A deterministic fake model: it answers the plan and code instructions the harness sends and returns
+ * the files it was given. It is the injected transport of every check that runs an executor.
+ */
+function fakeTransport(
+  files: readonly { path: string; content: string }[] = [],
+  seen: string[] = [],
+): Transport {
+  return (url, init) => {
+    seen.push(url);
+    const prompt = init.body ?? '';
+    const content = prompt.includes('You are the implementation agent')
+      ? JSON.stringify({ summary: 'self-test', files: [...files] })
+      : '1. implement it';
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      json: () =>
+        Promise.resolve({
+          choices: [{ message: { content } }],
+          content: [{ type: 'text', text: content }],
+          usage: { prompt_tokens: 10, completion_tokens: 5, input_tokens: 10, output_tokens: 5 },
+        }),
+      text: () => Promise.resolve(content),
+    });
+  };
+}
+
+/** The live executor's options, with a fake model and an injected runner. */
+function selfTestExecutorOptions(
+  root: string,
+  transport: Transport,
+  runner: SandboxRunner,
+): LiveExecutorOptions {
+  return {
+    root,
+    image: 'node:20',
+    checks: [],
+    maxRevisions: 1,
+    coder: SELF_TEST_ROUTE,
+    budget: { maxTokens: 100_000, capUsd: 1 },
+    acceptanceCommand: ['node', '/opt/acceptance/run.mjs'],
+    runner,
+    transport,
+  };
 }
 
 const RECORDS = [
@@ -106,7 +196,7 @@ const EXPECTED_METRICS: Readonly<Record<string, number>> = {
  * **It never runs the test split.** Where a check concerns the test split it takes the *authorisation
  * decision* and nothing else — the decision is what is under test, and executing it is not.
  */
-export function runHarnessSelfTest(options: SelfTestOptions): SelfTestCheck[] {
+export async function runHarnessSelfTest(options: SelfTestOptions): Promise<SelfTestCheck[]> {
   const root = options.benchmarkRoot;
   const work = options.workDir ?? mkdtempSync(join(tmpdir(), 'buildasaas-benchmark-selftest-'));
   const checks: SelfTestCheck[] = [];
@@ -362,29 +452,30 @@ export function runHarnessSelfTest(options: SelfTestOptions): SelfTestCheck[] {
       `${checksumManifestHash(changeChecksums).slice(0, 16)}...`,
     );
 
-    // 17-19. the live executor's refusals. Nothing here calls a model.
-    const liveEnv = {
+    // 17-22. the live executor's wiring. Nothing here calls a model: every check makes its decision
+    // before a transport is reached, or injects the fake one below.
+    const coderOnly = {
       LIVE_MODEL: '1',
       MODEL_API_KEY: 'k',
       MODEL_BASE_URL: 'https://api.commandcode.ai/provider',
       MODEL_NAME: 'coder-model',
       MODEL_FAMILY: 'family-coder',
-      REVIEW_MODEL_API_KEY: 'k2',
-      REVIEW_MODEL_BASE_URL: 'https://api.anthropic.com',
-      REVIEW_MODEL_NAME: 'reviewer-model',
-      REVIEW_MODEL_PROVIDER: 'anthropic',
-      REVIEW_MODEL_FAMILY: 'family-reviewer',
       LIVE_AGENT_IMAGE: 'node:20',
       LIVE_AGENT_CHECKS: '[["pnpm","build"]]',
-      LIVE_ACCEPTANCE_COMMAND: '["node","acceptance.mjs"]',
+      LIVE_ACCEPTANCE_COMMAND: '["node","/opt/acceptance/run.mjs"]',
       LIVE_BUDGET_TOKENS: '1000000',
       LIVE_BUDGET_CAP_USD: '10',
     };
-    const liveUngated = refusal(() => {
-      const result = loadLiveRun({ ...liveEnv, LIVE_MODEL: '' }, { root: work, confirmed: true });
+    /** Load a live run whose refusal becomes the reported reason — so one path checks both directions. */
+    const loadLive = (env: NodeJS.ProcessEnv, confirmed: boolean, needsReviewer: boolean): void => {
+      const result = loadLiveRun(env, { root: work, confirmed, needsReviewerRoute: needsReviewer });
       if (!result.ok) {
         throw new Error(result.reason);
       }
+    };
+
+    const liveUngated = refusal(() => {
+      loadLive({ ...coderOnly, LIVE_MODEL: '' }, true, false);
     });
     add(
       'a live run is refused without LIVE_MODEL=1',
@@ -392,29 +483,136 @@ export function runHarnessSelfTest(options: SelfTestOptions): SelfTestCheck[] {
       liveUngated ?? 'not refused',
     );
     const unconfirmedLive = refusal(() => {
-      const result = loadLiveRun(liveEnv, { root: work, confirmed: false });
-      if (!result.ok) {
-        throw new Error(result.reason);
-      }
+      loadLive(coderOnly, false, false);
     });
     add(
       'a live run is refused without the owner’s --confirm-live',
       unconfirmedLive !== null && unconfirmedLive.includes('confirm-live'),
       unconfirmedLive ?? 'not refused',
     );
-    const noReviewer = refusal(() => {
-      const result = loadLiveRun({ ...liveEnv, REVIEW_MODEL_NAME: '' }, { root: work, confirmed: true });
-      if (!result.ok) {
-        throw new Error(result.reason);
-      }
+    const coderOnlyLoads = refusal(() => {
+      loadLive(coderOnly, true, false);
     });
     add(
-      'a live run is refused when the reviewer route is missing, rather than reviewing with the coder',
+      'a configuration that never reviews independently loads with only the coder route',
+      coderOnlyLoads === null,
+      coderOnlyLoads ?? 'loaded with MODEL_* alone',
+    );
+    const noReviewer = refusal(() => {
+      loadLive(coderOnly, true, true);
+    });
+    add(
+      'a run whose review is independent is refused without a reviewer route, naming the variable',
       noReviewer !== null && noReviewer.includes('REVIEW_MODEL_NAME') && !noReviewer.includes('k2'),
       noReviewer ?? 'not refused',
     );
+    const partialReviewer = refusal(() => {
+      loadLive({ ...coderOnly, REVIEW_MODEL_NAME: 'reviewer-model' }, true, false);
+    });
+    add(
+      'a partial reviewer route is refused, never completed from the coder’s route',
+      partialReviewer !== null && partialReviewer.includes('REVIEW_MODEL_FAMILY'),
+      partialReviewer ?? 'not refused',
+    );
 
-    // 20. the budget is one value, and no configuration can change it.
+    // 23. the run-time half of the same rule, with the fake transport counting any call it sees.
+    const liveFixtureTask = tasks[0];
+    if (liveFixtureTask === undefined) {
+      add('a task exists to refuse a run for', false, 'the corpus loaded no tasks');
+      return checks;
+    }
+    const selfTestC = resolveConfiguration({ id: 'C', environment: 'sandbox', sets: ['primary'] });
+    const selfTestA = resolveConfiguration({ id: 'A', environment: 'sandbox', sets: ['primary'] });
+    const refusalCalls: string[] = [];
+    const refusalExecutor = createLiveExecutor(
+      selfTestExecutorOptions(join(work, 'refusal-runs'), fakeTransport([], refusalCalls), new ScoringRunner()),
+    ).executor;
+    const refusedReview = await refusalAsync(() =>
+      refusalExecutor({
+        task: liveFixtureTask,
+        configuration: selfTestC,
+        repeat: 0,
+        seed: 'self-test',
+        split: 'dev',
+      }),
+    );
+    add(
+      'the executor refuses an independent review with no reviewer route, before any call',
+      refusedReview !== null && refusedReview.includes('REVIEW_MODEL_NAME') && refusalCalls.length === 0,
+      `${refusedReview ?? 'not refused'}; ${String(refusalCalls.length)} call(s)`,
+    );
+
+    // 24-27. the acceptance scorer: the layout a hidden test's own import needs, and the image that runs it.
+    const layoutRoot = join(work, 'layout');
+    const layoutTaskDir = writeTaskFixture(layoutRoot, { id: 'layout', set: 'primary' });
+    mkdirSync(join(layoutTaskDir, 'snapshot', 'src'), { recursive: true });
+    writeFileSync(join(layoutTaskDir, 'snapshot', 'src', 'thing.ts'), 'export const value = 1;\n', 'utf8');
+    writeFileSync(
+      join(layoutTaskDir, 'acceptance', 'main.acceptance.ts'),
+      [
+        "import { describe, expect, it } from 'vitest';",
+        "import { value } from '../snapshot/src/thing.js';",
+        "describe('hidden', () => { it('reads the snapshot', () => { expect(value).toBe(1); }); });",
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    const layoutTask = loadTasks(layoutRoot)[0];
+    if (layoutTask === undefined) {
+      add('the layout fixture loads', false, 'the fixture corpus did not load');
+      return checks;
+    }
+    const layoutRunner = new ScoringRunner();
+    const layoutExecutor = createLiveExecutor(
+      selfTestExecutorOptions(layoutRoot, fakeTransport([{ path: 'src/added.ts', content: 'export const added = 1;\n' }]), layoutRunner),
+    );
+    const layoutRecord = await layoutExecutor.executor({
+      task: layoutTask,
+      configuration: selfTestA,
+      repeat: 0,
+      seed: 'self-test',
+      split: 'dev',
+    });
+    const layoutScoreDir = scoreDirFor(layoutRoot, layoutTask.manifest.id, 'A', 0);
+    const layoutWorkspace = workspaceFor(layoutRoot, layoutTask.manifest.id, 'A', 0);
+    const scoreRootBefore = existsSync(layoutScoreDir);
+    const layoutScore = await layoutExecutor.score({ task: layoutTask, record: layoutRecord });
+    const hiddenTest = join(layoutScoreDir, 'acceptance', 'main.acceptance.ts');
+    const specifier = /from\s+'(\.[^']+)'/.exec(readFileSync(hiddenTest, 'utf8'))?.[1] ?? '';
+    const imported = resolve(dirname(hiddenTest), specifier);
+    const layoutRequest = layoutRunner.requests[layoutRunner.requests.length - 1];
+
+    add(
+      'the scorer reproduces the task directory’s layout, so a hidden test’s ../<snapshot>/ import resolves',
+      layoutScore.passed &&
+        !scoreRootBefore &&
+        layoutRequest?.workspace === layoutScoreDir &&
+        existsSync(join(layoutScoreDir, 'snapshot', 'src', 'thing.ts')) &&
+        existsSync(hiddenTest) &&
+        (existsSync(imported) || existsSync(imported.replace(/\.js$/, '.ts'))),
+      `passed ${String(layoutScore.passed)}; score root before scoring: ${String(scoreRootBefore)}; import ${specifier}`,
+    );
+    add(
+      'the acceptance command carries the hidden tests the manifest declares, and nothing else',
+      layoutRequest?.command.join(' ') === 'node /opt/acceptance/run.mjs acceptance/main.acceptance.ts',
+      (layoutRequest?.command ?? []).join(' ') || 'not run',
+    );
+    add(
+      'the scored root is the task layout, never the workspace the agent wrote into',
+      layoutRequest?.workspace === layoutScoreDir &&
+        layoutRequest.workspace !== layoutWorkspace &&
+        !existsSync(join(layoutWorkspace, 'acceptance')) &&
+        !existsSync(join(layoutWorkspace, '.acceptance')),
+      `workspace ${layoutWorkspace}`,
+    );
+    add(
+      'the acceptance image is the one the repository’s build script produces',
+      existsSync(join(root, 'acceptance', 'Dockerfile')) &&
+        readFileSync(join(root, 'package.json'), 'utf8').includes(`docker build -t ${ACCEPTANCE_IMAGE}`),
+      ACCEPTANCE_IMAGE,
+    );
+
+    // 28. the budget is one value, and no configuration can change it.
     const budget = runBudget({
       budget: { maxTokens: 100, capUsd: 0.5 },
       coder: { provider: 'openai', model: 'm', family: 'f', apiKey: 'k', baseUrl: 'https://x' },
@@ -427,7 +625,7 @@ export function runHarnessSelfTest(options: SelfTestOptions): SelfTestCheck[] {
       budgetRefusal ?? 'not refused',
     );
 
-    // 21. a live record is a model result; anything else is not.
+    // 29. a live record is a model result; anything else is not.
     const liveReport = summarize([record({ taskId: 'live-1', executor: 'live' })], {
       split: 'dev',
       seed: 's',
@@ -447,7 +645,7 @@ export function runHarnessSelfTest(options: SelfTestOptions): SelfTestCheck[] {
       `live: ${String(liveReport.findings.length)} finding(s); synthetic: ${syntheticReport.findings.length}`,
     );
 
-    // 22-23. the authoring lint.
+    // 30-31. the authoring lint.
     const shippedLint = lintCorpus(root);
     add(
       'the shipped corpus passes the authoring lint',
