@@ -1,7 +1,7 @@
 import { Tracer } from '@buildasaas/observability';
 import { describe, expect, it } from 'vitest';
 
-import { InMemoryEffectLedger, InMemoryEventSink, InMemoryRunStore, RunExecutor } from './index.js';
+import { InMemoryEffectLedger, InMemoryEventSink, InMemoryRunStore, NO_PROVENANCE, RunExecutor } from './index.js';
 import type { EffectLedger, EventSink, RunRequest, StageHandler } from './index.js';
 
 /**
@@ -28,6 +28,7 @@ describe('stage idempotency', () => {
       handlers: { build: handler },
       effects,
       runs: new InMemoryRunStore(),
+      resolveProvenance: NO_PROVENANCE,
     });
     return { executor, sink };
   }
@@ -127,6 +128,7 @@ describe('stage idempotency', () => {
           },
         },
       },
+      resolveProvenance: NO_PROVENANCE,
     });
 
     const first = await executor.execute(request);

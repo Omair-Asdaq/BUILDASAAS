@@ -4,7 +4,7 @@ import { PolicyEngine } from '@buildasaas/policy';
 import { Tracer } from '@buildasaas/observability';
 import type { TrustLabel } from '@buildasaas/shared-types';
 
-import { InMemoryEffectLedger, InMemoryEventSink, InMemoryRunStore, RunExecutor } from './index.js';
+import { InMemoryEffectLedger, InMemoryEventSink, InMemoryRunStore, NO_PROVENANCE, RunExecutor } from './index.js';
 import { StageOutcome } from './stage-outcome.js';
 import type { MeshOrchestrator, RunRequest, StageHandler } from './index.js';
 
@@ -29,9 +29,10 @@ function executor(options: {
       effects: new InMemoryEffectLedger(),
       runs: new InMemoryRunStore(),
       handlers: options.handlers,
-      ...(provenance === undefined
-        ? {}
-        : { resolveProvenance: (id: string) => Promise.resolve(provenance[id] ?? null) }),
+      resolveProvenance:
+        provenance === undefined
+          ? NO_PROVENANCE
+          : (id: string) => Promise.resolve(provenance[id] ?? null),
     }),
   };
 }
@@ -140,6 +141,7 @@ describe('run executor memory wiring (G1)', () => {
         runs: new InMemoryRunStore(),
         handlers: { scaffold: handler('scaffolded') },
         memory,
+        resolveProvenance: NO_PROVENANCE,
       }),
     };
   }
@@ -188,6 +190,7 @@ describe('run executor memory wiring (G1)', () => {
       handlers: { scaffold: handler('not used: the mesh handles this stage') },
       memory: new MemoryGovernor({ store: new InMemoryKnowledgeStore() }),
       orchestrator,
+      resolveProvenance: NO_PROVENANCE,
     });
 
     const result = await exec.execute({
@@ -225,6 +228,7 @@ describe('declared stage outcomes', () => {
         effects: new InMemoryEffectLedger(),
         runs: new InMemoryRunStore(),
         handlers: { scaffold: handlerForStage },
+        resolveProvenance: NO_PROVENANCE,
       }),
     };
   }

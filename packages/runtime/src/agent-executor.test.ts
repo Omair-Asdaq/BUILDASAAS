@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Tracer } from '@buildasaas/observability';
-import { InMemoryEffectLedger, InMemoryEventSink, InMemoryRunStore, RunExecutor } from './index.js';
+import { InMemoryEffectLedger, InMemoryEventSink, InMemoryRunStore, NO_PROVENANCE, RunExecutor } from './index.js';
 import type { MeshOrchestrator, RunRequest } from './index.js';
 
 /**
@@ -14,6 +14,7 @@ function base() {
     effects: new InMemoryEffectLedger(),
     runs: new InMemoryRunStore(),
     handlers: {},
+    resolveProvenance: NO_PROVENANCE,
   };
 }
 

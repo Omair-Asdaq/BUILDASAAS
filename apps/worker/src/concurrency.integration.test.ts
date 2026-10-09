@@ -1,7 +1,7 @@
 import { PostgresEffectLedger, PostgresEventLog, PostgresRunStore, createPool, runMigrations } from '@buildasaas/memory';
 import { Tracer } from '@buildasaas/observability';
 import { PolicyEngine } from '@buildasaas/policy';
-import { RunExecutor } from '@buildasaas/runtime';
+import { NO_PROVENANCE, RunExecutor } from '@buildasaas/runtime';
 import type { RunRequest, StageHandler } from '@buildasaas/runtime';
 import { BullMqEngine, createWorker } from '@buildasaas/workflow';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -63,6 +63,7 @@ describe.skipIf(databaseUrl === '' || redisUrl === '')('concurrency <-> postgres
       effects,
       runs: new PostgresRunStore(pool),
       handlers: { charge: handler },
+      resolveProvenance: NO_PROVENANCE,
     });
   }
 

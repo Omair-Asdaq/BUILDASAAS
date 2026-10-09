@@ -1,4 +1,5 @@
 import { AgentMesh } from './mesh.js';
+import type { AgentMeshOptions } from './mesh.js';
 import type { AgentCard, MeshTask } from './types.js';
 
 function skill(id: string, description: string, inputSchema: string, outputSchema: string) {
@@ -204,13 +205,14 @@ export type RosterExecutor = (
 /** Build a mesh with the whole default roster registered behind one executor. */
 export function meshFromRoster(
   executor: RosterExecutor,
+  options: AgentMeshOptions,
   roster: readonly AgentCard[] = DEFAULT_ROSTER,
 ): AgentMesh {
   const orchestrator = roster.find((card) => card.role === 'orchestrator');
   if (orchestrator === undefined) {
     throw new Error('meshFromRoster: roster has no orchestrator');
   }
-  const mesh = new AgentMesh(orchestrator.id);
+  const mesh = new AgentMesh(orchestrator.id, undefined, options);
   for (const card of roster) {
     mesh.register({
       card,

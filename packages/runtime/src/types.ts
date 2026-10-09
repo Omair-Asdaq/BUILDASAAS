@@ -55,6 +55,13 @@ export interface StageSpec {
  */
 export type ProvenanceResolver = (provenanceId: string) => Promise<TrustLabel | null>;
 
+/**
+ * The resolver for a deployment that keeps no provenance records: it knows nothing, so every
+ * `trusted` claim reads as untrusted. Spelled out at each construction site rather than defaulted,
+ * so "this boundary has no provenance store" is a visible decision instead of an absence.
+ */
+export const NO_PROVENANCE: ProvenanceResolver = () => Promise.resolve(null);
+
 export interface RunRequest {
   runId: string;
   actor: string;
@@ -166,9 +173,12 @@ export interface RunExecutorDeps {
   /** Rules evaluated at the end of a run. Defaults to the error-span rule. */
   alertRules?: readonly AlertRule[];
   /**
-   * When present, a stage's `trustLabel` claim is substantiated against the deployment's provenance
-   * records before it is used for authorization (R18–R20). Absent, no claim can be substantiated, so
-   * every stage reads as untrusted and a live-system action is denied rather than silently granted.
+   * Resolves a provenance id to the taint the deployment **recorded** for it, or `null` when it has
+   * no record of it. **Required**, not optional: a run boundary that can be built without a resolver
+   * is one where a `trusted` claim is unsubstantiable by construction, so the guarantee that trust is
+   * resolved rather than declared (R18–R20) would be configuration-dependent. With the field required
+   * the unsafe configuration is unrepresentable. A deployment with no provenance store supplies
+   * `() => Promise.resolve(null)`, which grants nothing.
    */
-  resolveProvenance?: ProvenanceResolver;
+  resolveProvenance: ProvenanceResolver;
 }

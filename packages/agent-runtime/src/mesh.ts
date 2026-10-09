@@ -22,8 +22,14 @@ export interface AgentWorker<TPayload = unknown, TResult = unknown> {
 export type ProvenanceResolver = (provenanceId: string) => Promise<TrustLabel | null>;
 
 export interface AgentMeshOptions {
-  /** Required to substantiate any `trusted` dispatch. A trusted claim with no resolver is refused. */
-  resolveProvenance?: ProvenanceResolver;
+  /**
+   * **Required**: a mesh built without a resolver is one where a `trusted` claim is unsubstantiable
+   * by construction, so the guarantee that trust is resolved rather than declared would be
+   * configuration-dependent. A deployment with no provenance store supplies
+   * `() => Promise.resolve(null)`, which grants nothing — forgetting to configure trust cannot grant
+   * it.
+   */
+  resolveProvenance: ProvenanceResolver;
 }
 
 export interface DispatchInput<TPayload = unknown> {
@@ -79,7 +85,7 @@ export class AgentMesh {
   constructor(
     readonly orchestratorId: string,
     private readonly clock: () => number = () => Date.now(),
-    private readonly options: AgentMeshOptions = {},
+    private readonly options: AgentMeshOptions,
   ) {}
 
   register(worker: AgentWorker): void {
@@ -216,9 +222,9 @@ export class AgentMesh {
 
   /**
    * The label a dispatch actually carries. A `trusted` claim is honoured only when a provenance this
-   * deployment recorded backs it; a claim that *cannot* be substantiated is refused outright rather
-   * than silently downgraded, because a claim quietly rewritten is a claim nobody can debug, and a
-   * missing resolver is a configuration failure rather than a fact about the input.
+   * deployment recorded backs it; a claim that names no provenance at all is refused outright rather
+   * than silently downgraded, because a claim quietly rewritten is a claim nobody can debug. The
+   * resolver is a required dependency, so "no resolver" is not a state the mesh can be built in.
    */
   private async substantiateTrust<TPayload>(
     input: DispatchInput<TPayload>,
@@ -232,15 +238,9 @@ export class AgentMesh {
       this.transition(task, 'rejected', detail);
       throw new Error(`mesh: refusing an unsubstantiated trusted dispatch — ${detail}`);
     }
-    const resolve = this.options.resolveProvenance;
-    if (resolve === undefined) {
-      const detail = 'a provenance resolver is required to substantiate a trusted dispatch';
-      this.transition(task, 'rejected', detail);
-      throw new Error(`mesh: refusing an unsubstantiated trusted dispatch — ${detail}`);
-    }
     // The resolver answered: a provenance recorded untrusted, or one it has never seen, both read as
     // untrusted. That is a fact about the input, not a misconfiguration.
-    return (await resolve(input.provenanceId)) === 'trusted' ? 'trusted' : 'untrusted';
+    return (await this.options.resolveProvenance(input.provenanceId)) === 'trusted' ? 'trusted' : 'untrusted';
   }
 
   private resolveTarget(input: DispatchInput): AgentWorker {

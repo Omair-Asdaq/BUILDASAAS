@@ -1,6 +1,6 @@
 import { PostgresEventLog, createPool, runMigrations } from '@buildasaas/memory';
 import { Tracer } from '@buildasaas/observability';
-import { InMemoryEffectLedger, InMemoryRunStore, RunExecutor } from '@buildasaas/runtime';
+import { InMemoryEffectLedger, InMemoryRunStore, NO_PROVENANCE, RunExecutor } from '@buildasaas/runtime';
 import type { RunRequest, StageHandler } from '@buildasaas/runtime';
 import { BullMqEngine, createWorker } from '@buildasaas/workflow';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -38,6 +38,7 @@ describe.skipIf(databaseUrl === '' || redisUrl === '')('run dispatch <-> postgre
       effects: new InMemoryEffectLedger(),
       runs: new InMemoryRunStore(),
       handlers,
+      resolveProvenance: NO_PROVENANCE,
     });
   }
 

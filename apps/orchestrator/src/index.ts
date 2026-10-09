@@ -34,6 +34,9 @@ export function buildExecutor(deps: Omit<RunExecutorDeps, 'tracer'> & { tracer?:
     handlers: deps.handlers,
     effects: deps.effects,
     runs: deps.runs,
+    // Required on `RunExecutorDeps`, so it is forwarded rather than dropped: a boundary built here
+    // without one could not substantiate a `trusted` claim (R18–R20).
+    resolveProvenance: deps.resolveProvenance,
     ...(deps.orchestrator === undefined ? {} : { orchestrator: deps.orchestrator }),
     ...(deps.memory === undefined ? {} : { memory: deps.memory }),
     ...(deps.alerts === undefined ? {} : { alerts: deps.alerts }),
@@ -112,7 +115,7 @@ export function buildAgentExecutor(
   worker: RosterExecutor = echoWorker,
   options: AgentExecutorOptions = {},
 ): RunExecutor {
-  const mesh = options.mesh ?? meshFromRoster(worker);
+  const mesh = options.mesh ?? meshFromRoster(worker, { resolveProvenance: deps.resolveProvenance });
   const orchestrator = new Orchestrator(mesh, fixedVerifier(options.verifierScore ?? 0.8), {
     ...(options.memory === undefined ? {} : { memory: options.memory }),
     ...(options.projectId === undefined ? {} : { projectId: options.projectId }),

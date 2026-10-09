@@ -23,7 +23,9 @@ function mesh(withAdversaries = true): AgentMesh {
   if (orchestrator === undefined) {
     throw new Error('no orchestrator in roster');
   }
-  const built = new AgentMesh(orchestrator.id);
+  const built = new AgentMesh(orchestrator.id, undefined, {
+    resolveProvenance: () => Promise.resolve(null),
+  });
   for (const card of DEFAULT_ROSTER) {
     if (!withAdversaries && (card.role === 'critic' || card.role === 'red-team')) {
       continue;

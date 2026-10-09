@@ -325,9 +325,10 @@ export class RunExecutor {
 
   /**
    * The trust a stage's authorization decision is argued from. A `trusted` claim is honoured only
-   * against a provenance this deployment recorded; every other case — no claim, no provenance, no
-   * resolver, a provenance recorded untrusted, or one the resolver has never seen — is untrusted, so
-   * silence is never a grant (R18–R20).
+   * against a provenance this deployment recorded; every other case — no claim, no provenance, a
+   * provenance recorded untrusted, or one the resolver has never seen — is untrusted, so silence is
+   * never a grant (R18–R20). The resolver itself is a required dependency, so there is no
+   * configuration in which the claim goes unexamined.
    *
    * Unlike the mesh, an unsubstantiable claim is *downgraded* here rather than refused outright: this
    * layer has an audited channel for the consequence — the policy denies the live-system action and
@@ -337,11 +338,10 @@ export class RunExecutor {
     if (spec.trustLabel !== 'trusted') {
       return 'untrusted';
     }
-    const resolve = this.deps.resolveProvenance;
-    if (spec.provenanceId === undefined || resolve === undefined) {
+    if (spec.provenanceId === undefined) {
       return 'untrusted';
     }
-    return (await resolve(spec.provenanceId)) === 'trusted' ? 'trusted' : 'untrusted';
+    return (await this.deps.resolveProvenance(spec.provenanceId)) === 'trusted' ? 'trusted' : 'untrusted';
   }
 
   private async runStageBody(request: RunRequest, spec: StageSpec, span: Span): Promise<string> {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Tracer } from '@buildasaas/observability';
 
-import { InMemoryEffectLedger, InMemoryRunStore, RunExecutor, sandboxHandler } from './index.js';
+import { InMemoryEffectLedger, InMemoryRunStore, NO_PROVENANCE, RunExecutor, sandboxHandler } from './index.js';
 import type { RunRequest } from './index.js';
 import type { SandboxRunner } from '@buildasaas/sandbox';
 
@@ -27,6 +27,7 @@ describe('sandbox stage handler', () => {
       effects: new InMemoryEffectLedger(),
       runs: new InMemoryRunStore(),
       handlers: { test: sandboxHandler(runner, { image: 'node:20', command: ['npm', 'test'] }) },
+      resolveProvenance: NO_PROVENANCE,
     });
 
     const result = await exec.execute(request);
@@ -44,6 +45,7 @@ describe('sandbox stage handler', () => {
       effects: new InMemoryEffectLedger(),
       runs: new InMemoryRunStore(),
       handlers: { test: sandboxHandler(runner, { image: 'node:20', command: ['npm', 'test'] }) },
+      resolveProvenance: NO_PROVENANCE,
     });
 
     const result = await exec.execute(request);

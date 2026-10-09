@@ -22,8 +22,8 @@ import type { RunRequest, StageSpec } from './index.js';
 describe('provenance in authorization', () => {
   const deployStage: StageSpec = { key: 'ship', action: 'deploy', resource: 'prod' };
 
-  /** Without a provenance map there is no authority to resolve against, which is the default state. */
-  function build(provenance?: Record<string, TrustLabel>) {
+  /** A deployment whose provenance records are exactly this map — and nothing about anything else. */
+  function build(provenance: Record<string, TrustLabel> = {}) {
     const sink = new InMemoryEventSink();
     const executor = new RunExecutor({
       tracer: new Tracer(),
@@ -35,9 +35,7 @@ describe('provenance in authorization', () => {
         ship: { run: () => Promise.resolve({ detail: 'deployed' }) },
         look: { run: () => Promise.resolve({ detail: 'looked' }) },
       },
-      ...(provenance === undefined
-        ? {}
-        : { resolveProvenance: (id: string) => Promise.resolve(provenance[id] ?? null) }),
+      resolveProvenance: (id: string) => Promise.resolve(provenance[id] ?? null),
     });
     return { executor, sink };
   }
@@ -73,12 +71,13 @@ describe('provenance in authorization', () => {
   });
 
   it('refuses a trusted claim the deployment cannot substantiate', async () => {
-    // No provenance authority configured: the claim cannot be honoured.
-    const noAuthority = await build().executor.execute(
+    // A deployment whose provenance store is empty: the claim names a record it does not have, so it
+    // reads as untrusted rather than being granted on the strength of the claim alone.
+    const noRecord = await build().executor.execute(
       request({ ...deployStage, trustLabel: 'trusted', provenanceId: 'prov-trusted' }),
     );
-    expect(noAuthority.stages[0]?.status).toBe('denied');
-    expect(noAuthority.stages[0]?.detail).toMatch(/untrusted/);
+    expect(noRecord.stages[0]?.status).toBe('denied');
+    expect(noRecord.stages[0]?.detail).toMatch(/untrusted/);
 
     // A record that says untrusted is not a grant, whatever the stage claims.
     const untrustedRow = await build({ 'prov-untrusted': 'untrusted' }).executor.execute(

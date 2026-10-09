@@ -45,6 +45,16 @@ Provenance is an *input* to the decision (`PolicyContext.trustLabel` / `provenan
 looked up inside it: `authorize()` stays pure and testable without a database. The proof of one
 direction and the other lives in `packages/policy/src/trust.test.ts`.
 
+The lookup itself happens at the boundaries, and both now require it. `RunExecutorDeps.resolveProvenance`
+and `AgentMeshOptions.resolveProvenance` are **required** fields, so there is no configuration in which
+the claim goes unexamined: the running worker resolves against `PostgresProvenanceStore.taintOf` (the
+`provenance` table), and a deployment with no provenance store supplies `NO_PROVENANCE`, which knows
+nothing and therefore grants nothing. The executor *downgrades* a claim it cannot substantiate — the
+policy then denies the live-system action and records why — while the mesh *refuses* a privileged
+handoff whose trust was only claimed, because a rejected dispatch is the safe answer where a
+downgraded label could still be acted on. Neither boundary reads the claim from the payload as
+authority.
+
 ## 2. Enforcement points
 
 Policy is enforced at the boundaries, not left to agents:

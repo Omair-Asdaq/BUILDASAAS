@@ -6,6 +6,10 @@ import {
   meshFromRoster,
   verifyCandidate,
 } from './index.js';
+import type { AgentMeshOptions } from './mesh.js';
+
+/** A deployment with no provenance store at all: every `trusted` claim reads as untrusted. */
+const NO_PROVENANCE: AgentMeshOptions = { resolveProvenance: () => Promise.resolve(null) };
 
 describe('fixed verifier', () => {
   it('scores the requested value', async () => {
@@ -16,7 +20,7 @@ describe('fixed verifier', () => {
 
 describe('mesh from roster', () => {
   it('registers the whole roster behind one executor and dispatches through it', async () => {
-    const mesh = meshFromRoster((card, skillId) => Promise.resolve({ by: card.id, skillId }));
+    const mesh = meshFromRoster((card, skillId) => Promise.resolve({ by: card.id, skillId }), NO_PROVENANCE);
     expect(mesh.cards()).toHaveLength(DEFAULT_ROSTER.length);
     const handoff = await mesh.dispatch({
       from: 'agent:orchestrator',
@@ -36,7 +40,7 @@ describe('orchestrator-reviewer task tree', () => {
         return Promise.resolve({ score: 0.75 });
       }
       return Promise.resolve({ by: card.id, skillId });
-    });
+    }, NO_PROVENANCE);
     const orchestrator = new Orchestrator(mesh, fixedVerifier(0.1));
 
     const outcome = await orchestrator.runStage({

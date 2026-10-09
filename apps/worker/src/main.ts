@@ -79,6 +79,7 @@ export async function bootstrapWorker(
   const eventLog = new PostgresEventLog(pool);
   const effects = new PostgresEffectLedger(pool);
   const runs = new PostgresRunStore(pool);
+  const provenance = new PostgresProvenanceStore(pool);
   const policy = loadPolicyEngine(env);
   const deployment = buildDeployment(env, pool, policy, eventLog);
 
@@ -102,6 +103,10 @@ export async function bootstrapWorker(
     runs,
     handlers,
     alerts: eventLogAlertSink(eventLog),
+    // Resolved, never declared: a stage's `trusted` claim is substantiated against the provenance
+    // table, so an unsubstantiated claim reads as untrusted and a live-system action is refused
+    // (R18–R20). Required on the executor, so the running system cannot omit it.
+    resolveProvenance: (provenanceId) => provenance.taintOf(provenanceId),
   });
 
   const namedJobs: Record<string, () => Promise<void>> = {

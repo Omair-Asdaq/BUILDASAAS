@@ -8,6 +8,9 @@ import type { TrustLabel } from '@buildasaas/shared-types';
 const ORCHESTRATOR = 'agent:orchestrator';
 const PROVENANCE = 'prov-trusted-1';
 
+/** A deployment with no provenance store at all: every `trusted` claim reads as untrusted. */
+const NO_PROVENANCE: AgentMeshOptions = { resolveProvenance: () => Promise.resolve(null) };
+
 const deployCard: AgentCard = {
   id: 'agent:devops',
   role: 'devops',
@@ -37,7 +40,7 @@ const analystCard: AgentCard = {
   signed: true,
 };
 
-function meshWith(card: AgentCard, options: AgentMeshOptions = {}): AgentMesh {
+function meshWith(card: AgentCard, options: AgentMeshOptions = NO_PROVENANCE): AgentMesh {
   const mesh = new AgentMesh(ORCHESTRATOR, () => Date.now(), options);
   mesh.register({ card, handle: () => Promise.resolve({ ok: true }) });
   return mesh;

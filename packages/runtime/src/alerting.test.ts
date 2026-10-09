@@ -2,7 +2,7 @@ import { Tracer } from '@buildasaas/observability';
 import type { Alert, AlertSink } from '@buildasaas/observability';
 import { describe, expect, it } from 'vitest';
 
-import { InMemoryEffectLedger, InMemoryEventSink, InMemoryRunStore, RunExecutor } from './index.js';
+import { InMemoryEffectLedger, InMemoryEventSink, InMemoryRunStore, NO_PROVENANCE, RunExecutor } from './index.js';
 import type { RunRequest, StageHandler } from './index.js';
 
 /**
@@ -28,6 +28,7 @@ describe('alert raising', () => {
       effects: new InMemoryEffectLedger(),
       runs: new InMemoryRunStore(),
       handlers: { boom: failingStage },
+      resolveProvenance: NO_PROVENANCE,
       ...(alerts === undefined ? {} : { alerts }),
     });
     return { executor, sink };

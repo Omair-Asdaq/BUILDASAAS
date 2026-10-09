@@ -5,11 +5,14 @@ import type { AgentMeshOptions } from './mesh.js';
 import type { AgentCard, AgentWorker } from './index.js';
 import type { TrustLabel } from '@buildasaas/shared-types';
 
+/** A deployment with no provenance store at all: every `trusted` claim reads as untrusted. */
+const NO_PROVENANCE: AgentMeshOptions = { resolveProvenance: () => Promise.resolve(null) };
+
 function worker(card: AgentCard, result: unknown = { ok: true }): AgentWorker {
   return { card, handle: () => Promise.resolve(result) };
 }
 
-function buildMesh(options: AgentMeshOptions = {}): AgentMesh {
+function buildMesh(options: AgentMeshOptions = NO_PROVENANCE): AgentMesh {
   const orchestrator = DEFAULT_ROSTER.find((card) => card.role === 'orchestrator');
   if (orchestrator === undefined) {
     throw new Error('roster has no orchestrator');
@@ -27,6 +30,40 @@ function provenanceBacked(taints: Record<string, TrustLabel>): AgentMeshOptions 
 }
 
 const dispatch = { skillId: 'build-api', capability: 'implement-api', payload: { contract: 'x' } };
+
+/**
+ * R18–R20 at this boundary: a `trusted` claim is honoured only against a provenance the deployment
+ * recorded. A claim naming a record it does not have is a fact about the input, so the payload is
+ * carried as untrusted rather than refused outright — the same rule the executor applies.
+ */
+describe('mesh trust is resolved, never declared', () => {
+  it('reads a trusted claim with no provenance row as untrusted', async () => {
+    const mesh = buildMesh(provenanceBacked({ 'prov-known': 'trusted' }));
+
+    const { artifact } = await mesh.dispatch({
+      from: 'agent:orchestrator',
+      ...dispatch,
+      trustLabel: 'trusted',
+      provenanceId: 'prov-unknown',
+    });
+
+    expect(artifact.trustLabel).toBe('untrusted');
+    expect(artifact.provenance.taint).toBe('untrusted');
+  });
+
+  it('honours the same claim once the record exists', async () => {
+    const mesh = buildMesh(provenanceBacked({ 'prov-known': 'trusted' }));
+
+    const { artifact } = await mesh.dispatch({
+      from: 'agent:orchestrator',
+      ...dispatch,
+      trustLabel: 'trusted',
+      provenanceId: 'prov-known',
+    });
+
+    expect(artifact.trustLabel).toBe('trusted');
+  });
+});
 
 describe('agent mesh', () => {
   it('has exactly one orchestrator and rejects a second', () => {
@@ -116,19 +153,12 @@ describe('agent mesh', () => {
     expect(mesh.tasks().at(-1)?.state).toBe('rejected');
   });
 
-  it('refuses a trusted claim when the deployment has no provenance authority at all', async () => {
-    const mesh = buildMesh();
-    await expect(
-      mesh.dispatch({
-        from: 'agent:orchestrator',
-        ...dispatch,
-        trustLabel: 'trusted',
-        provenanceId: 'prov-1',
-      }),
-    ).rejects.toThrow(/provenance resolver is required/);
-    expect(mesh.tasks().at(-1)?.state).toBe('rejected');
-  });
-
+  /**
+   * The state this test used to assert — a mesh built with no provenance resolver at all — is now
+   * unrepresentable: `AgentMeshOptions.resolveProvenance` is a required field, so the boundary cannot
+   * be constructed without a way to substantiate a claim. `NO_PROVENANCE` is the explicit no-store
+   * choice, and the tests above and below are what it buys.
+   */
   it('honours a trusted claim only against a provenance recorded as trusted', async () => {
     const substantiated = await buildMesh(provenanceBacked({ 'prov-ok': 'trusted' })).dispatch({
       from: 'agent:orchestrator',

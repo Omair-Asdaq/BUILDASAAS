@@ -1,7 +1,7 @@
 import { PostgresEffectLedger, PostgresEventLog, PostgresRunStore, createPool, runMigrations } from '@buildasaas/memory';
 import { Tracer } from '@buildasaas/observability';
 import { PolicyEngine } from '@buildasaas/policy';
-import { RunExecutor } from '@buildasaas/runtime';
+import { NO_PROVENANCE, RunExecutor } from '@buildasaas/runtime';
 import type { EventSink, RunRequest, StageHandler } from '@buildasaas/runtime';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -48,6 +48,7 @@ describe.skipIf(databaseUrl === '')('effect integrity <-> postgres', () => {
       effects,
       runs: new PostgresRunStore(pool),
       handlers,
+      resolveProvenance: NO_PROVENANCE,
     });
   }
 

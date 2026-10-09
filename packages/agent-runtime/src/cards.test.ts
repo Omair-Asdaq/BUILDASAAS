@@ -32,7 +32,9 @@ describe('roster cards', () => {
     if (orchestrator === undefined) {
       throw new Error('no orchestrator in roster');
     }
-    const mesh = new AgentMesh(orchestrator.id);
+    const mesh = new AgentMesh(orchestrator.id, undefined, {
+      resolveProvenance: () => Promise.resolve(null),
+    });
     for (const card of DEFAULT_ROSTER) {
       mesh.register({ card, handle: () => Promise.resolve(null) });
     }

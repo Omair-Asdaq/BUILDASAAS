@@ -1,14 +1,25 @@
 import { describe, expect, it } from 'vitest';
 import { InMemoryKnowledgeStore, MemoryGovernor } from '@buildasaas/memory';
-import { InMemoryEffectLedger, InMemoryEventSink, InMemoryRunStore } from '@buildasaas/runtime';
+import { InMemoryEffectLedger, InMemoryEventSink, InMemoryRunStore, NO_PROVENANCE } from '@buildasaas/runtime';
 import { buildAgentExecutor } from './index.js';
 
 const policy = { authorize: () => ({ result: 'allow' as const, reason: 'ok', at: 'now' }) };
 
+function deps() {
+  return {
+    policy,
+    eventLog: new InMemoryEventSink(),
+    effects: new InMemoryEffectLedger(),
+    runs: new InMemoryRunStore(),
+    handlers: {},
+    resolveProvenance: NO_PROVENANCE,
+  };
+}
+
 describe('orchestrator app wiring', () => {
   it('runs a capable stage through the mesh with an adversarial review', async () => {
     const executor = buildAgentExecutor(
-      { policy, eventLog: new InMemoryEventSink(), effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers: {} },
+      deps(),
       undefined,
       { verifierScore: 0.9 },
     );
@@ -28,7 +39,7 @@ describe('orchestrator app wiring', () => {
 
   it('rejects a capable stage that fails review', async () => {
     const executor = buildAgentExecutor(
-      { policy, eventLog: new InMemoryEventSink(), effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers: {} },
+      deps(),
       undefined,
       { verifierScore: 0.1 },
     );
@@ -53,7 +64,7 @@ describe('orchestrator app wiring', () => {
     const memory = new MemoryGovernor({ store });
 
     const executor = buildAgentExecutor(
-      { policy, eventLog: new InMemoryEventSink(), effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers: {} },
+      deps(),
       undefined,
       { verifierScore: 0.9, memory, projectId: 'p1' },
     );

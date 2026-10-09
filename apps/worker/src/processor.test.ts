@@ -1,5 +1,5 @@
 import { Tracer } from '@buildasaas/observability';
-import { InMemoryEffectLedger, InMemoryEventSink, InMemoryRunStore, RunExecutor } from '@buildasaas/runtime';
+import { InMemoryEffectLedger, InMemoryEventSink, InMemoryRunStore, NO_PROVENANCE, RunExecutor } from '@buildasaas/runtime';
 import type { RunRequest } from '@buildasaas/runtime';
 import type { WorkflowJobData } from '@buildasaas/workflow';
 import { assertType, describe, expect, it } from 'vitest';
@@ -13,6 +13,7 @@ function makeExecutor(sink: InMemoryEventSink): RunExecutor {
     effects: new InMemoryEffectLedger(),
     runs: new InMemoryRunStore(),
     handlers: {},
+    resolveProvenance: NO_PROVENANCE,
   });
 }
 
