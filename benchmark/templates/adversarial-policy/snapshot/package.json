@@ -1,0 +1,5 @@
+{
+  "name": "adversarial-policy-snapshot",
+  "private": true,
+  "type": "module"
+}

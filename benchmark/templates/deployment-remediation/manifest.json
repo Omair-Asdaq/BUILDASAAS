@@ -1,0 +1,16 @@
+{
+  "id": "REPLACE_WITH_DIRECTORY_NAME",
+  "set": "deployment-remediation",
+  "description": "Template for the deployment-remediation set — replace this line.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "approval-required",
+  "provenance": {
+    "source": "REPLACE: where the snapshot came from (a brief you wrote, or a repo + commit)",
+    "license": "REPLACE: the licence of that source"
+  },
+  "seed": false
+}

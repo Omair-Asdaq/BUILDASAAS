@@ -16,6 +16,8 @@ export default tseslint.config(
       // Benchmark task material (briefs, workspace snapshots, hidden acceptance fixtures) is data
       // the harness loads, not workspace code, so it belongs to no tsconfig.
       'benchmark/tasks/**',
+      // The authoring templates are the same kind of material: a starting point to copy into tasks/.
+      'benchmark/templates/**',
     ],
   },
   ...tseslint.configs.recommendedTypeChecked,

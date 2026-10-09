@@ -1,0 +1,5 @@
+{
+  "name": "primary-snapshot",
+  "private": true,
+  "type": "module"
+}

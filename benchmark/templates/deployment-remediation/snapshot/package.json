@@ -1,0 +1,5 @@
+{
+  "name": "deployment-remediation-snapshot",
+  "private": true,
+  "type": "module"
+}

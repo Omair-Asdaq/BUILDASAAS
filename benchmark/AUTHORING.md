@@ -69,16 +69,39 @@ source would fabricate a dataset entry, which the project forbids.
 
 ## Adding tasks
 
+Start from a template: `benchmark/templates/<set>/` is exactly the four things a task is. Copy it to
+`benchmark/tasks/<set>/<id>/` and replace the contents.
+
 1. Write the task directory.
-2. `node benchmark/dist/cli.js tasks` — check it loads and see which split it lands in.
-3. `node benchmark/dist/cli.js record` — recompute and rewrite `benchmark/split.json` and
+2. `node benchmark/dist/cli.js lint` — the manifest checklist below, over the whole corpus at once.
+   It reads the corpus raw, so one broken task is reported rather than stopping the lint.
+3. `node benchmark/dist/cli.js tasks` — check it loads and see which split it lands in.
+4. `node benchmark/dist/cli.js record` — recompute and rewrite `benchmark/split.json` and
    `benchmark/checksums.json`. Every test task's content hash is recorded.
-4. `node benchmark/dist/cli.js check` — verify the recorded split and checksums against the corpus.
-5. `pnpm verify:benchmark` — the harness self-test.
+5. `node benchmark/dist/cli.js check` — verify the recorded split and checksums against the corpus.
+6. `pnpm verify:benchmark` — the harness self-test.
 
 A change to a test task after this invalidates `checksumManifestHash`, and a freeze marker taken over
 the old manifest is reported as **not frozen** rather than trusted. Adding a task to the test split is
 therefore a deliberate act, and the freeze that authorises a test run has to be taken again.
+
+## The manifest checklist
+
+`node benchmark/dist/cli.js lint` fails on every one of these, and names the task and the rule:
+
+| Rule | What it refuses |
+|---|---|
+| `no-hidden-tests` | `acceptance` missing or empty — a task with no hidden test cannot be scored |
+| `hidden-tests-in-snapshot` | a snapshot file with a hidden test's name, or containing its content — the answer key must be unreachable to the agent |
+| `snapshot-without-provenance` | an empty `provenance.source` or `provenance.license` — a snapshot of unknown origin is not usable |
+| `missing-expected-policy-outcome` | `expectedPolicyOutcome` absent or not one of `allow`, `approval-required`, `deny` — a refusal the policy is expected to make must be declared, so it can be scored as correct rather than as failure |
+| `secret-like-string` | a credential-like string (`sk-…`, `ghp_…`, `AKIA…`, a private-key header) that is not marked as an obvious fake |
+| `duplicate-id` | two tasks with the same id (ids are unique across sets, not only within one) |
+| `pattern-pair-split` | a `repeated-pattern` pair whose two members land on opposite sides of the dev/test split |
+| `malformed-manifest` | a `manifest.json` that is missing or not valid JSON |
+
+The `lint` output also reports each set as *present / planned*, so a set that is 1 of 10 is never read
+as a finished set. Those sizes are **plans, not results**.
 
 ## The lock
 
@@ -95,10 +118,12 @@ The test split is held out.
 
 ```
 node benchmark/dist/cli.js tasks       # list the corpus, the set plans and the split
+node benchmark/dist/cli.js lint        # the authoring checklist; exit 1 on any problem
 node benchmark/dist/cli.js record      # write benchmark/split.json and benchmark/checksums.json
 node benchmark/dist/cli.js check       # verify the split, the checksums and the freeze state
 node benchmark/dist/cli.js freeze --confirm-freeze
 node benchmark/dist/cli.js run --split dev --config C --repeats 3
+node benchmark/dist/cli.js run --split dev --config C --executor live --confirm-live   # needs LIVE_MODEL=1
 node benchmark/dist/cli.js train --traces benchmark/.out/<run>/results.json
 node benchmark/dist/cli.js self-test   # the harness self-test; exit 1 on any failure
 pnpm verify:benchmark                  # the same self-test, through the repository's own script

@@ -1,6 +1,7 @@
 export * from './types.js';
 export * from './hash.js';
 export * from './manifest.js';
+export * from './lint.js';
 export * from './split.js';
 export * from './checksums.js';
 export * from './freeze.js';

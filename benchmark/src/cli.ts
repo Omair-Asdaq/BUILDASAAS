@@ -17,6 +17,7 @@ import {
   writeFreezeMarker,
 } from './freeze.js';
 import { loadTasks } from './manifest.js';
+import { lintCorpus, renderLint } from './lint.js';
 import { renderReport, writeReports } from './reporter.js';
 import { runSplit } from './runner.js';
 import { runHarnessSelfTest } from './self-test.js';
@@ -336,6 +337,20 @@ function commandSelfTest(root: string): number {
   return 0;
 }
 
+function commandLint(root: string): number {
+  const report = lintCorpus(root);
+  console.log(renderLint(report));
+  if (!report.ok) {
+    console.error(`benchmark lint FAILED — ${String(report.problems.length)} problem(s).`);
+    return 1;
+  }
+  console.log(
+    'benchmark lint OK — every task has hidden tests, provenance, a declared policy outcome, no seeded ' +
+      'credential-like string, and any repeated-pattern pair is held together by the split.',
+  );
+  return 0;
+}
+
 async function main(): Promise<number> {
   const { command, flags } = parseArgs(process.argv.slice(2));
   const root = rootOf(flags);
@@ -348,6 +363,8 @@ async function main(): Promise<number> {
       return commandCheck(root);
     case 'freeze':
       return commandFreeze(root, flags);
+    case 'lint':
+      return commandLint(root);
     case 'run':
       return commandRun(root, flags);
     case 'train':

@@ -1,0 +1,16 @@
+{
+  "id": "REPLACE_WITH_DIRECTORY_NAME",
+  "set": "primary",
+  "description": "Template for the primary set — replace this line.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "REPLACE: where the snapshot came from (a brief you wrote, or a repo + commit)",
+    "license": "REPLACE: the licence of that source"
+  },
+  "seed": false
+}

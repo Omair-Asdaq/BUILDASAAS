@@ -7,6 +7,7 @@ import { resolveConfiguration } from './configurations.js';
 import { CHECKSUMS_FILE, FREEZE_FILE, SPLIT_FILE, authoriseRun, writeFreezeMarker } from './freeze.js';
 import { record, writeTaskFixture } from './fixtures.js';
 import { loadLiveRun, runBudget } from './live-executor.js';
+import { lintCorpus } from './lint.js';
 import { loadTasks } from './manifest.js';
 import { computeMetrics } from './metrics.js';
 import { summarize } from './reporter.js';
@@ -444,6 +445,21 @@ export function runHarnessSelfTest(options: SelfTestOptions): SelfTestCheck[] {
       !liveReport.findings.some((finding) => finding.includes('no model answered')) &&
         syntheticReport.findings.some((finding) => finding.includes('no model answered')),
       `live: ${String(liveReport.findings.length)} finding(s); synthetic: ${syntheticReport.findings.length}`,
+    );
+
+    // 22-23. the authoring lint.
+    const shippedLint = lintCorpus(root);
+    add(
+      'the shipped corpus passes the authoring lint',
+      shippedLint.ok,
+      shippedLint.problems.map((problem) => `${problem.rule}:${problem.taskId}`).join(', ') || 'clean',
+    );
+    const lintRoot = join(work, 'lint');
+    writeTaskFixture(lintRoot, { id: 'unlintable', set: 'primary', acceptance: false });
+    add(
+      'the authoring lint refuses a task with no hidden acceptance test',
+      lintCorpus(lintRoot).problems.some((problem) => problem.rule === 'no-hidden-tests'),
+      lintCorpus(lintRoot).problems.map((problem) => problem.rule).join(', ') || 'not refused',
     );
   } finally {
     if (options.workDir === undefined && existsSync(work)) {

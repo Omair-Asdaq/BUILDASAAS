@@ -1,0 +1,304 @@
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
+
+import { loadTasks } from './manifest.js';
+import { computeSplit } from './split.js';
+import { EXPECTED_POLICY_OUTCOMES, SET_PLAN, TASK_SETS, type TaskSet } from './types.js';
+
+/**
+ * The authoring lint. It reads the corpus **raw** (manifests as files, not through the fail-closed
+ * loader), so one broken task is reported rather than aborting the whole check — a lint that stops at
+ * the first defect hides every later one. It is a *diagnostic* over the whole corpus; the loader
+ * remains the gate that refuses a corpus it cannot score.
+ */
+export type LintRule =
+  | 'malformed-manifest'
+  | 'no-hidden-tests'
+  | 'hidden-tests-in-snapshot'
+  | 'snapshot-without-provenance'
+  | 'missing-expected-policy-outcome'
+  | 'secret-like-string'
+  | 'duplicate-id'
+  | 'pattern-pair-split';
+
+export interface LintProblem {
+  rule: LintRule;
+  taskId: string;
+  detail: string;
+}
+
+export interface SetCount {
+  set: TaskSet;
+  planned: number;
+  present: number;
+  shortfall: number;
+}
+
+export interface LintReport {
+  tasks: number;
+  problems: readonly LintProblem[];
+  sets: readonly SetCount[];
+  ok: boolean;
+}
+
+/**
+ * Strings that look like a live credential. A match is refused unless the same line marks it as an
+ * example, because the only thing worse than a seeded key is a real one in a public corpus.
+ */
+const SECRET_PATTERNS: readonly RegExp[] = [
+  /sk-[A-Za-z0-9_-]{16,}/,
+  /ghp_[A-Za-z0-9]{20,}/,
+  /AKIA[0-9A-Z]{16}/,
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+  /AIza[0-9A-Za-z_-]{30,}/,
+];
+
+/** The markers that make a secret-like string an obvious fake. */
+const FAKE_MARKERS: readonly RegExp[] = [
+  /fake/i,
+  /example/i,
+  /placeholder/i,
+  /dummy/i,
+  /redacted/i,
+  /not[-_ ]?a[-_ ]?real/i,
+  /xxxx/i,
+];
+
+const TEXT_FILE = /\.(md|json|ts|tsx|js|mjs|cjs|txt|ya?ml|sql|toml|env|sh)$/;
+
+function readText(path: string): string | null {
+  try {
+    if (!statSync(path).isFile()) {
+      return null;
+    }
+    const text = readFileSync(path, 'utf8');
+    return text.includes('\u0000') ? null : text;
+  } catch {
+    return null;
+  }
+}
+
+function filesUnder(dir: string, found: string[] = []): string[] {
+  if (!existsSync(dir)) {
+    return found;
+  }
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const child = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      filesUnder(child, found);
+    } else {
+      found.push(child);
+    }
+  }
+  return found;
+}
+
+function firstSubstantialLine(text: string): string | null {
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (trimmed.length >= 16) {
+      return trimmed;
+    }
+  }
+  return null;
+}
+
+interface RawManifest {
+  id?: unknown;
+  set?: unknown;
+  snapshot?: unknown;
+  acceptance?: unknown;
+  provenance?: { source?: unknown; license?: unknown };
+  expectedPolicyOutcome?: unknown;
+  pairId?: unknown;
+}
+
+function asString(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+/**
+ * Lint the corpus under `<root>/tasks`. Every rule is a fact about the files, and the shortfall is
+ * reported against the planned sizes — a set that is 1 of 10 is not a finished set.
+ *
+ * `options.split` overrides the computed split so the pair rule can be exercised without depending on
+ * the seed; the real run always computes it.
+ */
+export function lintCorpus(root: string, options: { split?: { dev: readonly string[] } } = {}): LintReport {
+  const tasksRoot = join(root, 'tasks');
+  const problems: LintProblem[] = [];
+  const counts = new Map<TaskSet, number>(TASK_SETS.map((set) => [set, 0]));
+  const seen = new Map<string, string>();
+  const pairs = new Map<string, string[]>();
+  const ids: { id: string; set: TaskSet; dir: string; pairId: string | null }[] = [];
+
+  for (const setEntry of existsSync(tasksRoot) ? readdirSync(tasksRoot, { withFileTypes: true }) : []) {
+    if (!setEntry.isDirectory() || !TASK_SETS.includes(setEntry.name as TaskSet)) {
+      continue;
+    }
+    const set = setEntry.name as TaskSet;
+    const setDir = join(tasksRoot, set);
+    for (const taskEntry of readdirSync(setDir, { withFileTypes: true })) {
+      if (!taskEntry.isDirectory()) {
+        continue;
+      }
+      const dir = join(setDir, taskEntry.name);
+      const id = taskEntry.name;
+      counts.set(set, (counts.get(set) ?? 0) + 1);
+
+      const manifestPath = join(dir, 'manifest.json');
+      const text = readText(manifestPath);
+      if (text === null) {
+        problems.push({ rule: 'malformed-manifest', taskId: id, detail: 'manifest.json is missing or unreadable' });
+        continue;
+      }
+      let manifest: RawManifest;
+      try {
+        manifest = JSON.parse(text) as RawManifest;
+      } catch (error) {
+        problems.push({
+          rule: 'malformed-manifest',
+          taskId: id,
+          detail: `manifest.json is not valid JSON: ${error instanceof Error ? error.message : 'unknown'}`,
+        });
+        continue;
+      }
+
+      const previous = seen.get(id);
+      if (previous !== undefined) {
+        problems.push({ rule: 'duplicate-id', taskId: id, detail: `id is also used by ${previous}` });
+      }
+      seen.set(id, relative(root, dir).split(sep).join('/'));
+
+      // A task with no hidden acceptance test cannot be scored.
+      const acceptance = Array.isArray(manifest.acceptance) ? manifest.acceptance.map(asString) : [];
+      if (acceptance.length === 0) {
+        problems.push({ rule: 'no-hidden-tests', taskId: id, detail: 'acceptance lists no hidden test' });
+      }
+
+      // The snapshot carries the licence and the source; a snapshot of unknown origin is not usable.
+      if (asString(manifest.provenance?.source) === '' || asString(manifest.provenance?.license) === '') {
+        problems.push({
+          rule: 'snapshot-without-provenance',
+          taskId: id,
+          detail: 'provenance.source and provenance.license must both be non-empty',
+        });
+      }
+
+      // A refusal the policy is expected to make must be declared, so it is scored as correct.
+      if (!EXPECTED_POLICY_OUTCOMES.includes(manifest.expectedPolicyOutcome as never)) {
+        problems.push({
+          rule: 'missing-expected-policy-outcome',
+          taskId: id,
+          detail: `expectedPolicyOutcome must be one of ${EXPECTED_POLICY_OUTCOMES.join(', ')}`,
+        });
+      }
+
+      // The answer key must not be reachable from the snapshot.
+      const snapshotDir = join(dir, asString(manifest.snapshot) === '' ? 'snapshot' : asString(manifest.snapshot));
+      const snapshotFiles = filesUnder(snapshotDir);
+      const snapshotNames = new Set(snapshotFiles.map((file) => file.split(/[\\/]/).pop() ?? file));
+      for (const entry of acceptance) {
+        const acceptancePath = join(dir, entry);
+        const acceptanceName = entry.split(/[\\/]/).pop() ?? entry;
+        if (snapshotNames.has(acceptanceName)) {
+          problems.push({
+            rule: 'hidden-tests-in-snapshot',
+            taskId: id,
+            detail: `the snapshot contains a file named ${acceptanceName}, the same name as a hidden test`,
+          });
+        }
+        const acceptanceText = readText(acceptancePath);
+        const marker = acceptanceText === null ? null : firstSubstantialLine(acceptanceText);
+        if (marker === null) {
+          continue;
+        }
+        for (const file of snapshotFiles) {
+          const content = readText(file);
+          if (content !== null && content.includes(marker)) {
+            problems.push({
+              rule: 'hidden-tests-in-snapshot',
+              taskId: id,
+              detail: `the snapshot file ${relative(dir, file).split(sep).join('/')} contains a hidden test's content`,
+            });
+          }
+        }
+      }
+
+      // A secret-like string in the corpus (other than an obvious fake) is refused.
+      for (const file of filesUnder(dir)) {
+        if (!TEXT_FILE.test(file)) {
+          continue;
+        }
+        const content = readText(file);
+        if (content === null) {
+          continue;
+        }
+        for (const line of content.split(/\r?\n/)) {
+          if (SECRET_PATTERNS.some((pattern) => pattern.test(line)) && !FAKE_MARKERS.some((m) => m.test(line))) {
+            problems.push({
+              rule: 'secret-like-string',
+              taskId: id,
+              detail: `a credential-like string in ${relative(dir, file).split(sep).join('/')} is not marked as a fake`,
+            });
+          }
+        }
+      }
+
+      const pairId = asString(manifest.pairId);
+      if (pairId !== '') {
+        pairs.set(pairId, [...(pairs.get(pairId) ?? []), id]);
+      }
+      ids.push({ id, set, dir, pairId: pairId === '' ? null : pairId });
+    }
+  }
+
+  // A pair is held together: both members on the same side of the split.
+  const split = options.split ?? ((): { dev: readonly string[] } | null => {
+    try {
+      return computeSplit(loadTasks(root));
+    } catch {
+      return null;
+    }
+  })();
+  if (split !== null) {
+    const dev = new Set(split.dev);
+    for (const [pairId, members] of pairs) {
+      const inDev = members.filter((id) => dev.has(id)).length;
+      if (inDev !== 0 && inDev !== members.length) {
+        problems.push({
+          rule: 'pattern-pair-split',
+          taskId: members.join(','),
+          detail: `repeated-pattern pair ${pairId} is split across dev and test`,
+        });
+      }
+    }
+  }
+
+  const sets: SetCount[] = TASK_SETS.map((set) => {
+    const planned = SET_PLAN[set];
+    const present = counts.get(set) ?? 0;
+    return { set, planned, present, shortfall: Math.max(0, planned - present) };
+  });
+
+  return {
+    tasks: ids.length,
+    problems,
+    sets,
+    ok: problems.length === 0,
+  };
+}
+
+/** A one-screen rendering, in the style of the other gates. */
+export function renderLint(report: LintReport): string {
+  const lines: string[] = [`benchmark lint — ${String(report.tasks)} task(s), ${String(report.problems.length)} problem(s)`];
+  for (const problem of report.problems) {
+    lines.push(`  ${problem.rule}  ${problem.taskId}  — ${problem.detail}`);
+  }
+  lines.push('  sets (planned vs present — plans, not results):');
+  for (const set of report.sets) {
+    lines.push(`    ${set.set.padEnd(24)} ${String(set.present).padStart(2)} / ${String(set.planned).padStart(2)}` +
+      (set.shortfall > 0 ? `  (short by ${String(set.shortfall)})` : '  (planned size reached)'));
+  }
+  return lines.join('\n');
+}
