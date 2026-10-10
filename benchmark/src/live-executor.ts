@@ -8,7 +8,7 @@ import {
   OpenAiAdapter,
   ProviderCostCaps,
   TokenBudget,
-  defaultTransport,
+  guardedTransport,
   routeKey,
 } from '@buildasaas/model-gateway';
 import type {
@@ -60,6 +60,18 @@ export const ACCEPTANCE_IMAGE = 'buildasaas-acceptance:1';
  * planner read an empty plan. At 4096 it stopped normally with content. 8192 leaves room for both.
  */
 export const LIVE_MAX_TOKENS = 8192;
+
+/**
+ * The request timeout a live run gets. The guarded transport defaults to 30s, which aborts a
+ * reasoning call long before it answers — measured: 6 of 9 pilot runs failed with "The operation
+ * was aborted due to timeout". A reasoning model at 8192 max_tokens needs room to finish.
+ */
+export const LIVE_REQUEST_TIMEOUT_MS = 180_000;
+
+/** The guarded transport a live run uses, with the timeout above rather than the 30s default. */
+function liveTransport(): Transport {
+  return guardedTransport({ timeoutMs: LIVE_REQUEST_TIMEOUT_MS });
+}
 
 /** One model behind one vendor, as configuration — never inferred (ADR 0013). */
 export interface LiveRoute {
@@ -623,7 +635,7 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
     const reviewerRoute = reviewerRouteFor(configuration, options);
     const started = now();
     const counters: CallCounters = { calls: 0, retries: 0, malformedOutputs: 0 };
-    const transport = countingTransport(options.transport ?? defaultTransport, counters);
+    const transport = countingTransport(options.transport ?? liveTransport(), counters);
     const runner = runnerFor(options);
 
     const workspaceDir = workspaceFor(options.root, task.manifest.id, configuration.id, repeat);
