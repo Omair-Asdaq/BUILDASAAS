@@ -176,6 +176,12 @@ exists to measure) **and** a stated budget.
   `LIVE_ACCEPTANCE_DOCKER=1`: it scores a real seed task with the real runner and image, and shows the suite
   **failing against the unfixed snapshot at the assertion** (not at an unresolved import) and **passing
   against a correct implementation** with the corpus on disk unchanged.
+- **The during-run check is a real typecheck, not a placeholder.** `benchmark/acceptance/check.mjs`
+  typechecks every `.ts` in the mounted workspace with the compiler installed in the image, and refuses to
+  report a pass when it finds none. `LIVE_AGENT_CHECKS` is `[["node","/opt/acceptance/check.mjs"]]`. The image
+  carries `typescript` **and `@types/node`** — without the latter a fixture that imports `node:fs` fails the
+  check before the agent has done anything. Without a real check here the tester stage would be vacuous and
+  the A-versus-C comparison would measure nothing.
 - **Retries and malformed output are measured at the transport** (`retries`, `malformedOutputs` on the
   record), so the numbers come from where the events happen rather than from the gateway's own report.
 - **Nothing is inflated.** The record carries `executor`; a live record says `live`, a synthetic one says

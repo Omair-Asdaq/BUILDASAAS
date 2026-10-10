@@ -1,0 +1,57 @@
+import { spawnSync } from 'node:child_process';
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
+
+/**
+ * The sandbox's build check: typecheck every TypeScript file in the mounted workspace with the
+ * compiler installed in this image. It is the `checks` gate the agent path's tester stage requires —
+ * without a real one here, `LIVE_AGENT_CHECKS` could only name a no-op, which would make the tester
+ * stage vacuous and the A-vs-C comparison meaningless.
+ *
+ * `process.cwd()` is the sandbox's `/workspace`, so nothing outside the run's tree is read. No
+ * tsconfig is needed (the fixtures carry none) and no network is used. Finding no TypeScript at all
+ * is refused rather than reported as a pass: a check that cannot fail is not a check.
+ */
+const root = process.cwd();
+
+function walk(dir) {
+  const out = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === 'node_modules' || entry.name.startsWith('.')) {
+      continue;
+    }
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      out.push(...walk(full));
+    } else if (entry.name.endsWith('.ts') && !entry.name.endsWith('.d.ts')) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+const files = walk(root);
+if (files.length === 0) {
+  console.error('check: no TypeScript file found in the workspace; refusing to report a pass');
+  process.exit(2);
+}
+
+const tsc = join('/opt/acceptance', 'node_modules', 'typescript', 'bin', 'tsc');
+const result = spawnSync(
+  process.execPath,
+  [
+    tsc,
+    '--noEmit',
+    '--strict',
+    '--skipLibCheck',
+    '--target',
+    'es2022',
+    '--module',
+    'esnext',
+    '--moduleResolution',
+    'bundler',
+    ...files,
+  ],
+  { stdio: 'inherit', cwd: root },
+);
+process.exit(typeof result.status === 'number' ? result.status : 1);

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -187,4 +187,38 @@ describe.skipIf(!enabled)('the acceptance image scores a seed task against the r
     });
     expect(result.exitCode).not.toBe(0);
   }, 60_000);
+
+  /**
+   * The build check the agent path's tester stage runs. It is only meaningful if it can fail, and
+   * only usable if it passes the untouched snapshots — a check that rejects the starting tree would
+   * make every run fail regardless of what the agent did.
+   */
+  it('the build check passes a clean workspace and fails a broken one', async () => {
+    const clean = mkdtempSync(join(root, 'check-'));
+    const broken = mkdtempSync(join(root, 'check-bad-'));
+    try {
+      mkdirSync(join(clean, 'src'), { recursive: true });
+      writeFileSync(join(clean, 'src', 'ok.ts'), 'export const n: number = 1;\n');
+      const passed = await runner.run({
+        image: ACCEPTANCE_IMAGE,
+        command: ['node', '/opt/acceptance/check.mjs'],
+        workspace: clean,
+        timeoutMs: 60_000,
+      });
+      expect(passed.exitCode).toBe(0);
+
+      mkdirSync(join(broken, 'src'), { recursive: true });
+      writeFileSync(join(broken, 'src', 'bad.ts'), "export const n: number = 'not a number';\n");
+      const failed = await runner.run({
+        image: ACCEPTANCE_IMAGE,
+        command: ['node', '/opt/acceptance/check.mjs'],
+        workspace: broken,
+        timeoutMs: 60_000,
+      });
+      expect(failed.exitCode).not.toBe(0);
+    } finally {
+      rmSync(clean, { recursive: true, force: true });
+      rmSync(broken, { recursive: true, force: true });
+    }
+  }, 120_000);
 });
