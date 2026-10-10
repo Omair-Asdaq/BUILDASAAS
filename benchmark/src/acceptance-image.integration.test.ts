@@ -117,6 +117,8 @@ describe.skipIf(!enabled)('the acceptance image scores a seed task against the r
         family: 'self-test-family',
         apiKey: 'self-test-key-never-sent',
         baseUrl: 'https://self-test.invalid',
+        inputPerMillion: 0.15,
+        outputPerMillion: 0.6,
       },
       budget: { maxTokens: 100_000, capUsd: 1 },
       acceptanceCommand: ACCEPTANCE_COMMAND,

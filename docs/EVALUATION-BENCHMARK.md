@@ -182,6 +182,11 @@ exists to measure) **and** a stated budget.
   carries `typescript` **and `@types/node`** — without the latter a fixture that imports `node:fs` fails the
   check before the agent has done anything. Without a real check here the tester stage would be vacuous and
   the A-versus-C comparison would measure nothing.
+- **Every route states its own published rate.** `MODEL_PRICE_IN`/`MODEL_PRICE_OUT` and
+  `REVIEW_MODEL_PRICE_IN`/`REVIEW_MODEL_PRICE_OUT` are required, because `computeCost` returns 0 for a model
+  with no pricing entry: an unpriced route would record `costUsd: 0.00`, which reads as free rather than
+  unmeasured. The cap would still reserve against a *default* rate, so the record and the ledger would
+  disagree.
 - **Retries and malformed output are measured at the transport** (`retries`, `malformedOutputs` on the
   record), so the numbers come from where the events happen rather than from the gateway's own report.
 - **Nothing is inflated.** The record carries `executor`; a live record says `live`, a synthetic one says

@@ -80,6 +80,8 @@ const SELF_TEST_ROUTE: LiveRoute = {
   family: 'self-test-family',
   apiKey: 'self-test-key-never-sent',
   baseUrl: 'https://self-test.invalid',
+  inputPerMillion: 0.15,
+  outputPerMillion: 0.6,
 };
 
 /** A runner that records what it was asked to run and reports exit 0. No container is started. */
@@ -460,6 +462,8 @@ export async function runHarnessSelfTest(options: SelfTestOptions): Promise<Self
       MODEL_BASE_URL: 'https://api.commandcode.ai/provider',
       MODEL_NAME: 'coder-model',
       MODEL_FAMILY: 'family-coder',
+      MODEL_PRICE_IN: '0.15',
+      MODEL_PRICE_OUT: '0.6',
       LIVE_AGENT_IMAGE: 'node:20',
       LIVE_AGENT_CHECKS: '[["pnpm","build"]]',
       LIVE_ACCEPTANCE_COMMAND: '["node","/opt/acceptance/run.mjs"]',
@@ -615,8 +619,8 @@ export async function runHarnessSelfTest(options: SelfTestOptions): Promise<Self
     // 28. the budget is one value, and no configuration can change it.
     const budget = runBudget({
       budget: { maxTokens: 100, capUsd: 0.5 },
-      coder: { provider: 'openai', model: 'm', family: 'f', apiKey: 'k', baseUrl: 'https://x' },
-      reviewer: { provider: 'openai', model: 'r', family: 'g', apiKey: 'k', baseUrl: 'https://x' },
+      coder: { provider: 'openai', model: 'm', family: 'f', apiKey: 'k', baseUrl: 'https://x', inputPerMillion: 1, outputPerMillion: 2 },
+      reviewer: { provider: 'openai', model: 'r', family: 'g', apiKey: 'k', baseUrl: 'https://x', inputPerMillion: 1, outputPerMillion: 2 },
     });
     const budgetRefusal = refusal(() => budget.tokenBudget.reserve(200));
     add(

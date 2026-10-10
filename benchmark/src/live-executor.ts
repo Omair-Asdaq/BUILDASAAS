@@ -60,6 +60,13 @@ export interface LiveRoute {
   family: string;
   apiKey: string;
   baseUrl: string;
+  /**
+   * The published rate for this exact model, in USD per million tokens. Required, never defaulted:
+   * `computeCost` returns 0 for a model with no entry of its own, so an unpriced route would record
+   * `costUsd: 0` — a number that reads as "free" rather than "unmeasured".
+   */
+  inputPerMillion: number;
+  outputPerMillion: number;
 }
 
 /** The budget every configuration gets through the gateway. */
@@ -206,6 +213,16 @@ function gatewayFor(
   return new DefaultModelGateway({
     providers: { [route.provider]: adapterFor(route, transport) },
     routes: { L: [{ provider: route.provider, model: route.model }] },
+    // This route's own published rate. Without it `computeCost` records 0 and the report would claim
+    // the run was free.
+    pricing: [
+      {
+        provider: route.provider,
+        model: route.model,
+        inputPerMillion: route.inputPerMillion,
+        outputPerMillion: route.outputPerMillion,
+      },
+    ],
     budget: budget.tokenBudget,
     providerCaps: budget.providerCaps,
     ledger,
@@ -493,6 +510,10 @@ function routeFrom(env: NodeJS.ProcessEnv, prefix: string): LiveRoute {
     // Read, never returned: no error message here contains a key.
     apiKey: required(env, `${prefix}API_KEY`),
     baseUrl: required(env, `${prefix}BASE_URL`),
+    // The published rate for this model, from the provider's pricing page. Required and positive: a
+    // default rate would silently misprice the run, and a zero one would record it as free.
+    inputPerMillion: positiveNumber(env, `${prefix}PRICE_IN`),
+    outputPerMillion: positiveNumber(env, `${prefix}PRICE_OUT`),
   };
 }
 

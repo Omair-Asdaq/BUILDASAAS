@@ -152,6 +152,8 @@ const CODER: LiveRoute = {
   family: 'family-coder',
   apiKey: 'coder-key',
   baseUrl: 'https://api.commandcode.ai/provider',
+  inputPerMillion: 0.15,
+  outputPerMillion: 0.6,
 };
 const REVIEWER: LiveRoute = {
   provider: 'anthropic',
@@ -159,6 +161,8 @@ const REVIEWER: LiveRoute = {
   family: 'family-reviewer',
   apiKey: 'reviewer-key',
   baseUrl: 'https://api.anthropic.com',
+  inputPerMillion: 3,
+  outputPerMillion: 15,
 };
 
 /**
@@ -584,6 +588,8 @@ describe('a live run is refused unless the owner asked for it', () => {
     MODEL_NAME: 'coder-model',
     MODEL_PROVIDER: 'openai',
     MODEL_FAMILY: 'family-coder',
+    MODEL_PRICE_IN: '0.15',
+    MODEL_PRICE_OUT: '0.6',
     LIVE_AGENT_IMAGE: 'node:20',
     LIVE_AGENT_CHECKS: '[["pnpm","build"]]',
     LIVE_ACCEPTANCE_COMMAND: '["node","/opt/acceptance/run.mjs"]',
@@ -597,6 +603,8 @@ describe('a live run is refused unless the owner asked for it', () => {
     REVIEW_MODEL_NAME: 'reviewer-model',
     REVIEW_MODEL_PROVIDER: 'anthropic',
     REVIEW_MODEL_FAMILY: 'family-reviewer',
+    REVIEW_MODEL_PRICE_IN: '3',
+    REVIEW_MODEL_PRICE_OUT: '15',
   };
 
   const load = (env: NodeJS.ProcessEnv, confirmed: boolean, needsReviewer: boolean): LiveLoadResult =>
@@ -606,7 +614,12 @@ describe('a live run is refused unless the owner asked for it', () => {
     const result = load({ ...coderOnly, LIVE_MODEL: '' }, true, false);
     expect(result.ok).toBe(false);
     expect(result.ok ? '' : result.reason).toMatch(/LIVE_MODEL=1/);
-    expect(result.ok ? '' : result.reason).not.toContain('k2');
+  });
+
+  it('refuses a route with no published rate, because an unpriced route records a cost of zero', () => {
+    const result = load({ ...coderOnly, MODEL_PRICE_OUT: '' }, true, false);
+    expect(result.ok).toBe(false);
+    expect(result.ok ? '' : result.reason).toMatch(/MODEL_PRICE_OUT is required/);
   });
 
   it('refuses without the owner’s confirmation, even with LIVE_MODEL=1', () => {
