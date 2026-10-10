@@ -57,9 +57,10 @@ export const ACCEPTANCE_IMAGE = 'buildasaas-acceptance:1';
  * `max_tokens` for every live completion. The adapter's default of 1024 is spent entirely on a
  * reasoning model's reasoning — measured: at 1024, `deepseek/deepseek-v4-flash` returned
  * `finish_reason: 'length'` with an empty `content` and 4288 characters of `reasoning_content`, so the
- * planner read an empty plan. At 4096 it stopped normally with content. 8192 leaves room for both.
+ * planner read an empty plan. At 4096 it stopped normally with content. 16384 leaves room for both, and
+ * for the larger prompts the later stages send.
  */
-export const LIVE_MAX_TOKENS = 8192;
+export const LIVE_MAX_TOKENS = 16384;
 
 /**
  * The request timeout a live run gets. The guarded transport defaults to 30s, which aborts a
@@ -385,6 +386,12 @@ interface ReducedFile {
 }
 
 function parseReducedCandidate(text: string): ReducedFile[] {
+  if (text.trim() === '') {
+    // An empty reply is not a malformed one, and the two must not be conflated: a reasoning model
+    // can spend its entire budget thinking and return no content at all. That is a budget problem
+    // (raise LIVE_MAX_TOKENS); content that holds no JSON is a prompt problem.
+    throw new Error('the coder returned empty content');
+  }
   const start = text.indexOf('{');
   const end = text.lastIndexOf('}');
   if (start === -1 || end <= start) {
