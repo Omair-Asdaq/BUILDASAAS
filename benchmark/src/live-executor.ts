@@ -53,6 +53,14 @@ export const LIVE_PROMPT_VERSIONS = ['agent-path/plan@1', 'agent-path/code@1', '
  */
 export const ACCEPTANCE_IMAGE = 'buildasaas-acceptance:1';
 
+/**
+ * `max_tokens` for every live completion. The adapter's default of 1024 is spent entirely on a
+ * reasoning model's reasoning — measured: at 1024, `deepseek/deepseek-v4-flash` returned
+ * `finish_reason: 'length'` with an empty `content` and 4288 characters of `reasoning_content`, so the
+ * planner read an empty plan. At 4096 it stopped normally with content. 8192 leaves room for both.
+ */
+export const LIVE_MAX_TOKENS = 8192;
+
 /** One model behind one vendor, as configuration — never inferred (ADR 0013). */
 export interface LiveRoute {
   provider: ProviderId;
@@ -223,6 +231,7 @@ function gatewayFor(
         outputPerMillion: route.outputPerMillion,
       },
     ],
+    defaultMaxTokens: LIVE_MAX_TOKENS,
     budget: budget.tokenBudget,
     providerCaps: budget.providerCaps,
     ledger,

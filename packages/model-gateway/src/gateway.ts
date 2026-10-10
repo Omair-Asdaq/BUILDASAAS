@@ -70,6 +70,13 @@ export interface ModelGatewayConfig {
    */
   providerCaps?: ProviderCostBudget;
   pricing?: readonly ModelPrice[];
+  /**
+   * The `max_tokens` a request gets when it names none. The default of 1024 is too small for a
+   * reasoning model: the whole budget goes to reasoning, `content` comes back empty, and a caller
+   * reading `text` sees an empty answer rather than a truncated one. A caller driving such a model
+   * raises this instead of setting `maxTokens` on every request.
+   */
+  defaultMaxTokens?: number;
   /** Provider preference order for embeddings. Defaults to the configured providers. */
   embedOrder?: ProviderId[];
   /** 429/5xx retry policy. Defaults to {@link DEFAULT_RETRY_POLICY}. */
@@ -131,6 +138,7 @@ export class DefaultModelGateway implements ModelGateway {
   private readonly budget: BudgetCheck | undefined;
   private readonly providerCaps: ProviderCostBudget | undefined;
   private readonly pricing: readonly ModelPrice[];
+  private readonly defaultMaxTokens: number;
   private readonly embedOrder: ProviderId[];
   private readonly retry: RetryPolicy;
   private readonly sleep: (ms: number) => Promise<void>;
@@ -150,6 +158,11 @@ export class DefaultModelGateway implements ModelGateway {
     this.budget = config.budget;
     this.providerCaps = config.providerCaps;
     this.pricing = config.pricing ?? DEFAULT_PRICING;
+    const defaultMaxTokens = config.defaultMaxTokens ?? 1024;
+    if (!Number.isInteger(defaultMaxTokens) || defaultMaxTokens < 1) {
+      throw new GatewayError(`defaultMaxTokens must be an integer >= 1 (got ${String(defaultMaxTokens)})`);
+    }
+    this.defaultMaxTokens = defaultMaxTokens;
     this.embedOrder = config.embedOrder ?? (Object.keys(config.providers) as ProviderId[]);
     const retry = config.retry ?? DEFAULT_RETRY_POLICY;
     if (!Number.isInteger(retry.maxAttempts) || retry.maxAttempts < 1) {
@@ -260,8 +273,9 @@ export class DefaultModelGateway implements ModelGateway {
         // The reservation is an upper bound taken before the call, so this route's cap can only be
         // crossed by rounding. A route whose cost cannot be bounded at all is refused rather than
         // called unpriced — an unbounded call is the runaway the cap exists to stop (Phase 3b).
-        reservation = this.reserveProviderCost(request, target);
-        const response = await adapter.complete(this.toProviderRequest(request, target.model));
+        const effective = this.withDefaultMaxTokens(request);
+        reservation = this.reserveProviderCost(effective, target);
+        const response = await adapter.complete(this.toProviderRequest(effective, target.model));
         const latencyMs = this.now() - started;
         const costUsd = computeCost(
           this.pricing,
@@ -507,6 +521,11 @@ export class DefaultModelGateway implements ModelGateway {
     } catch {
       return undefined;
     }
+  }
+
+  /** The request as the provider should see it: an unnamed `max_tokens` becomes the configured default. */
+  private withDefaultMaxTokens(request: CompletionRequest): CompletionRequest {
+    return request.maxTokens === undefined ? { ...request, maxTokens: this.defaultMaxTokens } : request;
   }
 
   private toProviderRequest(request: CompletionRequest, model: string): ProviderCompletionRequest {
