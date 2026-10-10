@@ -21,6 +21,9 @@ export default tseslint.config(
       // The acceptance image's own material. It is built and run inside a container, not compiled by
       // any workspace tsconfig, so it belongs to no project the linter can type.
       'benchmark/acceptance/**',
+      // Live-run output: the workspaces and score directories a run writes. They are throwaway
+      // results, not repository code, and they belong to no tsconfig.
+      'benchmark/.out/**',
     ],
   },
   ...tseslint.configs.recommendedTypeChecked,
