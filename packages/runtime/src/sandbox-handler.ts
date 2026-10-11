@@ -1,5 +1,6 @@
 import type { SandboxRunner } from '@buildasaas/sandbox';
 
+import { checkFailureReason } from './agent-path.js';
 import type { StageHandler } from './types.js';
 
 export interface SandboxStageConfig {
@@ -23,7 +24,12 @@ export function sandboxHandler(runner: SandboxRunner, config: SandboxStageConfig
       });
       context.span.setAttribute('sandbox.exitCode', result.exitCode);
       if (result.exitCode !== 0) {
-        throw new Error(`sandbox exited ${result.exitCode}: ${result.stderr.trim()}`);
+        // `tsc` writes its diagnostics to stdout, so a detail built from stderr alone records the exit
+        // code and discards the cause — the same defect the during-run check had (see
+        // `checkFailureReason`).
+        throw new Error(
+          `sandbox exited ${result.exitCode}: ${checkFailureReason(result)}`,
+        );
       }
       return { detail: result.stdout.trim() || 'ok' };
     },

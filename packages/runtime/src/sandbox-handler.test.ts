@@ -52,4 +52,32 @@ describe('sandbox stage handler', () => {
     expect(result.stages[0]?.status).toBe('failed');
     expect(result.stages[0]?.detail).toMatch(/exited 2/);
   });
+
+  it('names the cause from the stream that carries it, not stderr alone', async () => {
+    // `tsc` writes its diagnostics to **stdout**, so a detail built from stderr alone records
+    // `exited 2` and discards 34 `error TS` lines (measured live 2026-10-12, Phase L pilot).
+    const runner: SandboxRunner = {
+      run: () =>
+        Promise.resolve({
+          exitCode: 2,
+          stdout: "error TS2307: Cannot find module 'knex'.\n",
+          stderr: '',
+          timedOut: false,
+          durationMs: 5,
+        }),
+    };
+    const exec = new RunExecutor({
+      tracer: new Tracer(),
+      policy: { authorize: () => ({ result: 'allow', reason: 'ok', at: 'now' }) },
+      eventLog: { append: () => Promise.resolve({ seq: 1, hash: 'h' }) },
+      effects: new InMemoryEffectLedger(),
+      runs: new InMemoryRunStore(),
+      handlers: { test: sandboxHandler(runner, { image: 'node:20', command: ['npm', 'test'] }) },
+      resolveProvenance: NO_PROVENANCE,
+    });
+
+    const result = await exec.execute(request);
+    expect(result.stages[0]?.status).toBe('failed');
+    expect(result.stages[0]?.detail).toContain("Cannot find module 'knex'");
+  });
 });
