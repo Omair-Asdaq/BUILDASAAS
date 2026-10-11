@@ -346,6 +346,66 @@ input and 4.6× cheaper on output per token, and it used fewer tokens for the sa
 ledger reads **$0.05081302 over 16 runs** (including the discarded first C invocation) of the $0.50
 ceiling.
 
+**The pilot with a reviewer the cap can afford, 2026-10-12 (pilot6): C reaches a real verdict, and it is
+still 0.** Producer unchanged — `Qwen/Qwen3.7-Flash` (Alibaba, `$0.03` in / `$0.13` out per 1M), family
+`qwen`. Reviewer **`xiaomi/mimo-v2.6-flash`** (Xiaomi, `$0.14` in / `$0.28` out per 1M — the owner's rates),
+family `xiaomi`: a **third vendor**, so C's review is independent *and*, at these rates, affordable. Both
+routes `MODEL_PROVIDER=openai` at `https://api.commandcode.ai/provider`. 3 dev tasks × 1 repeat,
+`--environment sandbox`, `LIVE_AGENT_MAX_REVISIONS=2`, `LIVE_AGENT_MAX_TOKENS=32768`,
+`LIVE_BUDGET_TOKENS=400000`, `LIVE_BUDGET_CAP_USD=0.15` **per route** (pilot4's value, at which no run of
+that sweep touched a cap), `LIVE_PASS_CAP_USD=1.50`.
+
+- **Routability is probed before it is relied on.** One `max_tokens: 1` completion per candidate id against
+  `/provider/v1/chat/completions`: `xiaomi/mimo-v2.6-flash` → **HTTP 200**, `z-ai/glm-5.3-flash` → **HTTP
+  200**, `stepfun/Step-3.7-Flash` → **HTTP 200** (each `finish_reason: length` with `usage` reported — served,
+  and cut off at the ceiling the probe asked for, which is the answer the probe wants). `stepfun/Step-3.5-Flash`
+  was **not** retried: it is listed by the models endpoint and not routable (see above).
+- **The reviewer reservation, stated before the call.** One request **reserves its whole `max_tokens` at the
+  output rate** before it is sent. At `max_tokens = 32768` and the reviewer's `$0.28`/1M that is
+  `32768 × $0.28/1M = $0.00917504`; the reservation also covers the request, which `estimateTokens` adds, so
+  at the review prompt's own size it is `(4000 + 32768) × $0.28/1M = $0.01029504`. (The 4,000 is derived from
+  pilot5's own refusal rather than assumed: `0.051961 - 0.009678 = 0.042283`, and `0.042283 / $1.15-per-1M =
+  36,768 = 32,768 + 4,000`.) Against a `$0.15` per-route cap that is **14 reservations of headroom** — where
+  the same shape at `$1.15`/1M was `$0.042283` and a second review crossed a `$0.05` cap.
+- **The pass ceiling, stated before the call.** The harness's own formula
+  `tasks × configs × repeats × route cap = 3 × 1 × 1 × $0.15 = $0.45` per invocation; three invocations plus
+  the calibration's `$0.15` is a nominal worst case of **$1.50**, and `LIVE_PASS_CAP_USD` was set to exactly
+  that. The instructed `$0.50` **cannot admit the sweep on this ledger**: `$0.05081302` was already recorded,
+  so even A projects `0.05081302 + 0.45 = $0.50081302` and is refused before the first call. The ledger was
+  **left intact — not reset and not rewritten** (a copy was taken to
+  `benchmark/.out/live-pass-2026-10-12-pilot6-lineage.json`, and every invocation's preflight is in the run
+  log). The ceiling is a refusal gate rather than a spend: the whole pass was **$0.01776821 over 10 runs**,
+  taking the ledger to **$0.06858123 / 26 runs**.
+
+| Invocation | taskSuccess | completionRate | tokens | costUsd | what each failed run said |
+|---|---|---|---|---|---|
+| A | **0** | 1.0 | 30,385 | $0.00366575 | 004 failed 1 of 3 hidden assertions (the report carried credentials); 005a's suite collected 0 tests; 006b failed 2 of 3 |
+| **C (real independent reviewer)** | **0** | **0** | 61,325 | $0.00754814 | 3/3 `unresolved`, `revision bound of 2 exhausted`, stopped in `code`; 004's acceptance **passed (3/3)** anyway |
+| C `no-independent-reviewer` | 0 | 0 | 50,377 | $0.00605461 | the same shape; 004's acceptance passed anyway |
+| calibration (B) | **1 — PASSED** | 1.0 | 4,477 | $0.00049971 | none |
+
+- **The reviewer's route was charged — arithmetic, not assertion.** A record with no reviewer prices its whole
+  token count at the producer's own rate to the last cent: A's three runs and C's 005a/006b each reproduce
+  `tokensIn × $0.03/1M + tokensOut × $0.13/1M` at 8 decimals (`$0.00144587`, `$0.00120835`, `$0.00101153`,
+  `$0.00305886`, `$0.00216020`). C's 004 does **not**: it measures `$0.00232908` where the producer's rate
+  gives `$0.00222299` — a residual of **`$0.00010609`** that only a second route can produce. That is the
+  reviewer's own charge on its own route, and no fallback to the coder's route could make it appear.
+- **Only 004 reached the reviewer, and the code says why.** The `code` stage reviews a candidate only when the
+  during-run checks passed (`const verdict = evidence.passed ? await review(...) : null`), so 005a's and 006b's
+  failures are check failures — the reviewer was never called for them, and their residual is exactly zero.
+  004 passed its checks, was reviewed, and had **both revisions rejected** — which is what
+  `2 revisions did not converge` records. C's 0 is therefore two different things here and each run says which.
+  **No run hit a cap**, so no part of this pass is a budget stop.
+- **C does not beat A on any task — and on task success this pass does not even favour A.** Both record
+  `taskSuccess 0`. A's only advantage is `completionRate` (1.0 against 0.0): every A run reached a verdict of
+  `failed`, every C run ended `unresolved`. **A's 004 success in pilot5 did not reproduce** — same producer,
+  same rates, same 1 repeat — A's 004 now fails 1 of its 3 hidden assertions and the sweep's honest
+  `taskSuccess` is 0 in both configurations. A single live sample is a draw, not a property.
+- **The pilot5 defect's own residual, closed.** `packages/runtime/src/sandbox-handler.ts` built its failure
+  detail from `stderr` alone — the same shape that discarded 34 `error TS` lines on the during-run check. It
+  now uses `checkFailureReason` (`stderr` → `stdout` → `exited N`), with a test that failed first:
+  `expected 'sandbox exited 2: ' to contain 'Cannot find module 'knex''`.
+
 ## Calibration: can this harness record a pass at all?
 
 A benchmark whose every number is 0 cannot say whether the pipeline is broken or the model is bad. The
