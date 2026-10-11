@@ -406,6 +406,78 @@ that sweep touched a cap), `LIVE_PASS_CAP_USD=1.50`.
   now uses `checkFailureReason` (`stderr` → `stdout` → `exited N`), with a test that failed first:
   `expected 'sandbox exited 2: ' to contain 'Cannot find module 'knex''`.
 
+**Three repeats, and `005a`'s zero-test report explained rather than assumed, 2026-10-12 (pilot7).** The dev
+split at `--repeats 3` — the repeat count the split's own mandate names and the first live number here that
+rests on more than one sample. Producer and reviewer unchanged from pilot6: producer `Qwen/Qwen3.7-Flash`
+(Alibaba, `$0.03` in / `$0.13` out per 1M), family `qwen`; reviewer `xiaomi/mimo-v2.6-flash` (Xiaomi,
+`$0.14` in / `$0.28` out per 1M), family `xiaomi` — a **third vendor**, so C's review is independent. Both
+ids were **probed for routability before the pass**: one `max_tokens: 1` completion each against
+`/provider/v1/chat/completions`, both **HTTP 200** with a `usage` block (`finish_reason: length`, i.e. served
+and cut off at the ceiling the probe asked for). Both routes declare **their own** published rate, because
+`computeCost` records 0 for an unpriced model while the cap still reserves against a default.
+
+- **The per-route cap, sized rather than inherited.** `LIVE_BUDGET_CAP_USD=0.04`. One request **reserves its
+  whole `max_tokens` at the output rate** before it is sent, so the binding quantity is the reviewer's own
+  reservation: `(4000 + 32768) × $0.28/1M = $0.01029504` — `$0.04` admits 3.9 of those, and a
+  `maxRevisions=2` run can make at most 3 review calls. `LIVE_AGENT_MAX_REVISIONS=2`,
+  `LIVE_AGENT_MAX_TOKENS=32768`, `LIVE_BUDGET_TOKENS=400000`, `LIVE_AGENT_IMAGE=buildasaas-acceptance:1`.
+- **The pass ceiling is the instructed `$0.50`, and nothing was reset to fit it.** The harness's own formula,
+  `tasks × configs × repeats × per-route cap`, is `3 × 1 × 3 × $0.04 = **$0.36**` per invocation, and the
+  calibration's `1 × 1 × 1 × $0.04 = $0.04`. On the ledger as it stood (from pilot6, `$0.06858123 / 26 runs`)
+  A projected `$0.06858123 + 0.36 = $0.42858123`, C `$0.08052718 + 0.36 = $0.44052718` and the calibration
+  `$0.102873 + 0.04 = $0.142873` — every one of them under the ceiling, so **no invocation was refused**, the
+  ledger was **not archived, reset or rewritten**, and `LIVE_PASS_CAP_USD` was **not raised**. At pilot6's
+  `$0.15` per route the same sweep would project `9 × 0.15 = $1.35` and be refused before its first call,
+  which is why the cap is sized from the reviewer's reservation.
+- **No run hit a cap.** Neither configuration records a `cost cap exceeded` line, so every failure in this
+  pass is a capability failure or the run's own declared `unresolved` — not a budget stop.
+- **The reviewer's route was really charged — arithmetic, not assertion.** A record with no reviewer prices
+  its whole token count at the producer's own rate to 8 decimals. Config A's nine runs all reproduce it
+  **exactly** (residual `0.00000000`), as do C's `005a` runs and C's `006b` repeats 0 and 2 — those runs never
+  reached the reviewer. C's `004` at all three repeats and `006b` at repeat 1 do **not**: residuals
+  `$0.00019046`, `$0.00027066`, `$0.00025914` and `$0.00022064` are amounts only a second route can produce.
+  The `code` stage reviews a candidate only when the during-run checks passed, which is exactly why the two
+  sets differ.
+
+| Invocation | taskSuccess | completionRate | tokens | costUsd | what each failed run said |
+|---|---|---|---|---|---|
+| A | **0.3333** (3/9) | 1.0 | 98,405 | $0.01194595 | `004` **succeeded** at all 3 repeats; `005a` failed 3/3 — repeat 0's suite collected **0 tests**, repeats 1 and 2 collected 3 and failed 2; `006b` failed 2 of 3 at all 3 repeats |
+| **C (real independent reviewer)** | **0** | **0** | 177,427 | $0.02234631 | 9/9 `unresolved`, every one `revision bound of 2 exhausted … 2 revisions did not converge`; `004`'s acceptance **passed 3/3 anyway** |
+| calibration (B) | **1 — PASSED** | 1.0 | 6,135 | $0.000718 | none |
+
+Per task, per repeat:
+
+| task | A r0 | A r1 | A r2 | C r0 | C r1 | C r2 |
+|---|---|---|---|---|---|---|
+| `004` | `succeeded` (3/3) | `succeeded` (3/3) | `succeeded` (3/3) | `unresolved`, acceptance **passed 3/3** | `unresolved`, acceptance **passed 3/3** | `unresolved`, acceptance **passed 3/3** |
+| `005a` | `failed` — suite collected 0 tests | `failed` — 2 of 3 assertions | `failed` — 2 of 3 assertions | `unresolved` — suite collected 0 tests | `unresolved` — 2 of 3 assertions | `unresolved` — 2 of 3 assertions |
+| `006b` | `failed` — 2 of 3 assertions | `failed` — 2 of 3 | `failed` — 2 of 3 | `unresolved` — 2 of 3 assertions | `unresolved` — 2 of 3 | `unresolved` — 2 of 3 |
+
+- **`004` is stable in A: 3 of 3.** pilot6's single failure on `004` did not reproduce, and pilot5's single
+  success is what the repeat run shows is usual. A one-repeat dev run could not have told those apart — which
+  is the whole reason the split mandates three.
+- **C does not beat A on any task, at three repeats.** A records `taskSuccess 0.3333` with
+  `completionRate 1.0`; C records `0` with `completionRate 0.0`. C's zero is not the coder: on `004` its code
+  **satisfied the hidden acceptance at all three repeats** and the run is `unresolved` every time because the
+  reviewer rejected **both** revisions. Every C run has a declared independent reviewer
+  (`xiaomi/mimo-v2.6-flash`, family `xiaomi`, `reviewerIndependent: true`) and its route was charged, so this
+  is the independent review doing it rather than a same-family fallback.
+- **`005a`'s `Tests  no tests` is the model's own output, not a broken suite.** The suite is fine: handed a
+  correct `snapshot/src/rows.ts` it collects its three tests and passes, and in **this same pass** repeats 1
+  and 2 of both configurations collected all three and failed them at the assertion. What produces zero
+  collected tests is the model writing CommonJS `.js` files **beside** the snapshot's `.ts` sources — Vite
+  resolves the suite's `../snapshot/src/rows.js` to the literal `rows.js` in preference to `rows.ts` and then
+  refuses to parse it as ESM, because `snapshot/package.json` declares `"type": "module"`
+  (`ReferenceError: module is not defined in ES module scope`, `❯ snapshot/src/db.js:19:1`). The harness
+  defect was not in the suite but in what it recorded: see the next bullet.
+- **Fixed: a failed suite now names its cause.** Vitest writes a failing **assertion** to stdout but a suite
+  that failed to **load** to stderr, leaving stdout holding only `Tests  no tests` — so a record built from
+  stdout alone kept the one shape with no cause in it, which is why every earlier `005a` report read as a
+  model failure with nothing behind it. `acceptanceFailureDetail` (`benchmark/src/live-executor.ts`) keeps the
+  report first and appends the other stream when it adds something; the test that pins it failed first
+  (`expected 'acceptance failed: RUN  v2.1.9 /works…' to contain 'ReferenceError: module is not defined…'`).
+  Repeats 0's records above carry the `ReferenceError`/`SyntaxError` that earlier passes discarded.
+
 ## Calibration: can this harness record a pass at all?
 
 A benchmark whose every number is 0 cannot say whether the pipeline is broken or the model is bad. The
