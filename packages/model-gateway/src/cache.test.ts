@@ -10,6 +10,7 @@ function result(text: string): CompletionResult {
     model: 'claude-sonnet-4-5',
     tokensIn: 1,
     tokensOut: 2,
+    reasoningTokens: null,
     cached: false,
     cacheKind: 'none',
     similarity: null,

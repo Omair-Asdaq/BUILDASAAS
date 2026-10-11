@@ -7,6 +7,12 @@ export interface ModelCallEntry {
   model: string;
   tokensIn: number;
   tokensOut: number;
+  /**
+   * The reasoning tokens the provider reported beside `completion_tokens`, or `null` when it reported
+   * no breakdown. Already included in `tokensOut` (and priced as output) — recorded on its own so a
+   * reasoning-heavy call is not invisible in the ledger.
+   */
+  reasoningTokens: number | null;
   cached: boolean;
   /** How this call was served; `cached` is derived from `cacheKind !== 'none'`. */
   cacheKind: CacheKind;

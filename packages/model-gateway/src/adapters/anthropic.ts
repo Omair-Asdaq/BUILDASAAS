@@ -83,6 +83,9 @@ export class AnthropicAdapter implements ProviderAdapter {
       text,
       tokensIn: toFiniteInt(data.usage?.input_tokens),
       tokensOut: toFiniteInt(data.usage?.output_tokens),
+      // The Messages API reports no reasoning breakdown: `null` names that absence rather than
+      // claiming a zero.
+      reasoningTokens: null,
       // Anthropic reports `max_tokens`, not `length`; the caller normalises both.
       finishReason: typeof data.stop_reason === 'string' ? data.stop_reason : null,
     };

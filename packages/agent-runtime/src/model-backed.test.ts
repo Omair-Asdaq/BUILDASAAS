@@ -13,7 +13,7 @@ class FakeAdapter implements ProviderAdapter {
 
   complete(request: ProviderCompletionRequest): Promise<ProviderCompletionResponse> {
     this.calls += 1;
-    return Promise.resolve({ text: this.respond(request), tokensIn: 5, tokensOut: 5, finishReason: null });
+    return Promise.resolve({ text: this.respond(request), tokensIn: 5, tokensOut: 5, reasoningTokens: null, finishReason: null });
   }
 
   embed(): Promise<number[]> {

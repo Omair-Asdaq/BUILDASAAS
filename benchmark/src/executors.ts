@@ -104,6 +104,8 @@ export function syntheticExecutor(): Executor {
       efficiency: {
         tokensIn: 1000 + Math.round(noise * 2000),
         tokensOut: 500 + Math.round(noise * 900),
+        // The synthetic executor asks no provider, so no breakdown was reported.
+        reasoningTokens: null,
         costUsd: round(0.01 + noise * 0.05),
         wallClockMs: 5000 + Math.round(noise * 25000),
       },

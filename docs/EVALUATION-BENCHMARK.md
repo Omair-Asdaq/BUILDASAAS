@@ -208,6 +208,15 @@ exists to measure) **and** a stated budget.
   the coder's parse refuses a truncated reply as *incomplete* — never as "no JSON object" — so the reader
   is sent to the ceiling, not to the prompt. A failure's `nullReason` is never empty: a throw with no
   message still records one that names its class.
+- **A truncated reply is retried once at twice the ceiling before it is called a failure.** Truncation is a
+  budget problem, so the smallest fix is more budget: `TruncationRetry` wraps both role gateways, doubles
+  `max_tokens` for exactly one retry, and counts it in the record's `retries` (so an inflated ceiling is
+  visible rather than silent). A second truncation is a real failure. The same wrapper covers A/B's reduced
+  path and C's agent path, because both drive the one coder gateway.
+- **Reasoning tokens are recorded apart from `tokensOut`.** They are charged at the output rate and share
+  the `max_tokens` budget, so they stay inside `tokensOut`; but the record also carries
+  `efficiency.reasoningTokens`, summed over the calls that reported a breakdown, and `null` when no call
+  did — a reported zero and an unreported one are different facts.
 
 **Run live (2026-10-11):** one Command Code model (`deepseek/deepseek-v4-flash`) in both roles, 3 dev tasks
 × 1 repeat, against `api.commandcode.ai/provider`. The executor, the real adapters, the gateway, the

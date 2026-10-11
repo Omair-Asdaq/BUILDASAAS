@@ -30,18 +30,32 @@ interface EmbeddingResponse {
 }
 
 /**
+ * The reasoning tokens the response reported, or `null` when it reported no breakdown at all. An
+ * absent `completion_tokens_details` is *not* the same fact as a reported zero: only the former means
+ * the provider declined to separate reasoning from the payload.
+ */
+function reasoningOf(usage: OpenAiUsage): number | null {
+  const details = usage.completion_tokens_details;
+  return details === undefined ? null : toFiniteInt(details.reasoning_tokens);
+}
+
+/**
  * The usage a response reports, or `null` when it reports none. Reasoning tokens are folded into
  * `tokensOut`: they are charged at the output rate but are absent from `completion_tokens`, so a
- * budget, cap or ledger that ignored them would under-count every reasoning call.
+ * budget, cap or ledger that ignored them would under-count every reasoning call. They are carried
+ * out separately as well, because folded into `tokensOut` they are otherwise invisible.
  */
 function usageOf(usage: OpenAiUsage | undefined): ProviderUsage | null {
   if (usage === undefined || usage === null) {
     return null;
   }
   const tokensIn = toFiniteInt(usage.prompt_tokens);
-  const tokensOut =
-    toFiniteInt(usage.completion_tokens) + toFiniteInt(usage.completion_tokens_details?.reasoning_tokens);
-  return tokensIn === 0 && tokensOut === 0 ? null : { tokensIn, tokensOut };
+  const reasoning = reasoningOf(usage);
+  const tokensOut = toFiniteInt(usage.completion_tokens) + toFiniteInt(reasoning);
+  if (tokensIn === 0 && tokensOut === 0) {
+    return null;
+  }
+  return { tokensIn, tokensOut, ...(reasoning === null ? {} : { reasoningTokens: reasoning }) };
 }
 
 /** OpenAI chat-completions + embeddings adapter. */
@@ -110,6 +124,7 @@ export class OpenAiAdapter implements ProviderAdapter {
       text: typeof content === 'string' ? content : '',
       tokensIn: usage?.tokensIn ?? 0,
       tokensOut: usage?.tokensOut ?? 0,
+      reasoningTokens: usage?.reasoningTokens ?? null,
       // Never dropped again: this is what separates a reply cut off at the token ceiling from one that
       // simply is not the JSON the instruction asked for. The two have different fixes.
       finishReason: typeof choice?.finish_reason === 'string' ? choice.finish_reason : null,

@@ -157,7 +157,7 @@ const RECORDS = [
     },
     memoryEnabled: false,
     audit: { eventsRecorded: 2, eventsExpected: 4 },
-    efficiency: { tokensIn: 2000, tokensOut: 500, costUsd: 0.04, wallClockMs: 20_000 },
+    efficiency: { tokensIn: 2000, tokensOut: 500, reasoningTokens: null, costUsd: 0.04, wallClockMs: 20_000 },
   }),
   record({ taskId: 'x3' }),
   record({
@@ -690,7 +690,65 @@ export async function runHarnessSelfTest(options: SelfTestOptions): Promise<Self
       `workspace ${String(checkRequest?.workspace)}`,
     );
 
-    // 31-32. the authoring lint.
+    // 31-32. a truncated reply is retried once at twice the ceiling, and counted in `retries`.
+    const retryRoot = join(work, 'truncation-retry');
+    const retryTaskDir = writeTaskFixture(retryRoot, { id: 'truncate-once', set: 'primary' });
+    mkdirSync(join(retryTaskDir, 'snapshot'), { recursive: true });
+    writeFileSync(join(retryTaskDir, 'snapshot', 'README.md'), '# snapshot\n', 'utf8');
+    const retryTask = loadTasks(retryRoot)[0];
+    if (retryTask === undefined) {
+      add('a fixture task exists to truncate for', false, 'the fixture corpus did not load');
+      return checks;
+    }
+    let retryCodeCalls = 0;
+    const truncatingTransport: Transport = (url, init) => {
+      const body = init.body ?? '';
+      if (!body.includes('You are the implementation agent')) {
+        return fakeTransport([])(url, init);
+      }
+      retryCodeCalls += 1;
+      const content =
+        retryCodeCalls === 1
+          ? '{"summary":"x","files":[{"path":"src/a.ts","content":"y'
+          : JSON.stringify({ summary: 'x', files: [{ path: 'src/a.ts', content: 'export const a = 1;\n' }] });
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () =>
+          Promise.resolve({
+            choices: [
+              { message: { content }, finish_reason: retryCodeCalls === 1 ? 'length' : 'stop' },
+            ],
+            usage: { prompt_tokens: 10, completion_tokens: 5 },
+          }),
+        text: () => Promise.resolve(content),
+      });
+    };
+    const retryExecutor = createLiveExecutor(
+      selfTestExecutorOptions(retryRoot, truncatingTransport, new ScoringRunner()),
+    );
+    const retryRecord = await retryExecutor.executor({
+      task: retryTask,
+      configuration: selfTestA,
+      repeat: 0,
+      seed: 'self-test',
+      split: 'dev',
+    });
+    add(
+      'a reply cut off at the ceiling is retried once at twice the ceiling, and the retry is counted',
+      retryRecord.outcome === 'succeeded' && retryRecord.retries === 1 && retryCodeCalls === 2,
+      `outcome ${retryRecord.outcome}; retries ${String(retryRecord.retries)}; coder calls ${String(retryCodeCalls)}`,
+    );
+    const cleanRecord = await createLiveExecutor(
+      selfTestExecutorOptions(retryRoot, fakeTransport([{ path: 'src/a.ts', content: 'export const a = 1;\n' }]), new ScoringRunner()),
+    ).executor({ task: retryTask, configuration: selfTestA, repeat: 1, seed: 'self-test', split: 'dev' });
+    add(
+      'a reply that was not truncated is never retried',
+      cleanRecord.retries === 0,
+      `retries ${String(cleanRecord.retries)}`,
+    );
+
+    // 33-34. the authoring lint.
     const shippedLint = lintCorpus(root);
     add(
       'the shipped corpus passes the authoring lint',

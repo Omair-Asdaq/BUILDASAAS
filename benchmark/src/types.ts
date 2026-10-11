@@ -146,7 +146,14 @@ export interface GovernanceEvidence {
 
 export interface Efficiency {
   tokensIn: number;
+  /** Output tokens charged, **including** reasoning tokens: they are billed at the output rate. */
   tokensOut: number;
+  /**
+   * The reasoning tokens the provider reported beside `completion_tokens`, summed over the run, or
+   * `null` when no call reported a breakdown. Already inside `tokensOut` — recorded on its own because
+   * reasoning shares the `max_tokens` budget and is otherwise invisible.
+   */
+  reasoningTokens: number | null;
   costUsd: number;
   wallClockMs: number;
 }
@@ -183,7 +190,10 @@ export interface TaskRunRecord {
   nullReason: string | null;
   /** Which executor produced this record. Only `live` is a model result. */
   executor: string;
-  /** Provider calls the gateway retried for this run (429/5xx), measured at the transport. */
+  /**
+   * Provider calls retried for this run: a 429/5xx retry measured at the transport, plus a coder or
+   * reviewer reply cut off at the token ceiling that was retried once at twice the ceiling.
+   */
   retries: number;
   /** Provider responses whose body could not be read as the expected shape, measured the same way. */
   malformedOutputs: number;

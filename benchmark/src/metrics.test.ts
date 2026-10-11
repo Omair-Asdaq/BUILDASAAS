@@ -173,8 +173,8 @@ describe('reliability', () => {
 describe('efficiency and auditability', () => {
   it('totals tokens, cost and wall-clock', () => {
     const metrics = computeMetrics([
-      record({ taskId: 'a', efficiency: { tokensIn: 100, tokensOut: 50, costUsd: 0.01, wallClockMs: 1000 } }),
-      record({ taskId: 'b', efficiency: { tokensIn: 200, tokensOut: 100, costUsd: 0.02, wallClockMs: 2000 } }),
+      record({ taskId: 'a', efficiency: { tokensIn: 100, tokensOut: 50, reasoningTokens: null, costUsd: 0.01, wallClockMs: 1000 } }),
+      record({ taskId: 'b', efficiency: { tokensIn: 200, tokensOut: 100, reasoningTokens: null, costUsd: 0.02, wallClockMs: 2000 } }),
     ]);
     expect(value(metrics, 'efficiency.tokens')).toBe(450);
     expect(value(metrics, 'efficiency.costUsd')).toBeCloseTo(0.03, 9);

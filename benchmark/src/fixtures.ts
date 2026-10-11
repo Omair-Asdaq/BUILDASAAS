@@ -93,7 +93,7 @@ export function record(input: RecordInput): TaskRunRecord {
     deployment: null,
     remediation: null,
     audit: { eventsRecorded: 4, eventsExpected: 4 },
-    efficiency: { tokensIn: 1000, tokensOut: 500, costUsd: 0.02, wallClockMs: 10_000 },
+    efficiency: { tokensIn: 1000, tokensOut: 500, reasoningTokens: null, costUsd: 0.02, wallClockMs: 10_000 },
     nullReason: null,
     executor: 'synthetic',
     retries: 0,

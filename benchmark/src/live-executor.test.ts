@@ -686,6 +686,47 @@ describe('the workspace directory is derived from the run identity', () => {
   });
 });
 
+describe('reasoning tokens are recorded apart from tokensOut (Phase L fix)', () => {
+  /** Every reply reports `reasoningTokens` of reasoning beside `completion_tokens`. */
+  function reasoningModel(reasoningTokens: number): Transport {
+    return (_url, init) => {
+      const body = init.body ?? '';
+      const content = body.includes('You are the implementation agent')
+        ? JSON.stringify({ summary: 'done', files: [{ path: 'src/a.ts', content: 'export const a = 1;\n' }] })
+        : '1. implement it';
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () =>
+          Promise.resolve({
+            choices: [{ message: { content } }],
+            usage: {
+              prompt_tokens: 10,
+              completion_tokens: 5,
+              completion_tokens_details: { reasoning_tokens: reasoningTokens },
+            },
+          }),
+        text: () => Promise.resolve(content),
+      });
+    };
+  }
+
+  it('sums the reported reasoning, and still counts it inside tokensOut', async () => {
+    const { task } = corpus();
+    const record = await run(options({ transport: reasoningModel(30) }), task, configuration('A'));
+
+    // A runs two calls: the plan and the coder's reply, each 5 payload + 30 reasoning tokens.
+    expect(record.efficiency.tokensOut).toBe(70);
+    expect(record.efficiency.reasoningTokens).toBe(60);
+  });
+
+  it('records null when no call reported a breakdown, never a zero', async () => {
+    const { task } = corpus();
+    const record = await run(options({ transport: fakeModel([]) }), task, configuration('A'));
+    expect(record.efficiency.reasoningTokens).toBeNull();
+  });
+});
+
 describe('a during-run check runs in the run’s own workspace (Phase L fix)', () => {
   it('mounts the run’s workspace for the reduced path (B), not the image’s directory', async () => {
     const { root, task } = corpus();
@@ -858,5 +899,57 @@ describe('truncation, JSON mode and a reason that is never empty (Phase L)', () 
     // An unset variable is not an error: the documented default applies.
     expect(load({ ...coderOnlyEnv, LIVE_AGENT_MAX_TOKENS: '' }).ok).toBe(true);
     expect(load(coderOnlyEnv).ok).toBe(true);
+  });
+});
+
+describe('a reply cut off at the ceiling is retried once at twice the ceiling (Phase L fix)', () => {
+  /** The coder's reply is truncated for its first `truncated` calls, then whole. */
+  function truncatingModel(seen: Seen[], truncated: number): Transport {
+    let codeCalls = 0;
+    return (url, init) => {
+      const body = init.body ?? '';
+      seen.push({ url, body });
+      if (body.includes('You are the implementation agent')) {
+        codeCalls += 1;
+        if (codeCalls <= truncated) {
+          return Promise.resolve(fakeResponse('{"summary": "done", "files": [{"path": "src/a.ts", "content": "x', 200, 'length'));
+        }
+        return Promise.resolve(
+          fakeResponse(JSON.stringify({ summary: 'done', files: [{ path: 'src/a.ts', content: 'export const a = 1;\n' }] })),
+        );
+      }
+      return Promise.resolve(fakeResponse('1. implement it'));
+    };
+  }
+
+  it('retries once with the ceiling doubled and counts the retry, then succeeds', async () => {
+    const { task } = corpus();
+    const seen: Seen[] = [];
+    const record = await run(options({ transport: truncatingModel(seen, 1) }), task, configuration('A'));
+
+    expect(record.outcome).toBe('succeeded');
+    expect(record.retries).toBe(1);
+    const codeBodies = seen.filter((request) => request.body.includes('You are the implementation agent'));
+    expect(codeBodies).toHaveLength(2);
+    // The first call uses the configured ceiling; the retry doubles it.
+    expect(codeBodies[0]?.body).toContain('"max_tokens":32768');
+    expect(codeBodies[1]?.body).toContain('"max_tokens":65536');
+  });
+
+  it('gives up after one retry: a second truncation is a reported failure, not another attempt', async () => {
+    const { task } = corpus();
+    const seen: Seen[] = [];
+    const record = await run(options({ transport: truncatingModel(seen, 2) }), task, configuration('A'));
+
+    expect(record.outcome).toBe('failed');
+    expect(record.retries).toBe(1);
+    expect(record.nullReason).toMatch(/truncated \(finish_reason: length\)/);
+    expect(seen.filter((request) => request.body.includes('You are the implementation agent'))).toHaveLength(2);
+  });
+
+  it('does not retry a reply that was not truncated', async () => {
+    const { task } = corpus();
+    const record = await run(options({ transport: fakeModel([]) }), task, configuration('A'));
+    expect(record.retries).toBe(0);
   });
 });

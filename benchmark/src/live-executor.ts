@@ -12,7 +12,10 @@ import {
   routeKey,
 } from '@buildasaas/model-gateway';
 import type {
+  CompletionRequest,
+  CompletionResult,
   CostLedger,
+  ModelCallEntry,
   ModelGateway,
   ProviderCostBudget,
   ProviderId,
@@ -289,6 +292,64 @@ function gatedAuthorizer(): Authorizer {
             at: new Date().toISOString(),
           },
   };
+}
+
+/**
+ * The run's reasoning tokens, summed over the calls that reported a breakdown. `null` when no call did:
+ * a zero would claim the model did not reason, which is not the same fact as "the provider did not say".
+ */
+export function reasoningEfficiency(
+  entries: readonly ModelCallEntry[],
+): { reasoningTokens: number | null } {
+  const reported = entries
+    .map((entry) => entry.reasoningTokens)
+    .filter((value): value is number => value !== null);
+  return {
+    reasoningTokens: reported.length === 0 ? null : reported.reduce((total, value) => total + value, 0),
+  };
+}
+
+/**
+ * Truncation is a budget problem, not a prompt problem, so it is retried **once at twice the ceiling**
+ * before it is reported. A reasoning model spends the ceiling on reasoning and the payload shares it
+ * (measured: `deepseek/deepseek-v4-flash` cut a whole-file reply off at 16384), and a retry that raises
+ * the ceiling is the smallest fix. The retry is counted in `retries`, and a second truncation is a real
+ * failure — never retried forever.
+ *
+ * The whole gateway is wrapped, not only `complete`, so the coder in the reduced path (A/B) and the same
+ * gateway in the agent path (C) both get the retry: they are one object.
+ */
+class TruncationRetry implements ModelGateway {
+  constructor(
+    private readonly inner: ModelGateway,
+    private readonly counters: CallCounters,
+    private readonly baseMaxTokens: number,
+  ) {}
+
+  async complete(request: CompletionRequest): Promise<CompletionResult> {
+    const first = await this.inner.complete(request);
+    if (!truncatedReply(first.finishReason)) {
+      return first;
+    }
+    this.counters.retries += 1;
+    return this.inner.complete({ ...request, maxTokens: (request.maxTokens ?? this.baseMaxTokens) * 2 });
+  }
+
+  embed(text: string): Promise<number[]> {
+    return this.inner.embed(text);
+  }
+
+  stream(request: CompletionRequest): AsyncIterable<string> {
+    return this.inner.stream(request);
+  }
+
+  cacheStats(): ReturnType<ModelGateway['cacheStats']> {
+    return this.inner.cacheStats();
+  }
+
+  embeddingCacheStats(): ReturnType<ModelGateway['embeddingCacheStats']> {
+    return this.inner.embeddingCacheStats();
+  }
 }
 
 /** A filesystem-safe run key, so a task id can never escape the root. */
@@ -701,8 +762,18 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
 
     const budget = runBudget({ budget: options.budget, coder: options.coder, reviewer: reviewerRoute });
     const ledger = new InMemoryCostLedger();
-    const coder = gatewayFor(options.coder, transport, budget, ledger, maxTokens);
-    const reviewer = gatewayFor(reviewerRoute, transport, budget, ledger, maxTokens);
+    // A reply cut off at the ceiling is retried once at twice the ceiling, for both roles: the retry is
+    // counted in `retries`, so an inflated ceiling is visible in the record rather than silent.
+    const coder = new TruncationRetry(
+      gatewayFor(options.coder, transport, budget, ledger, maxTokens),
+      counters,
+      maxTokens,
+    );
+    const reviewer = new TruncationRetry(
+      gatewayFor(reviewerRoute, transport, budget, ledger, maxTokens),
+      counters,
+      maxTokens,
+    );
     const coderSlot: PathModelSlot = { family: options.coder.family, tier: 'L', model: coder };
     const reviewerSlot: PathModelSlot = { family: reviewerRoute.family, tier: 'L', model: reviewer };
 
@@ -806,6 +877,9 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
       efficiency: {
         tokensIn: ledger.entries.reduce((total, entry) => total + entry.tokensIn, 0),
         tokensOut: ledger.entries.reduce((total, entry) => total + entry.tokensOut, 0),
+        // Summed over the calls that reported a breakdown; `null` when none did, so an absent number is
+        // never reported as a zero.
+        ...reasoningEfficiency(ledger.entries),
         costUsd: ledger.totalUsd(),
         wallClockMs,
       },

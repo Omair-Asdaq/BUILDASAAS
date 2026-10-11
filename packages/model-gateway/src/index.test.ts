@@ -424,6 +424,32 @@ describe('reasoning tokens (Phase L1)', () => {
     // The budget sees them too: a budget blind to reasoning under-counts every call.
     expect(budget.spentTokens).toBe(150);
     expect(budget.reservedTokens).toBe(0);
+    // And they are visible on their own, instead of only folded into `tokensOut`.
+    expect(result.reasoningTokens).toBe(40);
+    expect(ledger.entries[0]?.reasoningTokens).toBe(40);
+  });
+
+  it('records no reasoning breakdown as null rather than a zero', async () => {
+    const transport: Transport = () =>
+      Promise.resolve(
+        jsonResponse(200, {
+          choices: [{ message: { content: 'hello' } }],
+          usage: { prompt_tokens: 100, completion_tokens: 10 },
+        }),
+      );
+    const ledger = new InMemoryCostLedger();
+    const gateway = new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport }) },
+      routes: { M: [{ provider: 'openai', model: 'gpt-4.1' }] },
+      ledger,
+      pricing: PRICING,
+    });
+
+    const result = await gateway.complete({ tier: 'M', prompt: 'hi' });
+
+    expect(result.tokensOut).toBe(10);
+    expect(result.reasoningTokens).toBeNull();
+    expect(ledger.entries[0]?.reasoningTokens).toBeNull();
   });
 });
 

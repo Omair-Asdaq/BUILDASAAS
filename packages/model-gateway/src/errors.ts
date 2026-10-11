@@ -8,7 +8,17 @@ export class GatewayError extends Error {
 /** Token usage a provider reported for a call — including one that answered with an error. */
 export interface ProviderUsage {
   tokensIn: number;
+  /**
+   * Output tokens charged for the call, **including** the provider-reported reasoning tokens: they are
+   * billed at the output rate and are absent from the wire's `completion_tokens`, so a budget that
+   * ignored them would under-count every reasoning call.
+   */
   tokensOut: number;
+  /**
+   * The reasoning tokens the response reported *beside* `completion_tokens`, or absent when the
+   * provider reported no breakdown. Only for reporting: `tokensOut` already includes them.
+   */
+  reasoningTokens?: number;
 }
 
 /** Raised when a provider call fails. Never carries credentials. */

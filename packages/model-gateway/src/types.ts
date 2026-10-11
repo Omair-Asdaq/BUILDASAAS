@@ -43,6 +43,12 @@ export interface CompletionResult {
   model: string;
   tokensIn: number;
   tokensOut: number;
+  /**
+   * The reasoning tokens the provider reported *beside* `completion_tokens`, or `null` when it
+   * reported no breakdown. `tokensOut` includes them either way — they share the `max_tokens` budget
+   * and the output rate — so this is the only place they are visible on their own.
+   */
+  reasoningTokens: number | null;
   cached: boolean;
   /** How this result was produced. Only `'exact'` is a deterministic replay boundary. */
   cacheKind: CacheKind;
@@ -89,6 +95,8 @@ export interface ProviderCompletionResponse {
   text: string;
   tokensIn: number;
   tokensOut: number;
+  /** See `CompletionResult.reasoningTokens`: reported separately, already part of `tokensOut`. */
+  reasoningTokens: number | null;
   /** The provider's own stop status, or `null` when it reported none. See `CompletionResult`. */
   finishReason: string | null;
 }

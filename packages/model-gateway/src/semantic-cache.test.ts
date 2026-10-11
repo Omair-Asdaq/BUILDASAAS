@@ -25,6 +25,7 @@ function result(text: string): CompletionResult {
     model: 'fake-model',
     tokensIn: 100,
     tokensOut: 20,
+    reasoningTokens: null,
     cached: false,
     cacheKind: 'none',
     similarity: null,
@@ -44,7 +45,7 @@ class FakeAdapter implements ProviderAdapter {
 
   complete(_request: ProviderCompletionRequest): Promise<ProviderCompletionResponse> {
     this.completeCalls += 1;
-    return Promise.resolve({ text: 'generated', tokensIn: 100, tokensOut: 20, finishReason: null });
+    return Promise.resolve({ text: 'generated', tokensIn: 100, tokensOut: 20, reasoningTokens: null, finishReason: null });
   }
 
   embed(text: string): Promise<number[]> {

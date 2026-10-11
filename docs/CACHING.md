@@ -104,8 +104,12 @@ still applies, and now has a `release`: every attempt settles its own reservatio
 
 Three rules follow from "a call is charged for what the provider actually used" (`docs/adr/0014-real-provider-gateway.md`):
 
-- **Reasoning tokens count.** `usage.completion_tokens_details.reasoning_tokens` is added to
-  `tokensOut`, so the result, the ledger, the budget and the cap all include them.
+- **Reasoning tokens count, and they are recorded on their own.** `usage.completion_tokens_details.reasoning_tokens`
+  is added to `tokensOut`, so the result, the ledger, the budget and the cap all include them. Because
+  adding them there makes them otherwise invisible, the same number is carried separately —
+  `CompletionResult.reasoningTokens`, `ModelCallEntry.reasoningTokens` and the benchmark record's
+  `efficiency.reasoningTokens`, summed over a run — and it is `null`, never `0`, when the provider
+  reported no breakdown. An absent breakdown and a reported zero are two different facts.
 - **A bounded retry is never free.** A `429` or a `5xx` is retried up to `RetryPolicy.maxAttempts`
   (default 3) with exponential backoff. An attempt that failed *after* the provider answered is
   charged for the usage it reported and recorded in the ledger with `outcome: 'failed'`; an attempt
