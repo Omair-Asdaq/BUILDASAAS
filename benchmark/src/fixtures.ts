@@ -94,6 +94,8 @@ export function record(input: RecordInput): TaskRunRecord {
     remediation: null,
     audit: { eventsRecorded: 4, eventsExpected: 4 },
     efficiency: { tokensIn: 1000, tokensOut: 500, reasoningTokens: null, costUsd: 0.02, wallClockMs: 10_000 },
+    // A fixture ran no stage, so every stage is absent rather than instant.
+    stageWallClockMs: { plan: null, code: null, test: null, review: null },
     nullReason: null,
     executor: 'synthetic',
     retries: 0,

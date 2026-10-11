@@ -38,7 +38,8 @@ import type {
 
 import { sha256 } from './hash.js';
 import type { Executor, RunInput } from './executors.js';
-import type { ConfigurationId, ResolvedConfiguration, Task, TaskRunRecord } from './types.js';
+import { RUN_STAGES } from './types.js';
+import type { ConfigurationId, ResolvedConfiguration, RunStage, StageWallClock, Task, TaskRunRecord } from './types.js';
 
 /** The executor label a real run carries. The reporter treats exactly this label as a model result. */
 export const LIVE_EXECUTOR = 'live';
@@ -424,8 +425,8 @@ function runnerFor(options: LiveExecutorOptions): SandboxRunner {
 }
 
 /** Which stages configuration runs, from its own switches. A and B are reduced, never extended. */
-export function stagesFor(configuration: ResolvedConfiguration): readonly ('plan' | 'code' | 'test' | 'review')[] {
-  const stages: ('plan' | 'code' | 'test' | 'review')[] = ['plan', 'code'];
+export function stagesFor(configuration: ResolvedConfiguration): readonly RunStage[] {
+  const stages: RunStage[] = ['plan', 'code'];
   if (configuration.verification !== 'none') {
     stages.push('test');
   }
@@ -433,6 +434,18 @@ export function stagesFor(configuration: ResolvedConfiguration): readonly ('plan
     stages.push('review');
   }
   return stages;
+}
+
+/**
+ * Where a run stopped and what every stage cost, in one line. A failure's reason says *what* went
+ * wrong; a run that exhausted its revision bound also has to say *which stage ate the budget*, or the
+ * reader cannot tell a slow planner from a slow coder from a check that never returned.
+ */
+export function describeStageStop(stage: RunStage | null, wallClock: StageWallClock): string {
+  const stages = RUN_STAGES.map(
+    (name) => `${name} ${wallClock[name] === null ? 'did not run' : `${String(wallClock[name])} ms`}`,
+  );
+  return `stopped in stage '${stage ?? 'unknown'}'; stage ms: ${stages.join(', ')}`;
 }
 
 /**
@@ -500,6 +513,15 @@ async function runReducedPath(deps: {
   image: string;
   checks: readonly AgentPathCheck[];
   spec: string;
+  now: () => number;
+  /** Called as each stage begins, so a throw can be attributed to the stage it happened in. */
+  onStage: (stage: RunStage) => void;
+  /**
+   * Filled stage by stage as each one finishes. A stage that throws before it finishes is left absent
+   * here and completed by the caller from its own start mark, which is the only place that knows when
+   * the throw happened.
+   */
+  stageWallClockMs: Record<RunStage, number | null>;
 }): Promise<void> {
   const authorize = (action: string, resource: string): void => {
     const decision = deps.policy.authorize({
@@ -514,16 +536,21 @@ async function runReducedPath(deps: {
     }
   };
 
+  const planStarted = deps.now();
+  deps.onStage('plan');
   const plan = await deps.coder.complete({
     tier: 'L',
     temperature: 0,
     promptVersion: 'benchmark/reduced-plan@1',
     prompt: [REDUCED_PLAN_INSTRUCTION, '', deps.spec].join('\n'),
   });
+  deps.stageWallClockMs.plan = deps.now() - planStarted;
   if (plan.text.trim() === '') {
     throw new Error('the planner returned an empty plan');
   }
 
+  const codeStarted = deps.now();
+  deps.onStage('code');
   const coded = await deps.coder.complete({
     tier: 'L',
     temperature: 0,
@@ -533,15 +560,20 @@ async function runReducedPath(deps: {
     responseFormat: { type: 'json_object' },
     prompt: [REDUCED_CODE_INSTRUCTION, '', 'Specification:', deps.spec, '', 'Plan:', plan.text].join('\n'),
   });
+  // Parsing and writing the files the coder named is this stage's work too, so the stage's time spans
+  // both the call and the writes rather than only the first request.
   for (const file of parseReducedCandidate(coded.text, coded.finishReason)) {
     // Authorised before the write, not recorded beside it.
     authorize('write', `workspace:${file.path}`);
     await deps.workspace.write(file.path, file.content);
   }
+  deps.stageWallClockMs.code = deps.now() - codeStarted;
 
   if (deps.configuration.verification === 'none') {
     return;
   }
+  const testStarted = deps.now();
+  deps.onStage('test');
   for (const check of deps.checks) {
     authorize('sandbox_exec', `sandbox:${check.name}`);
     // The workspace is mounted, so the check runs against the files this run wrote. Without it the
@@ -557,6 +589,7 @@ async function runReducedPath(deps: {
       );
     }
   }
+  deps.stageWallClockMs.test = deps.now() - testStarted;
 }
 
 export type LiveLoadResult =
@@ -785,6 +818,18 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
 
     let outcome: TaskRunRecord['outcome'] = 'succeeded';
     let nullReason: string | null = null;
+    const stageWallClockMs: Record<RunStage, number | null> = { plan: null, code: null, test: null, review: null };
+    // The stage a failure happened *in* and when it began, so an exhausted run can name where its
+    // budget went rather than only that it ran out.
+    let stageAtFailure: RunStage | null = null;
+    let stageStartedAt = started;
+    const recordStage = (stage: RunStage, ms: number): void => {
+      stageWallClockMs[stage] = ms;
+    };
+    const enterStage = (stage: RunStage): void => {
+      stageAtFailure = stage;
+      stageStartedAt = now();
+    };
     try {
       if (configuration.verification === 'full') {
         // C, and C's ablations: the real agent path, with its bounded revision loop and its review.
@@ -809,11 +854,20 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
           ...(memory === undefined ? {} : { memory }),
         });
         for (const stage of stagesFor(configuration)) {
-          await path.handlers[stage].run(context(runId, stage));
+          const stageStarted = now();
+          enterStage(stage);
+          try {
+            await path.handlers[stage].run(context(runId, stage));
+          } finally {
+            // Measured even when the stage threw: the time it took is exactly the fact a reader of a
+            // failed run needs, and dropping it would hide the stage that ate the budget.
+            recordStage(stage, now() - stageStarted);
+          }
         }
       } else {
         // A and B have no reviewer by configuration; the reduced path states that rather than
         // pretending the full path ran without one.
+        enterStage('plan');
         await runReducedPath({
           coder,
           policy,
@@ -824,6 +878,9 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
           image: options.image,
           checks: options.checks,
           spec,
+          now,
+          onStage: enterStage,
+          stageWallClockMs,
         });
       }
     } catch (error) {
@@ -837,6 +894,15 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
         message === ''
           ? `the run recorded ${outcome} without a message (${error instanceof Error ? error.name : typeof error})`
           : message;
+      // A stage that threw before it finished has no measured total yet; this is the one place that
+      // knows when it began, so it is the one place that can close the number.
+      const failedStage = stageAtFailure;
+      if (failedStage !== null && stageWallClockMs[failedStage] === null) {
+        recordStage(failedStage, now() - stageStartedAt);
+      }
+      // The reason is completed with the stage it stopped in and every stage's time, so "the budget ran
+      // out" is answered with *where*.
+      nullReason = `${nullReason} [${describeStageStop(stageAtFailure, stageWallClockMs)}]`;
     }
 
     const wallClockMs = now() - started;
@@ -884,6 +950,9 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
         costUsd: ledger.totalUsd(),
         wallClockMs,
       },
+      // Copied, not shared: the record is a fact about the run, and nothing after it should be able to
+      // change it.
+      stageWallClockMs: { ...stageWallClockMs },
       nullReason,
       executor: LIVE_EXECUTOR,
       retries: counters.retries,

@@ -114,6 +114,9 @@ export function syntheticExecutor(): Executor {
       executor: SYNTHETIC_EXECUTOR,
       retries: 0,
       malformedOutputs: 0,
+      // A synthetic run passes through no stage at all, so every stage is absent. Reporting a share of
+      // the modelled wall-clock would be a fabricated number about a run that never happened.
+      stageWallClockMs: { plan: null, code: null, test: null, review: null },
     });
   };
 }

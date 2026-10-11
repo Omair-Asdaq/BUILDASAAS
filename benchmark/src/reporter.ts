@@ -2,12 +2,14 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { computeMetrics } from './metrics.js';
+import { RUN_STAGES } from './types.js';
 import type {
   BenchmarkMetrics,
   ConfigurationId,
   MetricName,
   MetricUnit,
   SplitName,
+  StageWallClock,
   TaskRunRecord,
 } from './types.js';
 
@@ -31,6 +33,12 @@ export interface ConfigurationReport {
   overall: BenchmarkMetrics;
   /** Over the repeats, so a range says how stable the number is. */
   series: readonly Series[];
+  /**
+   * Wall-clock per stage over the records of this configuration, or `null` for a stage no record ran.
+   * Summed rather than averaged: the question it answers is where the configuration's time went, and
+   * for a run that failed, which stage it was in.
+   */
+  stageWallClockMs: StageWallClock;
   findings: readonly string[];
 }
 
@@ -92,6 +100,21 @@ function summarizeSeries(perRepeat: readonly BenchmarkMetrics[]): Series[] {
 }
 
 /**
+ * Wall-clock per stage over a group of records. A stage no record ran is `null` and not `0`, so "the
+ * check never ran" cannot be read as "the check was instant".
+ */
+export function summarizeStages(records: readonly TaskRunRecord[]): StageWallClock {
+  const result: Record<string, number | null> = {};
+  for (const stage of RUN_STAGES) {
+    const values = records
+      .map((record) => record.stageWallClockMs[stage])
+      .filter((value): value is number => value !== null);
+    result[stage] = values.length === 0 ? null : values.reduce((total, value) => total + value, 0);
+  }
+  return result as StageWallClock;
+}
+
+/**
  * Machine-readable results plus a summary with means and ranges.
  *
  * Two rules are enforced here rather than remembered:
@@ -125,6 +148,7 @@ export function summarize(records: readonly TaskRunRecord[], meta: ReportMeta): 
       repeats,
       overall,
       series: summarizeSeries(perRepeat),
+      stageWallClockMs: summarizeStages(group),
       findings: [...findings],
     });
   }
@@ -199,6 +223,14 @@ export function renderReport(report: BenchmarkReport): string {
     lines.push(
       `  ${configuration.configuration}${ablations}: ${String(configuration.runs)} run(s) over ` +
         `${String(configuration.repeats.length)} repeat(s)`,
+    );
+    // Before the metrics: for a run that stopped, the stage it stopped in is the first thing a reader
+    // needs, and a metric list never answers it.
+    lines.push(
+      `    stage ms: ${RUN_STAGES.map(
+        (stage) =>
+          `${stage} ${configuration.stageWallClockMs[stage] === null ? 'did not run' : String(configuration.stageWallClockMs[stage])}`,
+      ).join(', ')}`,
     );
     for (const series of configuration.series) {
       const value =

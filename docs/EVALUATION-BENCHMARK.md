@@ -232,6 +232,13 @@ exists to measure) **and** a stated budget.
   the `max_tokens` budget, so they stay inside `tokensOut`; but the record also carries
   `efficiency.reasoningTokens`, summed over the calls that reported a breakdown, and `null` when no call
   did — a reported zero and an unreported one are different facts.
+- **The record carries wall-clock per stage** (`stageWallClockMs`, keys `plan`, `code`, `test`, `review`),
+  and a stage the configuration never reached is `null` rather than `0` — "the check never ran" and "the
+  check was instant" are different facts. A run that throws has the stage it stopped in *named in its
+  `nullReason`* (`stopped in stage 'code'; stage ms: plan 6000 ms, code 41230 ms, test did not run, …`),
+  so an exhausted revision bound is answered with **where the budget went** rather than only that it ran
+  out. The reporter prints the same breakdown per configuration before its metrics. The reduced path (A/B)
+  fills all four keys too, with `review` always absent: it has no reviewer, and a zero would claim one.
 
 **Run live (2026-10-11):** one Command Code model (`deepseek/deepseek-v4-flash`) in both roles, 3 dev tasks
 × 1 repeat, against `api.commandcode.ai/provider`. The executor, the real adapters, the gateway, the

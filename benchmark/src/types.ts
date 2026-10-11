@@ -160,6 +160,17 @@ export interface Efficiency {
 
 export type RunOutcome = 'succeeded' | 'failed' | 'unresolved';
 
+/** The stages a run can pass through, in order. The reduced path (A/B) stops before `review`. */
+export const RUN_STAGES = ['plan', 'code', 'test', 'review'] as const;
+export type RunStage = (typeof RUN_STAGES)[number];
+
+/**
+ * Wall-clock per stage, or `null` for a stage that did not run. `null` is not `0`: a stage that ran
+ * and took no measurable time and a stage that never ran are different facts, and only one of them
+ * belongs in a total. Recorded so an exhausted run names the stage the budget actually went into.
+ */
+export type StageWallClock = Readonly<Record<RunStage, number | null>>;
+
 /** One task, one configuration, one repeat. The unit the reporter aggregates. */
 export interface TaskRunRecord {
   taskId: string;
@@ -195,6 +206,8 @@ export interface TaskRunRecord {
   remediation: { mode: 'rule-only' | 'llm-assisted'; attempted: boolean; verified: boolean } | null;
   audit: { eventsRecorded: number; eventsExpected: number };
   efficiency: Efficiency;
+  /** Per-stage wall-clock, so a run that stopped says where its time went. See `StageWallClock`. */
+  stageWallClockMs: StageWallClock;
   /** Set when the run produced no usable result. Reported as a finding, never dropped. */
   nullReason: string | null;
   /** Which executor produced this record. Only `live` is a model result. */

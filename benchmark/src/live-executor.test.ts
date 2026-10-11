@@ -956,3 +956,75 @@ describe('a reply cut off at the ceiling is retried once at twice the ceiling (P
     expect(record.retries).toBe(0);
   });
 });
+
+describe('wall-clock per stage, so a stopped run says where its time went', () => {
+  /** A clock that advances 1000 ms per read: exact durations, and no dependence on machine load. */
+  function tickingClock(): () => number {
+    let at = 0;
+    return () => {
+      at += 1000;
+      return at;
+    };
+  }
+
+  /** Answers the coder instruction with prose that carries no JSON object, so the code stage stops. */
+  function proseCoder(): Transport {
+    return (_url, init) => {
+      const body = init.body ?? '';
+      return Promise.resolve(
+        fakeResponse(
+          body.includes('You are the implementation agent') ? 'I will write the code now' : '1. implement it',
+        ),
+      );
+    };
+  }
+
+  it('measures every stage the configuration ran, and leaves a stage it never reaches absent', async () => {
+    const { task } = corpus();
+    const record = await run(options({ now: tickingClock() }), task, configuration('B'));
+
+    expect(record.outcome).toBe('succeeded');
+    expect(record.stageWallClockMs.plan).not.toBeNull();
+    expect(record.stageWallClockMs.code).not.toBeNull();
+    expect(record.stageWallClockMs.test).not.toBeNull();
+    // B never reviews. Absent, not instant — a zero here would claim a review that took no time.
+    expect(record.stageWallClockMs.review).toBeNull();
+  });
+
+  it('leaves A’s test stage absent, because A runs no check at all', async () => {
+    const { task } = corpus();
+    const record = await run(options({ now: tickingClock() }), task, configuration('A'));
+
+    expect(record.outcome).toBe('succeeded');
+    expect(record.stageWallClockMs.plan).not.toBeNull();
+    expect(record.stageWallClockMs.code).not.toBeNull();
+    expect(record.stageWallClockMs.test).toBeNull();
+    expect(record.stageWallClockMs.review).toBeNull();
+  });
+
+  it('names the stage a failed run stopped in, so "the budget ran out" is answered with where', async () => {
+    const { task } = corpus();
+    const record = await run(options({ transport: proseCoder(), now: tickingClock() }), task, configuration('A'));
+
+    expect(record.outcome).toBe('failed');
+    expect(record.nullReason).toContain('no JSON object');
+    expect(record.nullReason).toContain("stopped in stage 'code'");
+    expect(record.nullReason).toContain('test did not run');
+    // The stage that threw before it finished is still measured: that number is the whole point.
+    expect(record.stageWallClockMs.code).not.toBeNull();
+  });
+
+  it('fills a stage that threw before it finished rather than reporting it as absent', async () => {
+    const { task } = corpus();
+    const record = await run(
+      options({ now: tickingClock(), runner: new FakeRunner(() => 2) }),
+      task,
+      configuration('B'),
+    );
+
+    expect(record.outcome).toBe('failed');
+    expect(record.nullReason).toContain("stopped in stage 'test'");
+    expect(record.stageWallClockMs.test).not.toBeNull();
+    expect(record.stageWallClockMs.plan).not.toBeNull();
+  });
+});

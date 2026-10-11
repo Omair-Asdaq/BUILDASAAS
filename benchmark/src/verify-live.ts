@@ -313,6 +313,25 @@ export async function runLiveVerification(
       `${String(everyUrl.length)} request(s), all to the injected transport`,
     );
 
+    // The stage wall-clock is what turns "the run failed" into "the run failed *there*", so the gate
+    // that proves the wiring proves this too: measured where the stage ran, absent where it never did.
+    const cStages = cRecord.stageWallClockMs;
+    const aStages = aRecord.stageWallClockMs;
+    add(
+      'every stage a configuration ran is measured, and a stage it never reached is absent',
+      cStages.plan !== null &&
+        cStages.code !== null &&
+        cStages.test !== null &&
+        cStages.review !== null &&
+        aStages.plan !== null &&
+        aStages.code !== null &&
+        // A runs no check and never reviews: absent, never a zero.
+        aStages.test === null &&
+        aStages.review === null,
+      `C: plan ${String(cStages.plan)}, code ${String(cStages.code)}, test ${String(cStages.test)}, review ${String(cStages.review)}; ` +
+        `A: plan ${String(aStages.plan)}, code ${String(aStages.code)}, test ${String(aStages.test)}, review ${String(aStages.review)}`,
+    );
+
     // The calibration corner, over its real corpus. This is the run whose pass or failure is a
     // statement about the harness rather than about a model, so it is the one that most needs a
     // deterministic end-to-end proof: the fake model answers, the hidden suite is scored, and the
