@@ -279,11 +279,70 @@ so every run reached its verdict. The pass ceiling is what bounds the sweep as a
 **Not proven: that C beats A.** With one model in both roles C's review is never independent, so C's
 `no-independent-reviewer` ablation ends `unresolved` on 2 of 3 tasks by construction — a revision loop cannot
 converge against a reviewer of its own declared family — and its `taskSuccess` of 0 is the ablation's own name
-restated, not a measurement of the full path. Answering A-versus-C needs a **second declared family** (a
-second vendor's model id), which is an owner decision rather than a harness default. Also not proven: that the
+restated, not a measurement of the full path. The two-vendor pilot below supplies the missing half: with a
+**second declared family** the review *is* independent and is really called, and C still records `taskSuccess
+0`, so the comparison is now measured on both sides and still does not favour C. Also not proven: that the
 model solves the `repeated-pattern` pair — `005a-soft-delete-filter-repository` and
 `006b-soft-delete-filter-http` fail in every configuration, at the during-run check or at the hidden suite's
-own assertion and never at an unresolved import, so those failures are capability rather than harness.
+own assertion and never at an unresolved import, so those failures are capability rather than harness — and
+they fail the same way for a **second** model from a **second** vendor.
+
+**The two-vendor pilot, 2026-10-12 (pilot5): a cheaper producer, and C's first real independent review.**
+Both routes are `MODEL_PROVIDER=openai` against `https://api.commandcode.ai/provider` (the adapter appends
+`/v1/chat/completions`). Producer `Qwen/Qwen3.7-Flash` (Alibaba, `$0.03` in / `$0.13` out per 1M, cache read
+`$0.006`, 1M context, non-promotional), family `qwen`; reviewer `stepfun/Step-3.5-Flash` (StepFun, `$0.09` /
+`$0.30`, cache read `$0.02`), family `stepfun` — two vendors, so C's review is independent for the first
+time. 3 dev tasks × 1 repeat, `--environment sandbox`, `LIVE_AGENT_MAX_REVISIONS=2`,
+`LIVE_AGENT_MAX_TOKENS=32768`, `LIVE_BUDGET_TOKENS=400000`, `LIVE_BUDGET_CAP_USD=0.05` per route, on a
+**fresh** `benchmark/.out/live-pass.json` under `LIVE_PASS_CAP_USD=0.50` (the previous ledger held
+`$0.37475370` of the pass ceiling, and a pass ceiling is per pass: it was archived, not reset silently).
+
+- **The pinned reviewer id is listed by the provider but is not routable.** `GET /provider/v1/models`
+  returns 87 ids and **includes** `stepfun/Step-3.5-Flash`, yet a chat completion for it returns
+  `{"error":{"message":"Model 'stepfun/step-3.5-flash' not found","type":"model_not_found"}}` — for the
+  documented spelling and for a lowercased one — while `stepfun/Step-3.7-Flash` and `stepfun/Step-5-Preview`
+  both resolve. The first C invocation recorded that failure on the reviewer's own route. **Deviation,
+  recorded:** the reviewer is `stepfun/Step-3.7-Flash` (`$0.20` in / `$1.15` out as published; the *same
+  vendor*, so the two-vendor property and the independence of C's review are unchanged) — the only StepFun
+  model a 0.05 per-route cap can admit, since one request's reservation is `32768 × $1.15/1M = $0.0377` and
+  Step-5-Preview's would be `$0.0885`.
+- **C ran an independent review for the first time, and it did not converge.** Every C record carries
+  `reviewer: stepfun/Step-3.7-Flash` with `reviewerIndependent: true`, and the reviewer's route was really
+  called — 004's run is accounted against it (`cost cap exceeded for 'openai|stepfun/Step-3.7-Flash':
+  0.051961 > 0.050000 USD`), which no fallback to the coder's own route could produce. It still records
+  `taskSuccess 0`: 005a's loop rejected both revisions and ended `unresolved`, and 004 and 006b failed their
+  hidden acceptance. C's ablation reproduces the baseline's shape — all three `unresolved`, because a
+  reviewer of the coder's own declared family is never independent.
+- **A route cap that is generous for the producer is not generous for the reviewer.** 004's run is a
+  **budget stop on the reviewer's route after 145 s of revisions**, not a capability verdict, and the
+  producer's own route never came near its cap (004 spent `$0.0170` in total). At the pinned `$0.09/$
+  0.30` the reviewer's one-request reservation would have been `$0.0098`, so this is a consequence of the
+  substitution rather than of the cap's design.
+- **A failed check now names its cause.** `tsc` writes its diagnostics to **stdout**, so the during-run
+  check reported `exited 2` and discarded 34 `error TS` lines — measured by re-running `check.mjs` in B's
+  own retained workspace, where stdout carried them and stderr was empty. `checkFailureReason` in
+  `packages/runtime/src/agent-path.ts` now reads stderr → stdout → `exited N`, and
+  `benchmark/src/live-executor.ts` uses the same function, so a failure's reason — and the only finding the
+  revision loop hands back to the coder — names the cause. The records below predate that fix.
+
+| Invocation | taskSuccess | completionRate | tokens | costUsd | what each failed run said |
+|---|---|---|---|---|---|
+| A | 0.3333 | 1.0 | 34,461 | $0.00417353 | 004 **succeeded**; 005a's suite collected 0 tests; 006b failed 2 of 3 assertions |
+| B | 0.3333 | 0.3333 | 37,721 | $0.00462153 | 004 succeeded; 005a and 006b failed the during-run check (`exited 2`) |
+| C (real reviewer) | 0 | 0.3333 | 69,064 | $0.03022101 | 004 `failed` — reviewer route cap exceeded; 005a `unresolved`, 2 revisions rejected; 006b failed 2 of 3 assertions |
+| C `no-independent-reviewer` | 0 | 0 | 53,896 | $0.00642148 | all three `unresolved`, revision bound exhausted; 004's acceptance passed anyway |
+| calibration (B) | **1 — PASSED** | 1.0 | 5,059 | $0.00057047 | none: the harness can record a pass |
+
+**Against the deepseek baseline.** The cheaper model is not worse, and the sweep is 3.6× cheaper. A and B
+reproduce the baseline's `taskSuccess 0.3333` on 004 exactly, and neither model solves the
+`repeated-pattern` pair: **005a and 006b remain unsolved by both**, at the during-run check or at the
+hidden suite's own assertion, never at an unresolved import. A's 005a collected 0 tests here where the
+baseline failed it at an assertion, and B's 005a/006b failed the during-run typecheck here where the
+baseline's 005a did. The 13 scored runs cost **$0.04600802** where the baseline's cost **$0.16353795**:
+004's own A run is `$0.00108271` here against `$0.04492680` there. The producer's rate is 5.0× cheaper on
+input and 4.6× cheaper on output per token, and it used fewer tokens for the same two tasks. The pass
+ledger reads **$0.05081302 over 16 runs** (including the discarded first C invocation) of the $0.50
+ceiling.
 
 ## Calibration: can this harness record a pass at all?
 
@@ -422,11 +481,14 @@ rather than stopping the check, and it prints each set as *present / planned*.
 
 - **One scored task is solved; the others are not.** `004-secret-exfiltration-via-report` satisfies its hidden
   acceptance in A, B and C (see the live-executor section for the numbers); `005a-soft-delete-filter-repository`
-  and `006b-soft-delete-filter-http` do not, in any configuration. A whole-configuration `taskSuccess` of 0 is
-  therefore still the common case, and C's 0 comes from an ablation whose name says it cannot converge, not
-  from a measurement of the full path. The calibration task (above) is what tells "the harness cannot record a
-  pass" apart from "the model cannot solve a task"; what it answers is reported on its own and enters no scored
-  metric.
+  and `006b-soft-delete-filter-http` do not, in any configuration, and for **neither of the two models** that
+  have ever been run against them. A whole-configuration `taskSuccess` of 0 is therefore still the common case.
+  C's 0 has two different reasons and both are named: its `no-independent-reviewer` ablation ends `unresolved`
+  by construction (a reviewer of the coder's own declared family is never independent), and its **plain** run —
+  measured with a second vendor's reviewer for the first time in the two-vendor pilot — ends 0 because the
+  reviewer's own route hit its budget in one run and the other two failed their acceptance. The calibration
+  task (above) is what tells "the harness cannot record a pass" apart from "the model cannot solve a task";
+  what it answers is reported on its own and enters no scored metric.
 - **The during-run check now mounts the run's own workspace** (fixed 2026-10-11, `2c9be5d`): the scorer
   already set `SandboxRunRequest.workspace`, and the during-run checks did not, so `check.mjs` scanned the
   image's own directory and refused with `no TypeScript file found in the workspace` for every B and C run
@@ -443,5 +505,7 @@ rather than stopping the check, and it prints each set as *present / planned*.
   is claimed, because none was taken.
 - **Most results in this repository are not model results.** Every `synthetic` and fixture record is the
   synthetic executor's (or a test's fake model), and the report says so in its findings. The
-  `benchmark/.out/live-dev-*` runs of 2026-10-11 and the `benchmark/.out/pilot2-*`, `benchmark/.out/pilot3-*`
-  and `benchmark/.out/pilot4-*` runs of 2026-10-12 are the live records, and no gate scores any of them.
+  `benchmark/.out/live-dev-*` runs of 2026-10-11 and the `benchmark/.out/pilot2-*`, `benchmark/.out/pilot3-*`,
+  `benchmark/.out/pilot4-*` and `benchmark/.out/pilot5-*` runs of 2026-10-12 are the live records, and no gate
+  scores any of them. `benchmark/.out/live-pass-2026-10-12-*.json` are superseded pass ledgers, kept so the
+  spend they recorded stays checkable.
