@@ -76,8 +76,13 @@ export const LIVE_MAX_TOKENS = 32_768;
  */
 export const LIVE_REQUEST_TIMEOUT_MS = 180_000;
 
-/** The guarded transport a live run uses, with the timeout above rather than the 30s default. */
-function liveTransport(): Transport {
+/**
+ * The guarded transport a live run uses, with the timeout above rather than the 30s default.
+ *
+ * Exported because the capstone (`capstone.ts`) is the second entry point that may call a model, and
+ * it must reach the network through this same guarded transport rather than one of its own.
+ */
+export function liveTransport(): Transport {
   return guardedTransport({ timeoutMs: LIVE_REQUEST_TIMEOUT_MS });
 }
 
@@ -102,6 +107,21 @@ export interface LiveBudget {
   maxTokens: number;
   /** The USD ceiling per route. One value, so no configuration is given more room than another. */
   capUsd: number;
+}
+
+/**
+ * One policy decision, as the run's own authorizer made it. The capstone turns a stream of these into a
+ * timeline; a benchmark run records none of them, because a decision that is not printed anywhere is
+ * still a decision the policy made, and the record already carries its effect.
+ */
+export interface PolicyObservation {
+  actor: string;
+  action: string;
+  resource: string;
+  result: ReturnType<Authorizer['authorize']>['result'];
+  reason: string;
+  /** The decision's own timestamp, as the authorizer made it. */
+  at: string;
 }
 
 export interface LiveExecutorOptions {
@@ -134,6 +154,16 @@ export interface LiveExecutorOptions {
   runner?: SandboxRunner;
   /** Wired only when supplied; the record states whether memory actually ran. */
   memory?: AgentPathDeps['memory'];
+  /**
+   * Wired only when supplied: an exhausted revision loop hands the decision to a human here instead of
+   * deciding for one. Absent — which is how every benchmark run runs — the loop declares `unresolved`.
+   */
+  approvals?: AgentPathDeps['approvals'];
+  /**
+   * Wired only when supplied: every policy decision this run makes is reported as it is made. The
+   * capstone prints them; with this absent the run's own records are unchanged.
+   */
+  observePolicyDecision?: (observation: PolicyObservation) => void;
   now?: () => number;
 }
 
@@ -280,8 +310,13 @@ const AUTHORISE_ALL: Authorizer = {
   }),
 };
 
-/** The authorizer the gate turns on: only the actions the agent path actually performs. */
-function gatedAuthorizer(): Authorizer {
+/**
+ * The authorizer the gate turns on: only the actions the agent path actually performs.
+ *
+ * Exported so the capstone can ask the *same* allowlist about an action the path never performs, and
+ * show the refusal branch rather than asserting it exists.
+ */
+export function createGatedAuthorizer(): Authorizer {
   const allowed = new Set(['read', 'write', 'sandbox_exec']);
   return {
     authorize: (request) =>
@@ -665,7 +700,12 @@ function parseChecks(env: NodeJS.ProcessEnv, name: string): AgentPathCheck[] {
   });
 }
 
-function routeFrom(env: NodeJS.ProcessEnv, prefix: string): LiveRoute {
+/**
+ * The coder's route from the environment, or a refusal naming the variable that is missing. Exported
+ * so the capstone builds its live route the same way a benchmark run does, instead of a second parser
+ * that could disagree with this one.
+ */
+export function liveRouteFrom(env: NodeJS.ProcessEnv, prefix: string): LiveRoute {
   const provider = ((env[`${prefix}PROVIDER`] ?? 'openai').trim() || 'openai') as ProviderId;
   if (provider !== 'openai' && provider !== 'anthropic') {
     throw new Error(`unsupported ${prefix}PROVIDER '${provider}': only 'openai' and 'anthropic' are wired`);
@@ -688,9 +728,9 @@ function routeFrom(env: NodeJS.ProcessEnv, prefix: string): LiveRoute {
 /**
  * The reviewer route: all of it, or none of it. None is allowed — A and B review nothing — unless the
  * resolved configuration reviews independently, and then it is refused by the variable's name. A
- * partial group is refused by `routeFrom`, so half a route is never completed from the coder's.
+ * partial group is refused by `liveRouteFrom`, so half a route is never completed from the coder's.
  */
-function reviewerRouteFrom(env: NodeJS.ProcessEnv, required: boolean): LiveRoute | undefined {
+export function liveReviewerRouteFrom(env: NodeJS.ProcessEnv, required: boolean): LiveRoute | undefined {
   const named = ['NAME', 'BASE_URL', 'API_KEY', 'FAMILY'].filter(
     (field) => (env[`REVIEW_MODEL_${field}`] ?? '').trim() !== '',
   );
@@ -703,7 +743,50 @@ function reviewerRouteFrom(env: NodeJS.ProcessEnv, required: boolean): LiveRoute
     }
     return undefined;
   }
-  return routeFrom(env, 'REVIEW_MODEL_');
+  return liveRouteFrom(env, 'REVIEW_MODEL_');
+}
+
+/**
+ * Everything a live run is made of, except the executor itself. Exported so the capstone can build its
+ * own executor — it needs a policy observer and an approval handoff that a benchmark run never wires —
+ * while parsing the routes, the image and the budget through this one authority rather than a copy.
+ *
+ * Every failure is a reason about a variable **name**, never about its value.
+ */
+export interface LiveRunParts {
+  coder: LiveRoute;
+  reviewer?: LiveRoute;
+  image: string;
+  checks: AgentPathCheck[];
+  maxRevisions: number;
+  maxTokens: number;
+  budget: LiveBudget;
+  acceptanceCommand: string[];
+  acceptanceImage?: string;
+}
+
+export function liveRunParts(env: NodeJS.ProcessEnv, options: { needsReviewerRoute: boolean }): LiveRunParts {
+  const coder = liveRouteFrom(env, 'MODEL_');
+  const reviewer = liveReviewerRouteFrom(env, options.needsReviewerRoute);
+  const acceptanceImage = (env.LIVE_ACCEPTANCE_IMAGE ?? '').trim();
+  const maxRevisions = Number.parseInt((env.LIVE_AGENT_MAX_REVISIONS ?? '3').trim(), 10);
+  if (!Number.isInteger(maxRevisions) || maxRevisions < 1) {
+    throw new Error('LIVE_AGENT_MAX_REVISIONS must be an integer >= 1');
+  }
+  return {
+    coder,
+    ...(reviewer === undefined ? {} : { reviewer }),
+    image: required(env, 'LIVE_AGENT_IMAGE'),
+    checks: parseChecks(env, 'LIVE_AGENT_CHECKS'),
+    maxRevisions,
+    maxTokens: positiveInteger(env, 'LIVE_AGENT_MAX_TOKENS', LIVE_MAX_TOKENS),
+    budget: {
+      maxTokens: positiveNumber(env, 'LIVE_BUDGET_TOKENS'),
+      capUsd: positiveNumber(env, 'LIVE_BUDGET_CAP_USD'),
+    },
+    acceptanceCommand: parseCommand(env, 'LIVE_ACCEPTANCE_COMMAND'),
+    ...(acceptanceImage === '' ? {} : { acceptanceImage }),
+  };
 }
 
 /**
@@ -728,28 +811,8 @@ export function loadLiveRun(
     return { ok: false, reason: 'pass --confirm-live: a live run spends real money on real models' };
   }
   try {
-    const coder = routeFrom(env, 'MODEL_');
-    const reviewer = reviewerRouteFrom(env, options.needsReviewerRoute);
-    const acceptanceImage = (env.LIVE_ACCEPTANCE_IMAGE ?? '').trim();
-    const executorOptions: LiveExecutorOptions = {
-      root: options.root,
-      image: required(env, 'LIVE_AGENT_IMAGE'),
-      checks: parseChecks(env, 'LIVE_AGENT_CHECKS'),
-      maxRevisions: Number.parseInt((env.LIVE_AGENT_MAX_REVISIONS ?? '3').trim(), 10),
-      maxTokens: positiveInteger(env, 'LIVE_AGENT_MAX_TOKENS', LIVE_MAX_TOKENS),
-      coder,
-      ...(reviewer === undefined ? {} : { reviewer }),
-      ...(acceptanceImage === '' ? {} : { acceptanceImage }),
-      budget: {
-        maxTokens: positiveNumber(env, 'LIVE_BUDGET_TOKENS'),
-        capUsd: positiveNumber(env, 'LIVE_BUDGET_CAP_USD'),
-      },
-      acceptanceCommand: parseCommand(env, 'LIVE_ACCEPTANCE_COMMAND'),
-    };
-    if (!Number.isInteger(executorOptions.maxRevisions) || executorOptions.maxRevisions < 1) {
-      throw new Error('LIVE_AGENT_MAX_REVISIONS must be an integer >= 1');
-    }
-    return { ok: true, ...createLiveExecutor(executorOptions), root: options.root };
+    const parts = liveRunParts(env, { needsReviewerRoute: options.needsReviewerRoute });
+    return { ok: true, ...createLiveExecutor({ root: options.root, ...parts }), root: options.root };
   } catch (error) {
     return { ok: false, reason: error instanceof Error ? error.message : String(error) };
   }
@@ -813,7 +876,27 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
     const memory = configuration.memory ? options.memory : undefined;
     const runId = runKey(task.manifest.id, configuration.id, repeat);
     const workspace = new FileWorkspace(workspaceDir, join(runRoot, 'snapshot'), { root: options.root });
-    const policy = configuration.governanceGate ? gatedAuthorizer() : AUTHORISE_ALL;
+    const configuredPolicy = configuration.governanceGate ? createGatedAuthorizer() : AUTHORISE_ALL;
+    // Observed, not replaced: the decision the run acts on is the one the same authorizer made, so a
+    // timeline built from these entries describes the run that happened rather than a parallel one.
+    const observeDecision = options.observePolicyDecision;
+    const policy: Authorizer =
+      observeDecision === undefined
+        ? configuredPolicy
+        : {
+            authorize: (request) => {
+              const decision = configuredPolicy.authorize(request);
+              observeDecision({
+                actor: request.actor,
+                action: request.action,
+                resource: request.resource,
+                result: decision.result,
+                reason: decision.reason,
+                at: decision.at,
+              });
+              return decision;
+            },
+          };
     const spec = readFileSync(join(task.dir, task.manifest.spec), 'utf8');
 
     let outcome: TaskRunRecord['outcome'] = 'succeeded';
@@ -852,6 +935,7 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
           actor: `benchmark:${configuration.id}`,
           spec,
           ...(memory === undefined ? {} : { memory }),
+          ...(options.approvals === undefined ? {} : { approvals: options.approvals }),
         });
         for (const stage of stagesFor(configuration)) {
           const stageStarted = now();

@@ -284,6 +284,9 @@ importers:
 
   benchmark:
     dependencies:
+      '@buildasaas/approvals':
+        specifier: workspace:*
+        version: link:../packages/approvals
       '@buildasaas/model-gateway':
         specifier: workspace:*
         version: link:../packages/model-gateway

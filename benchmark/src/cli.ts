@@ -3,10 +3,12 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { checksumManifest, checksumManifestHash, verifyChecksums } from './checksums.js';
+import { renderCapstone, runCapstone } from './capstone.js';
+import type { CapstoneDeterministicExecution, CapstoneLiveExecution } from './capstone.js';
 import { loadCalibrationTasks, renderCalibration, runCalibration } from './calibration.js';
 import { resolveConfiguration } from './configurations.js';
 import { SYNTHETIC_EXECUTOR, replayExecutor, syntheticExecutor, type Executor } from './executors.js';
-import { LIVE_EXECUTOR, loadLiveRun, needsReviewerRoute } from './live-executor.js';
+import { LIVE_EXECUTOR, liveRunParts, liveTransport, loadLiveRun, needsReviewerRoute } from './live-executor.js';
 import type { Scorer } from './live-executor.js';
 import {
   CHECKSUMS_FILE,
@@ -26,11 +28,14 @@ import { runSplit } from './runner.js';
 import { runHarnessSelfTest } from './self-test.js';
 import { computeSplit, verifySplit } from './split.js';
 import { runTrainingPipeline, type PromptCandidate, type RouteOption } from './training.js';
-import { SET_PLAN, type RecordedSplit, type SplitName, type TaskSet } from './types.js';
+import { SET_PLAN, type ConfigurationId, type RecordedSplit, type SplitName, type TaskSet } from './types.js';
 import { liveEnvVerdict, renderLiveEnv, runLiveVerification } from './verify-live.js';
 
 /** `/…/benchmark/dist/cli.js` and `/…/benchmark/src/cli.ts` both resolve to `/…/benchmark`. */
 const PACKAGE_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+
+/** The capstone drives two scenarios, so a live capstone's preflight is two runs' worst case. */
+const CAPSTONE_SCENARIOS = 2;
 
 interface Args {
   command: string;
@@ -90,6 +95,7 @@ function usage(): string {
     '  check                    verify the recorded split, checksums and freeze state',
     '  freeze --confirm-freeze  write the freeze marker over the checksum manifest',
     '  run                      run one configuration over a split (needs an executor)',
+    '  capstone                 one pass through the real agent path, printed as a decision timeline',
     '  calibrate                run the calibration task - can this harness record a pass at all?',
     '  lint                     the authoring lint: hidden tests, provenance, ids, splits',
     '  clean [--keep]           housekeep benchmark/.out; --keep reports and removes nothing',
@@ -103,6 +109,8 @@ function usage(): string {
     'calibrate flags: --config A|B|C  --ablations a,b  --environment sandbox|real  --out <dir>',
     '           --confirm-live (always required: the calibration run is a live run, and it is never',
     '            scored into the benchmark; its result is reported on its own)',
+    'capstone flags: --config A|B|C (C by default)  --confirm-live (only with LIVE_MODEL=1, and only',
+    '            with LIVE_PASS_CAP_USD and LIVE_BUDGET_CAP_USD: a live capstone spends real money)',
     'train flags: --traces <results.json>  --routes <routes.json>  --out <dir>',
   ].join('\n');
 }
@@ -410,6 +418,82 @@ async function commandCalibrate(root: string, flags: Map<string, string>): Promi
   return result.passed ? 0 : 1;
 }
 
+/**
+ * `capstone`: one pass through the real agent path, printed as a timeline of who decided what.
+ *
+ * Deterministic by default — a fake model and a fake sandbox, no network, no Docker, nothing spent.
+ * A live capstone takes the same gate a live run takes (`LIVE_MODEL=1` and `--confirm-live`) **and** the
+ * pass ceiling, because it spends real money on the same route: two scenarios is two runs' worth of
+ * worst case, and that is what the preflight is shown.
+ */
+async function commandCapstone(root: string, flags: Map<string, string>): Promise<number> {
+  const configuration = (flags.get('config') ?? 'C') as ConfigurationId;
+  let execution: CapstoneDeterministicExecution | CapstoneLiveExecution = { mode: 'deterministic' };
+  let pass: { path: string; spentUsd: number; runs: number; ceilingUsd: number } | null = null;
+
+  if ((process.env.LIVE_MODEL ?? '').trim() === '1') {
+    if (flags.get('confirm-live') !== 'true') {
+      console.error(
+        'capstone refused — LIVE_MODEL=1 is set and --confirm-live is missing: a live capstone calls real models',
+      );
+      return 1;
+    }
+    const passCap = requiredPositive(process.env, 'LIVE_PASS_CAP_USD');
+    const routeCap = requiredPositive(process.env, 'LIVE_BUDGET_CAP_USD');
+    const passPath = join(root, '.out', PASS_LEDGER_FILE);
+    const ledger = readPassLedger(passPath);
+    const decision = passPreflight({
+      tasks: CAPSTONE_SCENARIOS,
+      configs: 1,
+      repeats: 1,
+      perRouteCapUsd: routeCap,
+      ceilingUsd: passCap,
+      spentUsd: ledger.spentUsd,
+    });
+    console.log(decision.line);
+    if (!decision.allowed) {
+      console.error(`capstone refused — ${decision.reason}`);
+      return 1;
+    }
+    let parts: ReturnType<typeof liveRunParts>;
+    try {
+      parts = liveRunParts(process.env, { needsReviewerRoute: true });
+    } catch (error) {
+      console.error(`capstone refused — ${error instanceof Error ? error.message : String(error)}`);
+      return 1;
+    }
+    execution = {
+      mode: 'live',
+      transport: liveTransport(),
+      routes: { coder: parts.coder, ...(parts.reviewer === undefined ? {} : { reviewer: parts.reviewer }) },
+      image: parts.image,
+      checks: parts.checks,
+      acceptanceCommand: parts.acceptanceCommand,
+      budget: parts.budget,
+      maxRevisions: parts.maxRevisions,
+      maxTokens: parts.maxTokens,
+    };
+    pass = { path: passPath, spentUsd: ledger.spentUsd, runs: ledger.runs, ceilingUsd: passCap };
+    console.log('capstone: LIVE — real models are called, within the caps printed above');
+  } else {
+    console.log('capstone: deterministic — a fake model is answering; no request leaves this machine');
+  }
+
+  const result = await runCapstone({ benchmarkRoot: root, configuration, execution });
+  for (const line of renderCapstone(result)) {
+    console.log(line);
+  }
+  if (pass !== null) {
+    const spentUsd = pass.spentUsd + result.spentUsd;
+    writePassLedger(pass.path, { spentUsd, runs: pass.runs + result.scenarios.length });
+    console.log(
+      `live pass ledger: $${result.spentUsd.toFixed(6)} measured this capstone, $${spentUsd.toFixed(6)} of ` +
+        `$${pass.ceilingUsd.toFixed(6)} (LIVE_PASS_CAP_USD)`,
+    );
+  }
+  return 0;
+}
+
 async function commandTrain(root: string, flags: Map<string, string>): Promise<number> {
   const tracesPath = flags.get('traces');
   if (tracesPath === undefined) {
@@ -562,6 +646,8 @@ async function main(): Promise<number> {
       return commandClean(root, flags);
     case 'run':
       return commandRun(root, flags);
+    case 'capstone':
+      return await commandCapstone(root, flags);
     case 'calibrate':
       return await commandCalibrate(root, flags);
     case 'train':

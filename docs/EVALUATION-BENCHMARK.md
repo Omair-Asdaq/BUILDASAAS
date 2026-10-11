@@ -280,6 +280,36 @@ this harness record a passing run at all?*
   same path over the shipped corpus with a deterministic fake model, so the task itself is proven
   passing end to end without spending anything.
 
+## The capstone: one pass, printed as a timeline of who decided what
+
+`node benchmark/dist/cli.js capstone` drives the **real agent path** — plan → code (with its bounded
+revision loop) → test → review — over the same executor a live run uses, and prints every decision in the
+order it was taken, labelled with the thing that took it:
+
+- **policy-made** — a deterministic authorizer decided, with no human in the loop. The capstone also asks
+  that same allowlist about an action the path never performs (`deploy production`), so the refusal branch
+  is *shown* rather than asserted to exist.
+- **approval-gated** — a human decision was **required**. An exhausted revision loop hands off to an
+  approval gate (`agent_path.revision_exhausted`), and the timeline carries the actor, the role the gate
+  resolved for them and the rationale. The capstone supplies a **scripted** owner, because the alternative
+  to a scripted human is a hung process or an invented one; it composes the real `@buildasaas/approvals`
+  gate rather than imitating it.
+
+Two scenarios run and they differ in exactly one fact — the exit code of the check:
+
+| Scenario | Check | Outcome | Who decided |
+|---|---|---|---|
+| the path converges | exits 0 | `succeeded`, review independent | the policy allowed every action |
+| the revision bound is exhausted | exits 2 | `unresolved` | the human at the gate *denied*, so the path declares `unresolved`, not `failed` |
+
+**Deterministic by default.** With no live execution supplied, the model is a fake, the sandbox is a fake
+and nothing leaves the machine: `spend: $0`, with the fake replies' *modelled* price reported separately,
+so a modelled number is never read as a spend. A **live capstone** is the caller's, never the default's:
+`cli.ts` builds it only behind `LIVE_MODEL=1`, an explicit `--confirm-live` and the pass ceiling
+(`LIVE_PASS_CAP_USD` with `LIVE_BUDGET_CAP_USD`), preflighting **two** scenarios' worst case before the
+first call, and it writes the same pass ledger every other live command writes. The stage bars in the
+timeline come from the record's own `stageWallClockMs`, not from a second stopwatch in this module.
+
 ## The training pipeline (dev only)
 
 `train` runs, in order: **collect** (dev traces only) → **cluster** failures by cause → **grow** the
@@ -313,6 +343,8 @@ node benchmark/dist/cli.js calibrate --config B --executor live --confirm-live  
 node benchmark/dist/cli.js run --split dev --config C --executor live --confirm-live   # needs LIVE_MODEL=1
 node benchmark/dist/cli.js run --split test --config C --confirm-test   # refused: the corpus is not frozen
 node benchmark/dist/cli.js train --traces benchmark/.out/<run>/results.json
+node benchmark/dist/cli.js capstone              # the decision timeline; deterministic, no network, no spend
+node benchmark/dist/cli.js capstone --confirm-live   # only with LIVE_MODEL=1: spends real money
 node benchmark/dist/cli.js self-test             # the harness self-test
 node benchmark/dist/cli.js verify-live           # the live-env preflight + a fake-model end-to-end, no network
 pnpm verify:benchmark                            # the same self-test, through the repository's script
