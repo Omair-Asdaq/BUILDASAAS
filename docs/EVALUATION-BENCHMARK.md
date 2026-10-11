@@ -271,7 +271,9 @@ node benchmark/dist/cli.js run --split dev --config C --executor live --confirm-
 node benchmark/dist/cli.js run --split test --config C --confirm-test   # refused: the corpus is not frozen
 node benchmark/dist/cli.js train --traces benchmark/.out/<run>/results.json
 node benchmark/dist/cli.js self-test             # the harness self-test
+node benchmark/dist/cli.js verify-live           # the live-env preflight + a fake-model end-to-end, no network
 pnpm verify:benchmark                            # the same self-test, through the repository's script
+pnpm verify:live                                 # the same live gate, through the repository's script
 ```
 
 The self-test is in the style of `scripts/verify-docs.mjs --self-test`: it drives the harness's safety

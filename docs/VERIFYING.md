@@ -46,18 +46,40 @@ It runs inside `pnpm verify`, so it needs nothing extra.
 ## The benchmark harness self-test (`pnpm verify:benchmark`)
 
 The benchmark harness has the same obligation as any other gate: a check nobody has seen fail is not
-evidence. Its self-test (36 checks as of Phase L) drives the harness's
+evidence. Its self-test (43 checks as of the pass ceiling) drives the harness's
 safety properties with fixtures and exits non-zero on a broken one — split determinism, the refusals of
 the test-split guard, the ablation switches changing behaviour and being logged, the metrics computing
 to known values, the loader refusing a malformed task, the live executor's refusals (no `LIVE_MODEL`, no
-confirmation, no reviewer route, no budget), a live record never being reported as "no model answered",
-and the authoring lint refusing a task with no hidden test.
+confirmation, no reviewer route, no budget), the pass ceiling refusing a worst case that crosses
+`LIVE_PASS_CAP_USD` with one ledger counting already-recorded spend, a live record never being reported
+as "no model answered", and the authoring lint refusing a task with no hidden test.
 
 ```
 pnpm verify:benchmark                          # build the harness and run its self-test
 node benchmark/dist/cli.js self-test           # the same, directly
 node benchmark/dist/cli.js lint                # the authoring checklist; exit 1 on any problem
 node benchmark/dist/cli.js check               # the recorded split, checksums and freeze state
+```
+
+## The live gate (`pnpm verify:live`)
+
+`pnpm verify:live` answers two questions and spends nothing. First it reports the **live environment**:
+one line per variable a live run reads, `set` or `absent` — never a value, not even the key's length,
+because a preflight that prints a secret is worse than none — then the verdict from `loadLiveRun`
+itself, as two lines rather than one: the gate, and the routes and budget with the gate forced on, so a
+missing `LIVE_MODEL` cannot hide a missing `MODEL_NAME` behind it. Second it proves the **wiring**: a
+deterministic fake model and a fake sandbox runner drive `createLiveExecutor` for A (the reduced path)
+and C (the real agent path, plan → code → test → review, with an independent review), the hidden suite
+is scored, and every request is counted against the injected transport — so a call that could reach a
+network fails the gate.
+
+It needs no Docker daemon and no network, which is the point of having it beside
+`pnpm verify:benchmark`: `benchmark/acceptance/` proves the *image* (Docker-gated), and this proves the
+wiring above it.
+
+```
+pnpm verify:live                               # the preflight and the fake-model end-to-end
+node benchmark/dist/cli.js verify-live         # the same, directly
 ```
 
 **The test split is never run by any of these.** Where a check concerns the test split it takes the

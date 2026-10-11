@@ -25,6 +25,7 @@ import { runHarnessSelfTest } from './self-test.js';
 import { computeSplit, verifySplit } from './split.js';
 import { runTrainingPipeline, type PromptCandidate, type RouteOption } from './training.js';
 import { SET_PLAN, type RecordedSplit, type SplitName, type TaskSet } from './types.js';
+import { liveEnvVerdict, renderLiveEnv, runLiveVerification } from './verify-live.js';
 
 /** `/…/benchmark/dist/cli.js` and `/…/benchmark/src/cli.ts` both resolve to `/…/benchmark`. */
 const PACKAGE_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -90,6 +91,7 @@ function usage(): string {
     '  lint                     the authoring lint: hidden tests, provenance, ids, splits',
     '  train                    the dev-only training pipeline, over dev traces',
     '  self-test                run the harness self-test; exit 1 on any failure',
+    '  verify-live              report what a live run would do here, and prove the wiring with a fake model',
     '',
     'run flags: --split dev|test  --config A|B|C  --ablations a,b  --environment sandbox|real',
     '           --repeats <n>  --executor synthetic|replay:<file>|live  --out <dir>  --confirm-test',
@@ -399,6 +401,40 @@ async function commandSelfTest(root: string): Promise<number> {
   return 0;
 }
 
+/**
+ * The live gate: what this environment would do with a live run, and whether the wiring above the
+ * model works — with a deterministic fake model and no network. It never spends anything.
+ */
+async function commandVerifyLive(root: string): Promise<number> {
+  for (const line of renderLiveEnv(process.env)) {
+    console.log(line);
+  }
+  const verdict = liveEnvVerdict(process.env, root);
+  console.log(`  LIVE_MODEL                 ${verdict.gate}`);
+  console.log(`  routes + budget            ${verdict.routes}`);
+  console.log('');
+
+  const checks = await runLiveVerification({ benchmarkRoot: root });
+  console.log('live wiring, deterministic fake model, no network:');
+  let failed = 0;
+  for (const check of checks) {
+    console.log(`  ${check.ok ? 'OK  ' : 'FAIL'}  ${check.name}`);
+    if (!check.ok) {
+      failed += 1;
+      console.error(`        ${check.detail}`);
+    }
+  }
+  if (failed > 0) {
+    console.error(`verify:live FAILED — ${String(failed)} of ${String(checks.length)} check(s) failed.`);
+    return 1;
+  }
+  console.log(
+    `verify:live OK — ${String(checks.length)} check(s). No model was called and no request left this machine; ` +
+      'the Docker-gated acceptance suite proves the image, and this proves the wiring above it.',
+  );
+  return 0;
+}
+
 function commandLint(root: string): number {
   const report = lintCorpus(root);
   console.log(renderLint(report));
@@ -433,6 +469,8 @@ async function main(): Promise<number> {
       return commandTrain(root, flags);
     case 'self-test':
       return await commandSelfTest(root);
+    case 'verify-live':
+      return await commandVerifyLive(root);
     default:
       console.log(usage());
       return command === 'help' || command === '--help' ? 0 : 1;
