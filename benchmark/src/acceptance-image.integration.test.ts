@@ -223,4 +223,64 @@ describe.skipIf(!enabled)('the acceptance image scores a seed task against the r
       rmSync(broken, { recursive: true, force: true });
     }
   }, 120_000);
+
+  /**
+   * The **during-run** check, end to end: `LIVE_AGENT_CHECKS` is `check.mjs`, which typechecks whatever
+   * is in the mounted workspace. Before the fix it ran with no workspace and refused every run with "no
+   * TypeScript file found in the workspace"; now it is mounted on the run's own tree, so what it
+   * reports is a fact about the code this run wrote.
+   */
+  async function runB(
+    repeat: number,
+    files: readonly { path: string; content: string }[],
+  ): Promise<{ outcome: string; nullReason: string | null }> {
+    if (task === undefined) {
+      throw new Error(`${TASK_ID} is not in the corpus`);
+    }
+    const options: LiveExecutorOptions = {
+      root,
+      image: ACCEPTANCE_IMAGE,
+      checks: [{ name: 'check-1', command: ['node', '/opt/acceptance/check.mjs'] }],
+      maxRevisions: 1,
+      coder: {
+        provider: 'openai',
+        model: 'self-test-model',
+        family: 'self-test-family',
+        apiKey: 'self-test-key-never-sent',
+        baseUrl: 'https://self-test.invalid',
+        inputPerMillion: 0.15,
+        outputPerMillion: 0.6,
+      },
+      budget: { maxTokens: 100_000, capUsd: 1 },
+      acceptanceCommand: ACCEPTANCE_COMMAND,
+      acceptanceImage: ACCEPTANCE_IMAGE,
+      runner,
+      transport: patchingModel(files),
+    };
+    const record = await createLiveExecutor(options).executor({
+      task,
+      configuration: resolveConfiguration({ id: 'B', environment: 'sandbox', sets: ['repeated-pattern'] }),
+      repeat,
+      seed: 'acceptance-image-check',
+      split: 'dev',
+    });
+    return { outcome: record.outcome, nullReason: record.nullReason };
+  }
+
+  it('finds the snapshot’s .ts in the run’s own workspace and exits 0', async () => {
+    // The agent writes a file the check does not care about: the snapshot's `src/rows.ts` typechecks.
+    const record = await runB(2, [{ path: 'NOTES.md', content: 'read the snapshot before changing it\n' }]);
+    expect(record.outcome).toBe('succeeded');
+    expect(record.nullReason).toBeNull();
+  }, 180_000);
+
+  it('fails on the run’s broken copy, so the mount is what decides', async () => {
+    const record = await runB(3, [
+      { path: 'src/rows.ts', content: "export const broken: number = 'not a number';\n" },
+    ]);
+    expect(record.outcome).toBe('failed');
+    expect(record.nullReason ?? '').toContain("check 'check-1' did not pass");
+    // The defect this fix removed: the check scanning the image's directory instead of the run's tree.
+    expect(record.nullReason ?? '').not.toContain('no TypeScript file found');
+  }, 180_000);
 });

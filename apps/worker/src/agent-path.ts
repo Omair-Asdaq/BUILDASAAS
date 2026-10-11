@@ -207,6 +207,8 @@ export function createAgentPathHandlers(
       config: {
         image: config.image,
         checks: config.checks,
+        // The tester's checks must run in this run's own tree, not in the image's directory.
+        workspacePath: workspaceDir,
         ...(config.egressAllowlist.length === 0 ? {} : { egressAllowlist: config.egressAllowlist }),
         maxRevisions: config.maxRevisions,
       },
@@ -420,7 +422,9 @@ export function defaultAgentPathPorts(
     coder: { family: config.coderFamily, tier, model: gateways.coder },
     reviewer: { family: config.reviewerFamily, tier, model: gateways.reviewer },
     policy: deps.policy,
-    runner: new DockerSandboxRunner(),
+    // The guard root, so a check's workspace (under `<root>/runs/<runId>/workspace`) can be mounted;
+    // without it every request that carries a workspace is refused before a container starts.
+    runner: new DockerSandboxRunner({ workspaceRoot: config.root }),
     acceptance: new SandboxAcceptance(
       new DockerSandboxRunner(),
       config.image,

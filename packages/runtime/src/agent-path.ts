@@ -135,6 +135,13 @@ export interface AgentPathConfig {
   image: string;
   /** Build, typecheck, lint, … — each runs in the sandbox and must exit zero. */
   checks: readonly AgentPathCheck[];
+  /**
+   * The host directory mounted at `/workspace` while a check runs. Without it the check executes in
+   * the image's own directory and cannot see the run's tree — measured: `check.mjs` then reports "no
+   * TypeScript file found in the workspace" for every run, whatever the coder wrote. The runner's own
+   * path guard requires it to sit inside the guard root the runner was configured with.
+   */
+  workspacePath?: string;
   /** Hosts the checks may reach. Empty means no network, which is the sandbox's own default. */
   egressAllowlist?: readonly string[];
   /** The bounded revision loop's limit — a validated integer, never a literal in the loop. */
@@ -394,6 +401,9 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       const result = await deps.runner.run({
         image: deps.config.image,
         command: [...check.command],
+        // The check is about the run's own tree, so it has to run *in* it: without the mount it sees
+        // the image's directory and its verdict is about the wrong workspace.
+        ...(deps.config.workspacePath === undefined ? {} : { workspace: deps.config.workspacePath }),
         ...(deps.config.egressAllowlist === undefined
           ? {}
           : { egressAllowlist: [...deps.config.egressAllowlist] }),

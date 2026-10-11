@@ -530,8 +530,9 @@ describe('the runner scores after the executor, and the score decides the outcom
     writeTaskFixture(root, { id: 'live-split', set: 'primary', seed: true });
     const tasks = loadTasks(root);
     // The agent's own checks pass; only the hidden acceptance fails. A run that succeeded on its
-    // visible checks but not on the requirement is a failure, not a success.
-    const settings = options({ root, runner: new FakeRunner((request) => (request.workspace === undefined ? 0 : 1)) });
+    // visible checks but not on the requirement is a failure, not a success. The two are told apart by
+    // image: the agent's checks run in `options.image`, the acceptance suite in the acceptance image.
+    const settings = options({ root, runner: new FakeRunner((request) => (request.image === ACCEPTANCE_IMAGE ? 1 : 0)) });
     const live = createLiveExecutor(settings);
 
     const result = await runSplit({
@@ -682,6 +683,47 @@ describe('the workspace directory is derived from the run identity', () => {
     const b = workspaceFor('root', 'task', 'B', 0);
     const repeat = workspaceFor('root', 'task', 'A', 1);
     expect(new Set([a, b, repeat]).size).toBe(3);
+  });
+});
+
+describe('a during-run check runs in the run’s own workspace (Phase L fix)', () => {
+  it('mounts the run’s workspace for the reduced path (B), not the image’s directory', async () => {
+    const { root, task } = corpus();
+    const runner = new FakeRunner();
+    const record = await run(options({ root, runner }), task, configuration('B'));
+
+    expect(record.outcome).toBe('succeeded');
+    const workspace = workspaceFor(root, task.manifest.id, 'B', 0);
+    const checkRequests = runner.requests.filter((request) => request.image === 'node:20');
+    expect(checkRequests.length).toBeGreaterThan(0);
+    for (const request of checkRequests) {
+      expect(request.workspace).toBe(workspace);
+    }
+  });
+
+  it('mounts the run’s workspace for the full path’s tester (C), never the scored root', async () => {
+    const { root, task } = corpus();
+    const runner = new FakeRunner();
+    const live = createLiveExecutor(options({ root, runner }));
+    const record = await live.executor({
+      task,
+      configuration: configuration('C'),
+      repeat: 0,
+      seed: 'test-seed',
+      split: 'dev',
+    });
+    await live.score({ task, record });
+
+    const workspace = workspaceFor(root, task.manifest.id, 'C', 0);
+    const scoreDir = scoreDirFor(root, task.manifest.id, 'C', 0);
+    const checkRequests = runner.requests.filter((request) => request.image === 'node:20');
+    expect(checkRequests.length).toBeGreaterThan(0);
+    for (const request of checkRequests) {
+      expect(request.workspace).toBe(workspace);
+    }
+    // The scorer still runs against the rebuilt task layout, not the workspace the agent wrote into.
+    const scoreRequest = runner.requests[runner.requests.length - 1];
+    expect(scoreRequest?.workspace).toBe(scoreDir);
   });
 });
 

@@ -432,6 +432,8 @@ async function runReducedPath(deps: {
   coder: ModelGateway;
   policy: Authorizer;
   workspace: WorkspacePort;
+  /** The host directory the workspace port writes into — the mount a during-run check needs. */
+  workspaceDir: string;
   runner: SandboxRunner;
   configuration: ResolvedConfiguration;
   image: string;
@@ -481,7 +483,13 @@ async function runReducedPath(deps: {
   }
   for (const check of deps.checks) {
     authorize('sandbox_exec', `sandbox:${check.name}`);
-    const result = await deps.runner.run({ image: deps.image, command: [...check.command] });
+    // The workspace is mounted, so the check runs against the files this run wrote. Without it the
+    // check scans the image's own directory and its verdict is about the wrong tree.
+    const result = await deps.runner.run({
+      image: deps.image,
+      command: [...check.command],
+      workspace: deps.workspaceDir,
+    });
     if (result.exitCode !== 0) {
       throw new Error(
         `check '${check.name}' did not pass: ${result.timedOut ? 'timed out' : result.stderr.trim() || `exited ${String(result.exitCode)}`}`,
@@ -716,7 +724,14 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
           workspace,
           runner,
           acceptance: new NoAcceptance(),
-          config: { image: options.image, checks: [...options.checks], maxRevisions: options.maxRevisions },
+          config: {
+            image: options.image,
+            checks: [...options.checks],
+            maxRevisions: options.maxRevisions,
+            // The tester's checks run inside the run's own tree: the agent path mounts this at
+            // `/workspace` rather than leaving a check to scan the image's directory.
+            workspacePath: workspaceDir,
+          },
           runId,
           actor: `benchmark:${configuration.id}`,
           spec,
@@ -732,6 +747,7 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
           coder,
           policy,
           workspace,
+          workspaceDir,
           runner,
           configuration,
           image: options.image,

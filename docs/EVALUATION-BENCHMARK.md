@@ -176,12 +176,17 @@ exists to measure) **and** a stated budget.
   `LIVE_ACCEPTANCE_DOCKER=1`: it scores a real seed task with the real runner and image, and shows the suite
   **failing against the unfixed snapshot at the assertion** (not at an unresolved import) and **passing
   against a correct implementation** with the corpus on disk unchanged.
-- **The during-run check is a real typecheck, not a placeholder.** `benchmark/acceptance/check.mjs`
-  typechecks every `.ts` in the mounted workspace with the compiler installed in the image, and refuses to
-  report a pass when it finds none. `LIVE_AGENT_CHECKS` is `[["node","/opt/acceptance/check.mjs"]]`. The image
-  carries `typescript` **and `@types/node`** — without the latter a fixture that imports `node:fs` fails the
-  check before the agent has done anything. Without a real check here the tester stage would be vacuous and
-  the A-versus-C comparison would measure nothing.
+- **The during-run check is a real typecheck, not a placeholder, and it runs in the run's own
+  workspace.** `benchmark/acceptance/check.mjs` typechecks every `.ts` in the mounted workspace with the
+  compiler installed in the image, and refuses to report a pass when it finds none. `LIVE_AGENT_CHECKS` is
+  `[["node","/opt/acceptance/check.mjs"]]`. The image carries `typescript` **and `@types/node`** — without
+  the latter a fixture that imports `node:fs` fails the check before the agent has done anything. Without a
+  real check here the tester stage would be vacuous and the A-versus-C comparison would measure nothing.
+  Both the reduced path (`runReducedPath`) and the runtime's tester (`AgentPathConfig.workspacePath`) mount
+  the run's workspace on `/workspace`; before that was threaded, the check ran in the image's own directory
+  and reported "no TypeScript file found in the workspace" for every run whatever the coder wrote. The
+  gated suite `benchmark/src/acceptance-image.integration.test.ts` proves the check exits 0 on a snapshot it
+  finds and fails on the run's broken copy.
 - **Every route states its own published rate.** `MODEL_PRICE_IN`/`MODEL_PRICE_OUT` and
   `REVIEW_MODEL_PRICE_IN`/`REVIEW_MODEL_PRICE_OUT` are required, because `computeCost` returns 0 for a model
   with no pricing entry: an unpriced route would record `costUsd: 0.00`, which reads as free rather than

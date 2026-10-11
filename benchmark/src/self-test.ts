@@ -657,7 +657,40 @@ export async function runHarnessSelfTest(options: SelfTestOptions): Promise<Self
       `live: ${String(liveReport.findings.length)} finding(s); synthetic: ${syntheticReport.findings.length}`,
     );
 
-    // 30-31. the authoring lint.
+    // 30. a during-run check runs in the run's own workspace, never in the image's directory.
+    const checkRoot = join(work, 'check-mount');
+    const checkTaskDir = writeTaskFixture(checkRoot, { id: 'check-mount', set: 'primary' });
+    mkdirSync(join(checkTaskDir, 'snapshot', 'src'), { recursive: true });
+    writeFileSync(join(checkTaskDir, 'snapshot', 'src', 'thing.ts'), 'export const value = 1;\n', 'utf8');
+    const checkTask = loadTasks(checkRoot)[0];
+    if (checkTask === undefined) {
+      add('a fixture task exists to mount a during-run check for', false, 'the fixture corpus did not load');
+      return checks;
+    }
+    const checkRunner = new ScoringRunner();
+    const checkExecutor = createLiveExecutor({
+      ...selfTestExecutorOptions(
+        checkRoot,
+        fakeTransport([{ path: 'src/added.ts', content: 'export const added = 1;\n' }]),
+        checkRunner,
+      ),
+      checks: [{ name: 'check-1', command: ['node', '/opt/acceptance/check.mjs'] }],
+    });
+    await checkExecutor.executor({
+      task: checkTask,
+      configuration: resolveConfiguration({ id: 'B', environment: 'sandbox', sets: ['primary'] }),
+      repeat: 0,
+      seed: 'self-test',
+      split: 'dev',
+    });
+    const checkRequest = checkRunner.requests.find((request) => request.image === 'node:20');
+    add(
+      'a during-run check is mounted on the run’s own workspace, not the image’s directory',
+      checkRequest?.workspace === workspaceFor(checkRoot, checkTask.manifest.id, 'B', 0),
+      `workspace ${String(checkRequest?.workspace)}`,
+    );
+
+    // 31-32. the authoring lint.
     const shippedLint = lintCorpus(root);
     add(
       'the shipped corpus passes the authoring lint',

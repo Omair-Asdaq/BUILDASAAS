@@ -86,10 +86,12 @@ class FakeModel implements PathModel {
 
 class FakeRunner implements SandboxRunner {
   readonly commands: string[][] = [];
+  readonly requests: SandboxRunRequest[] = [];
   constructor(private readonly exit: () => number = () => 0) {}
 
   run(request: SandboxRunRequest): Promise<SandboxRunResult> {
     this.commands.push([...request.command]);
+    this.requests.push(request);
     const exitCode = this.exit();
     return Promise.resolve({
       exitCode,
@@ -415,6 +417,36 @@ describe('authority', () => {
 
     expect((error as StageOutcome).message).toMatch(/policy deny for sandbox_exec/);
     expect(runner.commands).toEqual([]);
+  });
+});
+
+describe('a check runs in the run’s workspace (Phase L fix)', () => {
+  it('mounts the configured workspace, so the check sees the run’s tree and not the image’s', async () => {
+    const runner = new FakeRunner();
+    const { handlers } = buildAgentPath(
+      base({
+        runner,
+        config: {
+          image: 'node:20',
+          checks: [{ name: 'build', command: ['pnpm', 'build'] }],
+          workspacePath: '/roots/runs/run-path/workspace',
+          maxRevisions: 2,
+        },
+      }),
+    );
+
+    await handlers.test.run({ runId: 'run-path', stageKey: 'test', params: {}, span: span() });
+
+    expect(runner.requests[0]?.workspace).toBe('/roots/runs/run-path/workspace');
+  });
+
+  it('omits the mount when no workspace is configured, rather than defaulting one', async () => {
+    const runner = new FakeRunner();
+    const { handlers } = buildAgentPath(base({ runner }));
+
+    await handlers.test.run({ runId: 'run-path', stageKey: 'test', params: {}, span: span() });
+
+    expect(runner.requests[0]?.workspace).toBeUndefined();
   });
 });
 
