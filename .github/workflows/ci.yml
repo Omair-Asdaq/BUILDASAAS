@@ -93,3 +93,22 @@ jobs:
       # The real Compose provider against a real daemon: brings an image up, observes it by digest,
       # rolls back as a redeploy. The images are pinned to ones the runner can pull.
       - run: pnpm test:pkg @buildasaas/deployment
+
+  # The benchmark's own Docker-gated suite. `pnpm verify:db` walks only `packages/*` and `apps/*`, so
+  # without this job the acceptance image's only end-to-end proof — a real seed task scored by the real
+  # runner and image — would never run anywhere. The image is built first, because the suite scores
+  # against it rather than assuming it.
+  acceptance:
+    runs-on: ubuntu-latest
+    env:
+      LIVE_ACCEPTANCE_DOCKER: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @buildasaas/benchmark acceptance:image
+      - run: pnpm test:pkg @buildasaas/benchmark

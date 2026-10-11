@@ -99,13 +99,17 @@ assertion to the rows it created. Never `TRUNCATE` or `DELETE` a table another s
 `event_log`, `stage_effect` and the `knowledge_*` tables are all shared. Prefer counting your own rows
 over a global count.
 
-## The three CI jobs, and how much of them is verified locally
+## The four CI jobs, and how much of them is verified locally
 
 | Job | Steps | Verified locally? |
 |---|---|---|
 | `verify` | `install --frozen-lockfile`, build, typecheck, lint, test, `verify:db`, the db self-test, `verify:docs`, the docs self-test, `verify:benchmark` — with Postgres and Redis as service containers | **Yes** — every step has been run here against the same images and credentials the workflow declares |
 | `sandbox` | install, `pnpm test:pkg @buildasaas/sandbox` and `pnpm test:pkg @buildasaas/runtime` with `SANDBOX_DOCKER=1` | **Yes** — and running the sandbox suite found a real defect (R61) that had been invisible precisely because nothing ran it. 21 and 51 tests passed locally |
 | `deployment` | install, `pnpm test:pkg @buildasaas/deployment` with `DEPLOYMENT_DOCKER=1` | **Yes** — 58 passed locally, including the three Compose tests that bring an image up and observe it by digest |
+| `acceptance` | install, `pnpm --filter @buildasaas/benchmark acceptance:image`, then `pnpm test:pkg @buildasaas/benchmark` with `LIVE_ACCEPTANCE_DOCKER=1` | **Yes** — the image builds and the gated suite scores a real seed task with the real runner. Without this job no tier would run that suite: `pnpm verify:db` walks only `packages/*` and `apps/*` |
+
+`LIVE_ACCEPTANCE_DOCKER` is in `turbo.json`'s `globalEnv` for the same reason `DEPLOYMENT_DOCKER` is: a
+cached test result must not be replayed as if the gate had run.
 
 What remains unproven is the **runner**, not the commands: the GitHub-hosted environment, its Node 20
 toolchain (a local machine is likely to be newer), the `services:` container provisioning, and the
@@ -222,8 +226,10 @@ completion returns text and token counts, so it proves the guarded transport and
 ## Tier 5 — CI
 
 `.github/workflows/ci.yml` runs `install → build → typecheck → lint → test` with Postgres and Redis
-services, plus a separate `SANDBOX_DOCKER=1` job for the container suite. It is the only tier that
-runs on a clean machine, so a local pass is not a substitute for it.
+services, plus a separate `SANDBOX_DOCKER=1` job and a `DEPLOYMENT_DOCKER=1` job for the Docker-gated
+suites, and a `LIVE_ACCEPTANCE_DOCKER=1` job that builds the acceptance image and runs the benchmark's own
+Docker-gated suite — the one no other tier reaches. It is the only tier that runs on a clean machine, so a
+local pass is not a substitute for it.
 
 ## What each variable gates
 
@@ -234,5 +240,5 @@ runs on a clean machine, so a local pass is not a substitute for it.
 | `SANDBOX_DOCKER=1` | `packages/sandbox/src/docker.integration.test.ts` (pulls an image) and `packages/runtime/src/agent-path-sandbox.integration.test.ts` |
 | `DEPLOYMENT_DOCKER=1` | `packages/deployment/src/docker-compose.integration.test.ts` (brings a Compose service up) |
 | `LIVE_MODEL=1` | `packages/model-gateway/src/live.test.ts` |
-| `LIVE_ACCEPTANCE_DOCKER=1` | `benchmark/src/acceptance-image.integration.test.ts` — scores a real seed task with the real acceptance image (build it first: `pnpm --filter @buildasaas/benchmark acceptance:image`; it is not discovered by `pnpm verify:db`, which walks only `packages/*` and `apps/*`) |
+| `LIVE_ACCEPTANCE_DOCKER=1` | `benchmark/src/acceptance-image.integration.test.ts` — scores a real seed task with the real acceptance image (build it first: `pnpm --filter @buildasaas/benchmark acceptance:image`; it is not discovered by `pnpm verify:db`, which walks only `packages/*` and `apps/*`). The `acceptance` CI job runs exactly this |
 | `MODEL_API_KEY` / `MODEL_BASE_URL` / `MODEL_NAME` | app gateway configuration (`apps/orchestrator/src/config.ts`) |

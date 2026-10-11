@@ -185,7 +185,10 @@ exists to measure) **and** a stated budget.
   score. The end-to-end proof is `benchmark/src/acceptance-image.integration.test.ts`, gated behind
   `LIVE_ACCEPTANCE_DOCKER=1`: it scores a real seed task with the real runner and image, and shows the suite
   **failing against the unfixed snapshot at the assertion** (not at an unresolved import) and **passing
-  against a correct implementation** with the corpus on disk unchanged. **A suite must reach a fixture by
+  against a correct implementation** with the corpus on disk unchanged. The `acceptance` job in
+  `.github/workflows/ci.yml` builds the image and runs exactly that suite, because `pnpm verify:db` walks
+  only `packages/*` and `apps/*` and would otherwise leave the image's only end-to-end proof unexecuted.
+  **A suite must reach a fixture by
   an import, or by a path built from `fileURLToPath(import.meta.url)` — never by a relative string handed
   to the code under test**, which the container resolves against its working directory (`/workspace`) and
   not against the acceptance file. `benchmark/src/acceptance-fixtures.ts` audits every declared suite for
