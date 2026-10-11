@@ -314,8 +314,10 @@ time. 3 dev tasks × 1 repeat, `--environment sandbox`, `LIVE_AGENT_MAX_REVISION
   hidden acceptance. C's ablation reproduces the baseline's shape — all three `unresolved`, because a
   reviewer of the coder's own declared family is never independent.
 - **A route cap that is generous for the producer is not generous for the reviewer.** 004's run is a
-  **budget stop on the reviewer's route after 145 s of revisions**, not a capability verdict, and the
-  producer's own route never came near its cap (004 spent `$0.0170` in total). At the pinned `$0.09/$
+  **budget stop on the reviewer's route after 145 s of revisions**, and its workspace *also* failed 1 of its 3
+  hidden assertions — so this one run is **both** a budget stop and a capability failure, unlike the deepseek
+  pilot's B, whose code satisfied its acceptance before the cap cut the run off. The producer's own route
+  never came near its cap (004 spent `$0.0170` in total). At the pinned `$0.09/$
   0.30` the reviewer's one-request reservation would have been `$0.0098`, so this is a consequence of the
   substitution rather than of the cap's design.
 - **A failed check now names its cause.** `tsc` writes its diagnostics to **stdout**, so the during-run
@@ -329,7 +331,7 @@ time. 3 dev tasks × 1 repeat, `--environment sandbox`, `LIVE_AGENT_MAX_REVISION
 |---|---|---|---|---|---|
 | A | 0.3333 | 1.0 | 34,461 | $0.00417353 | 004 **succeeded**; 005a's suite collected 0 tests; 006b failed 2 of 3 assertions |
 | B | 0.3333 | 0.3333 | 37,721 | $0.00462153 | 004 succeeded; 005a and 006b failed the during-run check (`exited 2`) |
-| C (real reviewer) | 0 | 0.3333 | 69,064 | $0.03022101 | 004 `failed` — reviewer route cap exceeded; 005a `unresolved`, 2 revisions rejected; 006b failed 2 of 3 assertions |
+| C (real reviewer) | 0 | 0.3333 | 69,064 | $0.03022101 | 004 `failed` — the reviewer route's own cap was exceeded *and* its acceptance failed 1 of 3; 005a `unresolved`, 2 revisions rejected; 006b failed 2 of 3 assertions |
 | C `no-independent-reviewer` | 0 | 0 | 53,896 | $0.00642148 | all three `unresolved`, revision bound exhausted; 004's acceptance passed anyway |
 | calibration (B) | **1 — PASSED** | 1.0 | 5,059 | $0.00057047 | none: the harness can record a pass |
 
