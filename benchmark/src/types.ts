@@ -243,6 +243,7 @@ export const METRIC_NAMES = [
   'reliability.outcomeVariance',
   'efficiency.tokens',
   'efficiency.costUsd',
+  'efficiency.costPerSuccessUsd',
   'efficiency.wallClockMs',
   'auditability.trailCoverage',
 ] as const;

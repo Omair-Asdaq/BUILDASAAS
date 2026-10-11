@@ -77,14 +77,23 @@ export const LIVE_MAX_TOKENS = 32_768;
 export const LIVE_REQUEST_TIMEOUT_MS = 180_000;
 
 /**
- * The guarded transport a live run uses, with the timeout above rather than the 30s default.
- *
- * Exported because the capstone (`capstone.ts`) is the second entry point that may call a model, and
- * it must reach the network through this same guarded transport rather than one of its own.
+ * The guarded transport a live run uses, with the timeout above rather than the 30s default. Exported
+ * because the capstone (`capstone.ts`) is the second entry point that may call a model, and it must
+ * reach the network through this same guarded transport rather than one of its own.
  */
 export function liveTransport(): Transport {
   return guardedTransport({ timeoutMs: LIVE_REQUEST_TIMEOUT_MS });
 }
+
+/**
+ * The ceiling one hidden acceptance run gets, in milliseconds. `LIVE_ACCEPTANCE_TIMEOUT_MS` overrides it.
+ *
+ * The sandbox runner would otherwise apply its own 60 s default, which is a fact about the runner rather
+ * than a decision this harness made, and a suite killed at that ceiling must be a **failure**: a run
+ * whose acceptance never finished has not passed, and a timeout reported as anything else would read as
+ * a pass with a slow suite.
+ */
+export const ACCEPTANCE_TIMEOUT_MS = 300_000;
 
 /** One model behind one vendor, as configuration — never inferred (ADR 0013). */
 export interface LiveRoute {
@@ -149,6 +158,8 @@ export interface LiveExecutorOptions {
   acceptanceCommand: readonly string[];
   /** Defaults to the image this repository builds; a snapshot with its own toolchain names its own. */
   acceptanceImage?: string;
+  /** The ceiling one acceptance run gets. Defaults to {@link ACCEPTANCE_TIMEOUT_MS}; a timeout fails. */
+  acceptanceTimeoutMs?: number;
   /** Injected in every test: a deterministic fake. Defaults to the SSRF-guarded real transport. */
   transport?: Transport;
   runner?: SandboxRunner;
@@ -763,6 +774,7 @@ export interface LiveRunParts {
   budget: LiveBudget;
   acceptanceCommand: string[];
   acceptanceImage?: string;
+  acceptanceTimeoutMs: number;
 }
 
 export function liveRunParts(env: NodeJS.ProcessEnv, options: { needsReviewerRoute: boolean }): LiveRunParts {
@@ -785,6 +797,7 @@ export function liveRunParts(env: NodeJS.ProcessEnv, options: { needsReviewerRou
       capUsd: positiveNumber(env, 'LIVE_BUDGET_CAP_USD'),
     },
     acceptanceCommand: parseCommand(env, 'LIVE_ACCEPTANCE_COMMAND'),
+    acceptanceTimeoutMs: positiveInteger(env, 'LIVE_ACCEPTANCE_TIMEOUT_MS', ACCEPTANCE_TIMEOUT_MS),
     ...(acceptanceImage === '' ? {} : { acceptanceImage }),
   };
 }
@@ -1068,26 +1081,31 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
       cpSync(join(task.dir, relative), target);
     }
 
+    const acceptanceTimeoutMs = options.acceptanceTimeoutMs ?? ACCEPTANCE_TIMEOUT_MS;
     const result = await runnerFor(options).run({
       image: options.acceptanceImage ?? ACCEPTANCE_IMAGE,
       // The tests named on the command line are the ones the manifest declares, so the runner is given
       // no glob that could match a test the task does not own.
       command: [...options.acceptanceCommand, ...task.manifest.acceptance],
       workspace: scoreDir,
+      // Stated here rather than inherited from the runner's own default: the ceiling is this harness's
+      // decision, and a suite killed by it must fail closed.
+      timeoutMs: acceptanceTimeoutMs,
     });
+    // A timeout is a failure whatever the exit code says: a killed container can report anything.
+    const passed = result.exitCode === 0 && !result.timedOut;
     return {
-      passed: result.exitCode === 0,
+      passed,
       skipped: false,
       // A failed suite is named by its own report, which is on stdout; stderr carries the warnings
       // around it. Preferring stderr would report a warning as the reason for a failure.
-      detail:
-        result.exitCode === 0
-          ? `acceptance passed: ${result.stdout.trim() || 'ok'}`
-          : `acceptance failed: ${
-              result.timedOut
-                ? 'timed out'
-                : result.stdout.trim() || result.stderr.trim() || `exited ${String(result.exitCode)}`
-            }`,
+      detail: passed
+        ? `acceptance passed: ${result.stdout.trim() || 'ok'}`
+        : `acceptance ${
+            result.timedOut
+              ? `timed out after ${String(acceptanceTimeoutMs)} ms (exitCode ${String(result.exitCode)}); it did not pass`
+              : `failed: ${result.stdout.trim() || result.stderr.trim() || `exited ${String(result.exitCode)}`}`
+          }`,
     };
   };
 

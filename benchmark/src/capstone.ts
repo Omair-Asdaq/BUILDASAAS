@@ -105,6 +105,8 @@ export interface CapstoneLiveExecution {
   budget: LiveBudget;
   maxRevisions?: number;
   maxTokens?: number;
+  /** The ceiling one acceptance run gets, when the caller wants something other than the default. */
+  acceptanceTimeoutMs?: number;
   /**
    * Absent for a real live capstone, which runs its checks in Docker. Present only when a test injects
    * one, so no test of this module needs a Docker daemon.
@@ -386,6 +388,9 @@ async function runScenario(
     ...(routes.reviewer === undefined ? {} : { reviewer: routes.reviewer }),
     budget,
     acceptanceCommand: [...acceptanceCommand],
+    ...(execution.mode === 'live' && execution.acceptanceTimeoutMs !== undefined
+      ? { acceptanceTimeoutMs: execution.acceptanceTimeoutMs }
+      : {}),
     transport,
     ...(runner === undefined ? {} : { runner }),
     approvals: gate,

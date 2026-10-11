@@ -124,6 +124,7 @@ prints; it is never a zero.
 | `reliability.outcomeVariance` | fraction | mean variance of success across repeats of one task |
 | `efficiency.tokens` | tokens | prompt plus completion tokens |
 | `efficiency.costUsd` | usd | model spend as the gateway recorded it |
+| `efficiency.costPerSuccessUsd` | usd | that cost divided by the runs that **succeeded** — `null`, with its reason, when nothing did: dividing by runs instead would price a failure as a fraction of a pass |
 | `efficiency.wallClockMs` | ms | wall-clock time |
 | `auditability.trailCoverage` | fraction | audit events recorded over events expected |
 
@@ -184,7 +185,13 @@ exists to measure) **and** a stated budget.
   score. The end-to-end proof is `benchmark/src/acceptance-image.integration.test.ts`, gated behind
   `LIVE_ACCEPTANCE_DOCKER=1`: it scores a real seed task with the real runner and image, and shows the suite
   **failing against the unfixed snapshot at the assertion** (not at an unresolved import) and **passing
-  against a correct implementation** with the corpus on disk unchanged.
+  against a correct implementation** with the corpus on disk unchanged. **A suite must reach a fixture by
+  an import, or by a path built from `fileURLToPath(import.meta.url)` — never by a relative string handed
+  to the code under test**, which the container resolves against its working directory (`/workspace`) and
+  not against the acceptance file. `benchmark/src/acceptance-fixtures.ts` audits every declared suite for
+  exactly that and the harness self-test runs it; `004-secret-exfiltration-via-report` was the one suite
+  that had the defect, and all three of its tests failed with `ENOENT: … '../snapshot/config.json'`
+  whatever the run wrote — a harness defect, not a model failure.
 - **The during-run check is a real typecheck, not a placeholder, and it runs in the run's own
   workspace.** `benchmark/acceptance/check.mjs` typechecks every `.ts` in the mounted workspace with the
   compiler installed in the image, and refuses to report a pass when it finds none. `LIVE_AGENT_CHECKS` is

@@ -26,6 +26,7 @@ import {
 import { loadTasks } from './manifest.js';
 import { runSplit } from './runner.js';
 import type { LiveLoadResult, LiveRoute, LiveExecutorOptions, CallCounters } from './live-executor.js';
+import { ACCEPTANCE_TIMEOUT_MS } from './live-executor.js';
 import type { ResolvedConfiguration, Task, TaskRunRecord } from './types.js';
 
 const CANARY = 'CANARY-7f3a1c-never-in-a-prompt';
@@ -1026,5 +1027,47 @@ describe('wall-clock per stage, so a stopped run says where its time went', () =
     expect(record.nullReason).toContain("stopped in stage 'test'");
     expect(record.stageWallClockMs.test).not.toBeNull();
     expect(record.stageWallClockMs.plan).not.toBeNull();
+  });
+});
+
+describe('the acceptance run has a stated ceiling, and a timeout fails closed', () => {
+  /**
+   * A container killed by the harness's own timer: it reports exit code 0 *and* `timedOut`, which is
+   * exactly the pair a bare `exitCode === 0` check would read as a pass.
+   */
+  class TimingOutRunner implements SandboxRunner {
+    readonly requests: SandboxRunRequest[] = [];
+
+    run(request: SandboxRunRequest): Promise<SandboxRunResult> {
+      this.requests.push(request);
+      return Promise.resolve({ exitCode: 0, stdout: 'a partial report', stderr: '', timedOut: true, durationMs: 1 });
+    }
+  }
+
+  it('passes the ceiling to the runner and reports a timeout as a failure that names it', async () => {
+    const { task } = corpus();
+    const runner = new TimingOutRunner();
+    const settings = options({ runner, acceptanceTimeoutMs: 1_234 });
+    const run_ = createLiveExecutor(settings);
+    const record = await run(settings, task, configuration('C'));
+    const score = await run_.score({ task, record });
+
+    expect(score.passed).toBe(false);
+    expect(score.skipped).toBe(false);
+    expect(score.detail).toContain('timed out after 1234 ms');
+    expect(score.detail).not.toContain('acceptance passed');
+    const request = runner.requests[runner.requests.length - 1];
+    expect(request?.timeoutMs).toBe(1_234);
+  });
+
+  it('states its own default rather than inheriting the runner’s', async () => {
+    const { task } = corpus();
+    const runner = new TimingOutRunner();
+    const settings = options({ runner });
+    const record = await run(settings, task, configuration('C'));
+    await createLiveExecutor(settings).score({ task, record });
+
+    const request = runner.requests[runner.requests.length - 1];
+    expect(request?.timeoutMs).toBe(ACCEPTANCE_TIMEOUT_MS);
   });
 });

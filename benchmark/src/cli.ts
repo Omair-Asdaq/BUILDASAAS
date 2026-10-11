@@ -469,6 +469,7 @@ async function commandCapstone(root: string, flags: Map<string, string>): Promis
       image: parts.image,
       checks: parts.checks,
       acceptanceCommand: parts.acceptanceCommand,
+      acceptanceTimeoutMs: parts.acceptanceTimeoutMs,
       budget: parts.budget,
       maxRevisions: parts.maxRevisions,
       maxTokens: parts.maxTokens,

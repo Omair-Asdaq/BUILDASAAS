@@ -222,3 +222,40 @@ describe('the metric set', () => {
     expect(names.some((name) => /accuracy|precision|recall|f1/i.test(name))).toBe(false);
   });
 });
+
+describe('cost per success, not only cost per run', () => {
+  const failed = {
+    outcome: 'failed' as const,
+    acceptance: { passed: false, skipped: false, detail: 'the hidden suite failed' },
+  };
+
+  it('divides the selection’s cost by the runs that actually succeeded', () => {
+    const metrics = computeMetrics([
+      record({
+        taskId: 'a',
+        efficiency: { tokensIn: 10, tokensOut: 10, reasoningTokens: null, costUsd: 0.3, wallClockMs: 3 },
+      }),
+      record({
+        taskId: 'b',
+        ...failed,
+        efficiency: { tokensIn: 10, tokensOut: 10, reasoningTokens: null, costUsd: 0.1, wallClockMs: 1 },
+      }),
+    ]);
+
+    // Two runs cost $0.40; one of them succeeded, so a success cost $0.40 — and cost per *run*, which
+    // would say $0.20, would price the failure as though it were half a pass.
+    expect(value(metrics, 'efficiency.costUsd')).toBeCloseTo(0.4, 10);
+    expect(value(metrics, 'efficiency.costPerSuccessUsd')).toBeCloseTo(0.4, 10);
+  });
+
+  it('reports no cost per success when nothing succeeded, rather than a number that reads like one', () => {
+    const metrics = computeMetrics([
+      record({ taskId: 'a', ...failed }),
+      record({ taskId: 'b', ...failed }),
+    ]);
+
+    expect(value(metrics, 'efficiency.costPerSuccessUsd')).toBeNull();
+    expect(reason(metrics, 'efficiency.costPerSuccessUsd')).toContain('no run succeeded');
+    expect(metrics.findings.join(' ')).toContain('efficiency.costPerSuccessUsd has no data');
+  });
+});

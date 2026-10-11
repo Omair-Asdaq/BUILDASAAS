@@ -167,9 +167,20 @@ export function computeMetrics(records: readonly TaskRunRecord[]): BenchmarkMetr
   const varianceMetric = outcomeVariance(records);
   findings.push(...varianceMetric.findings);
 
+  const totalCostUsd = sum(records.map((r) => r.efficiency.costUsd));
+  const successes = records.filter(runSucceeded).length;
   const efficiencyMetrics: Metric[] = [
     metric('efficiency.tokens', 'tokens', sum(records.map((r) => r.efficiency.tokensIn + r.efficiency.tokensOut))),
-    metric('efficiency.costUsd', 'usd', sum(records.map((r) => r.efficiency.costUsd))),
+    metric('efficiency.costUsd', 'usd', totalCostUsd),
+    // Cost per **success**, not only cost per run: the cost of a pass is the number an owner spends
+    // against, and a cheap configuration that passes nothing has no cost per success at all. Dividing
+    // total cost by runs and calling it efficiency would make failure look like a bargain.
+    metric(
+      'efficiency.costPerSuccessUsd',
+      'usd',
+      successes === 0 ? null : totalCostUsd / successes,
+      'no run succeeded, so there is no cost per success: dividing by runs would price a failure as a pass',
+    ),
     metric('efficiency.wallClockMs', 'ms', sum(records.map((r) => r.efficiency.wallClockMs))),
   ];
 
