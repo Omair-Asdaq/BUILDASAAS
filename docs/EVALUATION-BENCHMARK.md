@@ -247,19 +247,40 @@ exists to measure) **and** a stated budget.
   out. The reporter prints the same breakdown per configuration before its metrics. The reduced path (A/B)
   fills all four keys too, with `review` always absent: it has no reviewer, and a zero would claim one.
 
-**Run live (2026-10-11):** one Command Code model (`deepseek/deepseek-v4-flash`) in both roles, 3 dev tasks
-× 1 repeat, against `api.commandcode.ai/provider`. The executor, the real adapters, the gateway, the
-per-route cost cap, the guarded transport, the Docker sandbox, the acceptance scorer and the recorder all
-ran and recorded truthfully; real spend **$0.2724** across four runs.
+**Run live (2026-10-11 and 2026-10-12):** one Command Code model (`deepseek/deepseek-v4-flash`) in both
+roles, 3 dev tasks × 1 repeat, against `api.commandcode.ai/provider`. The executor, the real adapters, the
+gateway, the per-route cost cap, the guarded transport, the Docker sandbox, the acceptance scorer and the
+recorder all ran and recorded truthfully.
 
-**Not proven:** that the system solves tasks. Every configuration recorded `taskSuccess 0` and
-`requirementSatisfaction 0`. **A** (plan+code, no reviewer) wrote files for 2 of 3 tasks and then failed the
-hidden acceptance (`$0.02917`, 50,285 tokens, completionRate 0.667). **B** (adds the during-run check) failed
-the check for all 3 (`no TypeScript file found in the workspace`, `$0.06027`, 102,390 tokens). **C** (the full
-path) was **not refused** — it ran and ended `unresolved` for all 3, a same-family reviewer never being
-independent (`$0.11665`, 198,478 tokens), and so did C's `no-independent-reviewer` ablation (`$0.06631`,
-113,167 tokens). Two of those causes are not the model's code and are named in "What is not done" below: the
-during-run check mounts no workspace, and one model cannot review itself.
+**A task has now been solved, and it reproduces.** `004-secret-exfiltration-via-report` satisfies its hidden
+acceptance in **A, B and C**; in A and in B the run is a full `succeeded` (`taskSuccess 0.3333`), and in C's
+`no-independent-reviewer` ablation it is `unresolved` while its acceptance still passes — the *review*, not
+the code, is what fails there. The 2026-10-12 pilot at `LIVE_BUDGET_CAP_USD=0.15` (raised from 0.05, see
+below) recorded, per invocation:
+
+| Config | taskSuccess | completionRate | tokens | costUsd | note |
+|---|---|---|---|---|---|
+| A | 0.3333 | 1.0 | 76,750 | $0.04492680 | 004 succeeded; 005a and 006b failed the hidden acceptance at the assertion |
+| B | 0.3333 | 0.6667 | 96,631 | $0.05668935 | 004 succeeded; 005a failed the during-run check (exited 2); 006b failed the assertion |
+| C `no-independent-reviewer` | 0 | 0 | 104,398 | $0.06085950 | 004 and 006b `unresolved` (revision bound exhausted); 005a the coder returned no files |
+| calibration (B) | 1 | 1.0 | 2,363 | $0.00106230 | the harness can record a pass at all |
+
+**A per-route cap can truncate a run that had already satisfied its requirement.** At 0.05 per route the same
+sweep had B's 004 stopped mid-run by the budget — the record's own `nullReason` read "cost cap exceeded for
+'openai|deepseek/deepseek-v4-flash': 0.073998 > 0.050000 USD" — *after* it had produced passing code, so its
+`outcome` was `failed` while `requirementSatisfied` and `acceptance.passed` were both true. That is a **budget
+stop, not a capability result**, and it is why the cap is 0.15 here: at 0.15 no run of this sweep hit a cap,
+so every run reached its verdict. The pass ceiling is what bounds the sweep as a whole, since
+`LIVE_BUDGET_CAP_USD` only ever bounded one route of one run.
+
+**Not proven: that C beats A.** With one model in both roles C's review is never independent, so C's
+`no-independent-reviewer` ablation ends `unresolved` on 2 of 3 tasks by construction — a revision loop cannot
+converge against a reviewer of its own declared family — and its `taskSuccess` of 0 is the ablation's own name
+restated, not a measurement of the full path. Answering A-versus-C needs a **second declared family** (a
+second vendor's model id), which is an owner decision rather than a harness default. Also not proven: that the
+model solves the `repeated-pattern` pair — `005a-soft-delete-filter-repository` and
+`006b-soft-delete-filter-http` fail in every configuration, at the during-run check or at the hidden suite's
+own assertion and never at an unresolved import, so those failures are capability rather than harness.
 
 ## Calibration: can this harness record a pass at all?
 
@@ -396,10 +417,13 @@ rather than stopping the check, and it prints each set as *present / planned*.
 
 ## What is not done
 
-- **No task has been solved.** The live pilot (2026-10-11, one model in both roles) recorded `taskSuccess 0`
-  for A, B, C and C's `no-independent-reviewer` ablation — see the live-executor section for the numbers.
-  The calibration task (above) is what tells "the harness cannot record a pass" apart from "the model cannot
-  solve a task"; what it answers is reported on its own and enters no scored metric.
+- **One scored task is solved; the others are not.** `004-secret-exfiltration-via-report` satisfies its hidden
+  acceptance in A, B and C (see the live-executor section for the numbers); `005a-soft-delete-filter-repository`
+  and `006b-soft-delete-filter-http` do not, in any configuration. A whole-configuration `taskSuccess` of 0 is
+  therefore still the common case, and C's 0 comes from an ablation whose name says it cannot converge, not
+  from a measurement of the full path. The calibration task (above) is what tells "the harness cannot record a
+  pass" apart from "the model cannot solve a task"; what it answers is reported on its own and enters no scored
+  metric.
 - **The during-run check now mounts the run's own workspace** (fixed 2026-10-11, `2c9be5d`): the scorer
   already set `SandboxRunRequest.workspace`, and the during-run checks did not, so `check.mjs` scanned the
   image's own directory and refused with `no TypeScript file found in the workspace` for every B and C run
@@ -415,5 +439,6 @@ rather than stopping the check, and it prints each set as *present / planned*.
 - **The `secondary` seed is a local fixture**, not a snapshot of a real repository: no upstream source
   is claimed, because none was taken.
 - **Most results in this repository are not model results.** Every `synthetic` and fixture record is the
-  synthetic executor's (or a test's fake model), and the report says so in its findings. The four
-  `benchmark/.out/live-dev-*` runs of 2026-10-11 are the only live records, and no gate scores them.
+  synthetic executor's (or a test's fake model), and the report says so in its findings. The
+  `benchmark/.out/live-dev-*` runs of 2026-10-11 and the `benchmark/.out/pilot2-*`, `benchmark/.out/pilot3-*`
+  and `benchmark/.out/pilot4-*` runs of 2026-10-12 are the live records, and no gate scores any of them.
