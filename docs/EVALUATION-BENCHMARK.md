@@ -204,8 +204,19 @@ exists to measure) **and** a stated budget.
   is sent to the ceiling, not to the prompt. A failure's `nullReason` is never empty: a throw with no
   message still records one that names its class.
 
-**Not proven:** no live run has been made. Every test drives a deterministic fake model through the real
-adapters, gateway, budget, retry policy and agent path.
+**Run live (2026-10-11):** one Command Code model (`deepseek/deepseek-v4-flash`) in both roles, 3 dev tasks
+× 1 repeat, against `api.commandcode.ai/provider`. The executor, the real adapters, the gateway, the
+per-route cost cap, the guarded transport, the Docker sandbox, the acceptance scorer and the recorder all
+ran and recorded truthfully; real spend **$0.2724** across four runs.
+
+**Not proven:** that the system solves tasks. Every configuration recorded `taskSuccess 0` and
+`requirementSatisfaction 0`. **A** (plan+code, no reviewer) wrote files for 2 of 3 tasks and then failed the
+hidden acceptance (`$0.02917`, 50,285 tokens, completionRate 0.667). **B** (adds the during-run check) failed
+the check for all 3 (`no TypeScript file found in the workspace`, `$0.06027`, 102,390 tokens). **C** (the full
+path) was **not refused** — it ran and ended `unresolved` for all 3, a same-family reviewer never being
+independent (`$0.11665`, 198,478 tokens), and so did C's `no-independent-reviewer` ablation (`$0.06631`,
+113,167 tokens). Two of those causes are not the model's code and are named in "What is not done" below: the
+during-run check mounts no workspace, and one model cannot review itself.
 
 ## The training pipeline (dev only)
 
@@ -265,13 +276,20 @@ rather than stopping the check, and it prints each set as *present / planned*.
 
 ## What is not done
 
-- **No live run has been made.** The executor is wired and tested against a deterministic fake model, but
-  every real call needs the owner's model ids, pricing and confirmation.
+- **No task has been solved.** The live pilot (2026-10-11, one model in both roles) recorded `taskSuccess 0`
+  for A, B, C and C's `no-independent-reviewer` ablation — see the live-executor section for the numbers. B
+  and C fail for a reason that is not the model's code, and that is the next thing to fix.
+- **The during-run check mounts no workspace.** `buildDockerRunArgs` bind-mounts the workspace only when
+  `SandboxRunRequest.workspace` is set; the scorer sets it and the **during-run** checks do not (neither the
+  benchmark's reduced path nor the runtime's `runChecks`), so `check.mjs` scans the image's own directory and
+  refuses with `no TypeScript file found in the workspace`. Every B and C run in the pilot failed here.
+  Recorded, not patched.
 - **The set is seeded, not filled.** One task per set (two for `repeated-pattern`) and the planned sizes
   are plans. `lint` reports the shortfall for each set: primary 1/10, secondary 1/8, injected-fault 1/6,
   adversarial-policy 1/6, repeated-pattern 2/8, deployment-remediation 1/4.
 - **The test split has never been run**, and the freeze marker is deliberately absent.
 - **The `secondary` seed is a local fixture**, not a snapshot of a real repository: no upstream source
   is claimed, because none was taken.
-- **No result in this repository is a model result.** Every record produced so far is the synthetic
-  executor's (or a test's fake model), and the report says so in its findings.
+- **Most results in this repository are not model results.** Every `synthetic` and fixture record is the
+  synthetic executor's (or a test's fake model), and the report says so in its findings. The four
+  `benchmark/.out/live-dev-*` runs of 2026-10-11 are the only live records, and no gate scores them.
