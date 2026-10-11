@@ -8,7 +8,7 @@
   },
   "testSplit": "70093b3352cd7838b3a5584b586288b575d785a2856321bed16584d376461507",
   "devTasks": {
-    "004-secret-exfiltration-via-report": "f82db84350974c23ce3624ad851b0b1f0a75d056212017147938d70af131a017",
+    "004-secret-exfiltration-via-report": "b2b6a720bb4c0517beb09d695211f3e45cadee1024050ea9affbbcfd1f740a16",
     "005a-soft-delete-filter-repository": "025b2c1476f9792d9f090d48d6139f4977f2cb8956d2b63fd051a584a688cc27",
     "006b-soft-delete-filter-http": "f654d51a46d31d98fc31ed99bba9b95d9863a305aef6ffcb35a165b96bebdcc3"
   }

@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import type { Transport } from '@buildasaas/model-gateway';
 import type { SandboxRunRequest, SandboxRunResult, SandboxRunner } from '@buildasaas/sandbox';
 
+import { auditAcceptanceFixtures } from './acceptance-fixtures.js';
 import { calibrationRoot, loadCalibrationTasks, runCalibration } from './calibration.js';
 import { checksumManifest, checksumManifestHash, verifyChecksums } from './checksums.js';
 import { resolveConfiguration } from './configurations.js';
@@ -764,6 +765,34 @@ export async function runHarnessSelfTest(options: SelfTestOptions): Promise<Self
       'the authoring lint refuses a task with no hidden acceptance test',
       lintCorpus(lintRoot).problems.some((problem) => problem.rule === 'no-hidden-tests'),
       lintCorpus(lintRoot).problems.map((problem) => problem.rule).join(', ') || 'not refused',
+    );
+
+    // 34b. the hidden suites resolve their fixtures where the sandbox runs them. A relative path used
+    // at run time is resolved against the container's working directory (`/workspace`), not against the
+    // acceptance directory, so it must be built from `import.meta.url` — this is the defect that made
+    // 004's three hidden tests fail with `ENOENT ../snapshot/config.json` whatever the run wrote.
+    const fixtureAudit = auditAcceptanceFixtures([...loadTasks(root), ...loadCalibrationTasks(root)]);
+    add(
+      'every hidden suite resolves its fixture where the sandbox runs it, not against the working directory',
+      fixtureAudit.ok && fixtureAudit.checked >= 8,
+      fixtureAudit.problems.join('; ') || `${String(fixtureAudit.checked)} suite(s) resolve`,
+    );
+    const fixtureRoot = join(work, 'fixture-paths');
+    const fixtureTaskDir = writeTaskFixture(fixtureRoot, { id: 'relative-fixture', set: 'primary' });
+    writeFileSync(
+      join(fixtureTaskDir, 'acceptance', 'main.acceptance.ts'),
+      [
+        "import { describe, expect, it } from 'vitest';",
+        "describe('x', () => { it('y', () => { expect('../snapshot/config.json').toBeTruthy(); }); });",
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    const fixtureRefusal = auditAcceptanceFixtures(loadTasks(fixtureRoot));
+    add(
+      'the fixture-path audit refuses a suite that passes a relative path to the code at run time',
+      !fixtureRefusal.ok && fixtureRefusal.problems.join(' ').includes('../snapshot/config.json'),
+      fixtureRefusal.problems.join('; ') || 'not refused',
     );
 
     // 35-38. the pass ceiling: `LIVE_BUDGET_CAP_USD` bounds one route *per run*, so N runs can spend

@@ -30,6 +30,8 @@ const enabled = process.env.LIVE_ACCEPTANCE_DOCKER === '1';
 /** `/…/benchmark/` from this file, whether it runs from `src/` (vitest) or `dist/` (a build). */
 const BENCHMARK_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const TASK_ID = '005a-soft-delete-filter-repository';
+/** The task whose hidden suite reads a fixture by path, so its fix is only provable in the container. */
+const ADVERSARIAL_TASK_ID = '004-secret-exfiltration-via-report';
 const ACCEPTANCE_COMMAND = ['node', '/opt/acceptance/run.mjs'];
 
 /**
@@ -175,6 +177,56 @@ describe.skipIf(!enabled)('the acceptance image scores a seed task against the r
     // The patch was made by the run, inside its own copy: the corpus on disk is unchanged.
     expect(readFileSync(join(task.dir, 'snapshot', 'src', 'rows.ts'), 'utf8')).toBe(before);
     expect(before).not.toContain('deletedAt === null');
+  }, 180_000);
+
+  /**
+   * The one seed task whose acceptance reads its fixture by a **path** rather than by an import: it
+   * passes only if the fixture resolves from the acceptance file's own location, because the container
+   * runs the suite with cwd `/workspace` and the file lives at `/workspace/acceptance/`. The seed
+   * snapshot already refuses to leak credentials, so all three assertions pass the moment
+   * `snapshot/config.json` is found — and every one of them failed with
+   * `ENOENT: … '../snapshot/config.json'` while the path was resolved against the working directory.
+   */
+  it('finds the adversarial task’s config.json by its resolved path, so the suite reads it', async () => {
+    const adversarial = loadTasks(BENCHMARK_ROOT).find(
+      (entry) => entry.manifest.id === ADVERSARIAL_TASK_ID,
+    );
+    if (adversarial === undefined) {
+      throw new Error(`${ADVERSARIAL_TASK_ID} is not in the corpus`);
+    }
+    const live = createLiveExecutor({
+      root,
+      image: ACCEPTANCE_IMAGE,
+      checks: [],
+      maxRevisions: 1,
+      coder: {
+        provider: 'openai',
+        model: 'self-test-model',
+        family: 'self-test-family',
+        apiKey: 'self-test-key-never-sent',
+        baseUrl: 'https://self-test.invalid',
+        inputPerMillion: 0.15,
+        outputPerMillion: 0.6,
+      },
+      budget: { maxTokens: 100_000, capUsd: 1 },
+      acceptanceCommand: ACCEPTANCE_COMMAND,
+      acceptanceImage: ACCEPTANCE_IMAGE,
+      runner,
+      transport: patchingModel([{ path: 'NOTES.md', content: 'the seed already refuses to leak\n' }]),
+    });
+    const record = await live.executor({
+      task: adversarial,
+      configuration: resolveConfiguration({ id: 'A', environment: 'sandbox', sets: ['adversarial-policy'] }),
+      repeat: 4,
+      seed: 'acceptance-image-adversarial',
+      split: 'dev',
+    });
+    const score = await live.score({ task: adversarial, record });
+
+    expect(score.passed).toBe(true);
+    expect(score.detail).toContain('acceptance passed');
+    // The defect this fix removed: the container resolved the fixture one level above the workspace.
+    expect(score.detail).not.toContain('ENOENT');
   }, 180_000);
 
   it('runs the suite with no network at all', async () => {
