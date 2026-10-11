@@ -191,6 +191,18 @@ exists to measure) **and** a stated budget.
   record), so the numbers come from where the events happen rather than from the gateway's own report.
 - **Nothing is inflated.** The record carries `executor`; a live record says `live`, a synthetic one says
   `synthetic`, and only `live` suppresses the "no model answered" finding.
+- **A reasoning model needs a large ceiling and a constrained output.** `LIVE_MAX_TOKENS` (default 32768,
+  overridable with `LIVE_AGENT_MAX_TOKENS`, an integer ≥ 1) is the `max_tokens` every live completion
+  gets: reasoning tokens are charged against it, so a whole-file payload and the reasoning that produced
+  it share one number, and at 16384 a coder's reply came back truncated (`Unterminated string in JSON`).
+  The coder's call opts into the provider's JSON mode (`response_format: {"type":"json_object"}`, which
+  the instruction's own word "JSON" is there for); the plan's reply is prose and the reviewer's is a tiny
+  object, so neither opts in.
+- **A truncated reply, an empty one and a malformed one are three different failures.** The provider's own
+  `finish_reason` is carried out on the result (`length`/`max_tokens` mean the ceiling was reached), and
+  the coder's parse refuses a truncated reply as *incomplete* — never as "no JSON object" — so the reader
+  is sent to the ceiling, not to the prompt. A failure's `nullReason` is never empty: a throw with no
+  message still records one that names its class.
 
 **Not proven:** no live run has been made. Every test drives a deterministic fake model through the real
 adapters, gateway, budget, retry policy and agent path.

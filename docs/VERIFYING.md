@@ -46,7 +46,7 @@ It runs inside `pnpm verify`, so it needs nothing extra.
 ## The benchmark harness self-test (`pnpm verify:benchmark`)
 
 The benchmark harness has the same obligation as any other gate: a check nobody has seen fail is not
-evidence. Its self-test (26 checks as of Phase L5, 28 with the authoring lint) drives the harness's
+evidence. Its self-test (36 checks as of Phase L) drives the harness's
 safety properties with fixtures and exits non-zero on a broken one — split determinism, the refusals of
 the test-split guard, the ablation switches changing behaviour and being logged, the metrics computing
 to known values, the loader refusing a malformed task, the live executor's refusals (no `LIVE_MODEL`, no

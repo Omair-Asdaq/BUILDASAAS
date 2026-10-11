@@ -115,10 +115,10 @@ function fakeModel(seen: Seen[]): Transport {
   };
 }
 
-function fakeResponse(content: string, status = 200): HttpResponse {
+function fakeResponse(content: string, status = 200, finishReason?: string): HttpResponse {
   // Both wire shapes, so the same fake answers the OpenAI-compatible and the Anthropic adapters.
   const body = {
-    choices: [{ message: { content } }],
+    choices: [{ message: { content }, finish_reason: finishReason ?? undefined }],
     content: [{ type: 'text', text: content }],
     usage: { prompt_tokens: 10, completion_tokens: 5, input_tokens: 10, output_tokens: 5 },
   };
@@ -682,5 +682,139 @@ describe('the workspace directory is derived from the run identity', () => {
     const b = workspaceFor('root', 'task', 'B', 0);
     const repeat = workspaceFor('root', 'task', 'A', 1);
     expect(new Set([a, b, repeat]).size).toBe(3);
+  });
+});
+
+describe('truncation, JSON mode and a reason that is never empty (Phase L)', () => {
+  /** Answers the coder instruction with a JSON object sliced mid-string, and says it was truncated. */
+  function truncatedModel(): Transport {
+    return (_url, init) => {
+      const body = init.body ?? '';
+      if (body.includes('You are the implementation agent')) {
+        return Promise.resolve(
+          fakeResponse(
+            '{"summary": "done", "files": [{"path": "src/a.ts", "content": "export const a = 1;\n',
+            200,
+            'length',
+          ),
+        );
+      }
+      return Promise.resolve(fakeResponse('1. implement it'));
+    };
+  }
+
+  /** Answers the coder instruction with nothing at all. */
+  function emptyCoderModel(): Transport {
+    return (_url, init) => {
+      const body = init.body ?? '';
+      return Promise.resolve(
+        fakeResponse(body.includes('You are the implementation agent') ? '' : '1. implement it'),
+      );
+    };
+  }
+
+  /** Answers the coder instruction with prose that carries no JSON object. */
+  function proseCoderModel(): Transport {
+    return (_url, init) => {
+      const body = init.body ?? '';
+      return Promise.resolve(
+        fakeResponse(
+          body.includes('You are the implementation agent') ? 'I will write the code now' : '1. implement it',
+        ),
+      );
+    };
+  }
+
+  class RejectingRunner implements SandboxRunner {
+    run(): Promise<SandboxRunResult> {
+      return Promise.reject(new Error(''));
+    }
+  }
+
+  it('reports a truncated coder reply as truncated, never as a malformed reply', async () => {
+    const { task } = corpus();
+    const record = await run(options({ transport: truncatedModel() }), task, configuration('A'));
+
+    expect(record.outcome).toBe('failed');
+    expect(record.nullReason).toMatch(/truncated \(finish_reason: length\)/);
+    expect(record.nullReason).not.toMatch(/Unterminated/);
+  });
+
+  it('reports an empty coder reply as empty, not truncated', async () => {
+    const { task } = corpus();
+    const record = await run(options({ transport: emptyCoderModel() }), task, configuration('A'));
+
+    expect(record.outcome).toBe('failed');
+    expect(record.nullReason).toMatch(/the coder returned empty content/);
+    expect(record.nullReason).not.toMatch(/truncated/);
+  });
+
+  it('still reports a prose reply as carrying no JSON object', async () => {
+    const { task } = corpus();
+    const record = await run(options({ transport: proseCoderModel() }), task, configuration('A'));
+
+    expect(record.outcome).toBe('failed');
+    expect(record.nullReason).toMatch(/returned no JSON object/);
+  });
+
+  it('opts the coder into JSON mode and leaves the plan call alone', async () => {
+    const { task } = corpus();
+    const seen: Seen[] = [];
+    await run(options({ transport: fakeModel(seen) }), task, configuration('A'));
+
+    const codeRequests = seen.filter((request) => request.body.includes('You are the implementation agent'));
+    const planRequests = seen.filter((request) => request.body.includes('Decompose this specification'));
+    expect(codeRequests.length).toBeGreaterThan(0);
+    expect(planRequests.length).toBeGreaterThan(0);
+    for (const request of codeRequests) {
+      expect(request.body).toContain('"response_format":{"type":"json_object"}');
+    }
+    for (const request of planRequests) {
+      expect(request.body).not.toContain('response_format');
+    }
+  });
+
+  it('never records an empty nullReason, even when the failure carries no message', async () => {
+    const { task } = corpus();
+    const record = await run(
+      options({ runner: new RejectingRunner(), transport: fakeModel([]) }),
+      task,
+      configuration('B'),
+    );
+
+    expect(record.outcome).toBe('failed');
+    expect(record.nullReason).not.toBeNull();
+    expect(record.nullReason ?? '').not.toBe('');
+    expect(record.nullReason).toMatch(/without a message/);
+  });
+
+  it('refuses a LIVE_AGENT_MAX_TOKENS that is not a positive integer, and defaults it when unset', () => {
+    const coderOnlyEnv: NodeJS.ProcessEnv = {
+      LIVE_MODEL: '1',
+      MODEL_API_KEY: 'k',
+      MODEL_BASE_URL: 'https://api.commandcode.ai/provider',
+      MODEL_NAME: 'coder-model',
+      MODEL_PROVIDER: 'openai',
+      MODEL_FAMILY: 'family-coder',
+      MODEL_PRICE_IN: '0.15',
+      MODEL_PRICE_OUT: '0.6',
+      LIVE_AGENT_IMAGE: 'node:20',
+      LIVE_AGENT_CHECKS: '[["pnpm","build"]]',
+      LIVE_ACCEPTANCE_COMMAND: '["node","/opt/acceptance/run.mjs"]',
+      LIVE_BUDGET_TOKENS: '1000000',
+      LIVE_BUDGET_CAP_USD: '10',
+    };
+    const load = (env: NodeJS.ProcessEnv): LiveLoadResult =>
+      loadLiveRun(env, { root: tempDir('max-tokens-'), confirmed: true, needsReviewerRoute: false });
+
+    for (const value of ['0', '-1', '1.5', 'x']) {
+      const result = load({ ...coderOnlyEnv, LIVE_AGENT_MAX_TOKENS: value });
+      expect(result.ok).toBe(false);
+      expect(result.ok ? '' : result.reason).toMatch(/LIVE_AGENT_MAX_TOKENS must be an integer >= 1/);
+    }
+
+    // An unset variable is not an error: the documented default applies.
+    expect(load({ ...coderOnlyEnv, LIVE_AGENT_MAX_TOKENS: '' }).ok).toBe(true);
+    expect(load(coderOnlyEnv).ok).toBe(true);
   });
 });

@@ -21,7 +21,7 @@ import type {
 } from '@buildasaas/model-gateway';
 import { DockerSandboxRunner } from '@buildasaas/sandbox';
 import type { SandboxRunner } from '@buildasaas/sandbox';
-import { FileWorkspace, StageOutcome, buildAgentPath } from '@buildasaas/runtime';
+import { FileWorkspace, StageOutcome, buildAgentPath, truncatedReply } from '@buildasaas/runtime';
 import type {
   AcceptancePort,
   AgentPathCheck,
@@ -54,13 +54,16 @@ export const LIVE_PROMPT_VERSIONS = ['agent-path/plan@1', 'agent-path/code@1', '
 export const ACCEPTANCE_IMAGE = 'buildasaas-acceptance:1';
 
 /**
- * `max_tokens` for every live completion. The adapter's default of 1024 is spent entirely on a
- * reasoning model's reasoning — measured: at 1024, `deepseek/deepseek-v4-flash` returned
- * `finish_reason: 'length'` with an empty `content` and 4288 characters of `reasoning_content`, so the
- * planner read an empty plan. At 4096 it stopped normally with content. 16384 leaves room for both, and
- * for the larger prompts the later stages send.
+ * The **default** `max_tokens` for a live completion; a run overrides it with `LIVE_AGENT_MAX_TOKENS`.
+ *
+ * The adapter's default of 1024 is spent entirely on a reasoning model's reasoning — measured: at 1024,
+ * `deepseek/deepseek-v4-flash` returned `finish_reason: 'length'` with an empty `content` and 4288
+ * characters of `reasoning_content`, so the planner read an empty plan. Reasoning and the payload share
+ * this one ceiling, and a coder returns whole files, so the default is 32768: measured 16384 was not
+ * enough for a whole-file payload plus the reasoning that produced it (the reply came back
+ * `Unterminated string in JSON at position 2633`).
  */
-export const LIVE_MAX_TOKENS = 16384;
+export const LIVE_MAX_TOKENS = 32_768;
 
 /**
  * The request timeout a live run gets. The guarded transport defaults to 30s, which aborts a
@@ -105,6 +108,12 @@ export interface LiveExecutorOptions {
   /** Build/typecheck/lint/… — run inside the run's workspace and required to exit zero. */
   checks: readonly AgentPathCheck[];
   maxRevisions: number;
+  /**
+   * The `max_tokens` every live completion gets. Reasoning tokens are charged against it, so a
+   * whole-file payload and the reasoning that produced it have to fit in the same number. Defaults to
+   * {@link LIVE_MAX_TOKENS}; `LIVE_AGENT_MAX_TOKENS` supplies it for a real run.
+   */
+  maxTokens?: number;
   coder: LiveRoute;
   /**
    * Absent is not an error at load: A and B review nothing. It is required by exactly the
@@ -230,6 +239,7 @@ function gatewayFor(
   transport: Transport,
   budget: { tokenBudget: TokenBudget; providerCaps: ProviderCostBudget },
   ledger: CostLedger,
+  maxTokens: number,
 ): ModelGateway {
   return new DefaultModelGateway({
     providers: { [route.provider]: adapterFor(route, transport) },
@@ -244,7 +254,7 @@ function gatewayFor(
         outputPerMillion: route.outputPerMillion,
       },
     ],
-    defaultMaxTokens: LIVE_MAX_TOKENS,
+    defaultMaxTokens: maxTokens,
     budget: budget.tokenBudget,
     providerCaps: budget.providerCaps,
     ledger,
@@ -385,11 +395,19 @@ interface ReducedFile {
   content: string;
 }
 
-function parseReducedCandidate(text: string): ReducedFile[] {
+function parseReducedCandidate(text: string, finishReason: string | null): ReducedFile[] {
+  if (truncatedReply(finishReason)) {
+    // Truncated is neither empty nor malformed: the model produced a real answer and the ceiling cut it
+    // off, so the fix is a bigger ceiling or a smaller payload — never a different instruction.
+    throw new Error(
+      `the coder's reply was truncated (finish_reason: ${String(finishReason)}) — the answer is ` +
+        'incomplete, not malformed; raise LIVE_AGENT_MAX_TOKENS',
+    );
+  }
   if (text.trim() === '') {
     // An empty reply is not a malformed one, and the two must not be conflated: a reasoning model
-    // can spend its entire budget thinking and return no content at all. That is a budget problem
-    // (raise LIVE_MAX_TOKENS); content that holds no JSON is a prompt problem.
+    // can spend its entire budget thinking and return no content at all. That is a budget problem;
+    // content that holds no JSON is a prompt problem.
     throw new Error('the coder returned empty content');
   }
   const start = text.indexOf('{');
@@ -447,9 +465,12 @@ async function runReducedPath(deps: {
     tier: 'L',
     temperature: 0,
     promptVersion: 'benchmark/reduced-code@1',
+    // The instruction asks for a JSON object and nothing else — which is what the provider's JSON mode
+    // enforces, and what the prompt's own word "JSON" is there for.
+    responseFormat: { type: 'json_object' },
     prompt: [REDUCED_CODE_INSTRUCTION, '', 'Specification:', deps.spec, '', 'Plan:', plan.text].join('\n'),
   });
-  for (const file of parseReducedCandidate(coded.text)) {
+  for (const file of parseReducedCandidate(coded.text, coded.finishReason)) {
     // Authorised before the write, not recorded beside it.
     authorize('write', `workspace:${file.path}`);
     await deps.workspace.write(file.path, file.content);
@@ -501,6 +522,23 @@ function positiveNumber(env: NodeJS.ProcessEnv, name: string): number {
   const value = Number(raw);
   if (!Number.isFinite(value) || value <= 0) {
     throw new Error(`${name} must be a positive number`);
+  }
+  return value;
+}
+
+/**
+ * A positive integer from an env var, or the default when it is unset. An unset variable is not an
+ * error here — the default is documented — but a value that is present and not a positive integer is
+ * refused rather than silently replaced.
+ */
+function positiveInteger(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
+  const raw = (env[name] ?? '').trim();
+  if (raw === '') {
+    return fallback;
+  }
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1) {
+    throw new Error(`${name} must be an integer >= 1`);
   }
   return value;
 }
@@ -596,6 +634,7 @@ export function loadLiveRun(
       image: required(env, 'LIVE_AGENT_IMAGE'),
       checks: parseChecks(env, 'LIVE_AGENT_CHECKS'),
       maxRevisions: Number.parseInt((env.LIVE_AGENT_MAX_REVISIONS ?? '3').trim(), 10),
+      maxTokens: positiveInteger(env, 'LIVE_AGENT_MAX_TOKENS', LIVE_MAX_TOKENS),
       coder,
       ...(reviewer === undefined ? {} : { reviewer }),
       ...(acceptanceImage === '' ? {} : { acceptanceImage }),
@@ -634,6 +673,7 @@ function policyHash(configuration: ResolvedConfiguration): string {
  */
 export function createLiveExecutor(options: LiveExecutorOptions): { executor: Executor; score: Scorer } {
   const now = options.now ?? ((): number => Date.now());
+  const maxTokens = options.maxTokens ?? LIVE_MAX_TOKENS;
 
   const executor: Executor = async (input: RunInput): Promise<TaskRunRecord> => {
     const { task, configuration, repeat, seed, split } = input;
@@ -653,8 +693,8 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
 
     const budget = runBudget({ budget: options.budget, coder: options.coder, reviewer: reviewerRoute });
     const ledger = new InMemoryCostLedger();
-    const coder = gatewayFor(options.coder, transport, budget, ledger);
-    const reviewer = gatewayFor(reviewerRoute, transport, budget, ledger);
+    const coder = gatewayFor(options.coder, transport, budget, ledger, maxTokens);
+    const reviewer = gatewayFor(reviewerRoute, transport, budget, ledger, maxTokens);
     const coderSlot: PathModelSlot = { family: options.coder.family, tier: 'L', model: coder };
     const reviewerSlot: PathModelSlot = { family: reviewerRoute.family, tier: 'L', model: reviewer };
 
@@ -703,7 +743,13 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
       // The run either decided a failure or could not decide. Collapsing them would assert a verdict
       // the run does not have.
       outcome = error instanceof StageOutcome && error.outcome === 'unresolved' ? 'unresolved' : 'failed';
-      nullReason = error instanceof Error ? error.message : String(error);
+      // A failure must never name nothing. An empty reason reads as "no failure" everywhere the record
+      // is counted, so a throw with no message still gets a reason that names its class.
+      const message = error instanceof Error ? error.message.trim() : String(error).trim();
+      nullReason =
+        message === ''
+          ? `the run recorded ${outcome} without a message (${error instanceof Error ? error.name : typeof error})`
+          : message;
     }
 
     const wallClockMs = now() - started;

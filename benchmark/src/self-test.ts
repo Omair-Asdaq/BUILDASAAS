@@ -518,6 +518,14 @@ export async function runHarnessSelfTest(options: SelfTestOptions): Promise<Self
       partialReviewer !== null && partialReviewer.includes('REVIEW_MODEL_FAMILY'),
       partialReviewer ?? 'not refused',
     );
+    const badMaxTokens = refusal(() => {
+      loadLive({ ...coderOnly, LIVE_AGENT_MAX_TOKENS: '0' }, true, false);
+    });
+    add(
+      'a live run refuses a non-positive LIVE_AGENT_MAX_TOKENS, naming the variable',
+      badMaxTokens !== null && badMaxTokens.includes('LIVE_AGENT_MAX_TOKENS'),
+      badMaxTokens ?? 'not refused',
+    );
 
     // 23. the run-time half of the same rule, with the fake transport counting any call it sees.
     const liveFixtureTask = tasks[0];
