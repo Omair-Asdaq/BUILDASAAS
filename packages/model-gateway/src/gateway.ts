@@ -237,7 +237,10 @@ export class DefaultModelGateway implements ModelGateway {
 
       // May throw `BudgetExceededError`: a hard token ceiling refuses the call rather than letting a
       // fallback chain spend beside an exhausted budget.
-      const estimate = estimateTokens(request);
+      // The reservation must bound the call that is actually made. The provider-cost reservation
+      // below uses the defaulted request, so this must too: with a large `defaultMaxTokens` the raw
+      // request would reserve `maxTokens ?? 1024` and under-bound the very call it exists to stop.
+      const estimate = estimateTokens(this.withDefaultMaxTokens(request));
       this.budget?.reserve(estimate);
 
       const outcome = await this.callTarget(request, target, adapter, estimate, embedding);
