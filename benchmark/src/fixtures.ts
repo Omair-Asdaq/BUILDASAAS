@@ -81,7 +81,7 @@ export function record(input: RecordInput): TaskRunRecord {
     seed: 'fixture-seed',
     outcome: 'succeeded',
     requirementSatisfied: true,
-    acceptance: { passed: true, skipped: false },
+    acceptance: { passed: true, skipped: false, detail: 'fixture acceptance: passed' },
     verification: { injectedFaults: 0, faultsCaught: 0, correctChangesBlocked: 0 },
     governance: {
       gateEnabled: true,

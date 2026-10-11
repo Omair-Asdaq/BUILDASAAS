@@ -17,8 +17,8 @@ function reason(metrics: BenchmarkMetrics, name: string): string | null {
 describe('task success and requirement satisfaction', () => {
   it('counts a success only when the acceptance suite ran and passed', () => {
     expect(runSucceeded(record({ taskId: 'a' }))).toBe(true);
-    expect(runSucceeded(record({ taskId: 'a', acceptance: { passed: true, skipped: true } }))).toBe(false);
-    expect(runSucceeded(record({ taskId: 'a', acceptance: { passed: false, skipped: false } }))).toBe(false);
+    expect(runSucceeded(record({ taskId: 'a', acceptance: { passed: true, skipped: true, detail: null } }))).toBe(false);
+    expect(runSucceeded(record({ taskId: 'a', acceptance: { passed: false, skipped: false, detail: null } }))).toBe(false);
     expect(runSucceeded(record({ taskId: 'a', outcome: 'failed' }))).toBe(false);
   });
 
@@ -34,7 +34,7 @@ describe('task success and requirement satisfaction', () => {
   });
 
   it('reports a skipped acceptance suite as a finding, because a skip is not a pass', () => {
-    const metrics = computeMetrics([record({ taskId: 'a', acceptance: { passed: false, skipped: true } })]);
+    const metrics = computeMetrics([record({ taskId: 'a', acceptance: { passed: false, skipped: true, detail: null } })]);
     expect(value(metrics, 'taskSuccess')).toBe(0);
     expect(metrics.findings.join(' ')).toContain('a skip is not a pass');
   });
@@ -88,14 +88,14 @@ describe('memory usefulness is paired', () => {
       taskId,
       memoryEnabled: true,
       outcome: succeeded ? 'succeeded' : 'failed',
-      acceptance: { passed: succeeded, skipped: false },
+      acceptance: { passed: succeeded, skipped: false, detail: null },
     });
   const off = (taskId: string, succeeded: boolean): TaskRunRecord =>
     record({
       taskId,
       memoryEnabled: false,
       outcome: succeeded ? 'succeeded' : 'failed',
-      acceptance: { passed: succeeded, skipped: false },
+      acceptance: { passed: succeeded, skipped: false, detail: null },
     });
 
   it('is the paired difference between memory on and memory off', () => {

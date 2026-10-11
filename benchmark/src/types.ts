@@ -178,7 +178,16 @@ export interface TaskRunRecord {
   outcome: RunOutcome;
   requirementSatisfied: boolean;
   /** `skipped` is recorded so it can never be read as a pass. */
-  acceptance: { passed: boolean; skipped: boolean };
+  acceptance: {
+    passed: boolean;
+    skipped: boolean;
+    /**
+     * The hidden suite's own report for this run — which expectation failed, or its summary line when
+     * it passed — or `null` when the suite did not run. A verdict with no reason is a verdict nobody
+     * can act on, and a `passed: false` that names nothing reads the same as a run nobody scored.
+     */
+    detail: string | null;
+  };
   verification: VerificationEvidence;
   governance: GovernanceEvidence;
   memoryEnabled: boolean;

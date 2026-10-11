@@ -861,8 +861,9 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
       seed,
       outcome,
       requirementSatisfied: false,
-      // The hidden suite has not run yet: a skip is not a pass, and the scorer decides later.
-      acceptance: { passed: false, skipped: true },
+      // The hidden suite has not run yet: a skip is not a pass, and the scorer decides later. There
+      // is no detail either, for the same reason — nothing has judged this run yet.
+      acceptance: { passed: false, skipped: true, detail: null },
       verification: { injectedFaults, faultsCaught: 0, correctChangesBlocked: 0 },
       governance: {
         gateEnabled: configuration.governanceGate,

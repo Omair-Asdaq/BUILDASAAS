@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { resolveConfiguration } from './configurations.js';
-import { CorpusSplitMismatchError, RecordMismatchError, runSplit, type RunOptions } from './runner.js';
+import { CorpusSplitMismatchError, RecordMismatchError, applyScore, runSplit, type RunOptions } from './runner.js';
 import { syntheticExecutor } from './executors.js';
 import { record, writeTaskFixture, type TaskFixtureInput } from './fixtures.js';
 import { TestSplitNotAuthorisedError } from './freeze.js';
@@ -136,6 +136,34 @@ describe('a dev run', () => {
   it('reports the executor as synthetic, not as a model result', async () => {
     const result = await runSplit(options(corpus(FIXTURES)));
     expect(result.report.findings.join(' ')).toContain('not live model results');
+  });
+});
+
+describe('scoring folds the suite’s verdict in, and keeps its reason', () => {
+  it('records the detail the hidden suite reported, not only that it failed', () => {
+    const scored = applyScore(record({ taskId: 'a' }), {
+      passed: false,
+      skipped: false,
+      detail: 'acceptance failed: expected 501 to be 201',
+    });
+
+    expect(scored.acceptance).toEqual({
+      passed: false,
+      skipped: false,
+      detail: 'acceptance failed: expected 501 to be 201',
+    });
+    expect(scored.requirementSatisfied).toBe(false);
+    expect(scored.outcome).toBe('failed');
+  });
+
+  it('does not let a skipped suite read as a pass', () => {
+    const scored = applyScore(record({ taskId: 'a' }), {
+      passed: false,
+      skipped: true,
+      detail: 'no hidden test ran for this task',
+    });
+    expect(scored.requirementSatisfied).toBe(false);
+    expect(scored.acceptance.skipped).toBe(true);
   });
 });
 

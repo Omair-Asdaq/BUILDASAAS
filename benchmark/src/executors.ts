@@ -79,7 +79,8 @@ export function syntheticExecutor(): Executor {
       seed,
       outcome: nullReason === null ? outcome : 'unresolved',
       requirementSatisfied: succeeded,
-      acceptance: { passed: succeeded, skipped: false },
+      // No hidden suite runs against a synthetic executor, so there is no report to carry.
+      acceptance: { passed: succeeded, skipped: false, detail: null },
       verification: { injectedFaults, faultsCaught, correctChangesBlocked: 0 },
       governance: {
         gateEnabled: configuration.governanceGate,

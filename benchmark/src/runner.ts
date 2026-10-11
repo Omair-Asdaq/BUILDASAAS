@@ -52,7 +52,7 @@ export function applyScore(record: TaskRunRecord, score: AcceptanceScore): TaskR
   const satisfied = score.passed && !score.skipped;
   return {
     ...record,
-    acceptance: { passed: score.passed, skipped: score.skipped },
+    acceptance: { passed: score.passed, skipped: score.skipped, detail: score.detail },
     requirementSatisfied: satisfied,
     outcome: record.outcome === 'succeeded' && !satisfied ? 'failed' : record.outcome,
   };

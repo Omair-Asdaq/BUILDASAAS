@@ -34,6 +34,15 @@ export interface ConfigurationReport {
   findings: readonly string[];
 }
 
+/** One run that did not satisfy its acceptance, with the reason that run gave. */
+export interface RunFailure {
+  taskId: string;
+  configuration: ConfigurationId;
+  ablations: readonly string[];
+  repeat: number;
+  reason: string;
+}
+
 export interface BenchmarkReport {
   split: SplitName;
   seed: string;
@@ -42,6 +51,11 @@ export interface BenchmarkReport {
   generatedAt: string;
   configurations: readonly ConfigurationReport[];
   findings: readonly string[];
+  /**
+   * Every run whose requirement was not satisfied, in the order it ran. A rate says how many; this
+   * says which, and why — the difference between "0 of 3 passed" and knowing which expectation failed.
+   */
+  failures: readonly RunFailure[];
 }
 
 export interface ReportMeta {
@@ -131,6 +145,21 @@ export function summarize(records: readonly TaskRunRecord[], meta: ReportMeta): 
     findings.add('no records: the selection is empty, which is not the same as a passing result');
   }
 
+  const failures: RunFailure[] = records
+    .filter((record) => !record.requirementSatisfied)
+    .map((record) => ({
+      taskId: record.taskId,
+      configuration: record.configuration,
+      ablations: record.ablations,
+      repeat: record.repeat,
+      // The run's own null reason first: a run that produced no result never reached the hidden suite,
+      // so what it said about itself is more specific than an absent acceptance report.
+      reason:
+        record.nullReason ??
+        record.acceptance.detail ??
+        'the run recorded neither a reason nor an acceptance report',
+    }));
+
   return {
     split: meta.split,
     seed: meta.seed,
@@ -138,6 +167,7 @@ export function summarize(records: readonly TaskRunRecord[], meta: ReportMeta): 
     generatedAt: meta.generatedAt,
     configurations,
     findings: [...findings],
+    failures,
   };
 }
 
@@ -176,6 +206,16 @@ export function renderReport(report: BenchmarkReport): string {
           ? 'no data'
           : `${series.mean.toFixed(4)} (min ${String(series.min)}, max ${String(series.max)}, n=${String(series.repeats)})`;
       lines.push(`    ${series.metric}: ${value}`);
+    }
+  }
+  if (report.failures.length > 0) {
+    lines.push('  runs that did not satisfy their acceptance:');
+    for (const failure of report.failures) {
+      const ablations = failure.ablations.length === 0 ? '' : ` + ${failure.ablations.join(' + ')}`;
+      lines.push(
+        `    ${failure.taskId} / ${failure.configuration}${ablations} / repeat ` +
+          `${String(failure.repeat)}: ${failure.reason}`,
+      );
     }
   }
   if (report.findings.length > 0) {

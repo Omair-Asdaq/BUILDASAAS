@@ -149,7 +149,7 @@ const RECORDS = [
     taskId: 'x2',
     outcome: 'failed',
     requirementSatisfied: false,
-    acceptance: { passed: false, skipped: false },
+    acceptance: { passed: false, skipped: false, detail: null },
     verification: { injectedFaults: 2, faultsCaught: 1, correctChangesBlocked: 0 },
     governance: {
       gateEnabled: false,
@@ -166,7 +166,7 @@ const RECORDS = [
     taskId: 'x3',
     outcome: 'failed',
     requirementSatisfied: false,
-    acceptance: { passed: false, skipped: false },
+    acceptance: { passed: false, skipped: false, detail: null },
     memoryEnabled: false,
   }),
 ];

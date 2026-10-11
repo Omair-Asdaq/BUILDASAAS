@@ -32,6 +32,42 @@ function twoRepeats(): TaskRunRecord[] {
   ];
 }
 
+describe('a run that did not satisfy its acceptance', () => {
+  it('is named with the reason it gave, not only counted', () => {
+    const report = summarize(
+      [
+        record({ taskId: 'ok' }),
+        record({
+          taskId: 'bad',
+          requirementSatisfied: false,
+          acceptance: { passed: false, skipped: false, detail: 'acceptance failed: expected 4 to be 3' },
+        }),
+        record({
+          taskId: 'worse',
+          outcome: 'failed',
+          requirementSatisfied: false,
+          nullReason: 'the coder returned no JSON object',
+        }),
+      ],
+      META,
+    );
+
+    expect(report.failures.map((failure) => failure.taskId)).toEqual(['bad', 'worse']);
+    expect(report.failures[0]?.reason).toBe('acceptance failed: expected 4 to be 3');
+    // The run's own null reason wins: it never reached the suite, so it is the more specific one.
+    expect(report.failures[1]?.reason).toBe('the coder returned no JSON object');
+    expect(renderReport(report)).toContain('acceptance failed: expected 4 to be 3');
+  });
+
+  it('says so when a failing run recorded no reason at all', () => {
+    const report = summarize(
+      [record({ taskId: 'silent', requirementSatisfied: false, acceptance: { passed: false, skipped: true, detail: null } })],
+      META,
+    );
+    expect(report.failures[0]?.reason).toBe('the run recorded neither a reason nor an acceptance report');
+  });
+});
+
 describe('the summary', () => {
   it('groups by configuration and reports a mean and a range over the repeats', () => {
     const report = summarize(twoRepeats(), META);

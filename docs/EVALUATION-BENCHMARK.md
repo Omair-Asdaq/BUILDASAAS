@@ -216,6 +216,12 @@ exists to measure) **and** a stated budget.
   the coder's parse refuses a truncated reply as *incomplete* — never as "no JSON object" — so the reader
   is sent to the ceiling, not to the prompt. A failure's `nullReason` is never empty: a throw with no
   message still records one that names its class.
+- **A failed acceptance is recorded with the suite's own report, not only its verdict.** The record's
+  `acceptance` carries `passed`, `skipped` and `detail`, where `detail` is the hidden runner's own output —
+  which expectation failed, or its summary line when it passed — and `null` until the suite has run. The
+  report repeats them: `BenchmarkReport.failures` names every run that did not satisfy its acceptance, with
+  the run's own `nullReason` first (it never reached the suite, so it is the more specific) and the
+  acceptance detail second. A rate of 0 with no reasons is a number nobody can act on.
 - **A truncated reply is retried once at twice the ceiling before it is called a failure.** Truncation is a
   budget problem, so the smallest fix is more budget: `TruncationRetry` wraps both role gateways, doubles
   `max_tokens` for exactly one retry, and counts it in the record's `retries` (so an inflated ceiling is

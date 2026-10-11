@@ -315,7 +315,7 @@ describe('the hidden acceptance suite is unreachable to the agent', () => {
   it('reports a skip in the record until the scorer has run', async () => {
     const { task } = corpus();
     const record = await run(options(), task, configuration('C'));
-    expect(record.acceptance).toEqual({ passed: false, skipped: true });
+    expect(record.acceptance).toEqual({ passed: false, skipped: true, detail: null });
     expect(record.requirementSatisfied).toBe(false);
   });
 });
@@ -551,7 +551,10 @@ describe('the runner scores after the executor, and the score decides the outcom
     });
 
     const record = result.records[0];
-    expect(record?.acceptance).toEqual({ passed: false, skipped: false });
+    expect(record?.acceptance.passed).toBe(false);
+    expect(record?.acceptance.skipped).toBe(false);
+    // The suite's own report is carried out on the record, not only its verdict.
+    expect(record?.acceptance.detail ?? '').toContain('acceptance');
     expect(record?.requirementSatisfied).toBe(false);
     expect(record?.outcome).toBe('failed');
     expect(result.report.findings.join(' ')).not.toContain('no model answered');
@@ -562,7 +565,7 @@ describe('the runner scores after the executor, and the score decides the outcom
     const settings = options({ runner: new FakeRunner(() => 1) });
     const record = await run(settings, task, configuration('C'));
     expect(record.outcome).toBe('unresolved');
-    expect(record.acceptance).toEqual({ passed: false, skipped: true });
+    expect(record.acceptance).toEqual({ passed: false, skipped: true, detail: null });
   });
 });
 

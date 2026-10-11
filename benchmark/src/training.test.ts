@@ -159,7 +159,7 @@ describe('tuning routing within the gateway cap', () => {
 
 describe('the pipeline', () => {
   const traces: TaskRunRecord[] = [
-    record({ taskId: 'a', outcome: 'failed', acceptance: { passed: false, skipped: false } }),
+    record({ taskId: 'a', outcome: 'failed', acceptance: { passed: false, skipped: false, detail: null } }),
     record({ taskId: 'b' }),
   ];
 
