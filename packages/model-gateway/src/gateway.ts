@@ -317,6 +317,7 @@ export class DefaultModelGateway implements ModelGateway {
           similarity: null,
           costUsd,
           latencyMs,
+          finishReason: response.finishReason,
         };
         // Stored under the key of the target that answered, so a fallback's completion is never
         // served to a request whose primary route is a different model.
@@ -539,6 +540,7 @@ export class DefaultModelGateway implements ModelGateway {
       ...(request.maxTokens !== undefined ? { maxTokens: request.maxTokens } : {}),
       ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
       ...(request.seed !== undefined ? { seed: request.seed } : {}),
+      ...(request.responseFormat !== undefined ? { responseFormat: request.responseFormat } : {}),
     };
   }
 }

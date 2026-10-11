@@ -562,3 +562,165 @@ describe('429/5xx retry with backoff (Phase L1)', () => {
     ).toThrow(/retry.maxAttempts must be an integer >= 1/);
   });
 });
+
+describe('finish_reason and JSON mode (Phase L)', () => {
+  const PRICING = [
+    { provider: 'openai' as const, model: 'gpt-4.1', inputPerMillion: 2, outputPerMillion: 8 },
+  ];
+
+  function gatewayWith(transport: Transport): DefaultModelGateway {
+    return new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport }) },
+      routes: { M: [{ provider: 'openai', model: 'gpt-4.1' }] },
+      pricing: PRICING,
+    });
+  }
+
+  it('carries a truncation status out on the result', async () => {
+    const transport: Transport = () =>
+      Promise.resolve(
+        jsonResponse(200, {
+          choices: [{ message: { content: '{"a":1}' }, finish_reason: 'length' }],
+          usage: { prompt_tokens: 10, completion_tokens: 5 },
+        }),
+      );
+    const result = await gatewayWith(transport).complete({ tier: 'M', prompt: 'hi' });
+    expect(result.finishReason).toBe('length');
+  });
+
+  it('reports a provider that omits the status as null, never as truncated', async () => {
+    const transport: Transport = () =>
+      Promise.resolve(
+        jsonResponse(200, {
+          choices: [{ message: { content: '{"a":1}' } }],
+          usage: { prompt_tokens: 10, completion_tokens: 5 },
+        }),
+      );
+    const result = await gatewayWith(transport).complete({ tier: 'M', prompt: 'hi' });
+    expect(result.finishReason).toBeNull();
+  });
+
+  it('sends response_format when it is opted in, and omits the key entirely otherwise', async () => {
+    const bodies: string[] = [];
+    const transport: Transport = (_url, init) => {
+      bodies.push(init.body ?? '');
+      return Promise.resolve(
+        jsonResponse(200, {
+          choices: [{ message: { content: '{"a":1}' } }],
+          usage: { prompt_tokens: 10, completion_tokens: 5 },
+        }),
+      );
+    };
+    const gateway = gatewayWith(transport);
+
+    await gateway.complete({ tier: 'M', prompt: 'return JSON', responseFormat: { type: 'json_object' } });
+    const opted = JSON.parse(bodies[0] ?? '{}') as Record<string, unknown>;
+    expect(opted.response_format).toEqual({ type: 'json_object' });
+
+    await gateway.complete({ tier: 'M', prompt: 'a different prompt' });
+    const plain = JSON.parse(bodies[1] ?? '{}') as Record<string, unknown>;
+    expect(Object.prototype.hasOwnProperty.call(plain, 'response_format')).toBe(false);
+  });
+
+  it('never serves a JSON-mode reply to the same prompt without it (the format is part of the key)', async () => {
+    const urls: string[] = [];
+    const transport: Transport = (url) => {
+      urls.push(url);
+      return Promise.resolve(
+        jsonResponse(200, {
+          choices: [{ message: { content: '{"a":1}' } }],
+          usage: { prompt_tokens: 10, completion_tokens: 5 },
+        }),
+      );
+    };
+    const gateway = gatewayWith(transport);
+
+    const jsonMode = await gateway.complete({ tier: 'M', prompt: 'hi', responseFormat: { type: 'json_object' } });
+    const plain = await gateway.complete({ tier: 'M', prompt: 'hi' });
+
+    expect(jsonMode.cacheKind).toBe('none');
+    expect(plain.cacheKind).toBe('none');
+    expect(urls).toHaveLength(2);
+  });
+});
+
+describe('the reservation matches the call (Phase L)', () => {
+  const PRICE = { provider: 'openai' as const, model: 'm', inputPerMillion: 2, outputPerMillion: 8 };
+  const DEFAULT = 32_768;
+  const request = { tier: 'M' as const, prompt: 'hi', promptVersion: 'p1' };
+  // ceil('hi'.length / 4) == 1, so the effective estimate is promptTokens + the configured default.
+  const effective = estimateTokens({ ...request, maxTokens: DEFAULT });
+
+  const okTransport: Transport = () =>
+    Promise.resolve(
+      jsonResponse(200, {
+        choices: [{ message: { content: 'hello' } }],
+        usage: { prompt_tokens: 1, completion_tokens: 1 },
+      }),
+    );
+
+  function gatewayWith(options: {
+    defaultMaxTokens: number;
+    transport?: Transport;
+    budget?: TokenBudget;
+    providerCaps?: ProviderCostCaps;
+  }): DefaultModelGateway {
+    return new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport: options.transport ?? okTransport }) },
+      routes: { M: [{ provider: 'openai', model: 'm' }] },
+      pricing: [PRICE],
+      defaultMaxTokens: options.defaultMaxTokens,
+      ...(options.budget === undefined ? {} : { budget: options.budget }),
+      ...(options.providerCaps === undefined ? {} : { providerCaps: options.providerCaps }),
+    });
+  }
+
+  it('refuses a call whose effective reservation the token budget cannot hold', async () => {
+    // A budget sized at the OLD, un-defaulted reservation (prompt + the adapter's 1024) is too small
+    // for the call that is actually made (prompt + defaultMaxTokens). Before the fix the breaker
+    // authorised it and only noticed after the fact; after, it reserves `effective` and refuses.
+    const small = new TokenBudget(estimateTokens({ ...request, maxTokens: 1024 }));
+    const gateway = gatewayWith({ defaultMaxTokens: DEFAULT, budget: small });
+    await expect(gateway.complete(request)).rejects.toThrow(/token budget exceeded/);
+  });
+
+  it('reserves exactly the effective request’s estimate, not the adapter’s default', async () => {
+    const budget = new TokenBudget(effective);
+    let observed: number | undefined;
+    const transport: Transport = () => {
+      observed = budget.reservedTokens;
+      return Promise.resolve(
+        jsonResponse(200, {
+          choices: [{ message: { content: 'hello' } }],
+          usage: { prompt_tokens: 1, completion_tokens: 1 },
+        }),
+      );
+    };
+    const gateway = gatewayWith({ defaultMaxTokens: DEFAULT, budget, transport });
+
+    const result = await gateway.complete(request);
+
+    expect(result.text).toBe('hello');
+    expect(observed).toBe(effective);
+    expect(observed).not.toBe(estimateTokens({ ...request, maxTokens: 1024 }));
+  });
+
+  it('lets the cost cap and the token breaker reserve off the same effective request', async () => {
+    const bound = upperBoundCost(PRICE, effective);
+    const route = routeKey('openai', 'm');
+
+    const allowed = gatewayWith({
+      defaultMaxTokens: DEFAULT,
+      budget: new TokenBudget(effective),
+      providerCaps: new ProviderCostCaps({ [route]: bound }),
+    });
+    await expect(allowed.complete(request)).resolves.toMatchObject({ text: 'hello' });
+
+    const aCentShort = gatewayWith({
+      defaultMaxTokens: DEFAULT,
+      budget: new TokenBudget(effective),
+      providerCaps: new ProviderCostCaps({ [route]: bound - 0.01 }),
+    });
+    await expect(aCentShort.complete(request)).rejects.toThrow(/cost cap exceeded/);
+  });
+});

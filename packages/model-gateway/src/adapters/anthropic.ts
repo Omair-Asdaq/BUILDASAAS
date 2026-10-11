@@ -12,6 +12,7 @@ export interface AnthropicAdapterConfig {
 
 interface AnthropicMessagesResponse {
   content?: { type?: string; text?: string }[];
+  stop_reason?: string;
   usage?: { input_tokens?: number; output_tokens?: number };
   error?: { message?: string };
 }
@@ -82,6 +83,8 @@ export class AnthropicAdapter implements ProviderAdapter {
       text,
       tokensIn: toFiniteInt(data.usage?.input_tokens),
       tokensOut: toFiniteInt(data.usage?.output_tokens),
+      // Anthropic reports `max_tokens`, not `length`; the caller normalises both.
+      finishReason: typeof data.stop_reason === 'string' ? data.stop_reason : null,
     };
   }
 

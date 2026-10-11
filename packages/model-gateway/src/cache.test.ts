@@ -15,6 +15,7 @@ function result(text: string): CompletionResult {
     similarity: null,
     costUsd: 0.5,
     latencyMs: 10,
+    finishReason: null,
   };
 }
 

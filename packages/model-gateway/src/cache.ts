@@ -133,6 +133,9 @@ export function cacheKey(request: CompletionRequest): string {
     prompt: request.prompt,
     system: request.system ?? null,
     maxTokens: request.maxTokens ?? null,
+    // The requested output format is part of the identity: rewriting the same prompt into JSON mode is
+    // a different reply, and serving the old one would be a stale hit, not a saving.
+    responseFormat: request.responseFormat ?? null,
     temperature: request.temperature ?? null,
     seed: request.seed ?? null,
     promptVersion: request.promptVersion ?? null,

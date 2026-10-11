@@ -6,6 +6,15 @@ import type { CacheKind } from './cache.js';
 export type ProviderId = 'anthropic' | 'openai' | 'google' | 'local';
 
 /**
+ * The provider's structured-output request, as an explicit opt-in. Only `json_object` is wired, and
+ * the OpenAI wire accepts it only when the prompt contains the word "JSON" — which the coder
+ * instruction already does.
+ */
+export interface ResponseFormat {
+  type: 'json_object';
+}
+
+/**
  * A gateway request. `promptVersion` is part of the cache key so a prompt change can
  * never reuse a stale completion (see `docs/ARCHITECTURE-IMPROVEMENTS.md` §3.2).
  */
@@ -21,6 +30,11 @@ export interface CompletionRequest {
   cacheScope?: string;
   /** Explicit opt-in for the semantic cache; the default is off. */
   semanticEligible?: boolean;
+  /**
+   * Explicit opt-in for the provider's JSON output mode. Absent — which is every existing caller —
+   * leaves the request body unchanged and the provider on its own default.
+   */
+  responseFormat?: ResponseFormat;
 }
 
 export interface CompletionResult {
@@ -36,6 +50,12 @@ export interface CompletionResult {
   similarity: number | null;
   costUsd: number;
   latencyMs: number;
+  /**
+   * The provider's own completion status. `length` (OpenAI) and `max_tokens` (Anthropic) mean the
+   * reply stopped at the token ceiling, so what it carries is **incomplete**: a truncated reply is an
+   * unfinished answer, never a malformed-but-complete one. `null` means the provider said nothing.
+   */
+  finishReason: string | null;
 }
 
 /** One hop in a tier's fallback chain. */
@@ -62,12 +82,15 @@ export interface ProviderCompletionRequest {
   maxTokens?: number;
   temperature?: number;
   seed?: number;
+  responseFormat?: ResponseFormat;
 }
 
 export interface ProviderCompletionResponse {
   text: string;
   tokensIn: number;
   tokensOut: number;
+  /** The provider's own stop status, or `null` when it reported none. See `CompletionResult`. */
+  finishReason: string | null;
 }
 
 export interface ProviderAdapter {

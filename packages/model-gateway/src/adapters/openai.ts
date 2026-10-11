@@ -19,7 +19,7 @@ interface OpenAiUsage {
 }
 
 interface ChatCompletionResponse {
-  choices?: { message?: { content?: string } }[];
+  choices?: { message?: { content?: string }; finish_reason?: string }[];
   usage?: OpenAiUsage;
   error?: { message?: string };
 }
@@ -74,6 +74,9 @@ export class OpenAiAdapter implements ProviderAdapter {
     if (request.seed !== undefined) {
       body.seed = request.seed;
     }
+    if (request.responseFormat !== undefined) {
+      body.response_format = request.responseFormat;
+    }
 
     const response = await this.config.transport(`${this.baseUrl}/v1/chat/completions`, {
       method: 'POST',
@@ -100,12 +103,16 @@ export class OpenAiAdapter implements ProviderAdapter {
       );
     }
 
-    const content = data.choices?.[0]?.message?.content;
+    const choice = data.choices?.[0];
+    const content = choice?.message?.content;
     const usage = usageOf(data.usage);
     return {
       text: typeof content === 'string' ? content : '',
       tokensIn: usage?.tokensIn ?? 0,
       tokensOut: usage?.tokensOut ?? 0,
+      // Never dropped again: this is what separates a reply cut off at the token ceiling from one that
+      // simply is not the JSON the instruction asked for. The two have different fixes.
+      finishReason: typeof choice?.finish_reason === 'string' ? choice.finish_reason : null,
     };
   }
 

@@ -30,6 +30,7 @@ function result(text: string): CompletionResult {
     similarity: null,
     costUsd: 0.0006,
     latencyMs: 5,
+    finishReason: null,
   };
 }
 
@@ -43,7 +44,7 @@ class FakeAdapter implements ProviderAdapter {
 
   complete(_request: ProviderCompletionRequest): Promise<ProviderCompletionResponse> {
     this.completeCalls += 1;
-    return Promise.resolve({ text: 'generated', tokensIn: 100, tokensOut: 20 });
+    return Promise.resolve({ text: 'generated', tokensIn: 100, tokensOut: 20, finishReason: null });
   }
 
   embed(text: string): Promise<number[]> {
