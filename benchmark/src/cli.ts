@@ -17,6 +17,7 @@ import {
   writeFreezeMarker,
 } from './freeze.js';
 import { loadTasks } from './manifest.js';
+import { cleanOut, renderClean } from './housekeeping.js';
 import { lintCorpus, renderLint } from './lint.js';
 import { PASS_LEDGER_FILE, passPreflight, readPassLedger, writePassLedger } from './pass-budget.js';
 import { renderReport, writeReports } from './reporter.js';
@@ -89,6 +90,7 @@ function usage(): string {
     '  freeze --confirm-freeze  write the freeze marker over the checksum manifest',
     '  run                      run one configuration over a split (needs an executor)',
     '  lint                     the authoring lint: hidden tests, provenance, ids, splits',
+    '  clean [--keep]           housekeep benchmark/.out; --keep reports and removes nothing',
     '  train                    the dev-only training pipeline, over dev traces',
     '  self-test                run the harness self-test; exit 1 on any failure',
     '  verify-live              report what a live run would do here, and prove the wiring with a fake model',
@@ -435,6 +437,16 @@ async function commandVerifyLive(root: string): Promise<number> {
   return 0;
 }
 
+/**
+ * `benchmark/.out` housekeeping. Clean is the default action; `--keep` turns it into a report, which is
+ * what makes it safe to look before a delete that cannot be undone. The pass ledger always survives.
+ */
+function commandClean(root: string, flags: Map<string, string>): number {
+  const report = cleanOut(root, { keep: flags.get('keep') === 'true' });
+  console.log(renderClean(report));
+  return 0;
+}
+
 function commandLint(root: string): number {
   const report = lintCorpus(root);
   console.log(renderLint(report));
@@ -463,6 +475,8 @@ async function main(): Promise<number> {
       return commandFreeze(root, flags);
     case 'lint':
       return commandLint(root);
+    case 'clean':
+      return commandClean(root, flags);
     case 'run':
       return commandRun(root, flags);
     case 'train':

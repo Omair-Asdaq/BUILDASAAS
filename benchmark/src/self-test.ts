@@ -20,6 +20,7 @@ import {
 import type { LiveExecutorOptions, LiveRoute } from './live-executor.js';
 import { lintCorpus } from './lint.js';
 import { loadTasks } from './manifest.js';
+import { cleanOut } from './housekeeping.js';
 import { computeMetrics } from './metrics.js';
 import { PASS_LEDGER_FILE, passPreflight, readPassLedger, writePassLedger } from './pass-budget.js';
 import { summarize } from './reporter.js';
@@ -818,6 +819,29 @@ export async function runHarnessSelfTest(options: SelfTestOptions): Promise<Self
       'a corrupt pass ledger reads as an empty pass rather than as authorisation to spend',
       readPassLedger(passLedgerPath).spentUsd === 0,
       `spent $${String(readPassLedger(passLedgerPath).spentUsd)}`,
+    );
+
+    // 44-45. housekeeping: run output goes, the pass ledger stays — deleting it would silently reset the
+    // pass the ceiling is bounding — and `--keep` is a report, so a delete can be looked at first.
+    const houseRoot = join(work, 'house');
+    mkdirSync(join(houseRoot, '.out', 'live-dev-A', 'runs'), { recursive: true });
+    writeFileSync(join(houseRoot, '.out', 'live-dev-A', 'runs', 'results.json'), '{}\n', 'utf8');
+    writeFileSync(join(houseRoot, '.out', PASS_LEDGER_FILE), '{"spentUsd":0.17,"runs":9}\n', 'utf8');
+    const keepFirst = cleanOut(houseRoot, { keep: true });
+    const cleaned = cleanOut(houseRoot, { keep: false });
+    add(
+      'housekeeping removes the run output and never the pass ledger',
+      keepFirst.removed.length === 0 &&
+        existsSync(join(houseRoot, '.out', PASS_LEDGER_FILE)) &&
+        cleaned.removed.includes('live-dev-A') &&
+        !cleaned.removed.includes(PASS_LEDGER_FILE) &&
+        existsSync(join(houseRoot, '.out', PASS_LEDGER_FILE)),
+      `--keep removed ${String(keepFirst.removed.length)}, clean removed [${cleaned.removed.join(', ')}]`,
+    );
+    add(
+      'housekeeping reports an output directory it cannot find rather than failing',
+      cleanOut(join(work, 'never-created'), { keep: false }).existed === false,
+      'an absent .out is reported, not thrown',
     );
   } finally {
     if (options.workDir === undefined && existsSync(work)) {

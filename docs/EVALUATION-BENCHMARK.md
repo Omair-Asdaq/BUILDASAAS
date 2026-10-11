@@ -265,6 +265,8 @@ node benchmark/dist/cli.js tasks                 # the corpus, the set plans and
 node benchmark/dist/cli.js lint                  # the authoring checklist; exit 1 on any problem
 node benchmark/dist/cli.js record                # rewrite split.json and checksums.json
 node benchmark/dist/cli.js check                 # verify the split, the checksums and the freeze state
+node benchmark/dist/cli.js clean                 # housekeep benchmark/.out; the pass ledger survives
+node benchmark/dist/cli.js clean --keep          # the same report, removing nothing
 node benchmark/dist/cli.js freeze --confirm-freeze
 node benchmark/dist/cli.js run --split dev --config C --repeats 3
 node benchmark/dist/cli.js run --split dev --config C --executor live --confirm-live   # needs LIVE_MODEL=1
@@ -276,6 +278,15 @@ pnpm verify:benchmark                            # the same self-test, through t
 pnpm verify:live                                 # the same live gate, through the repository's script
 ```
 
+`benchmark/.out/` is where every run writes and nothing else trims it, so `clean` housekeeps it: nine live
+runs of three tasks each leave a workspace tree per task, and a repository that quietly grows one is a
+repository whose `.out` is eventually read as evidence. Two rules are enforced by the command rather than
+remembered. **The pass ledger survives**: `benchmark/.out/live-pass.json` is what makes one
+`LIVE_PASS_CAP_USD` hold across invocations, so deleting it with the run output would silently reset the
+pass being bounded. **Only inside `.out`**: every candidate is resolved and checked to be a direct child of
+the output directory. `clean --keep` is the report without the delete, which is what makes it safe to look
+first; an absent `.out` is reported as nothing to housekeep, never as an error.
+
 The self-test is in the style of `scripts/verify-docs.mjs --self-test`: it drives the harness's safety
 properties with fixtures and fails on a broken one. It covers split determinism, pair cohesion, the
 recorded split and checksums verifying against the corpus, the four refusals of the test-split guard
@@ -286,7 +297,9 @@ refused, a changed test task invalidating the checksums, the training guard refu
 trace, the live executor's refusals (no `LIVE_MODEL`, no confirmation, no reviewer route, no budget),
 the pass preflight refusing a worst case that crosses `LIVE_PASS_CAP_USD` and one ledger counting already-
 recorded spend against the next invocation, a live record never being reported as "no model answered", and
-the authoring lint clean on the shipped corpus and refusing a task with no hidden test.
+the authoring lint clean on the shipped corpus and refusing a task with no hidden test, and housekeeping
+removing the run output while keeping the pass ledger (`--keep` removing nothing, an absent `.out`
+reported rather than thrown).
 `pnpm verify:benchmark` is the whole gate; `node scripts/verify-docs.mjs --self-test` shows the same style
 of falsification for the documentation gate.
 
