@@ -577,6 +577,63 @@ describe('the runner scores after the executor, and the score decides the outcom
   });
 });
 
+/**
+ * Measured live 2026-10-12 (pilot6, dev split): every report of `005a-soft-delete-filter-repository` in
+ * configurations A and C read `acceptance failed: … Tests  no tests` and named no cause at all, because
+ * vitest writes a failing *assertion* to stdout and a suite that failed to **load** to stderr. The
+ * record kept the stream with the summary and discarded the one with the reason.
+ */
+describe('a suite that failed to load names its cause (005a diagnosis)', () => {
+  // The two streams as the container actually produced them, measured on the retained pilot6 workspace.
+  const COLLECTION_STDOUT = [
+    ' RUN  v2.1.9 /workspace',
+    '',
+    ' ❯ acceptance/main.acceptance.ts (0 test)',
+    '',
+    ' Test Files  1 failed (1)',
+    '      Tests  no tests',
+    '',
+  ].join('\n');
+  const COLLECTION_STDERR = [
+    ' Failed Suites 1 ',
+    '',
+    ' FAIL  acceptance/main.acceptance.ts [ acceptance/main.acceptance.ts ]',
+    'ReferenceError: module is not defined in ES module scope',
+    ' ❯ snapshot/src/db.js:19:1',
+    '',
+  ].join('\n');
+
+  async function scored(onFailure: { stdout: string; stderr: string }): Promise<string> {
+    const { task } = corpus();
+    const runner = new FakeRunner((request) => (request.image === ACCEPTANCE_IMAGE ? 1 : 0), onFailure);
+    const live = createLiveExecutor(options({ runner }));
+    const record = await live.executor({
+      task,
+      configuration: configuration('A'),
+      repeat: 0,
+      seed: 'test-seed',
+      split: 'dev',
+    });
+    const score = await live.score({ task, record });
+    expect(score.passed).toBe(false);
+    return score.detail;
+  }
+
+  it('carries the collection error out of stderr into the record', async () => {
+    const detail = await scored({ stdout: COLLECTION_STDOUT, stderr: COLLECTION_STDERR });
+
+    expect(detail).toContain('ReferenceError: module is not defined in ES module scope');
+    // The report keeps first place; the cause follows it rather than replacing it.
+    expect(detail).toMatch(/Tests {2}no tests[\s\S]*ReferenceError/);
+  });
+
+  it('leaves an assertion failure as the report it is, adding nothing when stderr is empty', async () => {
+    const detail = await scored({ stdout: '× expected 1 to be 2', stderr: '' });
+
+    expect(detail).toBe('acceptance failed: × expected 1 to be 2');
+  });
+});
+
 describe('a failed check names its cause (Phase L pilot fix)', () => {
   it('carries a check’s stdout diagnostic into the run’s null reason, not a bare exit code', async () => {
     // Measured live 2026-10-12: config B's 005a and 006b both recorded `check 'check-1' did not pass:

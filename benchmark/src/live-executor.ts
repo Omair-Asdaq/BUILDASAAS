@@ -439,6 +439,33 @@ export function scoreDirFor(
 }
 
 /**
+ * A failed acceptance suite names its cause, whichever of the two streams vitest wrote it to.
+ *
+ * Vitest splits a failure across them: a failing **assertion** is reported on stdout, but a suite that
+ * failed to **load** — a collection error, which it reports as `(0 test)` / `Tests  no tests` — is
+ * reported on stderr and leaves stdout holding only that summary. Reading stdout alone therefore keeps
+ * exactly the one shape that carries no cause at all. Measured 2026-10-12: configurations A and C of
+ * `005a-soft-delete-filter-repository` recorded `acceptance failed: … Tests  no tests` while
+ * `ReferenceError: module is not defined in ES module scope` (A) and
+ * `SyntaxError: missing ) after argument list` (C) sat on stderr, discarded.
+ *
+ * The report keeps first place — stderr also carries the warnings around a run, and a warning must
+ * never read as the reason for a failure — and the other stream is appended when it adds something.
+ */
+function acceptanceFailureDetail(result: {
+  stdout: string;
+  stderr: string;
+  exitCode: number;
+}): string {
+  const report = result.stdout.trim();
+  const cause = result.stderr.trim();
+  if (report === '') {
+    return cause === '' ? `exited ${String(result.exitCode)}` : cause;
+  }
+  return cause === '' || report.includes(cause) ? report : `${report}\n${cause}`;
+}
+
+/**
  * Is a reviewer route of its own required? An independent review needs one: a review that fell back to
  * the coder's model would measure something the run does not claim. The review stage can also run
  * *without* one — the `no-independent-reviewer` ablation — because that configuration declares the
@@ -1104,13 +1131,15 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
       passed,
       skipped: false,
       // A failed suite is named by its own report, which is on stdout; stderr carries the warnings
-      // around it. Preferring stderr would report a warning as the reason for a failure.
+      // around it. But a suite that failed to *load* reports nothing but a summary on stdout and puts
+      // the cause on stderr, so the report leads and the other stream is appended — see
+      // `acceptanceFailureDetail`.
       detail: passed
         ? `acceptance passed: ${result.stdout.trim() || 'ok'}`
         : `acceptance ${
             result.timedOut
               ? `timed out after ${String(acceptanceTimeoutMs)} ms (exitCode ${String(result.exitCode)}); it did not pass`
-              : `failed: ${result.stdout.trim() || result.stderr.trim() || `exited ${String(result.exitCode)}`}`
+              : `failed: ${acceptanceFailureDetail(result)}`
           }`,
     };
   };
