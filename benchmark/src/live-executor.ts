@@ -24,7 +24,13 @@ import type {
 } from '@buildasaas/model-gateway';
 import { DockerSandboxRunner } from '@buildasaas/sandbox';
 import type { SandboxRunner } from '@buildasaas/sandbox';
-import { FileWorkspace, StageOutcome, buildAgentPath, truncatedReply } from '@buildasaas/runtime';
+import {
+  FileWorkspace,
+  StageOutcome,
+  buildAgentPath,
+  checkFailureReason,
+  truncatedReply,
+} from '@buildasaas/runtime';
 import type {
   AcceptancePort,
   AgentPathCheck,
@@ -631,7 +637,7 @@ async function runReducedPath(deps: {
     });
     if (result.exitCode !== 0) {
       throw new Error(
-        `check '${check.name}' did not pass: ${result.timedOut ? 'timed out' : result.stderr.trim() || `exited ${String(result.exitCode)}`}`,
+        `check '${check.name}' did not pass: ${result.timedOut ? 'timed out' : checkFailureReason(result)}`,
       );
     }
   }

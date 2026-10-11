@@ -6,6 +6,7 @@ import { Tracer } from '@buildasaas/observability';
 
 import {
   buildAgentPath,
+  checkFailureReason,
   diffAgainst,
 } from './agent-path.js';
 import type {
@@ -447,6 +448,19 @@ describe('a check runs in the run’s workspace (Phase L fix)', () => {
     await handlers.test.run({ runId: 'run-path', stageKey: 'test', params: {}, span: span() });
 
     expect(runner.requests[0]?.workspace).toBeUndefined();
+  });
+});
+
+describe('a failed check names its cause (Phase L pilot fix)', () => {
+  it('takes the reason from the stream that carries it, never a bare exit code', () => {
+    // Measured live 2026-10-12: the with-mount check runs `check.mjs`, whose tsc diagnostics go to
+    // **stdout**, so a failing during-run typecheck recorded `exited 2` and lost 34 `error TS` lines.
+    expect(
+      checkFailureReason({ exitCode: 2, stdout: "error TS2307: Cannot find module 'knex'.", stderr: '' }),
+    ).toContain("Cannot find module 'knex'");
+    // stderr still wins when it has something to say, and a silent failure still names its exit code.
+    expect(checkFailureReason({ exitCode: 1, stdout: 'out', stderr: 'err' })).toBe('err');
+    expect(checkFailureReason({ exitCode: 2, stdout: '   ', stderr: '' })).toBe('exited 2');
   });
 });
 

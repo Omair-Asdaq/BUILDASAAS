@@ -372,6 +372,22 @@ export class FileWorkspace implements WorkspacePort {
 }
 
 /**
+ * Why a check failed, from the stream that actually carries the reason.
+ *
+ * `stderr` alone loses the cause: `tsc` writes its diagnostics to **stdout**, so a live run's failing
+ * during-run typecheck recorded `exited 2` while 34 `error TS` lines sat unreported (measured
+ * 2026-10-12, Phase L). That is worse than a missing message — this detail is the only finding the
+ * revision loop hands back to the coder, so a cause-free failure is also a cause-free revision.
+ */
+export function checkFailureReason(result: {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+}): string {
+  return result.stderr.trim() || result.stdout.trim() || `exited ${String(result.exitCode)}`;
+}
+
+/**
  * Build the agent path. The returned handlers are the four stages; `code` owns the **bounded
  * revision loop**, because the executor invokes each stage exactly once and this phase deliberately
  * changes nothing there — so a loop across stages has nowhere to live.
@@ -414,9 +430,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         checks.push({
           name: check.name,
           status: 'failed',
-          detail: result.timedOut
-            ? `${check.name} timed out`
-            : result.stderr.trim() || `exited ${result.exitCode}`,
+          detail: result.timedOut ? `${check.name} timed out` : checkFailureReason(result),
         });
       }
     }

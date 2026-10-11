@@ -133,14 +133,21 @@ function fakeResponse(content: string, status = 200, finishReason?: string): Htt
 
 class FakeRunner implements SandboxRunner {
   readonly requests: SandboxRunRequest[] = [];
-  constructor(private readonly exitFor: (request: SandboxRunRequest) => number = () => 0) {}
+  constructor(
+    private readonly exitFor: (request: SandboxRunRequest) => number = () => 0,
+    /**
+     * What a *failing* run reports. The default keeps the diagnostic off stdout, which is where a
+     * compiler actually writes it, so a test that means "stdout carries the reason" has to say so.
+     */
+    private readonly onFailure: { stdout: string; stderr: string } = { stdout: '', stderr: 'failed' },
+  ) {}
   run(request: SandboxRunRequest): Promise<SandboxRunResult> {
     this.requests.push(request);
     const exitCode = this.exitFor(request);
     return Promise.resolve({
       exitCode,
-      stdout: exitCode === 0 ? 'ok' : '',
-      stderr: exitCode === 0 ? '' : 'failed',
+      stdout: exitCode === 0 ? 'ok' : this.onFailure.stdout,
+      stderr: exitCode === 0 ? '' : this.onFailure.stderr,
       timedOut: false,
       durationMs: 1,
     });
@@ -567,6 +574,23 @@ describe('the runner scores after the executor, and the score decides the outcom
     const record = await run(settings, task, configuration('C'));
     expect(record.outcome).toBe('unresolved');
     expect(record.acceptance).toEqual({ passed: false, skipped: true, detail: null });
+  });
+});
+
+describe('a failed check names its cause (Phase L pilot fix)', () => {
+  it('carries a check’s stdout diagnostic into the run’s null reason, not a bare exit code', async () => {
+    // Measured live 2026-10-12: config B's 005a and 006b both recorded `check 'check-1' did not pass:
+    // exited 2` while tsc's own `error TS2307` lines sat on stdout, which the runner had discarded.
+    const { task } = corpus();
+    const runner = new FakeRunner(() => 2, {
+      stdout: "error TS2307: Cannot find module 'knex'.",
+      stderr: '',
+    });
+
+    const record = await run(options({ runner }), task, configuration('B'));
+
+    expect(record.outcome).toBe('failed');
+    expect(record.nullReason ?? '').toContain("Cannot find module 'knex'");
   });
 });
 
