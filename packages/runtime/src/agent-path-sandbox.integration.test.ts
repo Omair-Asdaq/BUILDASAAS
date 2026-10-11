@@ -42,7 +42,7 @@ class FakeWorkspace implements WorkspacePort {
 }
 
 const unusedModel: PathModel = {
-  complete: () => Promise.resolve({ text: '', provider: 'fake', model: 'fake-1', cached: false }),
+  complete: () => Promise.resolve({ text: '', provider: 'fake', model: 'fake-1', cached: false, finishReason: null }),
 };
 
 /** The acceptance leg, run in the same container as the checks (or reported skipped when unset). */

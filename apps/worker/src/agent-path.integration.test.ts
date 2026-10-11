@@ -23,8 +23,8 @@ const ALLOWED = 'read,write,sandbox_exec';
 /** Deterministic and offline: the point of this leg is the durable path, not a provider. */
 class FakeModel implements PathModel {
   constructor(private readonly reply: (prompt: string) => string) {}
-  complete(request: { prompt: string }): Promise<{ text: string; provider: string; model: string; cached: boolean }> {
-    return Promise.resolve({ text: this.reply(request.prompt), provider: 'fake', model: 'fake-1', cached: false });
+  complete(request: { prompt: string }): Promise<{ text: string; provider: string; model: string; cached: boolean; finishReason: string | null }> {
+    return Promise.resolve({ text: this.reply(request.prompt), provider: 'fake', model: 'fake-1', cached: false, finishReason: null });
   }
 }
 

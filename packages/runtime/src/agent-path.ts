@@ -34,6 +34,11 @@ export interface PathCompletionRequest {
   maxTokens?: number;
   promptVersion?: string;
   cacheScope?: string;
+  /**
+   * Explicit opt-in for the provider's JSON output mode, forwarded by the gateway to the adapter.
+   * Absent means the provider's own default, so an existing caller is unchanged.
+   */
+  responseFormat?: { type: 'json_object' };
 }
 
 export interface PathCompletion {
@@ -41,6 +46,12 @@ export interface PathCompletion {
   provider: string;
   model: string;
   cached: boolean;
+  /**
+   * The provider's own completion status, when the model port reports one: `length` (OpenAI) or
+   * `max_tokens` (Anthropic) mean the reply was cut off at the token ceiling. A truncated reply is an
+   * incomplete answer, never a malformed-but-complete one.
+   */
+  finishReason: string | null;
 }
 
 export interface PathModel {
@@ -200,8 +211,35 @@ function isoTimestamp(now: () => number): string {
   return new Date(now()).toISOString();
 }
 
-/** Pull the JSON object out of a completion, and fail as a *confirmed failure* when there is none. */
-function parseJsonObject(text: string, what: string): Record<string, unknown> {
+/**
+ * Did the provider stop at its token ceiling rather than at the end of an answer? `length` is the
+ * OpenAI wire's status, `max_tokens` is Anthropic's. A truncated reply is incomplete rather than
+ * malformed, and the two are never conflated — one is fixed with a bigger ceiling, the other with a
+ * different instruction.
+ */
+export function truncatedReply(finishReason: string | null | undefined): boolean {
+  return finishReason === 'length' || finishReason === 'max_tokens';
+}
+
+/**
+ * Pull the JSON object out of a completion, and fail as a *confirmed failure* when there is none.
+ * The refusals are ordered and each is named: a truncated reply is an unfinished answer, and reporting
+ * it as unparseable JSON sends the reader to the wrong fix.
+ */
+function parseJsonObject(
+  text: string,
+  finishReason: string | null | undefined,
+  what: string,
+): Record<string, unknown> {
+  if (truncatedReply(finishReason)) {
+    throw new StageOutcome(
+      'failed',
+      `${what}'s reply was truncated (finish_reason: ${String(finishReason)}) — the answer is incomplete, not malformed`,
+    );
+  }
+  if (text.trim() === '') {
+    throw new StageOutcome('failed', `${what} returned empty content`);
+  }
   const start = text.indexOf('{');
   const end = text.lastIndexOf('}');
   if (start === -1 || end <= start) {
@@ -219,8 +257,8 @@ function parseJsonObject(text: string, what: string): Record<string, unknown> {
   return parsed as Record<string, unknown>;
 }
 
-function parseCandidate(text: string): Candidate {
-  const parsed = parseJsonObject(text, 'the coder');
+function parseCandidate(completion: PathCompletion): Candidate {
+  const parsed = parseJsonObject(completion.text, completion.finishReason, 'the coder');
   const summary = typeof parsed.summary === 'string' ? parsed.summary : 'no summary';
   const raw = parsed.files;
   if (!Array.isArray(raw) || raw.length === 0) {
@@ -236,8 +274,8 @@ function parseCandidate(text: string): Candidate {
   return { summary, files };
 }
 
-function parseVerdict(text: string): { accepted: boolean; findings: string[] } {
-  const parsed = parseJsonObject(text, 'the reviewer');
+function parseVerdict(completion: PathCompletion): { accepted: boolean; findings: string[] } {
+  const parsed = parseJsonObject(completion.text, completion.finishReason, 'the reviewer');
   if (typeof parsed.accepted !== 'boolean') {
     throw new StageOutcome('failed', 'the reviewer returned no verdict');
   }
@@ -435,7 +473,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         ...evidence.checks.map((check) => `- ${check.name}: ${check.status}`),
       ].join('\n'),
     });
-    const parsed = parseVerdict(completion.text);
+    const parsed = parseVerdict(completion);
     return {
       independent: true,
       accepted: parsed.accepted,
@@ -499,6 +537,9 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       tier: deps.coder.tier,
       temperature: 0,
       promptVersion: CODE_PROMPT_VERSION,
+      // The instruction demands a JSON object and nothing else, which is what the provider's own JSON
+      // mode enforces. Opt-in, and only on this call: the plan's reply is prose.
+      responseFormat: { type: 'json_object' },
       prompt: [
         CODE_INSTRUCTIONS,
         '',
@@ -510,7 +551,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         ...(findings.length === 0 ? [] : ['', 'Findings to address:', ...findings]),
       ].join('\n'),
     });
-    const candidate = parseCandidate(completion.text);
+    const candidate = parseCandidate(completion);
     for (const change of candidate.files) {
       // Authorised before the write, not recorded beside it.
       authorize('write', `workspace:${change.path}`);

@@ -68,6 +68,7 @@ class FakeWorkspace implements WorkspacePort {
 /** A deterministic model: the reply is a pure function of the prompt and the call index. */
 class FakeModel implements PathModel {
   readonly prompts: string[] = [];
+  finishReason: string | null = null;
   constructor(private readonly reply: (prompt: string, call: number) => string) {}
 
   complete(request: PathCompletionRequest): Promise<PathCompletion> {
@@ -78,6 +79,7 @@ class FakeModel implements PathModel {
       provider: 'fake',
       model: 'fake-1',
       cached: false,
+      finishReason: this.finishReason,
     });
   }
 }
@@ -454,5 +456,42 @@ describe('diffAgainst', () => {
     expect(diff).toContain('--- gone.ts (removed)');
     expect(diff).toContain('~ edit.ts (changed)');
     expect(diff).not.toContain('keep.ts');
+  });
+});
+
+describe('an empty, a truncated and a malformed coder reply are three different answers (Phase L)', () => {
+  function runCode(coder: PathModel): Promise<unknown> {
+    return buildAgentPath(base({ coder: { family: 'family-a', tier: 'L', model: coder } }))
+      .handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() })
+      .catch((caught: unknown) => caught);
+  }
+
+  it('names a truncated reply as truncated, and never as unparseable JSON', async () => {
+    const coder = new FakeModel(() => '{"summary": "x", "files": [{"path": "src/a.ts", "content": "');
+    coder.finishReason = 'length';
+
+    const error = await runCode(coder);
+
+    expect(error).toBeInstanceOf(StageOutcome);
+    expect((error as StageOutcome).outcome).toBe('failed');
+    expect((error as StageOutcome).message).toMatch(/truncated \(finish_reason: length\)/);
+    // Truncated is not unparseable: sending the reader to the JSON would be the wrong fix.
+    expect((error as StageOutcome).message).not.toMatch(/JSON/);
+  });
+
+  it('names an empty reply as empty, and never as truncated', async () => {
+    const error = await runCode(new FakeModel(() => ''));
+
+    expect(error).toBeInstanceOf(StageOutcome);
+    expect((error as StageOutcome).outcome).toBe('failed');
+    expect((error as StageOutcome).message).toMatch(/returned empty content/);
+    expect((error as StageOutcome).message).not.toMatch(/truncated/);
+  });
+
+  it('names a prose reply as carrying no JSON object', async () => {
+    const error = await runCode(new FakeModel(() => 'I will write the code for you'));
+
+    expect(error).toBeInstanceOf(StageOutcome);
+    expect((error as StageOutcome).message).toMatch(/returned no JSON object/);
   });
 });

@@ -49,7 +49,7 @@ class FakeModel implements PathModel {
 
   complete(request: PathCompletionRequest): Promise<PathCompletion> {
     this.prompts.push(request.prompt);
-    return Promise.resolve({ text: this.reply(request.prompt), provider: 'fake', model: 'fake-1', cached: false });
+    return Promise.resolve({ text: this.reply(request.prompt), provider: 'fake', model: 'fake-1', cached: false, finishReason: null });
   }
 }
 
