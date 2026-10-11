@@ -161,6 +161,14 @@ exists to measure) **and** a stated budget.
 - **The budget is one value for every configuration.** `LiveBudget` (a token ceiling and a per-route USD
   ceiling) is applied per run and shared by both role gateways, so a run's total — plan, revisions, review —
   is what is bounded, and C is never given more room than A.
+- **`LIVE_BUDGET_CAP_USD` bounds one route per run, so there is a second ceiling over the whole pass.**
+  `benchmark/src/pass-budget.ts` prints `tasks × configs × repeats × cap` before the first call and
+  **refuses** a run whose worst case crosses `LIVE_PASS_CAP_USD` — a refusal costs nothing because it happens
+  before any model call. What the pass has already been *measured* to spend is kept in
+  `benchmark/.out/live-pass.json`, written after each run from the records' own `efficiency.costUsd`, so one
+  ceiling holds across invocations (A, then B, then C). The per-route cap remains the bound on the run that
+  throws mid-way, which records nothing on the ledger — that gap is stated, not papered over. A ledger that
+  cannot be read is an empty pass, not a licence to spend.
 - **The agent sees the snapshot and the brief, and nothing else.** The workspace is a copy of `snapshot/`;
   a `NoAcceptance` port reports no cases at all during the run, so the agent is judged by its configured
   checks; `acceptance/**` is copied in and run by a **`Scorer` the runner owns, after the executor has
@@ -274,10 +282,11 @@ being refused, the governance-gate rule, the metrics computing to known values o
 selection, the metric set carrying no accuracy, precision, recall or F1, a malformed task being
 refused, a changed test task invalidating the checksums, the training guard refusing a test-split
 trace, the live executor's refusals (no `LIVE_MODEL`, no confirmation, no reviewer route, no budget),
-a live record never being reported as "no model answered", and the authoring lint clean on the shipped
-corpus and refusing a task with no hidden test. `pnpm verify:benchmark` is the whole gate;
-`node scripts/verify-docs.mjs --self-test` shows the same style of falsification for the documentation
-gate.
+the pass preflight refusing a worst case that crosses `LIVE_PASS_CAP_USD` and one ledger counting already-
+recorded spend against the next invocation, a live record never being reported as "no model answered", and
+the authoring lint clean on the shipped corpus and refusing a task with no hidden test.
+`pnpm verify:benchmark` is the whole gate; `node scripts/verify-docs.mjs --self-test` shows the same style
+of falsification for the documentation gate.
 
 ## Authoring
 

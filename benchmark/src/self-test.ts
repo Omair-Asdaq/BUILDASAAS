@@ -21,6 +21,7 @@ import type { LiveExecutorOptions, LiveRoute } from './live-executor.js';
 import { lintCorpus } from './lint.js';
 import { loadTasks } from './manifest.js';
 import { computeMetrics } from './metrics.js';
+import { PASS_LEDGER_FILE, passPreflight, readPassLedger, writePassLedger } from './pass-budget.js';
 import { summarize } from './reporter.js';
 import { computeSplit, verifySplit } from './split.js';
 import { assertNoTestFeedback } from './training.js';
@@ -761,6 +762,62 @@ export async function runHarnessSelfTest(options: SelfTestOptions): Promise<Self
       'the authoring lint refuses a task with no hidden acceptance test',
       lintCorpus(lintRoot).problems.some((problem) => problem.rule === 'no-hidden-tests'),
       lintCorpus(lintRoot).problems.map((problem) => problem.rule).join(', ') || 'not refused',
+    );
+
+    // 35-38. the pass ceiling: `LIVE_BUDGET_CAP_USD` bounds one route *per run*, so N runs can spend
+    // N × that. The pass preflight prints the worst case and refuses before the first call, and one
+    // ledger makes the ceiling hold across invocations. No executor is loaded and nothing is spent.
+    const fits = passPreflight({
+      tasks: 3,
+      configs: 1,
+      repeats: 1,
+      perRouteCapUsd: 0.05,
+      ceilingUsd: 0.5,
+      spentUsd: 0,
+    });
+    add(
+      'the pass preflight prints tasks × configs × repeats × cap and allows a pass under the ceiling',
+      fits.allowed &&
+        fits.line.includes('3 task(s) × 1 config(s) × 1 repeat(s) × $0.050000 cap = $0.150000') &&
+        fits.line.includes('LIVE_PASS_CAP_USD'),
+      fits.line,
+    );
+    const crosses = passPreflight({
+      tasks: 4,
+      configs: 3,
+      repeats: 3,
+      perRouteCapUsd: 0.25,
+      ceilingUsd: 0.5,
+      spentUsd: 0,
+    });
+    add(
+      'the pass preflight refuses a worst case that crosses LIVE_PASS_CAP_USD, naming both numbers',
+      !crosses.allowed &&
+        (crosses.reason ?? '').includes('9.000000') &&
+        (crosses.reason ?? '').includes('LIVE_PASS_CAP_USD'),
+      crosses.reason ?? 'not refused',
+    );
+    const passLedgerPath = join(work, 'pass', PASS_LEDGER_FILE);
+    writePassLedger(passLedgerPath, { spentUsd: 0.12, runs: 2 });
+    const reread = readPassLedger(passLedgerPath);
+    const thirdInvocation = passPreflight({
+      tasks: 3,
+      configs: 1,
+      repeats: 1,
+      perRouteCapUsd: 0.15,
+      ceilingUsd: 0.5,
+      spentUsd: reread.spentUsd,
+    });
+    add(
+      'the pass ledger survives between invocations, so already-recorded spend counts against the ceiling',
+      reread.spentUsd === 0.12 && reread.runs === 2 && !thirdInvocation.allowed,
+      `recorded $${reread.spentUsd.toFixed(2)} over ${String(reread.runs)} run(s): ${thirdInvocation.allowed ? 'allowed' : 'refused'}`,
+    );
+    writeFileSync(passLedgerPath, 'not json at all', 'utf8');
+    add(
+      'a corrupt pass ledger reads as an empty pass rather than as authorisation to spend',
+      readPassLedger(passLedgerPath).spentUsd === 0,
+      `spent $${String(readPassLedger(passLedgerPath).spentUsd)}`,
     );
   } finally {
     if (options.workDir === undefined && existsSync(work)) {

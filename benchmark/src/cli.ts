@@ -18,6 +18,7 @@ import {
 } from './freeze.js';
 import { loadTasks } from './manifest.js';
 import { lintCorpus, renderLint } from './lint.js';
+import { PASS_LEDGER_FILE, passPreflight, readPassLedger, writePassLedger } from './pass-budget.js';
 import { renderReport, writeReports } from './reporter.js';
 import { runSplit } from './runner.js';
 import { runHarnessSelfTest } from './self-test.js';
@@ -62,6 +63,19 @@ function readJsonFile<T>(path: string): T {
     throw new Error(`${path} does not exist`);
   }
   return JSON.parse(readFileSync(path, 'utf8')) as T;
+}
+
+/** A positive number from the environment, or a refusal naming the variable. Never defaulted. */
+function requiredPositive(env: NodeJS.ProcessEnv, name: string): number {
+  const raw = (env[name] ?? '').trim();
+  if (raw === '') {
+    throw new Error(`${name} is required: a live pass is never run without a stated ceiling`);
+  }
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new Error(`${name} must be a positive number of USD (got '${raw}')`);
+  }
+  return value;
 }
 
 function usage(): string {
@@ -214,6 +228,8 @@ async function commandRun(root: string, flags: Map<string, string>): Promise<num
   let executor: Executor;
   let scorer: Scorer | undefined;
   let label: string;
+  /** Set for a live run: the pass ledger this invocation reads before and updates after. */
+  let pass: { path: string; spentUsd: number; runs: number; ceilingUsd: number } | null = null;
   if (executorFlag.startsWith('replay:')) {
     const path = executorFlag.slice('replay:'.length);
     executor = replayExecutor(readJsonFile<Parameters<typeof replayExecutor>[0]>(path));
@@ -226,6 +242,31 @@ async function commandRun(root: string, flags: Map<string, string>): Promise<num
     // every role the configuration actually uses, and a stated budget. Everything it needs is
     // refused, never defaulted — including the reviewer route, which only an independent review
     // requires and which the resolved configuration decides.
+    //
+    // First of all the pass ceiling: LIVE_BUDGET_CAP_USD bounds each route *per run*, so N runs can
+    // spend N × the cap. The worst case for this pass is printed and refused before a single call, so
+    // a refusal costs nothing.
+    const passCap = requiredPositive(process.env, 'LIVE_PASS_CAP_USD');
+    const routeCap = requiredPositive(process.env, 'LIVE_BUDGET_CAP_USD');
+    const passPath = join(root, '.out', PASS_LEDGER_FILE);
+    const ledger = readPassLedger(passPath);
+    const decision = passPreflight({
+      tasks: selected.length,
+      // One invocation runs exactly one configuration; the rest of the pass is carried by the
+      // ledger's recorded spend, which is what makes one ceiling hold over A, B and C together.
+      configs: 1,
+      repeats,
+      perRouteCapUsd: routeCap,
+      ceilingUsd: passCap,
+      spentUsd: ledger.spentUsd,
+    });
+    console.log(decision.line);
+    if (!decision.allowed) {
+      console.error(`run refused — ${decision.reason}`);
+      return 1;
+    }
+    pass = { path: passPath, spentUsd: ledger.spentUsd, runs: ledger.runs, ceilingUsd: passCap };
+
     const liveRoot = (process.env.LIVE_ROOT ?? '').trim() || join(root, '.out', 'live-runs');
     const live = loadLiveRun(process.env, {
       root: liveRoot,
@@ -258,6 +299,21 @@ async function commandRun(root: string, flags: Map<string, string>): Promise<num
     checksums,
     now: () => new Date().toISOString(),
   });
+
+  if (pass !== null) {
+    // The ceiling is only real if the spend it saw last time is still on the ledger: what this run was
+    // *measured* to cost is written after the run, so the next invocation refuses if this one used the
+    // room. `LiveBudget`'s per-route cap remains the bound on the run that throws mid-way, which
+    // records nothing here — that gap is stated, not papered over.
+    const measuredUsd = result.records.reduce((total, entry) => total + entry.efficiency.costUsd, 0);
+    const spentUsd = pass.spentUsd + measuredUsd;
+    const runs = pass.runs + result.records.length;
+    writePassLedger(pass.path, { spentUsd, runs });
+    console.log(
+      `live pass ledger: $${measuredUsd.toFixed(6)} measured this run, $${spentUsd.toFixed(6)} of ` +
+        `$${pass.ceilingUsd.toFixed(6)} (LIVE_PASS_CAP_USD) over ${String(runs)} run(s)`,
+    );
+  }
 
   const outDir = flags.get('out') ?? join(root, '.out', `${label.replace(/[:\\/]/g, '-')}-${splitName}-${configuration.id}`);
   const written = writeReports(outDir, result.records, result.report);
