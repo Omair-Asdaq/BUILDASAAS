@@ -2,8 +2,16 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { LIVE_ENV_VARIABLES, liveEnvVerdict, renderLiveEnv, runLiveVerification } from './verify-live.js';
+
+/**
+ * The real benchmark root. The calibration corner is the one thing this gate reads from it: its corpus
+ * lives at `benchmark/calibration/`, outside `tasks/`, so it can be the run whose pass says something
+ * about the harness rather than about a model.
+ */
+const BENCHMARK_ROOT = fileURLToPath(new URL('..', import.meta.url));
 
 const dirs: string[] = [];
 
@@ -47,9 +55,9 @@ describe('the live-env preflight', () => {
 describe('the live wiring, with a deterministic fake model', () => {
   it('drives A and C end to end, scores both, and reaches no network', async () => {
     const work = tempDir('verify-live-e2e-');
-    const checks = await runLiveVerification({ benchmarkRoot: work, env: {}, workDir: work });
+    const checks = await runLiveVerification({ benchmarkRoot: BENCHMARK_ROOT, env: {}, workDir: work });
 
-    expect(checks.length).toBeGreaterThanOrEqual(6);
+    expect(checks.length).toBeGreaterThanOrEqual(7);
     const failed = checks.filter((check) => !check.ok);
     expect(failed.map((check) => `${check.name}: ${check.detail}`)).toEqual([]);
   });

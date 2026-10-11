@@ -1,0 +1,16 @@
+{
+  "id": "000-calibration-added-export",
+  "set": "primary",
+  "description": "Calibration: add one trivially specified module. Not scored, and in no split; it answers whether the harness can record a pass at all.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark (calibration corner, outside both the dev and the test split)",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}

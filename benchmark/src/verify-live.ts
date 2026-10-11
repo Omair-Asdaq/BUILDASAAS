@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { Transport } from '@buildasaas/model-gateway';
 import type { SandboxRunRequest, SandboxRunResult, SandboxRunner } from '@buildasaas/sandbox';
 
+import { loadCalibrationTasks, runCalibration } from './calibration.js';
 import { resolveConfiguration } from './configurations.js';
 import { writeTaskFixture } from './fixtures.js';
 import { createLiveExecutor, loadLiveRun } from './live-executor.js';
@@ -19,7 +20,9 @@ import { loadTasks } from './manifest.js';
  *      rendered, not even the key's length**: a preflight that prints a secret is worse than none.
  *   2. *Does the live wiring work end to end?* A deterministic fake model and a fake sandbox runner drive
  *      `createLiveExecutor` — the reduced path (A/B) and the real agent path (C, plan → code → test →
- *      review, with an independent review) — and the hidden suite is scored. Nothing here touches a
+ *      review, with an independent review) — and the hidden suite is scored. The **calibration task**
+ *      runs the same path over its real corpus, because its single run is the one whose pass or
+ *      failure is a statement about the harness rather than about a model. Nothing here touches a
  *      network or a Docker daemon, so this gate runs anywhere, which is the point: the Docker-gated
  *      acceptance suite proves the image, and this proves the wiring above it.
  */
@@ -129,7 +132,9 @@ function fakeModel(seen: string[]): Transport {
     const content = prompt.includes('You are the implementation agent')
       ? JSON.stringify({
           summary: 'verify-live',
-          files: [{ path: 'src/added.ts', content: 'export const added = 1;\n' }],
+          // The correct answer to the calibration task's brief, so the fake model is not merely
+          // plausible: it is the implementation the calibration task asks for.
+          files: [{ path: 'src/added.ts', content: 'export const added: number = 1;\n' }],
         })
       : prompt.includes('You are the reviewer')
         ? JSON.stringify({ accepted: true, findings: [] })
@@ -170,6 +175,11 @@ function executorFor(
 }
 
 export interface LiveVerificationOptions {
+  /**
+   * The real benchmark root: `benchmark/`, which holds `tasks/` and the calibration corpus beside it.
+   * The calibration run reads its corpus from here, so the check is over the shipped task and not over
+   * a fixture written for this gate.
+   */
   benchmarkRoot: string;
   /** Defaults to the real environment: the point of the preflight is to report *this* machine's. */
   env?: NodeJS.ProcessEnv;
@@ -301,6 +311,36 @@ export async function runLiveVerification(
       'every request the run made went to the injected fake, so no call could reach a network',
       everyUrl.length > 0 && everyUrl.every((url) => url.startsWith('https://verify-live.invalid')),
       `${String(everyUrl.length)} request(s), all to the injected transport`,
+    );
+
+    // The calibration corner, over its real corpus. This is the run whose pass or failure is a
+    // statement about the harness rather than about a model, so it is the one that most needs a
+    // deterministic end-to-end proof: the fake model answers, the hidden suite is scored, and the
+    // verdict says PASSED. A live `calibrate` is this same path with a real model behind it.
+    const calibrationCalls: string[] = [];
+    const calibrationExecutor = executorFor(
+      join(work, 'calibration'),
+      'A',
+      fakeModel(calibrationCalls),
+      new RecordingRunner(),
+    );
+    const calibration = await runCalibration({
+      benchmarkRoot: options.benchmarkRoot,
+      tasks: loadCalibrationTasks(options.benchmarkRoot),
+      configuration: resolveConfiguration({ id: 'A', environment: 'sandbox', sets: ['primary'] }),
+      executor: calibrationExecutor.executor,
+      executorLabel: 'verify-live',
+      scorer: calibrationExecutor.score,
+      outDir: join(work, 'calibration-out'),
+      now: () => '2026-10-11T00:00:00.000Z',
+    });
+    add(
+      'the calibration task runs end to end with the fake model, and is reported as a pass',
+      calibration.passed &&
+        calibration.records.length === 1 &&
+        (calibration.records[0]?.acceptance.detail ?? null) !== null &&
+        calibration.verdict.includes('PASSED'),
+      calibration.verdict,
     );
   } finally {
     if (options.workDir === undefined) {

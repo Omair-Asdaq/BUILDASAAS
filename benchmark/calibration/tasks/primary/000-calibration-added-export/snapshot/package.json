@@ -1,0 +1,7 @@
+{
+  "name": "calibration-added-export",
+  "private": true,
+  "type": "module",
+  "main": "src/hello.ts",
+  "scripts": { "start": "node src/hello.ts" }
+}

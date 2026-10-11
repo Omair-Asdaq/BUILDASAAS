@@ -3,6 +3,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { checksumManifest, checksumManifestHash, verifyChecksums } from './checksums.js';
+import { loadCalibrationTasks, renderCalibration, runCalibration } from './calibration.js';
 import { resolveConfiguration } from './configurations.js';
 import { SYNTHETIC_EXECUTOR, replayExecutor, syntheticExecutor, type Executor } from './executors.js';
 import { LIVE_EXECUTOR, loadLiveRun, needsReviewerRoute } from './live-executor.js';
@@ -89,6 +90,7 @@ function usage(): string {
     '  check                    verify the recorded split, checksums and freeze state',
     '  freeze --confirm-freeze  write the freeze marker over the checksum manifest',
     '  run                      run one configuration over a split (needs an executor)',
+    '  calibrate                run the calibration task - can this harness record a pass at all?',
     '  lint                     the authoring lint: hidden tests, provenance, ids, splits',
     '  clean [--keep]           housekeep benchmark/.out; --keep reports and removes nothing',
     '  train                    the dev-only training pipeline, over dev traces',
@@ -98,6 +100,9 @@ function usage(): string {
     'run flags: --split dev|test  --config A|B|C  --ablations a,b  --environment sandbox|real',
     '           --repeats <n>  --executor synthetic|replay:<file>|live  --out <dir>  --confirm-test',
     '           --confirm-live (required with --executor live, and LIVE_MODEL=1 in the environment)',
+    'calibrate flags: --config A|B|C  --ablations a,b  --environment sandbox|real  --out <dir>',
+    '           --confirm-live (always required: the calibration run is a live run, and it is never',
+    '            scored into the benchmark; its result is reported on its own)',
     'train flags: --traces <results.json>  --routes <routes.json>  --out <dir>',
   ].join('\n');
 }
@@ -327,6 +332,84 @@ async function commandRun(root: string, flags: Map<string, string>): Promise<num
   return 0;
 }
 
+/**
+ * `calibrate`: one tiny task, one configuration, one repeat, run live, reported on its own.
+ *
+ * It is deliberately not `run --split calibration`: the calibration corpus lives outside `tasks/`, so
+ * the split, the checksums and the freeze marker never see it, and no number it produces enters a
+ * benchmark metric. It spends real money like any live run, so it takes the same pass ceiling and
+ * writes to the same ledger — the ceiling is over the pass, not over the scored runs alone.
+ *
+ * Exit code 1 when no pass was recorded: that is the answer this command exists to give, and it is a
+ * refusal to let a rate of 0 be read without it.
+ */
+async function commandCalibrate(root: string, flags: Map<string, string>): Promise<number> {
+  const environment = (flags.get('environment') ?? 'sandbox') as 'sandbox' | 'real';
+  const tasks = loadCalibrationTasks(root);
+  const configuration = resolveConfiguration({
+    id: flags.get('config') ?? 'B',
+    ...(flags.has('ablations')
+      ? { ablations: (flags.get('ablations') ?? '').split(',').filter((part) => part !== '') }
+      : {}),
+    environment,
+    sets: [...new Set(tasks.map((task) => task.manifest.set))] as TaskSet[],
+  });
+
+  const passCap = requiredPositive(process.env, 'LIVE_PASS_CAP_USD');
+  const routeCap = requiredPositive(process.env, 'LIVE_BUDGET_CAP_USD');
+  const passPath = join(root, '.out', PASS_LEDGER_FILE);
+  const ledger = readPassLedger(passPath);
+  const decision = passPreflight({
+    tasks: tasks.length,
+    configs: 1,
+    repeats: 1,
+    perRouteCapUsd: routeCap,
+    ceilingUsd: passCap,
+    spentUsd: ledger.spentUsd,
+  });
+  console.log(decision.line);
+  if (!decision.allowed) {
+    console.error(`calibrate refused — ${decision.reason}`);
+    return 1;
+  }
+
+  const liveRoot = (process.env.LIVE_ROOT ?? '').trim() || join(root, '.out', 'live-runs');
+  const live = loadLiveRun(process.env, {
+    root: liveRoot,
+    confirmed: flags.get('confirm-live') === 'true',
+    needsReviewerRoute: needsReviewerRoute(configuration),
+  });
+  if (!live.ok) {
+    console.error(`calibrate refused — ${live.reason}`);
+    return 1;
+  }
+
+  const result = await runCalibration({
+    benchmarkRoot: root,
+    tasks,
+    configuration,
+    executor: live.executor,
+    executorLabel: LIVE_EXECUTOR,
+    scorer: live.score,
+    outDir: flags.get('out') ?? join(root, '.out', 'calibration'),
+    now: () => new Date().toISOString(),
+  });
+
+  const measuredUsd = result.records.reduce((total, entry) => total + entry.efficiency.costUsd, 0);
+  const spentUsd = ledger.spentUsd + measuredUsd;
+  const runs = ledger.runs + result.records.length;
+  writePassLedger(passPath, { spentUsd, runs });
+  console.log(
+    `live pass ledger: $${measuredUsd.toFixed(6)} measured this run, $${spentUsd.toFixed(6)} of ` +
+      `$${passCap.toFixed(6)} (LIVE_PASS_CAP_USD) over ${String(runs)} run(s)`,
+  );
+
+  console.log(renderCalibration(result));
+  console.log(`results: ${result.resultsPath}`);
+  console.log(`summary: ${result.summaryPath}`);
+  return result.passed ? 0 : 1;
+}
+
 async function commandTrain(root: string, flags: Map<string, string>): Promise<number> {
   const tracesPath = flags.get('traces');
   if (tracesPath === undefined) {
@@ -479,6 +562,8 @@ async function main(): Promise<number> {
       return commandClean(root, flags);
     case 'run':
       return commandRun(root, flags);
+    case 'calibrate':
+      return await commandCalibrate(root, flags);
     case 'train':
       return commandTrain(root, flags);
     case 'self-test':

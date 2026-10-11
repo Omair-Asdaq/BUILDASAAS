@@ -16,6 +16,9 @@ export default tseslint.config(
       // Benchmark task material (briefs, workspace snapshots, hidden acceptance fixtures) is data
       // the harness loads, not workspace code, so it belongs to no tsconfig.
       'benchmark/tasks/**',
+      // The calibration corner is the same kind of material: a task the harness loads through the same
+      // loader, deliberately outside tasks/ so no split, checksum or freeze marker can see it.
+      'benchmark/calibration/**',
       // The authoring templates are the same kind of material: a starting point to copy into tasks/.
       'benchmark/templates/**',
       // The acceptance image's own material. It is built and run inside a container, not compiled by

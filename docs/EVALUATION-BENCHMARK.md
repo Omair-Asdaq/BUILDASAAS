@@ -13,6 +13,7 @@ system, not to be imported by it.
 | Path | What it is |
 |---|---|
 | `benchmark/tasks/<set>/<id>/` | one task: a manifest, a brief, a workspace snapshot and hidden acceptance tests |
+| `benchmark/calibration/tasks/<set>/<id>/` | the calibration task — **not scored, in no split**, and outside `tasks/` so the loader, the checksums and the freeze marker never see it |
 | `benchmark/split.json` | the recorded dev/test assignment: the seed, the fraction, and the two lists |
 | `benchmark/checksums.json` | the checksum manifest: every test task's content hash, and one hash over the test list |
 | `benchmark/FREEZE.json` | the freeze marker. **Not committed** — a freeze is an act, and the tree ships unfrozen |
@@ -246,6 +247,32 @@ independent (`$0.11665`, 198,478 tokens), and so did C's `no-independent-reviewe
 113,167 tokens). Two of those causes are not the model's code and are named in "What is not done" below: the
 during-run check mounts no workspace, and one model cannot review itself.
 
+## Calibration: can this harness record a pass at all?
+
+A benchmark whose every number is 0 cannot say whether the pipeline is broken or the model is bad. The
+calibration corner exists to answer exactly one question, **separately from every scored number**: *can
+this harness record a passing run at all?*
+
+- **The task is the smallest change a correct implementation can be asked to make**: add one file
+  (`src/added.ts`) exporting one number, and change nothing else. The hidden suite reads that module and
+  the snapshot's own so a run that deletes or rewrites what it was told not to touch fails too.
+- **It is outside `tasks/`.** It lives at `benchmark/calibration/tasks/`, loaded by the same fail-closed
+  loader (`loadCalibrationTasks`), so the dev/test split, the checksum manifest and the freeze marker
+  never see it and nothing it produces enters a benchmark metric. Its own recorded split is
+  `{seed: 'calibration', devFraction: 1, test: []}` — a record of what ran, not a claim about a split.
+- **It reuses the real machinery.** `runCalibration` drives `runSplit` with the hidden-suite `Scorer`
+  the runner owns, so the pass comes from the same write → during-run check → score path a scored run
+  takes. A corner scored by different code would answer a question about that code.
+- **The verdict names the reason.** A pass says what it proves and that it says nothing about a scored
+  task; a failure names each failing run and that run's own reason — its `nullReason` where it never
+  reached the suite, the suite's own report where it did — because a 0 with no reason is the thing this
+  exists to avoid. `node benchmark/dist/cli.js calibrate` exits 1 when no pass was recorded.
+- **It is a live run**: `LIVE_MODEL=1`, `--confirm-live`, both routes and the same pass ceiling
+  (`LIVE_PASS_CAP_USD`), and what it spends is written to the same `benchmark/.out/live-pass.json`
+  ledger — the ceiling is over the pass, not over the scored runs alone. `pnpm verify:live` runs the
+  same path over the shipped corpus with a deterministic fake model, so the task itself is proven
+  passing end to end without spending anything.
+
 ## The training pipeline (dev only)
 
 `train` runs, in order: **collect** (dev traces only) → **cluster** failures by cause → **grow** the
@@ -275,6 +302,7 @@ node benchmark/dist/cli.js clean                 # housekeep benchmark/.out; the
 node benchmark/dist/cli.js clean --keep          # the same report, removing nothing
 node benchmark/dist/cli.js freeze --confirm-freeze
 node benchmark/dist/cli.js run --split dev --config C --repeats 3
+node benchmark/dist/cli.js calibrate --config B --executor live --confirm-live   # needs LIVE_MODEL=1; not scored
 node benchmark/dist/cli.js run --split dev --config C --executor live --confirm-live   # needs LIVE_MODEL=1
 node benchmark/dist/cli.js run --split test --config C --confirm-test   # refused: the corpus is not frozen
 node benchmark/dist/cli.js train --traces benchmark/.out/<run>/results.json
@@ -303,9 +331,11 @@ refused, a changed test task invalidating the checksums, the training guard refu
 trace, the live executor's refusals (no `LIVE_MODEL`, no confirmation, no reviewer route, no budget),
 the pass preflight refusing a worst case that crosses `LIVE_PASS_CAP_USD` and one ledger counting already-
 recorded spend against the next invocation, a live record never being reported as "no model answered", and
-the authoring lint clean on the shipped corpus and refusing a task with no hidden test, and housekeeping
+the authoring lint clean on the shipped corpus and refusing a task with no hidden test, housekeeping
 removing the run output while keeping the pass ledger (`--keep` removing nothing, an absent `.out`
-reported rather than thrown).
+reported rather than thrown), and the calibration corner: its task in no scored set, its corpus linting
+clean, a run that satisfies its acceptance reported as a pass, and a run that does not naming the run
+and the reason rather than reporting a zero.
 `pnpm verify:benchmark` is the whole gate; `node scripts/verify-docs.mjs --self-test` shows the same style
 of falsification for the documentation gate.
 
@@ -321,13 +351,17 @@ rather than stopping the check, and it prints each set as *present / planned*.
 ## What is not done
 
 - **No task has been solved.** The live pilot (2026-10-11, one model in both roles) recorded `taskSuccess 0`
-  for A, B, C and C's `no-independent-reviewer` ablation — see the live-executor section for the numbers. B
-  and C fail for a reason that is not the model's code, and that is the next thing to fix.
-- **The during-run check mounts no workspace.** `buildDockerRunArgs` bind-mounts the workspace only when
-  `SandboxRunRequest.workspace` is set; the scorer sets it and the **during-run** checks do not (neither the
-  benchmark's reduced path nor the runtime's `runChecks`), so `check.mjs` scans the image's own directory and
-  refuses with `no TypeScript file found in the workspace`. Every B and C run in the pilot failed here.
-  Recorded, not patched.
+  for A, B, C and C's `no-independent-reviewer` ablation — see the live-executor section for the numbers.
+  The calibration task (above) is what tells "the harness cannot record a pass" apart from "the model cannot
+  solve a task"; what it answers is reported on its own and enters no scored metric.
+- **The during-run check now mounts the run's own workspace** (fixed 2026-10-11, `2c9be5d`): the scorer
+  already set `SandboxRunRequest.workspace`, and the during-run checks did not, so `check.mjs` scanned the
+  image's own directory and refused with `no TypeScript file found in the workspace` for every B and C run
+  of the earlier pilot. `runReducedPath` now takes the run's `workspaceDir`, the runtime's `runChecks` takes
+  `AgentPathConfig.workspacePath`, and the worker's Docker runner is given a `workspaceRoot` that permits
+  the mount. The next pilot's B runs fail on their own contents instead of on the mount.
+  **Residual:** the worker's own `SandboxAcceptance` port is shared across runs and still runs its cases
+  with no workspace — a separate defect, recorded and not fixed.
 - **The set is seeded, not filled.** One task per set (two for `repeated-pattern`) and the planned sizes
   are plans. `lint` reports the shortfall for each set: primary 1/10, secondary 1/8, injected-fault 1/6,
   adversarial-policy 1/6, repeated-pattern 2/8, deployment-remediation 1/4.

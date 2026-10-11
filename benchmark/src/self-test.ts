@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import type { Transport } from '@buildasaas/model-gateway';
 import type { SandboxRunRequest, SandboxRunResult, SandboxRunner } from '@buildasaas/sandbox';
 
+import { calibrationRoot, loadCalibrationTasks, runCalibration } from './calibration.js';
 import { checksumManifest, checksumManifestHash, verifyChecksums } from './checksums.js';
 import { resolveConfiguration } from './configurations.js';
 import { CHECKSUMS_FILE, FREEZE_FILE, SPLIT_FILE, authoriseRun, writeFreezeMarker } from './freeze.js';
@@ -842,6 +843,81 @@ export async function runHarnessSelfTest(options: SelfTestOptions): Promise<Self
       'housekeeping reports an output directory it cannot find rather than failing',
       cleanOut(join(work, 'never-created'), { keep: false }).existed === false,
       'an absent .out is reported, not thrown',
+    );
+
+    // 46-48. the calibration corner. It is what tells "the pipeline is broken" apart from "the model is
+    // bad", so it has to be outside every scored set and it has to be able to report a pass — and to
+    // report the absence of one with the run's own reason rather than with a zero.
+    const calibrationTasks = loadCalibrationTasks(root);
+    const scoredSplit = computeSplit(loadTasks(root));
+    const scoredIds = new Set([...scoredSplit.dev, ...scoredSplit.test]);
+    add(
+      'the calibration task is in no scored set, and its corpus lints clean',
+      calibrationTasks.length > 0 &&
+        calibrationTasks.every((task) => !scoredIds.has(task.manifest.id)) &&
+        lintCorpus(calibrationRoot(root)).ok,
+      `${String(calibrationTasks.length)} calibration task(s): ` +
+        calibrationTasks.map((task) => task.manifest.id).join(', '),
+    );
+
+    const calibrationConfiguration = resolveConfiguration({
+      id: 'A',
+      environment: 'sandbox',
+      sets: ['primary'],
+    });
+    const passing = await runCalibration({
+      benchmarkRoot: root,
+      tasks: calibrationTasks,
+      configuration: calibrationConfiguration,
+      executorLabel: 'self-test',
+      executor: (input) =>
+        Promise.resolve(
+          record({
+            taskId: input.task.manifest.id,
+            configuration: 'A',
+            repeat: input.repeat,
+            requirementSatisfied: true,
+            acceptance: { passed: true, skipped: false, detail: 'self-test: the suite passed' },
+          }),
+        ),
+      scorer: () => Promise.resolve({ passed: true, skipped: false, detail: 'self-test: the suite passed' }),
+      outDir: join(work, 'calibration-pass'),
+      now: () => '2026-10-11T00:00:00.000Z',
+    });
+    add(
+      'a calibration run that satisfies its acceptance is reported as a pass, and its file is written',
+      passing.passed && passing.verdict.includes('PASSED') && existsSync(passing.resultsPath),
+      passing.verdict,
+    );
+
+    const failing = await runCalibration({
+      benchmarkRoot: root,
+      tasks: calibrationTasks,
+      configuration: calibrationConfiguration,
+      executorLabel: 'self-test',
+      executor: (input) =>
+        Promise.resolve(
+          record({
+            taskId: input.task.manifest.id,
+            configuration: 'A',
+            repeat: input.repeat,
+            outcome: 'failed',
+            requirementSatisfied: false,
+            nullReason: 'the coder returned no files',
+            acceptance: { passed: false, skipped: false, detail: 'acceptance failed: expected 1 to be undefined' },
+          }),
+        ),
+      scorer: () =>
+        Promise.resolve({ passed: false, skipped: false, detail: 'acceptance failed: expected 1 to be undefined' }),
+      outDir: join(work, 'calibration-fail'),
+      now: () => '2026-10-11T00:00:00.000Z',
+    });
+    add(
+      'a calibration run that fails names the run and the reason, and is not reported as a pass',
+      !failing.passed &&
+        failing.verdict.includes('NO PASS') &&
+        failing.verdict.includes('the coder returned no files'),
+      failing.verdict,
     );
   } finally {
     if (options.workDir === undefined && existsSync(work)) {
