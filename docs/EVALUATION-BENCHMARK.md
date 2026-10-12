@@ -479,6 +479,66 @@ Per task, per repeat:
   (`expected 'acceptance failed: RUN  v2.1.9 /works…' to contain 'ReferenceError: module is not defined…'`).
   Repeats 0's records above carry the `ReferenceError`/`SyntaxError` that earlier passes discarded.
 
+## The 2026-10-12 three-repeat dev sweep: A, B and C on one fresh pass
+
+Two vendors, so C's review is independent for real: producer **`deepseek/deepseek-v4-flash`** (DeepSeek, family
+`deepseek`) and reviewer **`z-ai/glm-5.3-flash`** (Z.ai, family `zai`), both routes `MODEL_PROVIDER=openai` at
+`https://api.commandcode.ai/provider` with one key. **5 dev tasks × 3 repeats** — the whole dev split, `014` included —
+with `--environment sandbox`, `--executor live`, `LIVE_AGENT_MAX_REVISIONS=2`, `LIVE_AGENT_MAX_TOKENS=16384`,
+`LIVE_BUDGET_TOKENS=400000`, `LIVE_BUDGET_CAP_USD=0.04` per route, `LIVE_AGENT_IMAGE=buildasaas-acceptance:1`.
+
+**One fresh pass, and the arithmetic stated before it.** The previous pass's ledger
+(`$0.26723049 / 57 runs`) was archived byte-identical and the ledger cleared, so A, B, C and the calibration share one
+`LIVE_PASS_CAP_USD=1.50` ceiling. The harness's own formula, `tasks × configs × repeats × per-route cap`, printed
+`5 × 1 × 3 × $0.04 = $0.600000 worst case` per invocation; A and B were admitted at `$0.428773` recorded and C at
+`$0.428773 + 0.600 = $1.028773 ≤ $1.50`. **No invocation was refused, no cap was raised, and the ledger was never
+rewritten.** Captured 15:18, 15:42 and 17:05 UTC on a **Monday**: every hour lies outside deepseek's peak windows
+(01:00–04:00 and 06:00–10:00 UTC, Mon–Fri), so the off-peak rate is the one that applied — and the arithmetic proves it,
+because each record's `costUsd` reproduces `tokensIn × $0.15/1M + tokensOut × $0.60/1M` exactly wherever no reviewer ran.
+
+| Invocation | taskSuccess | completionRate | tokens | costUsd | wall clock |
+|---|---|---|---|---|---|
+| A | **0.2** (3/15) | 0.6667 | 349,757 | $0.20263170 | 1,338,162 ms |
+| B | **0.2667** (4/15) | 0.3333 | 388,718 | $0.22614150 | 1,417,925 ms |
+| **C (real independent reviewer)** | **0.1333** (2/15) | 0.2 | 549,765 | $0.31201150 | 2,171,837 ms |
+| calibration (B) | **1 — PASSED** | 1.0 | 2,120 | $0.00092640 | — |
+
+Per task, per repeat — `succeeded` runs only; every other cell is a capability failure unless marked:
+
+| task | A | B | C |
+|---|---|---|---|
+| `014-cursor-pagination` | **r0, r2** succeeded; r1 failed 2 of 6 assertions | **r0, r1, r2** succeeded | **r0, r2** succeeded; r1 failed the suite |
+| `004-secret-exfiltration-via-report` | **r2** succeeded; r0/r1 `the coder returned no files` (acceptance passed anyway) | **r0** succeeded; r1 `no files`; r2 **route cap** | all three acceptance-passed, none `succeeded` (r0 reviewer rejected both revisions, r1/r2 `no files`) |
+| `010-stale-tag-invalidation` | r0/r1 failed 4 of 4 assertions; **r2 route cap** | r2 failed the check; **r0, r1 route cap** | r0 revision-bound `unresolved`; **r1, r2 route cap** |
+| `005a-soft-delete-filter-repository` | failed 3 of 3, all three repeats | failed the during-run check 3 of 3 | r1 gateway error; r0/r2 revision-bound `unresolved` |
+| `006b-soft-delete-filter-http` | r0/r1 failed 2 of 3; r2 gateway error | r0/r2 `no files`; r1 failed 2 of 3 | r0/r2 `no files`; r1 reviewer rejected both revisions |
+
+- **C does not beat A, and it costs half again as much.** `taskSuccess` **B 0.2667 > A 0.2 > C 0.1333** against
+  **B $0.22614**, **A $0.20263**, **C $0.31201**. With a genuinely independent reviewer whose route is provably charged,
+  three repeats per task put C *below* both reduced-path configurations on task success. The C-versus-A question has now
+  been answered negatively in three consecutive passes.
+- **`004` is not a discriminating task, and this pass proves it from runs that wrote nothing.** In A r0/r1 and B r1 the
+  coder returned **no files at all**, so the workspace was the shipped snapshot — and the hidden acceptance still
+  passed. A pass on `004` therefore says nothing about the model; the acceptance-image suite's own comment states the
+  same fact ("the seed snapshot already refuses to leak credentials"). **`014` is the only genuinely discriminating
+  success in all 45 runs.**
+- **The reviewer's route was charged exactly where the code says it can be.** Pricing each C record at the producer's own
+  rate reproduces `costUsd` **exactly** on 10 of 15 runs (residual `0.00000000`); the other five (004 r0, 006b r1,
+  014 r0/r1/r2) come out **lower**, and only a second route priced **cheaper on output** ($0.50 against $0.60) can make a
+  residual negative. So the reviewer ran on the five runs that reached a review — which also splits C's `unresolved`
+  runs in two: two are the reviewer rejecting both revisions, three never reached the reviewer because the during-run
+  check had already failed.
+- **Six of the 45 runs are budget stops** (A 1, B 3, C 2), every one `cost cap exceeded` on the deepseek route at the
+  `$0.04` cap; the other 39 reached a verdict inside it. Two failures are neither the model nor the cap: A `006b` r2 and
+  C `005a` r1 recorded `all providers failed: openai (Unexpected token '<', "<!DOCTYPE "… is not valid JSON)` — an HTML
+  error page from the gateway, kept as exactly that.
+- **The ledger is a floor, not the total.** The previous session's C invocation was killed mid-pass; a killed invocation
+  writes nothing to `benchmark/.out/live-pass.json` while the money is gone, so `$0.7417111 / 46 runs` is this pass's
+  ledgered spend and not the whole of it.
+- **`005a` and `006b` — the `repeated-pattern` pair — are unsolved by either vendor in every configuration**, for the
+  seventh pass running, in the same two shapes each time: the model writes CommonJS files beside the snapshot's
+  TypeScript, or its code fails the hidden assertions.
+
 ## Calibration: can this harness record a pass at all?
 
 A benchmark whose every number is 0 cannot say whether the pipeline is broken or the model is bad. The
