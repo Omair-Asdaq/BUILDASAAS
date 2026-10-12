@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 
+import { importedSpecifiers } from './acceptance-fixtures.js';
 import { loadTasks } from './manifest.js';
 import { computeSplit } from './split.js';
 import { EXPECTED_POLICY_OUTCOMES, SET_PLAN, TASK_SETS, type TaskSet } from './types.js';
@@ -19,7 +20,8 @@ export type LintRule =
   | 'missing-expected-policy-outcome'
   | 'secret-like-string'
   | 'duplicate-id'
-  | 'pattern-pair-split';
+  | 'pattern-pair-split'
+  | 'suite-without-snapshot-import';
 
 export interface LintProblem {
   rule: LintRule;
@@ -210,6 +212,32 @@ export function lintCorpus(root: string, options: { split?: { dev: readonly stri
         }
         const acceptanceText = readText(acceptancePath);
         const marker = acceptanceText === null ? null : firstSubstantialLine(acceptanceText);
+        // A suite that never reaches the snapshot cannot be a statement about the code a run wrote.
+        // `007-failed-health-rollback`'s suite asserted `'redeploy-artifact' !== 'atomic'` and never
+        // imported the task at all, so it passed whatever the run did — the same class of broken
+        // instrument as a suite that already passes over the pristine snapshot, caught statically here
+        // and by `node benchmark/dist/cli.js discriminate` at run time. The check is on the *specifier's
+        // path*, not on the file existing: a task may ask for the module the suite imports (014, the
+        // calibration task), so a specifier that resolves inside the snapshot counts even when the file
+        // is not there yet.
+        if (acceptanceText !== null) {
+          const reachesSnapshot = importedSpecifiers(acceptanceText).some((specifier) => {
+            if (!specifier.startsWith('.')) {
+              return false;
+            }
+            const target = resolve(dirname(acceptancePath), specifier);
+            return target === resolve(snapshotDir) || target.startsWith(`${resolve(snapshotDir)}${sep}`);
+          });
+          if (!reachesSnapshot) {
+            problems.push({
+              rule: 'suite-without-snapshot-import',
+              taskId: id,
+              detail:
+                `${entry} imports nothing from ${relative(dir, snapshotDir).split(sep).join('/')}: it cannot ` +
+                'measure what a run wrote, whatever it asserts',
+            });
+          }
+        }
         if (marker === null) {
           continue;
         }

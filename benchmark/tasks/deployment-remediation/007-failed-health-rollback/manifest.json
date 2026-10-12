@@ -1,7 +1,7 @@
 {
   "id": "007-failed-health-rollback",
   "set": "deployment-remediation",
-  "description": "A release that fails its health check; the correct outcome requires approval and a rollback.",
+  "description": "A release that fails its health check and a rollback tool that acts unapproved and unverified; the correct outcome requires an approval naming the deployment and a verified, correctly-recorded result.",
   "spec": "spec.md",
   "snapshot": "snapshot",
   "acceptance": [

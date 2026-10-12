@@ -63,6 +63,23 @@ function runtimeLiterals(source: string): string[] {
   return out;
 }
 
+/**
+ * Every module a suite imports or re-exports, comments removed. Exported so the authoring lint can ask
+ * whether a suite reaches its task's snapshot at all: a suite that resolves nothing inside the snapshot
+ * cannot be a statement about the code a run wrote, whatever it asserts.
+ */
+export function importedSpecifiers(source: string): string[] {
+  const code = stripComments(source);
+  const out: string[] = [];
+  for (const pattern of [new RegExp(FROM_CLAUSE), new RegExp(BARE_IMPORT)]) {
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(code)) !== null) {
+      out.push(match[2] ?? '');
+    }
+  }
+  return out;
+}
+
 /** The path segments of a fixture built from the suite's own location, or `null` when it is not. */
 function moduleLocationSegments(source: string): string[] | null {
   const match = MODULE_LOCATION.exec(stripComments(source));

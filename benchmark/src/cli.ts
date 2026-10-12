@@ -7,6 +7,11 @@ import { renderCapstone, runCapstone } from './capstone.js';
 import type { CapstoneDeterministicExecution, CapstoneLiveExecution } from './capstone.js';
 import { loadCalibrationTasks, renderCalibration, runCalibration } from './calibration.js';
 import { resolveConfiguration } from './configurations.js';
+import {
+  localVitestRunner,
+  renderDiscrimination,
+  runDiscrimination,
+} from './discriminating.js';
 import { SYNTHETIC_EXECUTOR, replayExecutor, syntheticExecutor, type Executor } from './executors.js';
 import { LIVE_EXECUTOR, liveRunParts, liveTransport, loadLiveRun, needsReviewerRoute } from './live-executor.js';
 import type { Scorer } from './live-executor.js';
@@ -98,6 +103,7 @@ function usage(): string {
     '  capstone                 one pass through the real agent path, printed as a decision timeline',
     '  calibrate                run the calibration task - can this harness record a pass at all?',
     '  lint                     the authoring lint: hidden tests, provenance, ids, splits',
+    '  discriminate             every hidden suite over the pristine snapshot: a suite that passes measures nothing',
     '  clean [--keep]           housekeep benchmark/.out; --keep reports and removes nothing',
     '  train                    the dev-only training pipeline, over dev traces',
     '  self-test                run the harness self-test; exit 1 on any failure',
@@ -615,6 +621,49 @@ function commandClean(root: string, flags: Map<string, string>): number {
   return 0;
 }
 
+/**
+ * `discriminate`: every hidden suite, run against its task's **unmodified** snapshot, must fail.
+ *
+ * A suite that already passes over the pristine snapshot measures nothing — the last live pass recorded
+ * `004` satisfying its acceptance in runs that wrote no files at all. The exit code is 1 unless every
+ * suite fails, and the score roots are scratch under `benchmark/.out`, which `clean` housekeeps (the
+ * pass ledger is the one file it keeps). No model is called, no network is opened, no container starts.
+ */
+async function commandDiscriminate(root: string, flags: Map<string, string>): Promise<number> {
+  const timeoutMs = Number.parseInt(flags.get('timeout-ms') ?? '120000', 10);
+  const scoreRoot = flags.get('score-root') ?? join(root, '.out', 'discriminate');
+  const tasks = [...loadTasks(root), ...loadCalibrationTasks(root)];
+  const runner = localVitestRunner({ scoreRoot, timeoutMs });
+  const report = await runDiscrimination({ tasks, scoreRoot, runner });
+  console.log(renderDiscrimination(report));
+  if (report.nonDiscriminating.length > 0) {
+    console.error(
+      `benchmark discriminate FAILED — ${String(report.nonDiscriminating.length)} suite(s) pass on the ` +
+        `unmodified snapshot and can measure nothing: ${report.nonDiscriminating.join(', ')}`,
+    );
+  }
+  if (report.unmeasurable.length > 0) {
+    console.error(
+      `benchmark discriminate INCOMPLETE — ${String(report.unmeasurable.length)} suite(s) could not be ` +
+        `run to a verdict: ${report.unmeasurable.join(', ')}`,
+    );
+  }
+  if (report.unreachable.length > 0) {
+    console.error(
+      `benchmark discriminate FAILED — ${String(report.unreachable.length)} suite(s) do not pass on their ` +
+        `own task’s reference implementation, so no run can satisfy them: ${report.unreachable.join(', ')}`,
+    );
+  }
+  if (!report.ok) {
+    return 1;
+  }
+  console.log(
+    'benchmark discriminate OK — every hidden suite fails on the pristine snapshot, so a pass over it is ' +
+      'evidence that a run changed something.',
+  );
+  return 0;
+}
+
 function commandLint(root: string): number {
   const report = lintCorpus(root);
   console.log(renderLint(report));
@@ -643,6 +692,8 @@ async function main(): Promise<number> {
       return commandFreeze(root, flags);
     case 'lint':
       return commandLint(root);
+    case 'discriminate':
+      return await commandDiscriminate(root, flags);
     case 'clean':
       return commandClean(root, flags);
     case 'run':

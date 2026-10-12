@@ -1,5 +1,5 @@
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { cpSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 import {
   AnthropicAdapter,
@@ -43,6 +43,7 @@ import type {
 } from '@buildasaas/runtime';
 
 import { sha256 } from './hash.js';
+import { writeScoreRoot } from './discriminating.js';
 import type { Executor, RunInput } from './executors.js';
 import { RUN_STAGES } from './types.js';
 import type { ConfigurationId, ResolvedConfiguration, RunStage, StageWallClock, Task, TaskRunRecord } from './types.js';
@@ -1106,13 +1107,9 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
     // `benchmark/tasks/<set>/<id>/`. Nothing exists here while the agent runs, and a stale score root
     // from an earlier run of the same key is removed rather than scored.
     const scoreDir = scoreDirFor(options.root, task.manifest.id, record.configuration, record.repeat);
-    rmSync(scoreDir, { recursive: true, force: true });
-    cpSync(workspaceDir, join(scoreDir, task.manifest.snapshot), { recursive: true });
-    for (const relative of task.manifest.acceptance) {
-      const target = join(scoreDir, relative);
-      mkdirSync(dirname(target), { recursive: true });
-      cpSync(join(task.dir, relative), target);
-    }
+    // One implementation of the layout, shared with the discriminating-corpus gate: the layout a suite
+    // is scored in and the layout it is audited against the pristine snapshot in are the same thing.
+    writeScoreRoot({ task, sourceDir: workspaceDir, scoreDir });
 
     const acceptanceTimeoutMs = options.acceptanceTimeoutMs ?? ACCEPTANCE_TIMEOUT_MS;
     const result = await runnerFor(options).run({

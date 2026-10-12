@@ -29,10 +29,25 @@ export function writeTaskFixture(root: string, input: TaskFixtureInput): string 
   writeFileSync(join(dir, 'spec.md'), `# ${input.id}\n\nA fixture brief.\n`, 'utf8');
   mkdirSync(join(dir, 'snapshot'), { recursive: true });
   writeFileSync(join(dir, 'snapshot', 'package.json'), '{ "name": "fixture" }\n', 'utf8');
+  // The snapshot ships the module the fixture suite imports. A suite that reaches nothing inside the
+  // snapshot cannot measure a run at all, so the fixture is well formed in the one respect every
+  // shipped suite must be — the authoring lint refuses one that is not.
+  mkdirSync(join(dir, 'snapshot', 'src'), { recursive: true });
+  writeFileSync(join(dir, 'snapshot', 'src', 'value.ts'), 'export const value = 1;\n', 'utf8');
   mkdirSync(join(dir, 'acceptance'), { recursive: true });
   writeFileSync(
     join(dir, 'acceptance', 'main.acceptance.ts'),
-    `describe('${input.id} acceptance', () => {\n  it('is met', () => {\n    expect(true).toBe(true);\n  });\n});\n`,
+    [
+      "import { describe, expect, it } from 'vitest';",
+      "import { value } from '../snapshot/src/value.js';",
+      '',
+      `describe('${input.id} acceptance', () => {`,
+      "  it('is met', () => {",
+      '    expect(value).toBe(1);',
+      '  });',
+      '});',
+      '',
+    ].join('\n'),
     'utf8',
   );
 

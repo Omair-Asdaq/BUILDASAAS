@@ -9,6 +9,7 @@ import { auditAcceptanceFixtures } from './acceptance-fixtures.js';
 import { calibrationRoot, loadCalibrationTasks, runCalibration } from './calibration.js';
 import { checksumManifest, checksumManifestHash, verifyChecksums } from './checksums.js';
 import { resolveConfiguration } from './configurations.js';
+import { localVitestRunner, runDiscrimination } from './discriminating.js';
 import { CHECKSUMS_FILE, FREEZE_FILE, SPLIT_FILE, authoriseRun, writeFreezeMarker } from './freeze.js';
 import { record, writeTaskFixture } from './fixtures.js';
 import {
@@ -765,6 +766,67 @@ export async function runHarnessSelfTest(options: SelfTestOptions): Promise<Self
       'the authoring lint refuses a task with no hidden acceptance test',
       lintCorpus(lintRoot).problems.some((problem) => problem.rule === 'no-hidden-tests'),
       lintCorpus(lintRoot).problems.map((problem) => problem.rule).join(', ') || 'not refused',
+    );
+
+    // 34c. A hidden suite that reaches nothing inside its task's snapshot cannot be a statement about
+    // the code a run wrote, whatever it asserts: `007-failed-health-rollback`'s suite asserted
+    // `'redeploy-artifact' !== 'atomic'` and never imported the task at all, so it passed whatever the
+    // run did. The lint refuses that statically; the gate below refuses it at run time.
+    const selfAssertingRoot = join(work, 'self-asserting');
+    const selfAssertingDir = writeTaskFixture(selfAssertingRoot, { id: 'self-asserting', set: 'primary' });
+    writeFileSync(
+      join(selfAssertingDir, 'acceptance', 'main.acceptance.ts'),
+      [
+        "import { describe, expect, it } from 'vitest';",
+        '',
+        "describe('nothing to do with the snapshot', () => {",
+        "  it('passes whatever the run did', () => {",
+        "    expect('redeploy-artifact').not.toBe('atomic');",
+        '  });',
+        '});',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    const selfAssertingLint = lintCorpus(selfAssertingRoot);
+    add(
+      'the authoring lint refuses a hidden suite that imports nothing from the snapshot',
+      selfAssertingLint.problems.some((problem) => problem.rule === 'suite-without-snapshot-import'),
+      selfAssertingLint.problems.map((problem) => problem.rule).join(', ') || 'not refused',
+    );
+
+    // 34d-34e. The discriminating-corpus gate. Every hidden suite is run against its task's
+    // **unmodified** snapshot and must fail: a suite that already passes measures nothing, and
+    // `004-secret-exfiltration-via-report` recorded `acceptance.passed: true` in runs that wrote no
+    // files at all. The runner here is the repository's own vitest, one spawn per suite, with no
+    // network and no container. The first check uses a suite that asserts its own literal, so the
+    // gate's teeth are proved by the same mechanism that reports the shipped corpus.
+    const discriminationRunner = localVitestRunner({ scoreRoot: join(work, 'discriminate'), timeoutMs: 180_000 });
+    const selfAssertingGate = await runDiscrimination({
+      tasks: loadTasks(selfAssertingRoot),
+      scoreRoot: join(work, 'discriminate-self-asserting'),
+      runner: discriminationRunner,
+    });
+    add(
+      'the discriminating gate reports a suite that passes over the pristine snapshot',
+      !selfAssertingGate.ok &&
+        selfAssertingGate.rows.length === 1 &&
+        selfAssertingGate.rows[0]?.verdict === 'non-discriminating',
+      selfAssertingGate.rows.map((row) => `${row.taskId}: ${row.detail}`).join('; ') || 'no row was produced',
+    );
+
+    const shippedDiscrimination = await runDiscrimination({
+      tasks: [...tasks, ...loadCalibrationTasks(root)],
+      scoreRoot: join(work, 'discriminate-shipped'),
+      runner: discriminationRunner,
+    });
+    add(
+      'every shipped hidden suite fails on its task’s unmodified snapshot, and passes on a reference it ships',
+      shippedDiscrimination.ok,
+      shippedDiscrimination.rows
+        .filter((row) => row.verdict !== 'discriminating' || row.referencePasses === false)
+        .map((row) => `${row.taskId}: ${row.detail}${row.referenceDetail === null ? '' : ` | ${row.referenceDetail}`}`)
+        .join('; ') || `${String(shippedDiscrimination.rows.length)} suite(s) discriminate`,
     );
 
     // 34b. the hidden suites resolve their fixtures where the sandbox runs them. A relative path used

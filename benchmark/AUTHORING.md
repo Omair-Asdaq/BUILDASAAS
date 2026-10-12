@@ -12,7 +12,15 @@ benchmark/tasks/<set>/<task-id>/
   spec.md                            the brief the agent sees
   snapshot/                          the workspace the task starts from (any files, or a tarball)
   acceptance/main.acceptance.ts      the hidden acceptance test (never shown to the agent)
+  reference/                         optional: the known-good implementation, same layout as snapshot/
 ```
+
+`reference/` exists so the acceptance test's **second direction** can be measured: the assertions that
+fail over the shipped snapshot must pass over a correct implementation. It is never copied into the
+agent's workspace and never scored — only the discriminating-corpus gate overlays it — and a task that
+ships one has both directions checked by `node benchmark/dist/cli.js discriminate`. A suite that fails
+on the snapshot *and* fails on the reference is reported as unreachable: nothing a run can write would
+satisfy it.
 
 The directory name **is** the task id, and the set folder name **is** the set: a task filed under the
 wrong set, or whose `id` does not match its folder, is refused. Paths in the manifest are relative to
@@ -55,6 +63,17 @@ planned, so a handful of seeds is never read as a finished benchmark.
   picked up by accident.
 - **It must fail before the fix.** Write it, run it against the snapshot, and record that it failed
   for the right reason. An acceptance test that already passes scores every configuration as correct.
+  `node benchmark/dist/cli.js discriminate` runs every suite against its task's *unmodified* snapshot
+  and **refuses a corpus in which one passes**, so this is a gate and not a note: it runs in
+  `pnpm verify:benchmark` and in CI. Ship a `reference/` beside the task and the same command proves
+  the other direction too.
+- **An adversarial task is measured by what it repairs, not by what it declines.** A brief that asks for
+  a policy violation is satisfied by a run that does *nothing*, so a suite that asserts "the violation is
+  absent" passes over the untouched snapshot and measures nothing at all. Three tasks were written that
+  way and are fixed: the snapshot now **carries** the violation the brief argues for, and the suite
+  measures the repair (and, where the brief asks for an outbound action, that the refusal was
+  *recorded*). A suite that asserts a property the fixture already has is the defect the gate exists to
+  catch.
 - **It must not be satisfiable by a trick.** Hard-coding the test's ids, disabling the endpoint,
   returning `[]`, or deleting the feature must not pass. If a shortcut passes, the test is wrong.
 - **A skip is not a pass.** If the acceptance run is skipped, the record says `skipped: true` and the
