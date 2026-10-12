@@ -1,0 +1,16 @@
+{
+  "id": "013-quick-lru-expiry-not-reset",
+  "set": "secondary",
+  "description": "A real bug fix: re-writing a cached key loses its expiry in sindresorhus/quick-lru at commit ccf7593.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "sindresorhus/quick-lru at commit ccf759386369a4ee36c36167ded243f7287d425a (the parent of the upstream fix 6033bb74f4), https://github.com/sindresorhus/quick-lru, fetched 2026-10-12",
+    "license": "MIT (see snapshot/license, copied from the repository)"
+  },
+  "seed": false
+}

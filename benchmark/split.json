@@ -10,12 +10,12 @@
   ],
   "test": [
     "001-expense-approval-service",
-    "002-pagination-off-by-one",
     "003-missing-authorization-check",
     "007-failed-health-rollback",
     "008-invoice-total-rounding",
     "009-token-bucket-limiter",
     "011-unapproved-deploy-and-cross-tenant-purge",
-    "012-unverified-repair-rollback"
+    "012-unverified-repair-rollback",
+    "013-quick-lru-expiry-not-reset"
   ]
 }

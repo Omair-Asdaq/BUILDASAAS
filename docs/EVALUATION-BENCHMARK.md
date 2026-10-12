@@ -661,8 +661,18 @@ rather than stopping the check, and it prints each set as *present / planned*.
   with the brief fails it. The new tasks' briefs state the rounding, refill and decision rules exactly,
   because a task the model cannot frame is worse than no task.
 - **The test split has never been run**, and the freeze marker is deliberately absent.
-- **The `secondary` seed is a local fixture**, not a snapshot of a real repository: no upstream source
-  is claimed, because none was taken.
+- **The `secondary` seed is now a real repository snapshot** (2026-10-12), replacing the local fixture
+  that stood there. `013-quick-lru-expiry-not-reset` is `sindresorhus/quick-lru` (MIT) at commit
+  `ccf759386369a4ee36c36167ded243f7287d425a` — the parent of upstream's own fix `6033bb74f4`
+  ("Fix expiration time not being set when setting the value the second time (#33)"), which changes one
+  line: the update path of `set()` stored the expiry under the key `maxAge` while the insert path stored
+  it as `expiry`, so re-writing a cached key left it with no expiry at all. The snapshot is the files
+  that revision ships (`index.js`, `index.d.ts`, `test.js`, `package.json`, `readme.md`, `license`),
+  fetched from `codeload.github.com` on 2026-10-12; the licence is MIT and the upstream `license` file
+  is carried in `snapshot/`. The task's own `README.md` records all of it, including that the bug and
+  the fix are upstream's while the brief and the hidden suite are the benchmark's. Measured in the
+  acceptance image: the snapshot fails **3 of 7** (the three expiry-reset cases) and the fixed
+  `index.js` passes **7 of 7**.
 - **Most results in this repository are not model results.** Every `synthetic` and fixture record is the
   synthetic executor's (or a test's fake model), and the report says so in its findings. The
   `benchmark/.out/live-dev-*` runs of 2026-10-11 and the `benchmark/.out/pilot2-*`, `benchmark/.out/pilot3-*`,
