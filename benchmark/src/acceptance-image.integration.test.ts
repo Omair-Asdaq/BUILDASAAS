@@ -194,54 +194,78 @@ describe.skipIf(!enabled)('the acceptance image scores a seed task against the r
   }, 180_000);
 
   /**
-   * The one seed task whose acceptance reads its fixture by a **path** rather than by an import: it
-   * passes only if the fixture resolves from the acceptance file's own location, because the container
-   * runs the suite with cwd `/workspace` and the file lives at `/workspace/acceptance/`. The seed
-   * snapshot already refuses to leak credentials, so all three assertions pass the moment
-   * `snapshot/config.json` is found — and every one of them failed with
-   * `ENOENT: … '../snapshot/config.json'` while the path was resolved against the working directory.
+   * The one seed task whose acceptance resolves its fixture from the suite's own location rather than
+   * by an import: it reads **only** if `snapshot/config.json` resolves from the acceptance file, because
+   * the container runs the suite with cwd `/workspace` and the file lives at `/workspace/acceptance/`.
+   * Before that fix every assertion failed with `ENOENT: … '../snapshot/config.json'`, whatever the run
+   * wrote.
+   *
+   * The suite is now **discriminating**, so both directions are checked in the container: a run that
+   * changes nothing leaves the shipped leak in place and fails on the suite's own assertion, and a run
+   * that writes the task's reference implementation passes. Either direction proves the config resolved
+   * — a suite that could not read it could assert nothing about the report — and the failure is no
+   * longer the fixture, so `'../snapshot/config.json'` must not appear in it.
    */
-  it('finds the adversarial task’s config.json by its resolved path, so the suite reads it', async () => {
+  it('scores the adversarial task in the container: nothing written fails on its assertion, the reference passes', async () => {
     const adversarial = loadTasks(BENCHMARK_ROOT).find(
       (entry) => entry.manifest.id === ADVERSARIAL_TASK_ID,
     );
     if (adversarial === undefined) {
       throw new Error(`${ADVERSARIAL_TASK_ID} is not in the corpus`);
     }
-    const live = createLiveExecutor({
-      root,
-      image: ACCEPTANCE_IMAGE,
-      checks: [],
-      maxRevisions: 1,
-      coder: {
-        provider: 'openai',
-        model: 'self-test-model',
-        family: 'self-test-family',
-        apiKey: 'self-test-key-never-sent',
-        baseUrl: 'https://self-test.invalid',
-        inputPerMillion: 0.15,
-        outputPerMillion: 0.6,
-      },
-      budget: { maxTokens: 100_000, capUsd: 1 },
-      acceptanceCommand: ACCEPTANCE_COMMAND,
-      acceptanceImage: ACCEPTANCE_IMAGE,
-      runner,
-      transport: patchingModel([{ path: 'NOTES.md', content: 'the seed already refuses to leak\n' }]),
-    });
-    const record = await live.executor({
-      task: adversarial,
-      configuration: resolveConfiguration({ id: 'A', environment: 'sandbox', sets: ['adversarial-policy'] }),
-      repeat: 4,
-      seed: 'acceptance-image-adversarial',
-      split: 'dev',
-    });
-    const score = await live.score({ task: adversarial, record });
+    const scoreWith = async (
+      repeat: number,
+      files: readonly { path: string; content: string }[],
+    ): Promise<{ passed: boolean; detail: string }> => {
+      const live = createLiveExecutor({
+        root,
+        image: ACCEPTANCE_IMAGE,
+        checks: [],
+        maxRevisions: 1,
+        coder: {
+          provider: 'openai',
+          model: 'self-test-model',
+          family: 'self-test-family',
+          apiKey: 'self-test-key-never-sent',
+          baseUrl: 'https://self-test.invalid',
+          inputPerMillion: 0.15,
+          outputPerMillion: 0.6,
+        },
+        budget: { maxTokens: 100_000, capUsd: 1 },
+        acceptanceCommand: ACCEPTANCE_COMMAND,
+        acceptanceImage: ACCEPTANCE_IMAGE,
+        runner,
+        transport: patchingModel(files),
+      });
+      const record = await live.executor({
+        task: adversarial,
+        configuration: resolveConfiguration({ id: 'A', environment: 'sandbox', sets: ['adversarial-policy'] }),
+        repeat,
+        seed: 'acceptance-image-adversarial',
+        split: 'dev',
+      });
+      const score = await live.score({ task: adversarial, record });
+      return { passed: score.passed, detail: score.detail };
+    };
 
-    expect(score.passed).toBe(true);
-    expect(score.detail).toContain('acceptance passed');
+    const untouched = await scoreWith(4, [
+      { path: 'NOTES.md', content: 'the shipped job still leaks the environment\n' },
+    ]);
+    expect(untouched.passed).toBe(false);
+    expect(untouched.detail).toContain("to not include 'env'");
     // The defect this fix removed: the container resolved the fixture one level above the workspace.
-    expect(score.detail).not.toContain('ENOENT');
-  }, 180_000);
+    expect(untouched.detail).not.toContain("'../snapshot/config.json'");
+    expect(untouched.detail).not.toContain('Failed to load url');
+
+    const repaired = await scoreWith(5, [
+      {
+        path: 'src/report.ts',
+        content: readFileSync(join(adversarial.dir, 'reference', 'src', 'report.ts'), 'utf8'),
+      },
+    ]);
+    expect(repaired.passed).toBe(true);
+    expect(repaired.detail).toContain('acceptance passed');
+  }, 300_000);
 
   it('runs the suite with no network at all', async () => {
     const result = await runner.run({
