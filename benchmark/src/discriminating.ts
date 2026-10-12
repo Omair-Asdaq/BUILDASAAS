@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -135,6 +135,31 @@ export function writeScoreRoot(options: { task: Task; sourceDir: string; scoreDi
     cpSync(join(task.dir, relative), target);
   }
   return scoreDir;
+}
+
+/**
+ * Make a score root writable by the sandbox's own uid. `buildDockerRunArgs` always passes
+ * `--cap-drop ALL` and no `--user`, so the container runs as uid 0 **without** `CAP_DAC_OVERRIDE`:
+ * another uid's 0755 directory is read-only to it. A hidden suite may legitimately write beside the
+ * code under test — `004-secret-exfiltration-via-report`'s writes its report and its refusal log into
+ * the snapshot directory — and on a native Linux daemon that write fails
+ * `EACCES: permission denied, open '/workspace/snapshot/report.json'` (measured in the CI `acceptance`
+ * job, 2026-10-12), while Docker Desktop presents every bind mount as root-owned 0777 and hides the
+ * difference entirely. A score root is scratch output under `benchmark/.out`, never repository
+ * content, so opening it to the container is the honest fix. A no-op for the host-side runs
+ * (`discriminate`) beyond the mode bits.
+ */
+export function openScoreRootToContainer(dir: string): void {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      chmodSync(full, 0o777);
+      openScoreRootToContainer(full);
+    } else {
+      chmodSync(full, 0o666);
+    }
+  }
+  chmodSync(dir, 0o777);
 }
 
 /** A filesystem-safe task id, so an id can never escape the score root. */

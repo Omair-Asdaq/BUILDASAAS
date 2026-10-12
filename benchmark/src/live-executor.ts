@@ -43,7 +43,7 @@ import type {
 } from '@buildasaas/runtime';
 
 import { sha256 } from './hash.js';
-import { writeScoreRoot } from './discriminating.js';
+import { openScoreRootToContainer, writeScoreRoot } from './discriminating.js';
 import type { Executor, RunInput } from './executors.js';
 import { RUN_STAGES } from './types.js';
 import type { ConfigurationId, ResolvedConfiguration, RunStage, StageWallClock, Task, TaskRunRecord } from './types.js';
@@ -1110,6 +1110,10 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
     // One implementation of the layout, shared with the discriminating-corpus gate: the layout a suite
     // is scored in and the layout it is audited against the pristine snapshot in are the same thing.
     writeScoreRoot({ task, sourceDir: workspaceDir, scoreDir });
+    // The container runs as uid 0 with every capability dropped, so a tree owned by this process is
+    // read-only to it: a hidden suite that writes beside the code under test fails `EACCES` on a
+    // native daemon (Docker Desktop hides it). See `openScoreRootToContainer`.
+    openScoreRootToContainer(scoreDir);
 
     const acceptanceTimeoutMs = options.acceptanceTimeoutMs ?? ACCEPTANCE_TIMEOUT_MS;
     const result = await runnerFor(options).run({
