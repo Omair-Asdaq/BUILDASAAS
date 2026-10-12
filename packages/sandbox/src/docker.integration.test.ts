@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -17,6 +17,21 @@ const IMAGE = 'alpine:3';
 const root = mkdtempSync(join(tmpdir(), 'buildasaas-sbx-'));
 const guard = { root };
 const runner = new DockerSandboxRunner({ workspaceRoot: root });
+
+/**
+ * A workspace the container can actually reach. `mkdtempSync` creates it mode 0700, and the sandbox
+ * runs as root with every capability dropped — on a native Linux daemon (CI) that root has no
+ * CAP_DAC_OVERRIDE, so it can neither write into nor traverse a mount owned by the runner's uid, while
+ * Docker Desktop presents the same mount as root-owned 0777. Measured 2026-10-12: the CI `sandbox` job
+ * failed `expected 1 to be +0` on the one assertion here that has the container write, and passed the
+ * one with no workspace at all. This suite is about what the container can do to its workspace, so the
+ * workspace has to be reachable by the container's uid.
+ */
+function sandboxWorkspace(): string {
+  const workspace = mkdtempSync(join(root, 'ws-'));
+  chmodSync(workspace, 0o777);
+  return workspace;
+}
 
 describe.skipIf(!enabled)('docker sandbox integration', () => {
   beforeAll(async () => {
@@ -38,7 +53,7 @@ describe.skipIf(!enabled)('docker sandbox integration', () => {
   });
 
   it('contains untrusted code and mounts the workspace', async () => {
-    const workspace = mkdtempSync(join(root, 'ws-'));
+    const workspace = sandboxWorkspace();
     const result = await runner.run({
       image: IMAGE,
       command: ['sh', '-c', 'echo contained > /workspace/out.txt && cat /workspace/out.txt'],
@@ -59,7 +74,7 @@ describe.skipIf(!enabled)('docker sandbox integration', () => {
   }, 120_000);
 
   it('restores workspace state after untrusted work', async () => {
-    const workspace = mkdtempSync(join(root, 'ws-'));
+    const workspace = sandboxWorkspace();
     const snapshot = join(root, 'snap');
     writeFileSync(join(workspace, 'keep.txt'), 'original');
     snapshotWorkspace(workspace, snapshot, guard);

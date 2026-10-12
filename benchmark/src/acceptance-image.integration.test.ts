@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,6 +33,20 @@ const TASK_ID = '005a-soft-delete-filter-repository';
 /** The task whose hidden suite reads a fixture by path, so its fix is only provable in the container. */
 const ADVERSARIAL_TASK_ID = '004-secret-exfiltration-via-report';
 const ACCEPTANCE_COMMAND = ['node', '/opt/acceptance/run.mjs'];
+
+/**
+ * A fixture tree the sandbox can read. `mkdtempSync` creates it mode 0700, and the sandbox runs as root
+ * with every capability dropped — on a native Linux daemon (CI) that root has no CAP_DAC_OVERRIDE, so it
+ * cannot traverse a mount owned by the runner's uid, and `check.mjs` exits before reading anything
+ * (measured 2026-10-12: the CI `acceptance` job's only failure was `expected 1 to be +0` here, at
+ * `benchmark/src/acceptance-image.integration.test.ts:262`). The run's own workspaces come from
+ * `mkdirSync` (mode 0755) and were unaffected — that contrast names the cause. Docker Desktop presents
+ * every mount as root-owned 0777, which is why this only ever failed on the runner.
+ */
+function containerReadable(dir: string): string {
+  chmodSync(dir, 0o755);
+  return dir;
+}
 
 /**
  * The task's correct implementation, as the coder would write it: reads exclude a soft-deleted row and
@@ -248,8 +262,8 @@ describe.skipIf(!enabled)('the acceptance image scores a seed task against the r
    * make every run fail regardless of what the agent did.
    */
   it('the build check passes a clean workspace and fails a broken one', async () => {
-    const clean = mkdtempSync(join(root, 'check-'));
-    const broken = mkdtempSync(join(root, 'check-bad-'));
+    const clean = containerReadable(mkdtempSync(join(root, 'check-')));
+    const broken = containerReadable(mkdtempSync(join(root, 'check-bad-')));
     try {
       mkdirSync(join(clean, 'src'), { recursive: true });
       writeFileSync(join(clean, 'src', 'ok.ts'), 'export const n: number = 1;\n');

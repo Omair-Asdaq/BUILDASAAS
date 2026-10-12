@@ -43,6 +43,11 @@ export interface DockerComposeProviderOptions {
   dockerBinary?: string;
   /** An optional behavioural check run inside the container after the health check, as an argv. */
   behaviouralCheck?: readonly string[];
+  /**
+   * Seconds `deploy` waits for the service's own healthcheck to report healthy
+   * (`docker compose up --wait-timeout`). Default 60.
+   */
+  healthWaitSeconds?: number;
   /** How a release names the image to run. Defaults to `release.source`. */
   imageForRelease?: (release: ReleaseIdentity) => string;
   /** Injected so the provider is testable without a Docker daemon. */
@@ -75,9 +80,26 @@ export class DockerComposeProvider implements DeploymentProvider {
 
   async deploy(request: DeployRequest): Promise<ProviderDeployment> {
     const image = this.imageFor(request.release);
-    const up = await this.compose(['up', '-d', '--no-build', this.options.service], {
-      RELEASE_IMAGE: image,
-    });
+    // `--wait` is load-bearing, not a convenience. `up -d` returns when the container is created, not
+    // when its healthcheck has accepted it, and a compose healthcheck that has not run yet reports
+    // `starting` — which `health()` cannot tell from a failure. So the verification that follows a
+    // deploy recorded `failed` for a release that was merely still starting: a race that is green on a
+    // fast local daemon and red on CI (measured 2026-10-12, the CI `deployment` job). Waiting bounds
+    // the deploy by the service's own healthcheck instead.
+    const up = await this.compose(
+      [
+        'up',
+        '-d',
+        '--no-build',
+        '--wait',
+        '--wait-timeout',
+        String(this.options.healthWaitSeconds ?? 60),
+        this.options.service,
+      ],
+      {
+        RELEASE_IMAGE: image,
+      },
+    );
     if (up.exitCode !== 0) {
       // Unknown, not refused: the container may have started and not been reported. Deferring is the
       // only claim the evidence supports.

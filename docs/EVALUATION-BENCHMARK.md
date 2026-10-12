@@ -466,7 +466,8 @@ Per task, per repeat:
   correct `snapshot/src/rows.ts` it collects its three tests and passes, and in **this same pass** repeats 1
   and 2 of both configurations collected all three and failed them at the assertion. What produces zero
   collected tests is the model writing CommonJS `.js` files **beside** the snapshot's `.ts` sources — Vite
-  resolves the suite's `../snapshot/src/rows.js` to the literal `rows.js` in preference to `rows.ts` and then
+  resolves the suite's `../snapshot/src/rows.js` to the literal `snapshot/src/rows.js` in the run's own
+  workspace in preference to `rows.ts`, and then
   refuses to parse it as ESM, because `snapshot/package.json` declares `"type": "module"`
   (`ReferenceError: module is not defined in ES module scope`, `❯ snapshot/src/db.js:19:1`). The harness
   defect was not in the suite but in what it recorded: see the next bullet.

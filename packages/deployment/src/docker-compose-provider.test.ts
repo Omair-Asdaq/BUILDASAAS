@@ -87,8 +87,20 @@ describe('docker-compose deploy', () => {
       'up',
       '-d',
       '--no-build',
+      '--wait',
+      '--wait-timeout',
+      '60',
       'web',
     ]);
+  });
+
+  it('waits for the service healthcheck, so verification cannot read `starting` as a failure', async () => {
+    const { run, calls } = scripted((argv) => (argv.includes('ps') ? ok('container-1\n') : ok()));
+    await providerWith(run).deploy(request);
+
+    const argv = calls[0] ?? [];
+    expect(argv).toContain('--wait');
+    expect(argv[argv.indexOf('--wait-timeout') + 1]).toBe('60');
   });
 
   it('defers on a compose failure: an unknown outcome, never a refusal', async () => {
@@ -178,9 +190,11 @@ describe('docker-compose health', () => {
     expect(health.healthy).toBe(false);
   });
 
-  it('is unhealthy when a healthcheck reports starting or unhealthy', async () => {
-    const { run } = scripted((argv) => (argv.includes('inspect') ? ok('unhealthy\n') : ok('container-1\n')));
-    expect((await providerWith(run).health(request)).healthy).toBe(false);
+  it('is unhealthy while a healthcheck reports starting, and when it reports unhealthy', async () => {
+    for (const status of ['starting', 'unhealthy']) {
+      const { run } = scripted((argv) => (argv.includes('inspect') ? ok(`${status}\n`) : ok('container-1\n')));
+      expect((await providerWith(run).health(request)).healthy).toBe(false);
+    }
   });
 });
 
