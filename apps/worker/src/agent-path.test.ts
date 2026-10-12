@@ -55,10 +55,13 @@ class FakeModel implements PathModel {
 
 class FakeRunner implements SandboxRunner {
   readonly commands: string[][] = [];
+  /** Every request's mount, so a case that scored no workspace can be named rather than assumed. */
+  readonly runs: { command: string[]; workspace: string | undefined }[] = [];
   constructor(private readonly exit: () => number = () => 0) {}
 
   run(request: SandboxRunRequest): Promise<SandboxRunResult> {
     this.commands.push([...request.command]);
+    this.runs.push({ command: [...request.command], workspace: request.workspace });
     const exitCode = this.exit();
     return Promise.resolve({
       exitCode,
@@ -110,7 +113,7 @@ function ports(overrides: Partial<AgentPathPorts> = {}): AgentPathPorts {
     },
     policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec'] }),
     runner: new FakeRunner(),
-    acceptance: new FakeAcceptance([PASSED]),
+    acceptance: () => new FakeAcceptance([PASSED]),
     ...overrides,
   };
 }
@@ -235,6 +238,66 @@ describe('a run through the wired stages', () => {
   it('refuses a run whose stage params carry no specification', () => {
     const handlers = createAgentPathHandlers(config(), ports());
     expect(() => handlers.plan.run(context('run-1', ''))).toThrow(/must carry a non-empty 'spec'/);
+  });
+});
+
+describe('the acceptance leg scores the run’s own tree', () => {
+  const ACCEPTANCE_CASE = { name: 'export', command: ['node', 'acceptance.mjs'] };
+
+  it('runs a run’s acceptance case in that run’s own workspace, never the image’s directory', async () => {
+    const settings = config({ acceptance: [ACCEPTANCE_CASE] });
+    const runner = new FakeRunner();
+    const handlers = createAgentPathHandlers(
+      settings,
+      ports({
+        runner,
+        acceptance: (workspaceDir) =>
+          new SandboxAcceptance(runner, settings.image, settings.acceptance, workspaceDir),
+      }),
+    );
+
+    for (const runId of ['run-a', 'run-b']) {
+      await handlers.plan.run(context(runId));
+      await handlers.code.run(context(runId));
+      await handlers.test.run(context(runId));
+    }
+
+    const seen = runner.runs
+      .filter((entry) => entry.command[1] === 'acceptance.mjs')
+      .map((entry) => entry.workspace);
+    const a = join(settings.root, 'runs', 'run-a', 'workspace');
+    const b = join(settings.root, 'runs', 'run-b', 'workspace');
+    expect(seen.length).toBeGreaterThan(0);
+    // Neither run may score the other's tree, and neither may score no tree at all: the shared
+    // instance ran every case with no mount, which made the verdict a statement about the image.
+    const firstB = seen.indexOf(b);
+    expect(firstB).toBeGreaterThan(0);
+    expect(seen.slice(0, firstB).every((workspace) => workspace === a)).toBe(true);
+    expect(seen.slice(firstB).every((workspace) => workspace === b)).toBe(true);
+  });
+
+  it('builds one acceptance leg per run, so two runs cannot share one', () => {
+    const settings = config();
+    const built: string[] = [];
+    const handlers = createAgentPathHandlers(
+      settings,
+      ports({
+        acceptance: (workspaceDir) => {
+          built.push(workspaceDir);
+          return new FakeAcceptance([PASSED]);
+        },
+      }),
+    );
+
+    return Promise.all([
+      handlers.plan.run(context('run-a')).then(() => handlers.code.run(context('run-a'))),
+      handlers.plan.run(context('run-b')).then(() => handlers.code.run(context('run-b'))),
+    ]).then(() => {
+      expect(built).toEqual([
+        join(settings.root, 'runs', 'run-a', 'workspace'),
+        join(settings.root, 'runs', 'run-b', 'workspace'),
+      ]);
+    });
   });
 });
 
@@ -370,28 +433,43 @@ describe('the reviewer route is wired to the reviewer’s model (Phase L1)', () 
 });
 
 describe('the acceptance leg', () => {
+  const workspace = join(tmpdir(), 'buildasaas-acceptance-workspace');
+
+  it('refuses to exist without a workspace: a case with none would score the image', () => {
+    expect(() => new SandboxAcceptance(new FakeRunner(), 'node:20', [], '  ')).toThrow(
+      /needs the run's own workspace/,
+    );
+  });
+
   it('reports a skip rather than a pass when no acceptance suite is configured', async () => {
-    const acceptance = new SandboxAcceptance(new FakeRunner(), 'node:20', []);
+    const acceptance = new SandboxAcceptance(new FakeRunner(), 'node:20', [], workspace);
     const results = await acceptance.results();
     expect(results).toEqual([
       { name: 'acceptance', status: 'skipped', detail: 'no acceptance suite configured — a skip is not a pass' },
     ]);
   });
 
-  it('runs each configured acceptance case in the sandbox and maps the exit code', async () => {
+  it('runs each configured acceptance case in the sandbox, in the run’s own workspace', async () => {
     const runner = new FakeRunner(() => 0);
-    const acceptance = new SandboxAcceptance(runner, 'node:20', [
-      { name: 'export', command: ['node', 'acceptance.mjs'] },
-    ]);
+    const acceptance = new SandboxAcceptance(
+      runner,
+      'node:20',
+      [{ name: 'export', command: ['node', 'acceptance.mjs'] }],
+      workspace,
+    );
     const results = await acceptance.results();
     expect(results).toEqual([{ name: 'acceptance:export', status: 'passed', detail: 'ok' }]);
     expect(runner.commands).toEqual([['node', 'acceptance.mjs']]);
+    expect(runner.runs[0]?.workspace).toBe(workspace);
   });
 
   it('reports a non-zero exit as a failure', async () => {
-    const acceptance = new SandboxAcceptance(new FakeRunner(() => 3), 'node:20', [
-      { name: 'export', command: ['node', 'acceptance.mjs'] },
-    ]);
+    const acceptance = new SandboxAcceptance(
+      new FakeRunner(() => 3),
+      'node:20',
+      [{ name: 'export', command: ['node', 'acceptance.mjs'] }],
+      workspace,
+    );
     expect((await acceptance.results())[0]?.status).toBe('failed');
   });
 });

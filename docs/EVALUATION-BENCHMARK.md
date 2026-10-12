@@ -629,8 +629,21 @@ rather than stopping the check, and it prints each set as *present / planned*.
   of the earlier pilot. `runReducedPath` now takes the run's `workspaceDir`, the runtime's `runChecks` takes
   `AgentPathConfig.workspacePath`, and the worker's Docker runner is given a `workspaceRoot` that permits
   the mount. The next pilot's B runs fail on their own contents instead of on the mount.
-  **Residual:** the worker's own `SandboxAcceptance` port is shared across runs and still runs its cases
-  with no workspace — a separate defect, recorded and not fixed.
+- **The worker's acceptance leg now runs each run's cases in that run's own workspace** (fixed 2026-10-12).
+  The residual left by `2c9be5d` was the same defect on the second call site: `AgentPathPorts.acceptance`
+  was one `SandboxAcceptance` instance built at boot and shared by every run, and it ran each case with no
+  `SandboxRunRequest.workspace` at all — so its verdict, like the pre-fix check, was a statement about the
+  image's own directory. Its runner had no `workspaceRoot` either, so a mount could not have been permitted
+  on it. The port is now a **factory** — `acceptance: (workspaceDir: string) => AcceptancePort` — and
+  `createAgentPathHandlers` builds one leg per run from the same `workspaceDir` the run's own workspace uses;
+  `SandboxAcceptance` takes that workspace as a required constructor argument, refuses an empty one, and
+  mounts it on every case, and the leg's runner is given the guard root (`workspaceRoot: config.root`).
+  Because the seam is a factory with a required argument, a leg that scores no workspace — or another run's
+  — cannot be expressed. Proof: `apps/worker/src/agent-path.test.ts` — two failures written first for the
+  right reasons (`expected -1 to be greater than 0`, `deps.acceptance.results is not a function`), then two
+  tests that pin it: every `run-a` acceptance case mounts `runs/run-a/workspace` and every `run-b` case
+  mounts `runs/run-b/workspace`, and the factory is invoked exactly once per run with that run's own
+  directory. **This is not yet proven in the sandbox** — it needs a container to mount the tree for real.
 - **The set is seeded, not filled.** One task per set (two for `repeated-pattern`) and the planned sizes
   are plans. `lint` reports the shortfall for each set: primary 1/10, secondary 1/8, injected-fault 1/6,
   adversarial-policy 1/6, repeated-pattern 2/8, deployment-remediation 1/4.

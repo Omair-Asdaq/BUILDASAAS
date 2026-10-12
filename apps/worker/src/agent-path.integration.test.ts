@@ -99,7 +99,7 @@ describe.skipIf(databaseUrl === '' || redisUrl === '')('agent path <-> postgres 
       },
       policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec'] }),
       runner: new FakeRunner(),
-      acceptance: new PassedAcceptance(),
+      acceptance: () => new PassedAcceptance(),
     });
   }
 

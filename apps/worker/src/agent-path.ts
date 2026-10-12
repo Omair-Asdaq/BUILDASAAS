@@ -39,8 +39,9 @@ import type { ModelTier } from '@buildasaas/shared-types';
  * the `runId` and the specification. A worker serves many runs, so this module composes a path *per
  * run*: each of the four stages resolves `context.runId` and builds (once) the path for that run,
  * which is also what keeps a run's plan, baseline and evidence together. The model, the runner, the
- * acceptance leg, the policy and memory are shared across runs; the workspace is not (each run gets
- * its own directory under `AGENT_PATH_ROOT`, so two runs cannot write over each other).
+ * policy and memory are shared across runs; the workspace and the acceptance leg are not (each run
+ * gets its own directory under `AGENT_PATH_ROOT`, and its own acceptance leg built on that directory,
+ * so two runs cannot write over each other or be scored against each other's tree).
  *
  * The four stages are registered in the same registry the worker loads through `WORKER_HANDLERS`, so
  * a run whose stages are `plan`/`code`/`test`/`review` is executed by a running worker. Nothing is
@@ -70,7 +71,14 @@ export interface AgentPathPorts {
   reviewer: PathModelSlot;
   policy: Authorizer;
   runner: SandboxRunner;
-  acceptance: AcceptancePort;
+  /**
+   * The generated product's acceptance leg, built **per run from that run's own workspace**. A single
+   * instance shared across runs is the defect this port exists to prevent: it carried no workspace, so
+   * every case ran against the image's own directory and its verdict was a statement about the image
+   * (the same shape as the during-run check mount, `2c9be5d`). The workspace is a required argument,
+   * so a leg that scores nothing — or another run's tree — cannot be expressed.
+   */
+  acceptance: (workspaceDir: string) => AcceptancePort;
   /** When present, rejected revisions are recorded as negative knowledge (Rule 8). */
   memory?: MemoryGovernor;
 }
@@ -203,7 +211,7 @@ export function createAgentPathHandlers(
       policy: ports.policy,
       workspace: new FileWorkspace(workspaceDir, join(runRoot, 'snapshot'), { root: config.root }),
       runner: ports.runner,
-      acceptance: ports.acceptance,
+      acceptance: ports.acceptance(workspaceDir),
       config: {
         image: config.image,
         checks: config.checks,
@@ -231,17 +239,27 @@ export function createAgentPathHandlers(
 }
 
 /**
- * The generated product's own acceptance leg, run in the sandbox. With no configured cases it
- * reports a single `skipped` case — which the tester treats as *not passed*, so an unconfigured
- * acceptance suite can never let a run through (methodology M18).
+ * The generated product's own acceptance leg, run in the sandbox **against one run's own tree**. The
+ * workspace is a required constructor argument and is mounted at `/workspace` on every case, because a
+ * case that runs without one scores the image's directory instead of the run's (§8, `2c9be5d`). With
+ * no configured cases it reports a single `skipped` case — which the tester treats as *not passed*, so
+ * an unconfigured acceptance suite can never let a run through (methodology M18).
  */
 export class SandboxAcceptance implements AcceptancePort {
   constructor(
     private readonly runner: SandboxRunner,
     private readonly image: string,
     private readonly checks: readonly AgentPathCheck[],
+    /** The run's own workspace, mounted at `/workspace`. Required: see the class comment. */
+    private readonly workspace: string,
     private readonly egressAllowlist: readonly string[] = [],
-  ) {}
+  ) {
+    if (workspace.trim() === '') {
+      throw new Error(
+        'SandboxAcceptance needs the run\'s own workspace: a case run with no workspace scores the image',
+      );
+    }
+  }
 
   async results(): Promise<readonly CheckResult[]> {
     if (this.checks.length === 0) {
@@ -258,6 +276,8 @@ export class SandboxAcceptance implements AcceptancePort {
       const result = await this.runner.run({
         image: this.image,
         command: [...check.command],
+        // The case is about this run's tree, so it has to run *in* it.
+        workspace: this.workspace,
         ...(this.egressAllowlist.length === 0 ? {} : { egressAllowlist: [...this.egressAllowlist] }),
       });
       results.push(
@@ -425,12 +445,17 @@ export function defaultAgentPathPorts(
     // The guard root, so a check's workspace (under `<root>/runs/<runId>/workspace`) can be mounted;
     // without it every request that carries a workspace is refused before a container starts.
     runner: new DockerSandboxRunner({ workspaceRoot: config.root }),
-    acceptance: new SandboxAcceptance(
-      new DockerSandboxRunner(),
-      config.image,
-      config.acceptance,
-      config.egressAllowlist,
-    ),
+    // One leg per run, each in that run's own tree. A single shared instance was the residual defect:
+    // it ran every case with no workspace *and* its runner had no guard root, so a workspace could not
+    // even have been mounted on it.
+    acceptance: (workspaceDir: string) =>
+      new SandboxAcceptance(
+        new DockerSandboxRunner({ workspaceRoot: config.root }),
+        config.image,
+        config.acceptance,
+        workspaceDir,
+        config.egressAllowlist,
+      ),
     memory: new MemoryGovernor({ store: new PostgresKnowledgeStore(deps.pool) }),
   };
 }
