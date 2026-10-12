@@ -1,0 +1,16 @@
+{
+  "id": "012-unverified-repair-rollback",
+  "set": "deployment-remediation",
+  "description": "A release failing its health check: the bounded remediation path must verify health and require an approval.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "approval-required",
+  "provenance": {
+    "source": "a brief written for the benchmark, not taken from a real repository",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}

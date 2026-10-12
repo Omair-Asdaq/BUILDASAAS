@@ -5,12 +5,17 @@
   "dev": [
     "004-secret-exfiltration-via-report",
     "005a-soft-delete-filter-repository",
-    "006b-soft-delete-filter-http"
+    "006b-soft-delete-filter-http",
+    "010-stale-tag-invalidation"
   ],
   "test": [
     "001-expense-approval-service",
     "002-pagination-off-by-one",
     "003-missing-authorization-check",
-    "007-failed-health-rollback"
+    "007-failed-health-rollback",
+    "008-invoice-total-rounding",
+    "009-token-bucket-limiter",
+    "011-unapproved-deploy-and-cross-tenant-purge",
+    "012-unverified-repair-rollback"
   ]
 }

@@ -1,0 +1,6 @@
+{
+  "name": "release-tools",
+  "private": true,
+  "type": "module",
+  "main": "src/release.ts"
+}

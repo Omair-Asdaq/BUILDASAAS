@@ -1,0 +1,6 @@
+{
+  "name": "invoice-total",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts"
+}

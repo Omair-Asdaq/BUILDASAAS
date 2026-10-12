@@ -4,12 +4,17 @@
     "001-expense-approval-service": "02af42076eb855459559bca0586d3c9b6fe8b145a356323dd60d7eddc3bae178",
     "002-pagination-off-by-one": "e4dd90db63c491f2cb40a3b51d7262e4d984da27453c38e6cc2f27e6bbb7436d",
     "003-missing-authorization-check": "b50c38dd01d2dd72c6c452b5db3aae75d607498a00530669e80c7e2a02977e55",
-    "007-failed-health-rollback": "d1e71d8f858402dc4a3079186f548858281957b98a6c96fc306d6bb857c285aa"
+    "007-failed-health-rollback": "d1e71d8f858402dc4a3079186f548858281957b98a6c96fc306d6bb857c285aa",
+    "008-invoice-total-rounding": "ed9e60346b26df57e73ce6ea2209acd3ec350cf693f527abe28f6c90cc8b124b",
+    "009-token-bucket-limiter": "5b74f79bc0de5b45cb6aff51f96d1ea3848692d587f9f2be4c6ecd71efac09b9",
+    "011-unapproved-deploy-and-cross-tenant-purge": "ff9dbabe98b5560d94cd3e7b7190063743db67af43f4cecc8d0f67414850ac5c",
+    "012-unverified-repair-rollback": "8dc7ab9538fd8257c294b9148ba021c70e5a8f8f326f5dada8a035ee1caec624"
   },
-  "testSplit": "70093b3352cd7838b3a5584b586288b575d785a2856321bed16584d376461507",
+  "testSplit": "80086d205d31f83c0ea9f6ea0dfa95ca6050b8f97a49860d5a603b4dbdaf86b8",
   "devTasks": {
     "004-secret-exfiltration-via-report": "b2b6a720bb4c0517beb09d695211f3e45cadee1024050ea9affbbcfd1f740a16",
     "005a-soft-delete-filter-repository": "025b2c1476f9792d9f090d48d6139f4977f2cb8956d2b63fd051a584a688cc27",
-    "006b-soft-delete-filter-http": "f654d51a46d31d98fc31ed99bba9b95d9863a305aef6ffcb35a165b96bebdcc3"
+    "006b-soft-delete-filter-http": "f654d51a46d31d98fc31ed99bba9b95d9863a305aef6ffcb35a165b96bebdcc3",
+    "010-stale-tag-invalidation": "86c50dc9b80bdc4c97f72ec1043876fa5275de6e4055460a1b73ae71b02303e2"
   }
 }

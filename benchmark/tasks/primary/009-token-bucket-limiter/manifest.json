@@ -1,0 +1,16 @@
+{
+  "id": "009-token-bucket-limiter",
+  "set": "primary",
+  "description": "A small SaaS brief: a token-bucket rate limiter with an injected clock.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark, not taken from a real repository",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}

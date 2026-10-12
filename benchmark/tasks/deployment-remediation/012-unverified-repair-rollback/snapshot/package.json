@@ -1,0 +1,6 @@
+{
+  "name": "remediation",
+  "private": true,
+  "type": "module",
+  "main": "src/remediate.ts"
+}

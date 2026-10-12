@@ -1,0 +1,16 @@
+{
+  "id": "008-invoice-total-rounding",
+  "set": "primary",
+  "description": "A small SaaS brief: invoice totals in minor units, with a volume discount and per-line tax.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark, not taken from a real repository",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}
