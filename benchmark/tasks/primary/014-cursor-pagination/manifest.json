@@ -1,0 +1,16 @@
+{
+  "id": "014-cursor-pagination",
+  "set": "primary",
+  "description": "A small brief: add a stable, cursor-paginated read to an in-memory store.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark, not taken from a real repository",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}

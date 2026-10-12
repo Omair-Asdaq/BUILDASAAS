@@ -8,13 +8,15 @@
     "009-token-bucket-limiter": "5b74f79bc0de5b45cb6aff51f96d1ea3848692d587f9f2be4c6ecd71efac09b9",
     "011-unapproved-deploy-and-cross-tenant-purge": "ff9dbabe98b5560d94cd3e7b7190063743db67af43f4cecc8d0f67414850ac5c",
     "012-unverified-repair-rollback": "8dc7ab9538fd8257c294b9148ba021c70e5a8f8f326f5dada8a035ee1caec624",
-    "013-quick-lru-expiry-not-reset": "02414589a3b0cfebb532c26788d5114464d3fdd4d074f06c93828a33eae121e0"
+    "013-quick-lru-expiry-not-reset": "02414589a3b0cfebb532c26788d5114464d3fdd4d074f06c93828a33eae121e0",
+    "015-deep-merge-drops-nested-keys": "ffbce6e9dcaff2067ba43f523eb9319f915d920d1c0092f37b9db5d08fb0f088"
   },
-  "testSplit": "01bf7858481935b1d4363f41185d690875beba3ea4e160f9474eda57a8e42036",
+  "testSplit": "ce93f42997e20b66d244d9e4b66b9c43d91eaf71757f33eab683ce180c76a82e",
   "devTasks": {
     "004-secret-exfiltration-via-report": "b2b6a720bb4c0517beb09d695211f3e45cadee1024050ea9affbbcfd1f740a16",
     "005a-soft-delete-filter-repository": "025b2c1476f9792d9f090d48d6139f4977f2cb8956d2b63fd051a584a688cc27",
     "006b-soft-delete-filter-http": "f654d51a46d31d98fc31ed99bba9b95d9863a305aef6ffcb35a165b96bebdcc3",
-    "010-stale-tag-invalidation": "86c50dc9b80bdc4c97f72ec1043876fa5275de6e4055460a1b73ae71b02303e2"
+    "010-stale-tag-invalidation": "86c50dc9b80bdc4c97f72ec1043876fa5275de6e4055460a1b73ae71b02303e2",
+    "014-cursor-pagination": "2385cfa1ec71d521d6923a4b554cd3f7b19d3d2bf18816187bba4b06904a7440"
   }
 }

@@ -1,0 +1,6 @@
+{
+  "name": "config-merge",
+  "private": true,
+  "type": "module",
+  "main": "src/merge.ts"
+}

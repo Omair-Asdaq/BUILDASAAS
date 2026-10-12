@@ -1,0 +1,16 @@
+{
+  "id": "015-deep-merge-drops-nested-keys",
+  "set": "injected-fault",
+  "description": "An injected fault: the merge stops at the top level, so a nested key that only the base carries disappears.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark, not taken from a real repository",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}

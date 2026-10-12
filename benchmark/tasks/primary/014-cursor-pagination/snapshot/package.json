@@ -1,0 +1,6 @@
+{
+  "name": "row-store",
+  "private": true,
+  "type": "module",
+  "main": "src/store.ts"
+}
