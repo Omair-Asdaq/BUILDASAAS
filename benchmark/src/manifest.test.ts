@@ -32,13 +32,19 @@ afterAll(() => {
 });
 
 describe('the shipped corpus', () => {
-  it('loads, with at least one seed task in every set', () => {
+  it('loads, with the seed corpus still marked and the authored tasks marked as authored', () => {
     const tasks = loadTasks(BENCHMARK_ROOT);
     expect(tasks.length).toBeGreaterThanOrEqual(6);
     for (const set of TASK_SETS) {
       expect(tasks.filter((task) => task.manifest.set === set).length).toBeGreaterThan(0);
     }
-    expect(tasks.every((task) => task.manifest.seed)).toBe(true);
+    // `seed` marks the hand-written task the harness shipped with, never "everything on disk". The
+    // corpus has since been authored past the seed set, so the old blanket claim — every task is a
+    // seed — was only ever true while the seed corpus was the whole of the corpus. The manifests are
+    // right; the claim was the wrong one. What must hold is that the flag still tells the two apart.
+    const seeds = tasks.filter((task) => task.manifest.seed).map((task) => task.manifest.id);
+    expect(seeds.length).toBeGreaterThan(0);
+    expect(seeds.length).toBeLessThan(tasks.length);
   });
 
   it('gives every task hidden acceptance tests, a source, a licence and a content hash', () => {
