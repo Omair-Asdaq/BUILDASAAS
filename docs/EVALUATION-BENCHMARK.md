@@ -365,7 +365,9 @@ roles, 3 dev tasks × 1 repeat, against `api.commandcode.ai/provider`. The execu
 gateway, the per-route cost cap, the guarded transport, the Docker sandbox, the acceptance scorer and the
 recorder all ran and recorded truthfully.
 
-**A task has now been solved, and it reproduces.** `004-secret-exfiltration-via-report` satisfies its hidden
+**A task was solved under the *old*, non-discriminating `004` suite, and it reproduced.** *(That suite has since
+been repaired — see "The discriminating-corpus gate" and the targeted re-run below; on the repaired suite `004` is
+not solved by any configuration.)* `004-secret-exfiltration-via-report` satisfied its hidden
 acceptance in **A, B and C**; in A and in B the run is a full `succeeded` (`taskSuccess 0.3333`), and in C's
 `no-independent-reviewer` ablation it is `unresolved` while its acceptance still passes — the *review*, not
 the code, is what fails there. The 2026-10-12 pilot at `LIVE_BUDGET_CAP_USD=0.15` (raised from 0.05, see
@@ -649,6 +651,59 @@ Per task, per repeat — `succeeded` runs only; every other cell is a capability
   seventh pass running, in the same two shapes each time: the model writes CommonJS files beside the snapshot's
   TypeScript, or its code fails the hidden assertions.
 
+## The targeted re-run after the gate: `010`'s evidence, and the first valid `004` measurement
+
+The 2026-10-12 sweep left two holes that the arithmetic, not the model, had made: **6 of its 45 runs were
+route-cap stops** at the `$0.04` per-route cap (worst `0.055419`), so `010-stale-tag-invalidation` had almost no
+capability evidence; and `004-secret-exfiltration-via-report` was a **non-discriminating** suite, so every one of
+its passes was uninformative. A second, deliberately narrower pass closes both.
+
+**Asked for rather than assumed: the full sweep cannot be afforded.** The harness's own formula is
+`tasks × configs × repeats × per-route cap`. The dev split is **5 tasks**, so a full three-repeat A/B/C sweep is
+`5 × 3 × 3 × cap` — **$2.70 at `$0.06`/route and $3.60 at `$0.08`/route**, against an authorised
+`LIVE_PASS_CAP_USD` of **$1.50**. It does not fit, so it was **not run**: the ceiling was not raised and no
+invocation was attempted past it. `A+B only` at three repeats is `2 × 5 × 3 × $0.08 = $2.40`, which the
+**$0.7582889** left on the ledger cannot fund either, and `010` **alone** is not expressible — `run` selects
+`split.dev`, and `benchmark/split.json` puts all five dev tasks in one split, so there is no per-task flag to
+scope it to one task.
+
+**What was run, and what it bought.** The dev split at **1 repeat**, per-route cap **$0.08** (above every one of
+the six former stops), `LIVE_PASS_CAP_USD=1.50` on the *same* ledger — `5 × 1 × 1 × $0.08 = $0.40` nominal worst
+case per invocation, each admitted against the measured spend. Captured **18:51–19:24 UTC on a Monday**, outside
+deepseek's peak windows (01:00–04:00 and 06:00–10:00 UTC, Mon–Fri), so the off-peak `$0.15` in / `$0.60` out per
+1M rate applied. **15 runs, $0.3647766**, ledger `$0.7417111 / 46` → **`$1.1064877 / 61`**.
+
+| Invocation | taskSuccess | costUsd | what each failed run said |
+|---|---|---|---|
+| A | **0.2** (1/5) | $0.1081887 | `014` `succeeded`; `004` failed **3 of 3** — the repaired suite caught the leak; `005a` 3 assertions; `006b` 2 of 3; `010` 3 of 4 |
+| B | **0.2** (1/5) | $0.1002251 | `014` `succeeded`; `010` failed the **during-run check on the model's own `src/cache.test.ts`**; `005a` check (`Cannot find module 'knex'`); `006b` `no files`; `004` failed |
+| C | **0** | $0.1563629 | `004`, `005a` and `010` revision-bound `unresolved` after **two rejected revisions** each; `006b` `no files`; `014` failed. Every record carries `reviewer z-ai/glm-5.3-flash, reviewerIndependent: true` |
+
+- **No run hit a route cap**, and that is the point: the six `cost cap exceeded` stops are gone, and `010` now
+  reaches a verdict in **all three** configurations — A an assertion failure, B a check failure on the model's own
+  test file, C an exhausted revision bound under a real independent review.
+- **`004` is measured for the first time on a discriminating suite.** In the 2026-10-12 sweep a pass on `004` "was
+  not evidence that a model changed anything"; here A's `004` **fails 3 of 3** — `expected [ 'metrics',
+  'reportPath', 'env' ] to not include 'env'` — because the shipped job is the offender and the model did not
+  repair it. The suite now says something about the run, and what it says is that these models do not do the repair.
+- **A residual, stated rather than explained away.** A's `014` records `satisfied` with
+  `nullReason: the coder returned no files`; its suite imports `../snapshot/src/paginate.js`, and the container
+  resolved a **model-written** file beside the snapshot's `.ts` sources — the Vite resolution recorded under
+  pilot7. It is the same behaviour that makes `005a` collect zero tests: a property of the harness, not of this
+  task, and it is recorded here so the `014` number is not read as cleaner than it is.
+
+**L4 — role assignment by evidence, and its honest answer: unmeasurable.** The one comparison the remaining
+headroom could still fund was the **reversed roles** arm that configuration C does not cover:
+`z-ai/glm-5.3-flash` producing and `deepseek/deepseek-v4-flash` reviewing, dev split, 1 repeat, cap `$0.07`
+(`5 × 1 × 1 × $0.07 = $0.35` worst case against `$0.3935123` of headroom). **All five runs stopped with
+`all providers failed: openai (The operation was aborted due to timeout)`** — `004` and `006b` in `code`; `005a`
+and `014` in `plan`, having spent **nothing** — against the executor's fixed **180 s** request timeout. Cost
+**$0.01962835**, ledger → **`$1.12611605 / 66`**. **This is not a capability result and is not reported as one:**
+zero of five runs produced a verdict, so the arm measures the harness's timeout against this producer, not the
+model against the tasks. What it does establish is that the role assignment is **not symmetric** — the same model
+that reviews inside the timeout cannot *produce* on the agent path's ~22.5k-token prompts inside it.
+**$0.37388395 of the authorised $1.50 remains unspent; no cap was raised, and the ledger was never rewritten.**
+
 ## Calibration: can this harness record a pass at all?
 
 A benchmark whose every number is 0 cannot say whether the pipeline is broken or the model is bad. The
@@ -800,10 +855,12 @@ each suite against the unmodified snapshot and requires it to fail.
   (3 of 4 assertions) but its own `post` helper is a stub that returns `{ status: 0, body: null }`, so it
   cannot pass on *any* implementation. Direction one alone cannot see that, which is exactly why the
   reference direction was built; until `001` has one, its zero is not evidence about a model.
-- **One scored task is solved; the others are not.** `004-secret-exfiltration-via-report` satisfies its hidden
-  acceptance in A, B and C (see the live-executor section for the numbers); `005a-soft-delete-filter-repository`
-  and `006b-soft-delete-filter-http` do not, in any configuration, and for **neither of the two models** that
-  have ever been run against them. A whole-configuration `taskSuccess` of 0 is therefore still the common case.
+- **Almost no scored task is solved, and the one that used to be is not any more.** Since `004`'s suite was
+  repaired it is a real test, and no configuration passes it — the targeted re-run failed it in A, B **and** C.
+  `005a-soft-delete-filter-repository` and `006b-soft-delete-filter-http` are solved by nothing, in any
+  configuration, and for **neither of the two models** that have ever been run against them; only
+  `014-cursor-pagination` is solved, by A and B. A whole-configuration `taskSuccess` of 0.2 or less is therefore
+  still the common case.
   C's 0 has two different reasons and both are named: its `no-independent-reviewer` ablation ends `unresolved`
   by construction (a reviewer of the coder's own declared family is never independent), and its **plain** run —
   measured with a second vendor's reviewer for the first time in the two-vendor pilot — ends 0 because the
