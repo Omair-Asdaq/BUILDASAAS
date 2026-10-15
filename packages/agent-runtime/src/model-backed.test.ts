@@ -33,7 +33,7 @@ function gatewayWith(adapter: ProviderAdapter, budget?: TokenBudget): DefaultMod
 function fallbackVerifier(score: number): Verifier & { calls: number } {
   const verifier = {
     calls: 0,
-    distribution: (_id: string, _criterion: string, granularity: number) => {
+    distribution: (_id: string, _content: string, _criterion: string, granularity: number) => {
       verifier.calls += 1;
       const distribution = new Array<number>(granularity).fill(0);
       const index = Math.min(granularity - 1, Math.max(0, Math.round(score * granularity) - 1));
@@ -57,8 +57,11 @@ describe('parseDistribution', () => {
   });
 
   it('cannot be driven to NaN by a hostile response', () => {
-    const parsed = parseDistribution('NaN Infinity -1 0 1', 3);
-    expect(parsed === undefined || parsed.every((value) => Number.isFinite(value))).toBe(true);
+    // Only `0` and `1` survive the finite-and-non-negative filter (two tokens, not three), so the
+    // hostile string is rejected outright rather than producing a NaN-bearing distribution.
+    expect(parseDistribution('NaN Infinity -1 0 1', 3)).toBeUndefined();
+    // A well-formed count whose tokens are all non-numbers is likewise refused.
+    expect(parseDistribution('foo bar baz', 3)).toBeUndefined();
   });
 });
 
@@ -83,7 +86,7 @@ describe('modelVerifier', () => {
     const adapter = new FakeAdapter(() => '0.1 0.2 0.7');
     const verifier = modelVerifier(gatewayWith(adapter), { fallback: fallbackVerifier(0.5) });
 
-    const distribution = await verifier.distribution('c1', 'output', 3);
+    const distribution = await verifier.distribution('c1', 'the artifact', 'output', 3);
     expect(distribution).toEqual([0.1, 0.2, 0.7]);
     expect(adapter.calls).toBe(1);
   });
@@ -93,7 +96,7 @@ describe('modelVerifier', () => {
     const fallback = fallbackVerifier(0.9);
     const verifier = modelVerifier(gatewayWith(adapter), { fallback });
 
-    const distribution = await verifier.distribution('c1', 'output', 5);
+    const distribution = await verifier.distribution('c1', 'the artifact', 'output', 5);
     expect(fallback.calls).toBe(1);
     expect(distribution.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1, 10);
   });
@@ -107,7 +110,7 @@ describe('modelVerifier', () => {
     const fallback = fallbackVerifier(0.7);
     const verifier = modelVerifier(gatewayWith(adapter), { fallback });
 
-    await expect(verifier.distribution('c1', 'output', 4)).resolves.toHaveLength(4);
+    await expect(verifier.distribution('c1', 'the artifact', 'output', 4)).resolves.toHaveLength(4);
     expect(fallback.calls).toBe(1);
   });
 
@@ -116,7 +119,7 @@ describe('modelVerifier', () => {
     const fallback = fallbackVerifier(0.5);
     const verifier = modelVerifier(gatewayWith(adapter, new TokenBudget(1)), { fallback });
 
-    const distribution = await verifier.distribution('c1', 'output', 2);
+    const distribution = await verifier.distribution('c1', 'the artifact', 'output', 2);
     expect(distribution).toHaveLength(2);
     expect(fallback.calls).toBe(1);
     expect(adapter.calls).toBe(0); // the budget refused before any provider call

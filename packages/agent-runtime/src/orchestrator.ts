@@ -1,10 +1,13 @@
+import { inspect } from 'node:util';
+
 import type { MemoryGovernor, RetrievalContext, RetrievalRole } from '@buildasaas/memory';
 import type { TrustLabel } from '@buildasaas/shared-types';
 
 import type { Verifier } from './adversarial.js';
 import type { AgentMesh } from './mesh.js';
+import { splitPlan } from './model-backed.js';
 import type { Artifact } from './types.js';
-import { verifyCandidate } from './verifier.js';
+import { candidateText, verifyCandidate } from './verifier.js';
 
 export interface ReviewerPolicy {
   criteria: string[];
@@ -95,17 +98,20 @@ export class Orchestrator {
     this.projectId = options.projectId;
   }
 
-  /** Decompose a goal into ordered stages (deterministic placeholder for a planner). */
+  /**
+   * Decompose a goal into ordered stages (deterministic placeholder for a planner). Reuses the same
+   * split the model planner falls back to, so the two can never drift apart.
+   */
   plan(goal: string): string[] {
-    return goal
-      .split(/\s*->\s*/)
-      .map((stage) => stage.trim())
-      .filter((stage) => stage.length > 0);
+    return splitPlan(goal);
   }
 
   /** Route one stage to a specialist, then commission an independent review of the result. */
   async runStage(stage: StageSpec): Promise<StageOutcome> {
     const injected = await this.retrieveContext(stage);
+    // Charge before the work runs: charging after dispatch let an over-budget payload do real work
+    // and only then fail, so the budget gate was advisory rather than enforcing.
+    this.charge(stage.payload);
     const { artifact, task } = await this.mesh.dispatch({
       from: this.id,
       capability: stage.capability,
@@ -116,7 +122,6 @@ export class Orchestrator {
       ...(stage.provenanceId === undefined ? {} : { provenanceId: stage.provenanceId }),
       ...(stage.kind === undefined ? {} : { kind: stage.kind }),
     });
-    this.charge(stage.payload);
 
     const review = await this.requestReview(artifact, task.to);
     await this.recordLearning(stage, task.to, review, injected?.servedIds ?? []);
@@ -161,6 +166,7 @@ export class Orchestrator {
     const reviewer = candidate.reviewer;
 
     let dispatched: number | undefined;
+    let dispatchFailure = 'reviewer returned no score';
     try {
       const handoff = await this.mesh.dispatch({
         from: this.id,
@@ -170,23 +176,36 @@ export class Orchestrator {
         payload: { artifactId: artifact.id, kind: artifact.kind },
       });
       dispatched = extractScore(handoff.result);
-    } catch {
+    } catch (error) {
       dispatched = undefined;
+      dispatchFailure = error instanceof Error ? error.message : 'reviewer dispatch failed';
     }
 
-    const score =
-      dispatched ??
-      (await verifyCandidate(this.verifier, artifact.id, {
-        criteria: this.policy.criteria,
-        repeats: this.policy.repeats,
-        granularity: this.policy.granularity,
-      }));
+    if (dispatched !== undefined) {
+      return {
+        reviewerId: reviewer.id,
+        score: dispatched,
+        accepted: dispatched >= this.policy.acceptThreshold,
+        independent: true,
+        detail: `independent review by '${reviewer.id}' (score ${dispatched.toFixed(3)})`,
+      };
+    }
+
+    // The dispatched reviewer produced no score, so the orchestrator's own verifier stands in. That
+    // is a *self*-review, not an independent one: it is reported `independent: false`, its reason is
+    // preserved, and the verdict is refused like a same-family review — a producer's own verifier
+    // cannot vouch for the producer's work, so it must never read as a pass.
+    const score = await verifyCandidate(this.verifier, artifact.id, candidateText(artifact.content), {
+      criteria: this.policy.criteria,
+      repeats: this.policy.repeats,
+      granularity: this.policy.granularity,
+    });
     return {
       reviewerId: reviewer.id,
       score,
-      accepted: score >= this.policy.acceptThreshold,
-      independent: true,
-      detail: `independent review by '${reviewer.id}' (score ${score.toFixed(3)})`,
+      accepted: false,
+      independent: false,
+      detail: `self-verifier fallback (${dispatchFailure}); not independent — review refused`,
     };
   }
 
@@ -231,7 +250,14 @@ export class Orchestrator {
   }
 
   private charge(payload: unknown): void {
-    const size = JSON.stringify(payload ?? '').length;
+    let size: number;
+    try {
+      size = JSON.stringify(payload ?? '').length;
+    } catch {
+      // A payload holding a cycle or a BigInt cannot be serialized; fall back to a bounded inspection
+      // so the charge never throws and an unserializable payload cannot skip the budget by accident.
+      size = inspect(payload, { depth: 6, maxStringLength: 4_000 }).length;
+    }
     this.spent += Math.max(1, Math.ceil(size / 4));
     if (this.spent > this.maxTokens) {
       throw new Error(`orchestrator: token budget exceeded (${this.spent}/${this.maxTokens})`);
@@ -299,7 +325,10 @@ export class Orchestrator {
         },
         at,
       });
-      await this.memory.feedback(review.accepted ? servedIds : [], { success: review.accepted });
+      // The exact knowledge that was served is fed back either way: on accept it is reinforced, on
+      // reject it is decayed. Passing an empty set on rejection decayed nothing, so a stage that
+      // failed review never learned which knowledge it had been given.
+      await this.memory.feedback(servedIds, { success: review.accepted });
     } catch {
       // Memory is advisory; a failure here must not fail the run.
     }

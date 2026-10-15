@@ -1,9 +1,13 @@
 import { randomUUID } from 'node:crypto';
+import { inspect } from 'node:util';
 
 import type { TrustLabel } from '@buildasaas/shared-types';
 
-import { redTeam } from './adversarial.js';
+import { MAX_REDTEAM_SCAN_CHARS, redTeam } from './adversarial.js';
 import type { AgentCard, Artifact, MeshTask, TaskState } from './types.js';
+
+/** Bound on retained task history: an unbounded log is a slow memory leak in a long-lived mesh. */
+export const MAX_MESH_HISTORY = 1_000;
 
 export interface AgentWorker<TPayload = unknown, TResult = unknown> {
   card: AgentCard;
@@ -61,7 +65,12 @@ export interface HandoffResult<TResult = unknown> {
 /** Capabilities that change external state (Rule of Two: unreachable from untrusted input). */
 export const PRIVILEGED_CAPABILITIES = ['deploy', 'git_push', 'change-external-state', 'use_secret'];
 
-/** Best-effort text for scanning; a payload that will not serialize is stringified instead. */
+/**
+ * Best-effort text for scanning. A payload that will not serialize (a cycle, or a BigInt) is rendered
+ * with a bounded `inspect` rather than `String`, because `String` degrades a nested object to
+ * `[object Object]` — which would let a red-team probe see nothing at exactly the crafted input most
+ * likely to be hostile.
+ */
 function scanText(payload: unknown): string {
   if (typeof payload === 'string') {
     return payload;
@@ -69,7 +78,7 @@ function scanText(payload: unknown): string {
   try {
     return JSON.stringify(payload) ?? '';
   } catch {
-    return String(payload);
+    return inspect(payload, { depth: 6, maxStringLength: MAX_REDTEAM_SCAN_CHARS });
   }
 }
 
@@ -95,6 +104,13 @@ export class AgentMesh {
     }
     if (worker.card.role === 'orchestrator' && worker.card.id !== this.orchestratorId) {
       throw new Error(`mesh: exactly one orchestrator is allowed (got '${worker.card.id}')`);
+    }
+    // Fail closed the other way too: the card sitting at `orchestratorId` must actually be the
+    // orchestrator, else the mesh would be built with a non-orchestrator holding the dispatch role.
+    if (worker.card.id === this.orchestratorId && worker.card.role !== 'orchestrator') {
+      throw new Error(
+        `mesh: the card at orchestratorId '${this.orchestratorId}' must have role 'orchestrator' (got '${worker.card.role}')`,
+      );
     }
     // Independence is judged by the declared family, so a card that leaves it blank cannot be
     // admitted: an absent family is not "unknown, assume different" (Phase 3b).
@@ -168,7 +184,8 @@ export class AgentMesh {
   }
 
   tasks(): readonly MeshTask[] {
-    return this.history;
+    // A copy, so a caller cannot mutate the mesh's private history through the returned array.
+    return [...this.history];
   }
 
   task(id: string): MeshTask | undefined {
@@ -178,6 +195,16 @@ export class AgentMesh {
   async dispatch<TResult = unknown>(input: DispatchInput): Promise<HandoffResult<TResult>> {
     if (input.from !== this.orchestratorId) {
       throw new Error(`mesh: only the orchestrator ('${this.orchestratorId}') may dispatch (got '${input.from}')`);
+    }
+
+    // Fail closed: dispatch is only legitimate when the orchestrator is actually registered *as*
+    // one. A mesh whose orchestratorId names an unregistered id has no dispatch authority at all;
+    // accepting the string alone would let an operator run with a phantom orchestrator.
+    const orchestrator = this.workers.get(this.orchestratorId);
+    if (orchestrator === undefined || orchestrator.card.role !== 'orchestrator') {
+      throw new Error(
+        `mesh: orchestrator '${this.orchestratorId}' is not registered; dispatch is refused`,
+      );
     }
 
     const target = this.resolveTarget(input);
@@ -200,6 +227,11 @@ export class AgentMesh {
       updatedAt: this.clock(),
     };
     this.history.push(task);
+    // Bound the history: drop the oldest tasks rather than grow without limit. The current task is
+    // always retained, so callers reading `tasks().at(-1)` still see it.
+    if (this.history.length > MAX_MESH_HISTORY) {
+      this.history.splice(0, this.history.length - MAX_MESH_HISTORY);
+    }
 
     // Trust is resolved, never declared (security review A1's rule, applied to the label). A caller
     // may claim `trusted`, but the claim is honoured only against a provenance this deployment

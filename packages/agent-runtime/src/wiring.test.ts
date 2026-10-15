@@ -13,8 +13,14 @@ const NO_PROVENANCE: AgentMeshOptions = { resolveProvenance: () => Promise.resol
 
 describe('fixed verifier', () => {
   it('scores the requested value', async () => {
-    expect(await verifyCandidate(fixedVerifier(0.9), 'c1', { criteria: ['a'], repeats: 1, granularity: 10 })).toBeCloseTo(0.9, 6);
-    expect(await verifyCandidate(fixedVerifier(0.3), 'c1', { criteria: ['a', 'b'], repeats: 2, granularity: 10 })).toBeCloseTo(0.3, 6);
+    expect(await verifyCandidate(fixedVerifier(0.9), 'c1', 'artifact', { criteria: ['a'], repeats: 1, granularity: 10 })).toBeCloseTo(0.9, 6);
+    expect(await verifyCandidate(fixedVerifier(0.3), 'c1', 'artifact', { criteria: ['a', 'b'], repeats: 2, granularity: 10 })).toBeCloseTo(0.3, 6);
+  });
+
+  it('expresses a zero score as the all-zero distribution', async () => {
+    // A score of 0 is unrepresentable on the (0,1] scale, so it must come back as exactly 0 — not as
+    // the lowest non-zero token.
+    expect(await verifyCandidate(fixedVerifier(0), 'c1', 'artifact', { criteria: ['a'], repeats: 1, granularity: 10 })).toBe(0);
   });
 });
 

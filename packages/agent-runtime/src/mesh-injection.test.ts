@@ -40,8 +40,24 @@ const analystCard: AgentCard = {
   signed: true,
 };
 
+/** Dispatch is fail-closed: the orchestratorId must hold a registered card of role `orchestrator`. */
+const orchestratorCard: AgentCard = {
+  id: ORCHESTRATOR,
+  role: 'orchestrator',
+  displayName: 'Orchestrator',
+  capabilities: [],
+  skills: [],
+  tools: [],
+  tier: 'L',
+  trustInput: 'trusted',
+  reviewsRoles: [],
+  modelFamily: 'family-orchestrator',
+  signed: true,
+};
+
 function meshWith(card: AgentCard, options: AgentMeshOptions = NO_PROVENANCE): AgentMesh {
   const mesh = new AgentMesh(ORCHESTRATOR, () => Date.now(), options);
+  mesh.register({ card: orchestratorCard, handle: () => Promise.resolve({ ok: true }) });
   mesh.register({ card, handle: () => Promise.resolve({ ok: true }) });
   return mesh;
 }

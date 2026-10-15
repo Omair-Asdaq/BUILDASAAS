@@ -3,13 +3,24 @@ import { InMemoryKnowledgeStore, MemoryGovernor } from '@buildasaas/memory';
 import { AgentMesh, DEFAULT_ROSTER, Orchestrator } from './index.js';
 import type { AgentCard, AgentWorker, Verifier } from './index.js';
 
-function worker(card: AgentCard): AgentWorker {
-  return { card, handle: (skillId) => Promise.resolve({ skillId, done: true }) };
+/**
+ * A worker body. A reviewer (`review-artifact`) returns a score when one is supplied — so a test
+ * exercises a real *dispatched* review rather than silently falling back to the orchestrator's own
+ * verifier (which would not be independent).
+ */
+function worker(card: AgentCard, reviewScore?: number): AgentWorker {
+  return {
+    card,
+    handle: (skillId) =>
+      skillId === 'review-artifact' && reviewScore !== undefined
+        ? Promise.resolve({ score: reviewScore })
+        : Promise.resolve({ skillId, done: true }),
+  };
 }
 
 function pointVerifier(target: number): Verifier {
   return {
-    distribution: (_id, _criterion, granularity) => {
+    distribution: (_id, _content, _criterion, granularity) => {
       const distribution = new Array<number>(granularity).fill(0);
       const index = Math.min(granularity - 1, Math.max(0, Math.round(target * granularity) - 1));
       distribution[index] = 1;
@@ -18,7 +29,7 @@ function pointVerifier(target: number): Verifier {
   };
 }
 
-function mesh(withAdversaries = true): AgentMesh {
+function mesh(withAdversaries = true, reviewScore?: number): AgentMesh {
   const orchestrator = DEFAULT_ROSTER.find((card) => card.role === 'orchestrator');
   if (orchestrator === undefined) {
     throw new Error('no orchestrator in roster');
@@ -30,7 +41,28 @@ function mesh(withAdversaries = true): AgentMesh {
     if (!withAdversaries && (card.role === 'critic' || card.role === 'red-team')) {
       continue;
     }
-    built.register(worker(card));
+    built.register(worker(card, reviewScore));
+  }
+  return built;
+}
+
+/** A full roster whose reviewer dispatch always fails, forcing the self-verifier fallback. */
+function failingReviewerMesh(): AgentMesh {
+  const orchestrator = DEFAULT_ROSTER.find((card) => card.role === 'orchestrator');
+  if (orchestrator === undefined) {
+    throw new Error('no orchestrator in roster');
+  }
+  const built = new AgentMesh(orchestrator.id, undefined, {
+    resolveProvenance: () => Promise.resolve(null),
+  });
+  for (const card of DEFAULT_ROSTER) {
+    built.register({
+      card,
+      handle: (skillId) =>
+        card.role === 'critic'
+          ? Promise.reject(new Error('reviewer down'))
+          : Promise.resolve({ skillId, done: true }),
+    });
   }
   return built;
 }
@@ -39,7 +71,7 @@ const stage = { id: 'build-api', capability: 'implement-api', skillId: 'build-ap
 
 describe('single orchestrator', () => {
   it('routes a stage to a specialist and commissions an independent review', async () => {
-    const orchestrator = new Orchestrator(mesh(), pointVerifier(0.9));
+    const orchestrator = new Orchestrator(mesh(true, 0.9), pointVerifier(0.9));
     const outcome = await orchestrator.runStage(stage);
 
     expect(outcome.producerId).toBe('agent:backend');
@@ -51,7 +83,7 @@ describe('single orchestrator', () => {
   });
 
   it('does not advance a stage that fails review', async () => {
-    const orchestrator = new Orchestrator(mesh(), pointVerifier(0.3));
+    const orchestrator = new Orchestrator(mesh(true, 0.3), pointVerifier(0.3));
     const outcome = await orchestrator.runStage(stage);
     expect(outcome.accepted).toBe(false);
     const gate = orchestrator.gate([outcome]);
@@ -62,6 +94,18 @@ describe('single orchestrator', () => {
   it('cannot review when no independent reviewer exists', async () => {
     const orchestrator = new Orchestrator(mesh(false), pointVerifier(0.9));
     await expect(orchestrator.runStage(stage)).rejects.toThrow(/no independent reviewer/);
+  });
+
+  it('refuses a self-verifier fallback when the reviewer dispatch fails', async () => {
+    const orchestrator = new Orchestrator(failingReviewerMesh(), pointVerifier(0.99));
+    const outcome = await orchestrator.runStage(stage);
+
+    // The verifier answered perfectly, but it is the orchestrator's own — not an independent review.
+    expect(outcome.independent).toBe(false);
+    expect(outcome.accepted).toBe(false);
+    expect(outcome.reviewDetail).toMatch(/self-verifier fallback/);
+    expect(outcome.reviewDetail).toMatch(/reviewer down/); // the failure reason is preserved
+    expect(orchestrator.gate([outcome]).advanced).toBe(false);
   });
 
   it('reconciles conflicting outputs deterministically', () => {
@@ -124,7 +168,7 @@ describe('orchestrator memory wiring (G1)', () => {
     });
     await memory.promote(seeded, 'project_knowledge', signals);
 
-    const orchestrator = new Orchestrator(mesh(), pointVerifier(0.9), { memory, projectId: 'p1' });
+    const orchestrator = new Orchestrator(mesh(true, 0.9), pointVerifier(0.9), { memory, projectId: 'p1' });
     const outcome = await orchestrator.runStage(stage);
     expect(outcome.accepted).toBe(true);
 
@@ -154,13 +198,13 @@ describe('orchestrator memory wiring (G1)', () => {
     });
     await memory.promote(seeded, 'project_knowledge', signals);
 
-    const before = (await store.getItem(seeded.id))?.retrievalScore ?? -1;
+    const before = (await store.getItem(seeded.id, 'p1'))?.retrievalScore ?? -1;
 
-    const orchestrator = new Orchestrator(mesh(), pointVerifier(0.9), { memory, projectId: 'p1' });
+    const orchestrator = new Orchestrator(mesh(true, 0.9), pointVerifier(0.9), { memory, projectId: 'p1' });
     const outcome = await orchestrator.runStage(stage);
     expect(outcome.accepted).toBe(true);
 
-    const after = (await store.getItem(seeded.id))?.retrievalScore ?? -1;
+    const after = (await store.getItem(seeded.id, 'p1'))?.retrievalScore ?? -1;
     // The stage was accepted, so the knowledge it was given must be reinforced, not decayed.
     expect(after).toBeGreaterThan(before);
   });
@@ -172,13 +216,13 @@ describe('orchestrator memory wiring (G1)', () => {
       feedback: () => Promise.reject(new Error('memory down')),
     } as unknown as MemoryGovernor;
 
-    const orchestrator = new Orchestrator(mesh(), pointVerifier(0.9), { memory: failing });
+    const orchestrator = new Orchestrator(mesh(true, 0.9), pointVerifier(0.9), { memory: failing });
     const outcome = await orchestrator.runStage(stage);
     expect(outcome.accepted).toBe(true);
   });
 
   it('behaves identically when no memory is configured', async () => {
-    const orchestrator = new Orchestrator(mesh(), pointVerifier(0.9));
+    const orchestrator = new Orchestrator(mesh(true, 0.9), pointVerifier(0.9));
     const outcome = await orchestrator.runStage(stage);
     expect(outcome.accepted).toBe(true);
     expect(outcome.producerId).toBe('agent:backend');
@@ -215,13 +259,13 @@ describe('family-checked review (Phase 3b)', () => {
     skills: [{ id: 'review-artifact', description: 'review', inputSchema: '{}', outputSchema: '{}' }],
   };
 
-  function familyMesh(criticFamily: string): AgentMesh {
+  function familyMesh(criticFamily: string, reviewScore?: number): AgentMesh {
     const critic = card({ ...criticBase, modelFamily: criticFamily });
     const built = new AgentMesh(orchestratorCard.id, undefined, {
       resolveProvenance: () => Promise.resolve(null),
     });
     for (const entry of [orchestratorCard, coder, critic]) {
-      built.register(worker(entry));
+      built.register(worker(entry, reviewScore));
     }
     return built;
   }
@@ -229,7 +273,7 @@ describe('family-checked review (Phase 3b)', () => {
   const buildStage = { id: 'build-api', capability: 'implement-api', skillId: 'build-api', payload: {} };
 
   it('accepts a review from a different family', async () => {
-    const orchestrator = new Orchestrator(familyMesh('family-c'), pointVerifier(0.9));
+    const orchestrator = new Orchestrator(familyMesh('family-c', 0.9), pointVerifier(0.9));
     const outcome = await orchestrator.runStage(buildStage);
     expect(outcome.independent).toBe(true);
     expect(outcome.accepted).toBe(true);

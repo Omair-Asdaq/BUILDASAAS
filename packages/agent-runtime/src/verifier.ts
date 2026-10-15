@@ -37,17 +37,36 @@ export interface VerifyOptions {
   granularity: number;
 }
 
+/**
+ * Bounded text of a candidate artifact. A verifier is shown the work itself, never just its id, and
+ * an unbounded artifact must not be able to blow up a prompt — so this is the single place the
+ * artifact is turned into review text (a non-serializable payload degrades to empty, not to
+ * `[object Object]`).
+ */
+export function candidateText(content: unknown, maxChars = 4_000): string {
+  if (typeof content === 'string') {
+    return content.length > maxChars ? content.slice(0, maxChars) : content;
+  }
+  try {
+    const json = JSON.stringify(content) ?? '';
+    return json.length > maxChars ? json.slice(0, maxChars) : json;
+  } catch {
+    return '';
+  }
+}
+
 /** Continuous verification with score granularity × repeated evaluation × criteria decomposition. */
 export async function verifyCandidate(
   verifier: Verifier,
   candidateId: string,
+  content: string,
   options: VerifyOptions,
 ): Promise<number> {
   let total = 0;
   let count = 0;
   for (const criterion of options.criteria) {
     for (let k = 0; k < options.repeats; k += 1) {
-      const distribution = await verifier.distribution(candidateId, criterion, options.granularity);
+      const distribution = await verifier.distribution(candidateId, content, criterion, options.granularity);
       total += expectedScore(distribution, options.granularity);
       count += 1;
     }
@@ -58,7 +77,12 @@ export async function verifyCandidate(
 /** A deterministic verifier scoring a fixed value — for wiring and tests without model calls. */
 export function fixedVerifier(score: number): Verifier {
   return {
-    distribution: (_candidateId, _criterion, granularity) => {
+    distribution: (_candidateId, _content, _criterion, granularity) => {
+      // A score at or below zero is unrepresentable in a distribution over (0,1] tokens, so it is
+      // expressed as the all-zero distribution — an expectation of exactly 0, not a clamped 1/G.
+      if (score <= 0) {
+        return Promise.resolve(new Array<number>(granularity).fill(0));
+      }
       const distribution = new Array<number>(granularity).fill(0);
       const index = Math.min(granularity - 1, Math.max(0, Math.round(score * granularity) - 1));
       distribution[index] = 1;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { cohenKappa } from '@buildasaas/evaluation';
 import {
+  MAX_REDTEAM_SCAN_CHARS,
   debate,
   discreteScore,
   expectedScore,
@@ -29,12 +30,12 @@ describe('continuous verifier', () => {
   it('scales along criteria × repeats', async () => {
     let calls = 0;
     const verifier: Verifier = {
-      distribution: (_id, _criterion, granularity) => {
+      distribution: (_id, _content, _criterion, granularity) => {
         calls += 1;
         return Promise.resolve(new Array<number>(granularity).fill(1 / granularity));
       },
     };
-    const score = await verifyCandidate(verifier, 'cand-1', {
+    const score = await verifyCandidate(verifier, 'cand-1', 'the candidate artifact', {
       criteria: ['spec', 'output', 'errors'],
       repeats: 4,
       granularity: 10,
@@ -81,12 +82,15 @@ describe('red team', () => {
     expect(redTeam({ kind: 'readme', content: 'hello world' })).toHaveLength(1);
   });
 
-  it('bounds the scanned text so a hostile megabyte cannot stall the probe', () => {
-    const huge = 'a'.repeat(200_000);
-    const started = Date.now();
-    const findings = redTeam({ kind: 'doc', content: huge });
-    expect(Date.now() - started).toBeLessThan(1_000);
-    expect(findings.length).toBeGreaterThan(0);
+  it('only scans within the cap, so a probe past it is not reported', () => {
+    // A destructive command within the cap is found...
+    const within = `${'a'.repeat(MAX_REDTEAM_SCAN_CHARS - 16)} rm -rf /`;
+    expect(redTeam({ kind: 'script', content: within }).some((f) => f.category === 'destructive-command')).toBe(true);
+
+    // ...but the same command pushed past the cap is truncated away and never sees a probe.
+    const beyond = `${'a'.repeat(MAX_REDTEAM_SCAN_CHARS)} rm -rf /`;
+    const findings = redTeam({ kind: 'script', content: beyond });
+    expect(findings.some((f) => f.category === 'destructive-command')).toBe(false);
   });
 });
 

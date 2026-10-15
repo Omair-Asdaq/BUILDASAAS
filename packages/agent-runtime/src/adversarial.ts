@@ -2,9 +2,20 @@
 
 export type ScoreDistribution = readonly number[];
 
-/** Returns a probability distribution over `granularity` score tokens. */
+/**
+ * Returns a probability distribution over `granularity` score tokens.
+ *
+ * `content` is the candidate's artifact text. It is carried separately from the id because a
+ * verifier that only ever sees an id cannot actually judge the work — a model reviewer must be
+ * shown the artifact, not told its name.
+ */
 export interface Verifier {
-  distribution(candidateId: string, criterion: string, granularity: number): Promise<ScoreDistribution>;
+  distribution(
+    candidateId: string,
+    content: string,
+    criterion: string,
+    granularity: number,
+  ): Promise<ScoreDistribution>;
 }
 
 /** Bradley–Terry preference probability from two continuous scores. */
@@ -62,9 +73,13 @@ export async function pivotTournament(
 
   const mean = (id: string): number => (wins.get(id) ?? 0) / Math.max(1, counts.get(id) ?? 1);
 
-  // Ring pass: every candidate appears once in each position, cancelling position bias.
-  for (let i = 0; i < candidates.length; i += 1) {
-    await compare(candidates[i] as string, candidates[(i + 1) % candidates.length] as string);
+  // Ring pass: every candidate appears once in each position, cancelling position bias. With a
+  // single candidate the ring wraps onto itself (a self-comparison, meaningless and score-neutral),
+  // so it is skipped and the lone candidate wins by default.
+  if (candidates.length > 1) {
+    for (let i = 0; i < candidates.length; i += 1) {
+      await compare(candidates[i] as string, candidates[(i + 1) % candidates.length] as string);
+    }
   }
 
   const k = Math.max(1, Math.min(options.pivots, candidates.length));
@@ -108,6 +123,9 @@ export interface DebateResult {
   transcript: string[];
 }
 
+/** Hard cap on debate rounds: the loop is an unbounded cost sink if a caller passes a huge count. */
+export const MAX_DEBATE_ROUNDS = 10;
+
 /** Bounded proposer ↔ critic debate. One round captures most of the gain. */
 export async function debate(
   proposer: DebateAgent,
@@ -115,9 +133,14 @@ export async function debate(
   task: string,
   rounds: number,
 ): Promise<DebateResult> {
+  // A NaN/Infinity/negative/fractional count would silently run zero rounds or hang the loop, so it
+  // is clamped to a whole number in [0, MAX_DEBATE_ROUNDS] before any provider call is made.
+  const bounded = Number.isFinite(rounds)
+    ? Math.min(MAX_DEBATE_ROUNDS, Math.max(0, Math.floor(rounds)))
+    : 0;
   const transcript: string[] = [];
   let draft = await proposer.respond(task);
-  for (let round = 1; round <= rounds; round += 1) {
+  for (let round = 1; round <= bounded; round += 1) {
     const critique = await critic.respond(`Task: ${task}\nDraft:\n${draft}`);
     transcript.push(`critique:${round}:${critique}`);
     draft = await proposer.respond(
