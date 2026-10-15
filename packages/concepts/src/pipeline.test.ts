@@ -15,21 +15,62 @@ const opportunities: Opportunity[] = [
 
 const tam = (index: number): number => 2_000_000 * (index + 1);
 
-function pipeline(): ConceptPipeline {
-  return new ConceptPipeline((_opportunity, index) => tam(index));
+function pipeline(config?: { minConcepts?: number }): ConceptPipeline {
+  const estimateTam = (_opportunity: Opportunity, index: number): number => tam(index);
+  return config === undefined
+    ? new ConceptPipeline(estimateTam)
+    : new ConceptPipeline(estimateTam, { config });
+}
+
+function concept(overrides: Partial<Concept> & { id: string }): Concept {
+  return {
+    opportunityId: 'o1',
+    title: 'concept',
+    valueProp: 'value',
+    whyNow: 'why now',
+    user: 'operations lead',
+    problemIds: ['p1'],
+    tamUsd: 5_000_000,
+    status: 'candidate',
+    ...overrides,
+  };
 }
 
 describe('concept pipeline', () => {
-  it('runs the phase and meets the Gate 2 checks', () => {
+  it('reports the surviving set in the gate, not the candidates', () => {
     const result = pipeline().run(opportunities);
 
+    // Three candidates were generated, but the blocked market is filtered out: the ≥N floor is
+    // measured on the two survivors, so it is genuinely unmet here.
     expect(result.gate.distinctConcepts).toBe(3);
-    expect(result.gate.minConceptsMet).toBe(true);
+    expect(result.gate.survivingConcepts).toBe(2);
+    expect(result.gate.minConceptsMet).toBe(false);
     expect(result.gate.noDuplicateMerges).toBe(true);
     expect(result.gate.allAxesScored).toBe(true);
     expect(result.gate.everyConceptHasKillPath).toBe(true);
     expect(result.shortlist.length).toBeGreaterThan(0);
     expect(result.dissent).toHaveLength(result.shortlist.length);
+  });
+
+  it('meets the concept floor when enough concepts survive', () => {
+    const result = pipeline({ minConcepts: 2 }).run(opportunities);
+    expect(result.gate.survivingConcepts).toBe(2);
+    expect(result.gate.minConceptsMet).toBe(true);
+  });
+
+  it('cannot pass the gate with zero surviving concepts', () => {
+    const allBlocked = opportunities.map((entry) => ({
+      ...entry,
+      title: `gambling ${entry.title}`,
+    }));
+    const result = pipeline().run(allBlocked);
+
+    expect(result.gate.survivingConcepts).toBe(0);
+    expect(result.gate.minConceptsMet).toBe(false);
+    // `every` over an empty survivor set must not read as a pass.
+    expect(result.gate.allAxesScored).toBe(false);
+    expect(result.gate.everyConceptHasKillPath).toBe(false);
+    expect(result.shortlist).toEqual([]);
   });
 
   it('records every disagreement as dissent with a kill path', () => {
@@ -88,7 +129,37 @@ describe('concept pipeline', () => {
     ];
     const merged = pipeline().combineConcepts(shared);
     expect(merged).toHaveLength(1);
-    expect(new Set(merged.map((concept) => concept.id)).size).toBe(merged.length);
+    expect(new Set(merged.map((entry) => entry.id)).size).toBe(merged.length);
+  });
+
+  it('keeps a concept that has nothing to combine with', () => {
+    const solo = concept({ id: 'solo', title: 'Solo' });
+    const merged = pipeline().combineConcepts([solo]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]?.id).toBe('solo');
+    expect(merged[0]?.title).toBe('Solo');
+  });
+
+  it('does not merge concepts that share no problem evidence', () => {
+    const unproven = [
+      concept({ id: 'e1', title: 'E1', problemIds: [] }),
+      concept({ id: 'e2', title: 'E2', problemIds: [] }),
+    ];
+    const merged = pipeline().combineConcepts(unproven);
+    expect(merged.map((entry) => entry.id)).toEqual(['e1', 'e2']);
+  });
+
+  it('matches a blocked market on word boundaries, not as a substring', () => {
+    const adulting = pipeline().hardFilter(
+      concept({ id: 'c-adulting', title: 'adulting course tracker' }),
+    );
+    expect(adulting.passed).toBe(true);
+    expect(adulting.reasons.join(' ')).not.toMatch(/legal/);
+
+    const adultMarket = pipeline().hardFilter(
+      concept({ id: 'c-adult', title: 'adult content marketplace' }),
+    );
+    expect(adultMarket.reasons.join(' ')).toMatch(/legal/);
   });
 
   it('is reproducible for the same opportunities', () => {

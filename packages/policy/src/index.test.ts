@@ -5,7 +5,11 @@ const base = { actor: 'agent:backend', action: 'read', resource: 'repo:x' };
 
 describe('policy engine', () => {
   it('denies by default', () => {
-    expect(new PolicyEngine().authorize({ ...base, action: 'deploy' }).result).toBe('deny');
+    // `model_call` is not a live-system action, so the deny can only come from the empty allowlist —
+    // `deploy` would be caught by the trust rule first and never reach deny-by-default.
+    const decision = new PolicyEngine().authorize({ ...base, action: 'model_call' });
+    expect(decision.result).toBe('deny');
+    expect(decision.reason).toMatch(/deny-by-default/);
   });
 
   it('allows an explicitly allowed action', () => {
@@ -105,7 +109,9 @@ describe('policy engine', () => {
   });
 
   it('exposes a deny-everything default', () => {
-    expect(authorize({ ...base, action: 'deploy' }).result).toBe('deny');
+    const decision = authorize({ ...base, action: 'model_call' });
+    expect(decision.result).toBe('deny');
+    expect(decision.reason).toMatch(/deny-by-default/);
   });
 });
 

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { SCREEN_STATES, ImplementationPipeline } from './index.js';
+import {
+  SCREEN_STATES,
+  ImplementationPipeline,
+  docsMatchCode,
+  iacAppliesInSandbox,
+  installIsReproducible,
+} from './index.js';
 
 const input = {
   productId: 'concept-opp-1',
@@ -48,6 +54,51 @@ describe('implementation pipeline', () => {
       expect(migration.up.length).toBeGreaterThan(0);
       expect(migration.down.length).toBeGreaterThan(0);
     }
+  });
+
+  it('fails the install gate when a version is not pinned or the lockfile is not committed', () => {
+    const { plan } = new ImplementationPipeline().run(input);
+    expect(installIsReproducible(plan)).toBe(true);
+
+    // A range resolves differently on the next install; a lockfile nobody commits is no lock.
+    expect(
+      installIsReproducible({
+        ...plan,
+        dependencies: { ...plan.dependencies, pinned: ['typescript@^5.7.0', 'node@latest'] },
+      }),
+    ).toBe(false);
+    expect(
+      installIsReproducible({ ...plan, repo: { ...plan.repo, scaffoldFiles: ['tsconfig.json'] } }),
+    ).toBe(false);
+  });
+
+  it('fails the sandbox gate when an IaC asset was never applied', () => {
+    const { plan } = new ImplementationPipeline().run(input);
+    expect(iacAppliesInSandbox(plan)).toBe(true);
+
+    expect(
+      iacAppliesInSandbox({
+        ...plan,
+        sandbox: plan.sandbox.map((run) => ({ ...run, applied: false })),
+      }),
+    ).toBe(false);
+    // An asset the run never touched is not "applies in the sandbox" either.
+    expect(iacAppliesInSandbox({ ...plan, sandbox: plan.sandbox.slice(1) })).toBe(false);
+  });
+
+  it('fails the docs gate when a doc describes something the plan does not contain', () => {
+    const { plan } = new ImplementationPipeline().run(input);
+    expect(docsMatchCode(plan)).toBe(true);
+
+    expect(
+      docsMatchCode({
+        ...plan,
+        docs: [{ id: 'docs:ghost', kind: 'api', path: 'docs/ghost.md', covers: ['ep:missing'] }],
+      }),
+    ).toBe(false);
+    expect(docsMatchCode({ ...plan, docs: plan.docs.map((doc) => ({ ...doc, covers: [] })) })).toBe(
+      false,
+    );
   });
 
   it('is reproducible', () => {

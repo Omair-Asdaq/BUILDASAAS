@@ -42,6 +42,8 @@ export const GEN_AI_DURATION_METRIC = 'gen_ai.client.operation.duration';
 export interface AgentSpanAttributes {
   operation: GenAiOperation;
   agentName?: string;
+  /** The agent's stable id (`gen_ai.agent.id`); pinned here so a rename is a one-file change. */
+  agentId?: string;
   provider?: string;
   model?: string;
   inputTokens?: number;
@@ -58,6 +60,9 @@ export function agentSpanAttributes(attrs: AgentSpanAttributes): Record<string, 
   const out: Record<string, unknown> = { [GEN_AI.operationName]: attrs.operation };
   if (attrs.agentName !== undefined) {
     out[GEN_AI.agentName] = attrs.agentName;
+  }
+  if (attrs.agentId !== undefined) {
+    out[GEN_AI.agentId] = attrs.agentId;
   }
   if (attrs.provider !== undefined) {
     out[GEN_AI.providerName] = attrs.provider;

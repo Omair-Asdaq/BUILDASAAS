@@ -24,11 +24,11 @@ describe('concept axes', () => {
     expect(Object.keys(score.axes)).toHaveLength(13);
     expect(score.weightsVersion).toBe('c1');
 
-    const expected = AXES.reduce(
-      (sum, axis) => sum + score.axes[axis] * DEFAULT_CONCEPT_RUBRIC.weights[axis],
-      0,
-    );
-    expect(score.total).toBeCloseTo(expected, 10);
+    // An independent literal, hand-derived from the fixture's axes and the published weights:
+    // 0.5*(.12+.08+.05+.04+.12+.07+.08) + 0.23*.10 + 0.7*.08 + 0.2*.06 + 0.4*.05 + 0.6*.05 + 0.6*.10
+    // = 0.28 + 0.023 + 0.056 + 0.012 + 0.02 + 0.03 + 0.06. Recomputing the weighted sum from
+    // `score.axes` would only re-run the implementation, so it would pass for any formula.
+    expect(score.total).toBeCloseTo(0.481, 10);
   });
 
   it('is reproducible', () => {

@@ -48,13 +48,16 @@ describe('approval gate', () => {
     await expect(pendingResult).resolves.toMatchObject({ record: { outcome: 'denied' } });
   });
 
-  it('refuses a role-restricted gate when no resolver is configured', () => {
+  it('refuses a role-restricted gate when no resolver is configured', async () => {
     const gate = new ApprovalGate();
-    void gate.raise(baseInput());
+    // A short timeout, and the request is drained: raising one with the default timeout and never
+    // deciding it leaks a five-minute timer.
+    const pending = gate.raise({ ...baseInput(), timeoutMs: 5 });
     const id = gate.pendingRequests()[0]?.id ?? '';
     expect(() => gate.decide(id, { actor: 'alice', outcome: 'approved', rationale: 'ok' })).toThrow(
       /role resolver is required/,
     );
+    await expect(pending).resolves.toMatchObject({ record: { outcome: 'escalated' } });
   });
 
   it('requires explicit operations (Lies-in-the-Loop defense)', async () => {

@@ -31,10 +31,22 @@ export class MasterPipeline {
       phase1.opportunities,
     );
 
+    // The shortlist is ranked by score, so its head is the concept Phase 2 actually selected.
+    // Index the concepts by id: a `find` that calls `shortlist.includes` per concept is O(n*m).
+    const conceptById = new Map(phase2.concepts.map((concept) => [concept.id, concept]));
+    const survivingIds = new Set(
+      phase2.filters.filter((filter) => filter.passed).map((filter) => filter.conceptId),
+    );
+    const topRankedId = phase2.shortlist[0];
     const selectedConcept =
-      phase2.concepts.find((concept) => phase2.shortlist.includes(concept.id)) ?? phase2.concepts[0];
+      (topRankedId === undefined ? undefined : conceptById.get(topRankedId)) ??
+      // Fall back to a concept that actually survived the hard filters — never to one the phase
+      // just rejected (blocked market, TAM under the floor, no supporting evidence).
+      phase2.concepts.find((concept) => survivingIds.has(concept.id));
     if (selectedConcept === undefined) {
-      throw new Error('master pipeline: no concept selected in Phase 2');
+      // Fail closed: with nothing surviving the Phase-2 filters there is no defensible product to
+      // spec, so stop here rather than promote a filtered concept into Phases 3-8.
+      throw new Error('master pipeline: no concept survived Phase 2 filtering');
     }
 
     const productId = selectedConcept.id;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ResearchPipeline } from './index.js';
-import type { Source, WebFetcher, WebFetchResult } from './index.js';
+import type { Opportunity, Source, WebFetcher, WebFetchResult } from './index.js';
 
 const CATEGORIES = ['market', 'industry', 'competitor', 'regulation', 'community', 'review', 'trend', 'job'] as const;
 
@@ -59,10 +59,15 @@ describe('research pipeline', () => {
     expect(result.signals.every((signal) => signal.rubricVersion === 'r1')).toBe(true);
   });
 
-  it('dedupes identical documents by content hash', async () => {
+  it('dedupes identical documents by content hash, and records the sources it dropped', async () => {
     const pipeline = new ResearchPipeline({ fetcher: fetcher({}), clusterThreshold: 0.5 });
-    const { docs } = await pipeline.collect(sources());
+    const { docs, deduped } = await pipeline.collect(sources());
     expect(docs).toHaveLength(1);
+    // The other seven sources contributed nothing: they are reported, not dropped without trace.
+    expect(deduped).toHaveLength(7);
+    expect(deduped.map((source) => source.id)).toEqual(
+      sources().slice(1).map((source) => source.id),
+    );
   });
 
   it('retries a failing fetch before giving up', async () => {
@@ -91,10 +96,36 @@ describe('research pipeline', () => {
     expect(failures).toHaveLength(1);
   });
 
-  it('flags unsourced opportunities in the gate', () => {
+  it('flags an opportunity whose evidence resolves to no harvested document', () => {
     const pipeline = new ResearchPipeline({ fetcher: fetcher({}) });
-    const gate = pipeline.gate([{ id: 'o1', title: 'x', problemIds: [], score: 1, evidenceRefs: [] }]);
-    expect(gate).toEqual({ evidenceComplete: false, unsourced: 1 });
+    const orphan: Opportunity = { id: 'o1', title: 'x', problemIds: [], score: 1, evidenceRefs: [] };
+    const dangling: Opportunity = {
+      ...orphan,
+      id: 'o2',
+      title: 'y',
+      evidenceRefs: ['doc-that-was-never-harvested'],
+    };
+
+    // A ref that cites nothing is dropped from the claim, so the gate sees it as unsourced.
+    const evidence = pipeline.packageEvidence([orphan, dangling], []);
+    expect(evidence[0]?.claims[0]?.sourceRefs).toEqual([]);
+    expect(evidence[1]?.claims[0]?.sourceRefs).toEqual([]);
+    expect(pipeline.gate(evidence)).toEqual({ evidenceComplete: false, unsourced: 2 });
+  });
+
+  it('sources every claim with the documents the run actually harvested', async () => {
+    const pipeline = new ResearchPipeline({ fetcher: fetcher({}), clusterThreshold: 0.5, now: () => 1 });
+    const result = await pipeline.run(brief, sources());
+    const harvested = new Set(result.docs.map((doc) => doc.id));
+
+    expect(result.evidence).toHaveLength(result.opportunities.length);
+    for (const bundle of result.evidence) {
+      for (const claim of bundle.claims) {
+        expect(claim.sourceRefs.length).toBeGreaterThan(0);
+        expect(claim.sourceRefs.every((ref) => harvested.has(ref))).toBe(true);
+      }
+    }
+    expect(result.gate).toEqual({ evidenceComplete: true, unsourced: 0 });
   });
 
   it('is reproducible for the same inputs', async () => {

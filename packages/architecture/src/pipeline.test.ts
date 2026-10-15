@@ -5,6 +5,7 @@ import {
   componentGraphValid,
   everyRequirementHasComponent,
   everyRequirementHasSecurityControl,
+  everyRequirementObservable,
 } from './index.js';
 
 const input = { productId: 'concept-opp-1', requirementIds: ['req-1', 'req-2', 'nfr-1'] };
@@ -63,8 +64,28 @@ describe('architecture pipeline', () => {
   });
 
   it('justifies every tech choice with an ADR or rationale', () => {
-    const { spec } = new ArchitecturePipeline().run(input);
+    const { spec, gate } = new ArchitecturePipeline().run(input);
+    // The gate reads the same property as the type: an ADR *and* a rationale per choice.
+    expect(gate.everyTechChoiceJustified).toBe(true);
     expect(spec.tech.every((choice) => choice.adr !== null && choice.rationale.length > 0)).toBe(true);
+  });
+
+  it('binds every requirement to the observability signals that watch it', () => {
+    const { spec, gate } = new ArchitecturePipeline().run(input);
+
+    // Coverage is the union of the signals' own bindings, not a copy of the requirement list.
+    expect(new Set(spec.observability.requirementCoverage)).toEqual(new Set(input.requirementIds));
+    expect(spec.observability.slos.every((slo) => slo.requirementIds.length > 0)).toBe(true);
+    expect(gate.everyRequirementObservable).toBe(true);
+
+    // A requirement no signal watches fails the check — an unrecognised kind binds to nothing.
+    expect(everyRequirementObservable(['custom-1'], spec.observability)).toBe(false);
+    expect(
+      everyRequirementObservable(input.requirementIds, {
+        ...spec.observability,
+        requirementCoverage: ['req-1'],
+      }),
+    ).toBe(false);
   });
 
   it('emits a secure-by-default baseline covering every requirement', () => {

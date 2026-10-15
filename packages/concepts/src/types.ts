@@ -74,6 +74,8 @@ export interface ConceptRubric {
 
 export interface Phase2Gate {
   distinctConcepts: number;
+  /** Concepts that survived the hard filters — the set every other check below is measured on. */
+  survivingConcepts: number;
   minConceptsMet: boolean;
   noDuplicateMerges: boolean;
   allAxesScored: boolean;

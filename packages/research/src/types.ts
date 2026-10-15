@@ -116,6 +116,8 @@ export interface Phase1Result {
   coverage: SourceCoverage[];
   docs: RawDoc[];
   failures: Source[];
+  /** Sources whose content was already harvested, so they contributed nothing to this run. */
+  deduped: Source[];
   records: ResearchRecord[];
   problems: Problem[];
   signals: Signal[];

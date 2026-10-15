@@ -95,17 +95,25 @@ export interface SearchIndex {
   fields: string[];
 }
 
-export interface Slo {
+/**
+ * An observability signal and the requirement ids it actually watches. Bindings are declared per
+ * signal so `requirementCoverage` is derived from them rather than assumed for every requirement.
+ */
+export interface ObservedSignal {
   name: string;
+  requirementIds: string[];
+}
+
+export interface Slo extends ObservedSignal {
   target: number;
 }
 
 export interface ObservabilityDesign {
-  slis: string[];
+  slis: ObservedSignal[];
   slos: Slo[];
   dashboards: string[];
-  alerts: string[];
-  /** Requirement ids that are observable via an SLO/dashboard (ROADMAP 4.7). */
+  alerts: ObservedSignal[];
+  /** Requirement ids that are observable — the union of the signals' own bindings (ROADMAP 4.7). */
   requirementCoverage: string[];
 }
 

@@ -20,6 +20,28 @@ const REVIEW_KINDS: Review['kind'][] = [
   'release',
 ];
 
+/**
+ * Coverage is the fraction of requirements whose tests actually ran *and* passed. Counting the
+ * generated test matrix instead made it structurally 1: the matrix says what should be checked,
+ * not what was, so a requirement whose runs failed or never executed must count as uncovered.
+ */
+export function requirementCoverage(
+  testCases: readonly TestCase[],
+  testRuns: readonly TestRun[],
+  requirementIds: readonly string[],
+): number {
+  if (requirementIds.length === 0) {
+    return 0;
+  }
+  const passed = new Set(testRuns.filter((run) => run.passed).map((run) => run.testCaseId));
+  const covered = new Set(
+    testCases
+      .filter((testCase) => passed.has(testCase.id))
+      .map((testCase) => testCase.requirementId),
+  );
+  return covered.size / requirementIds.length;
+}
+
 /** Phase 6 pipeline. Generates the test matrix, defect pipeline, audit and reviews. */
 export class VerificationPipeline {
   run(input: VerificationInput): Phase6Result {
@@ -68,8 +90,7 @@ export class VerificationPipeline {
       blockingIssues: [],
     }));
 
-    const covered = new Set(testCases.map((testCase) => testCase.requirementId));
-    const coverage = covered.size / requirementIds.length;
+    const coverage = requirementCoverage(testCases, testRuns, requirementIds);
 
     const chosenByDefect = new Map<string, number>();
     for (const candidate of fixCandidates) {

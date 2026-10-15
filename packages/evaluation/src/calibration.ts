@@ -27,8 +27,11 @@ export function cohenKappa(a: readonly string[], b: readonly string[]): number {
     expected += rateA * rateB;
   }
 
+  // Divide-by-zero guard: `expected` is 1 only when both raters used a single, identical label, and
+  // then observed agreement is necessarily 1 as well (every pair matches) — so the degenerate case
+  // is perfect agreement, not an unreachable branch.
   if (expected === 1) {
-    return observed === 1 ? 1 : 0;
+    return 1;
   }
   return (observed - expected) / (1 - expected);
 }

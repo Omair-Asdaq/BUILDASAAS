@@ -4,20 +4,33 @@ export const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 /** Cap on text scanned by regexes, so a hostile megabyte cannot stall a scrubber. */
 export const MAX_SCAN_CHARS = 20_000;
 
+// Common stems, not exact names: a key is matched by what it contains (`auth`, `session`,
+// `passwd`) because telemetry keys are written by many teams and none of them is authoritative.
 const SENSITIVE_KEY =
-  /(secret|token|password|api[-_]?key|private[-_]?key|authorization|credential|cookie)/i;
-const BEARER = /(bearer\s+)[\w.-]+/gi;
+  /(secret|token|passwd|password|passphrase|api[-_]?key|access[-_]?key|private[-_]?key|authoriz|authentic|session|bearer|credential|cookie)/i;
+// Base64 and base64url credentials contain `+`, `/` and `=`, which `[\w.-]` did not match, so the
+// old pattern redacted only the prefix and left the secret tail in place.
+const BEARER = /((?:bearer|token|basic)\s+)[A-Za-z0-9._~+/=-]+/gi;
 const EMAIL = /[\w.+-]+@[\w-]+\.[\w.-]+/g;
 
 export function isSensitiveKey(key: string): boolean {
   return SENSITIVE_KEY.test(key);
 }
 
-/** Redacts credentials and PII from a single value. */
+/**
+ * Redacts credentials and PII from a single value, recursing into arrays and objects so a nested
+ * credential (e.g. `{ headers: { authorization: 'Bearer …' } }`) cannot slip through unscrubbed.
+ */
 export function scrubValue(value: unknown): unknown {
   if (typeof value === 'string') {
     const text = value.length > MAX_SCAN_CHARS ? value.slice(0, MAX_SCAN_CHARS) : value;
     return text.replace(BEARER, '$1[redacted]').replace(EMAIL, '[redacted-email]');
+  }
+  if (Array.isArray(value)) {
+    return value.map((entry) => scrubValue(entry));
+  }
+  if (value !== null && typeof value === 'object' && !(value instanceof Date)) {
+    return scrubAttributes(value as Record<string, unknown>);
   }
   return value;
 }

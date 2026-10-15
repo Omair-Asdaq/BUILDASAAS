@@ -64,11 +64,31 @@ describe('citation reading', () => {
     expect(distinctSourceCount(citations)).toBe(1);
   });
 
+  it('normalises the host, so www and a bare domain are one source', () => {
+    expect(citationHost('https://www.a.example/report')).toBe('a.example');
+    expect(citationHost('https://A.Example./report')).toBe('a.example');
+    expect(
+      distinctSourceCount([citation('www.a.example', 1), citation('a.example', 2, '/two')]),
+    ).toBe(1);
+    expect(
+      distinctSourceCount([citation('www.a.example', 1), citation('b.example', 2)]),
+    ).toBe(2);
+  });
+
   it('treats an unparseable date as stale, not fresh', () => {
     const broken: Citation = { sourceId: 'x', url: 'https://a.example', publishedAt: 'not-a-date' };
     expect(isCitationFresh(broken, NOW)).toBe(false);
     expect(isCitationFresh(citation('a.example', 1), NOW)).toBe(true);
     expect(isCitationFresh(citation('a.example', DEFAULT_MAX_CITATION_AGE_DAYS + 1), NOW)).toBe(false);
+  });
+
+  it('treats a future publication date as not-yet-fresh', () => {
+    const future: Citation = {
+      sourceId: 'x',
+      url: 'https://a.example/report',
+      publishedAt: new Date(NOW + 10 * DAY).toISOString(),
+    };
+    expect(isCitationFresh(future, NOW)).toBe(false);
   });
 });
 
@@ -127,6 +147,26 @@ describe('admission', () => {
     expect(decision.finding?.freshCitations).toBe(1);
     expect(decision.finding?.staleCitations).toBe(1);
   });
+
+  it('counts the citations it could not resolve rather than dropping them silently', () => {
+    const broken: Citation = { sourceId: 'x', url: 'not a url', publishedAt: new Date(NOW).toISOString() };
+    const decision = admitFinding(
+      finding({ citations: [citation('a.example', 10), broken] }),
+      { now: NOW },
+    );
+    expect(decision.admitted).toBe(true);
+    expect(decision.finding?.citations).toHaveLength(1);
+    expect(decision.finding?.unresolvableCitations).toBe(1);
+  });
+
+  it('does not corroborate across two spellings of the same host', () => {
+    const decision = admitFinding(
+      finding({ citations: [citation('www.a.example', 10), citation('a.example', 20)] }),
+      { now: NOW },
+    );
+    expect(decision.finding?.validation).toBe('single-source');
+    expect(decision.finding?.freshSources).toBe(1);
+  });
 });
 
 describe('dissent', () => {
@@ -152,6 +192,14 @@ describe('the guarded source fetcher', () => {
     const fetcher = new GuardedSourceFetcher(recordingFetcher(calls));
     await expect(fetcher.fetch('https://a.example/report')).resolves.toEqual(okBody);
     expect(calls).toEqual(['https://a.example/report']);
+  });
+
+  it('hands the delegate the url the guard validated, not the raw string', async () => {
+    const calls: string[] = [];
+    const fetcher = new GuardedSourceFetcher(recordingFetcher(calls));
+    // The guard parses and normalises; the request must go to the url it approved.
+    await expect(fetcher.fetch('https://a.example')).resolves.toEqual(okBody);
+    expect(calls).toEqual(['https://a.example/']);
   });
 
   it('refuses an insecure url before the delegate is called', async () => {

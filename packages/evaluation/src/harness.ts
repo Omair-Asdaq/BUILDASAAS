@@ -14,7 +14,9 @@ export const nonEmptyOutput: DeterministicCheck = {
 
 export const citesSource: DeterministicCheck = {
   name: 'output.citesSource',
-  check: (_input, output) => /https?:\/\/|\^?\d+|\[[^\]]+\]/.test(output),
+  // A bare numeral used to satisfy this check (the old `\d+` branch matched almost any output), so
+  // sourcing now requires a real URL or a bracketed citation carrying a locator (a page or number).
+  check: (_input, output) => /https?:\/\/\S+/.test(output) || /\[[^\]]*\d[^\]]*\]/.test(output),
 };
 
 export interface RunOptions {
@@ -44,10 +46,19 @@ function summarize(results: readonly EvalCaseResult[]): EvalSummary {
  * a small sample (see §3.5–3.6 of the improvements doc).
  */
 export class EvalHarness {
-  constructor(private readonly checks: readonly DeterministicCheck[] = [nonEmptyOutput]) {}
+  constructor(private readonly checks: readonly DeterministicCheck[] = [nonEmptyOutput]) {
+    // An empty check list makes every case pass vacuously (`[].every(...)` is true), so a harness
+    // built with no checks certifies nothing. Fail closed: refuse to construct it.
+    if (checks.length === 0) {
+      throw new Error('EvalHarness requires at least one deterministic check');
+    }
+  }
 
   async run(cases: readonly EvalCase[], options: RunOptions): Promise<EvalReport> {
     const sampleRate = options.sampleRate ?? 0.1;
+    if (!Number.isFinite(sampleRate) || sampleRate < 0 || sampleRate > 1) {
+      throw new Error(`EvalHarness: sampleRate must be a number in [0,1] (got ${String(sampleRate)})`);
+    }
     const random = options.random ?? Math.random;
     const judge = options.judge;
 

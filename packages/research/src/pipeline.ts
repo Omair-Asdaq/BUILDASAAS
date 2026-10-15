@@ -90,10 +90,17 @@ export class ResearchPipeline {
     return { sources, coverage, complete: coverage.every((entry) => entry.count > 0) };
   }
 
-  /** Phase 1.3 — fetch with retry/backoff, hash content, and dedup. */
-  async collect(sources: readonly Source[]): Promise<{ docs: RawDoc[]; failures: Source[] }> {
+  /**
+   * Phase 1.3 — fetch with retry/backoff, hash content, and dedup. A source whose content was
+   * already harvested is reported in `deduped` rather than dropped without trace: it contributed
+   * nothing to the run, and that is a fact the phase has to be able to report.
+   */
+  async collect(
+    sources: readonly Source[],
+  ): Promise<{ docs: RawDoc[]; failures: Source[]; deduped: Source[] }> {
     const docs: RawDoc[] = [];
     const failures: Source[] = [];
+    const deduped: Source[] = [];
     const seen = new Set<string>();
 
     for (const source of sources) {
@@ -104,6 +111,7 @@ export class ResearchPipeline {
       }
       const contentHash = createHash('sha256').update(body).digest('hex');
       if (seen.has(contentHash)) {
+        deduped.push(source);
         continue;
       }
       seen.add(contentHash);
@@ -116,7 +124,7 @@ export class ResearchPipeline {
         fetchedAt: this.now(),
       });
     }
-    return { docs, failures };
+    return { docs, failures, deduped };
   }
 
   /** Phase 1.4 — normalize raw docs into typed records. */
@@ -185,41 +193,57 @@ export class ResearchPipeline {
       });
   }
 
-  /** Phase 1.8 — attach sources to every claim. */
-  packageEvidence(opportunities: readonly Opportunity[]): EvidenceBundle[] {
+  /**
+   * Phase 1.8 — attach sources to every claim. Each ref is resolved through the documents this run
+   * actually harvested, so a claim is sourced only by evidence that exists: a ref that resolves to
+   * nothing is dropped here and the claim shows up unsourced in the gate below.
+   */
+  packageEvidence(
+    opportunities: readonly Opportunity[],
+    docs: readonly RawDoc[],
+  ): EvidenceBundle[] {
+    const harvested = new Set(docs.map((doc) => doc.id));
     return opportunities.map((opportunity) => ({
       opportunityId: opportunity.id,
-      claims: [{ claim: opportunity.title, sourceRefs: opportunity.evidenceRefs }],
+      claims: [
+        {
+          claim: opportunity.title,
+          sourceRefs: opportunity.evidenceRefs.filter((ref) => harvested.has(ref)),
+        },
+      ],
     }));
   }
 
-  /** Gate 1 check: 100% of opportunities must carry at least one source. */
-  gate(opportunities: readonly Opportunity[]): { evidenceComplete: boolean; unsourced: number } {
-    const unsourced = opportunities.filter((opportunity) => opportunity.evidenceRefs.length === 0).length;
+  /** Gate 1 check: 100% of *claims* must carry at least one resolvable source (ROADMAP 1.8). */
+  gate(evidence: readonly EvidenceBundle[]): { evidenceComplete: boolean; unsourced: number } {
+    const unsourced = evidence.filter((bundle) =>
+      bundle.claims.some((claim) => claim.sourceRefs.length === 0),
+    ).length;
     return { evidenceComplete: unsourced === 0, unsourced };
   }
 
   async run(brief: ResearchBrief, candidates: readonly Source[]): Promise<Phase1Result> {
     const plan = this.definePlan(brief);
     const { sources, coverage } = this.enumerateSources(candidates);
-    const { docs, failures } = await this.collect(sources);
+    const { docs, failures, deduped } = await this.collect(sources);
     const records = this.normalize(docs);
     const problems = this.mineProblems(records);
     const signals = this.scoreSignals(problems);
     const opportunities = this.buildOpportunities(signals, problems);
-    const evidence = this.packageEvidence(opportunities);
+    const evidence = this.packageEvidence(opportunities, docs);
     return {
       plan,
       sources,
       coverage,
       docs,
       failures,
+      deduped,
       records,
       problems,
       signals,
       opportunities,
       evidence,
-      gate: this.gate(opportunities),
+      gate: this.gate(evidence),
     };
   }
 

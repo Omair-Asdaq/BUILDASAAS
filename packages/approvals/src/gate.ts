@@ -19,6 +19,16 @@ export interface ApprovalGateOptions {
   resolveRoles?: RoleResolver;
 }
 
+/** Five minutes: long enough for a human to look, short enough that a stalled gate escalates. */
+export const DEFAULT_APPROVAL_TIMEOUT_MS = 300_000;
+
+/**
+ * How many decided records the in-memory history keeps. This history is a mirror for inspection, not
+ * the durable record; unbounded, it is a leak in a long-lived process. Running tallies in `stats()`
+ * stay exact regardless of the cap.
+ */
+const MAX_HISTORY = 10_000;
+
 interface Pending {
   request: ApprovalRequest;
   resolve: (result: ApprovalResult) => void;
@@ -33,6 +43,9 @@ interface Pending {
 export class ApprovalGate {
   private readonly pending = new Map<string, Pending>();
   private readonly history: ApprovalRecord[] = [];
+  private decidedCount = 0;
+  private overrides = 0;
+  private totalLatencyMs = 0;
 
   constructor(
     private readonly clock: () => number = () => Date.now(),
@@ -46,7 +59,7 @@ export class ApprovalGate {
       );
     }
 
-    const timeoutMs = input.timeoutMs ?? 300_000;
+    const timeoutMs = input.timeoutMs ?? DEFAULT_APPROVAL_TIMEOUT_MS;
     const request: ApprovalRequest = {
       id: randomUUID(),
       runId: input.runId,
@@ -65,6 +78,9 @@ export class ApprovalGate {
       const timer = setTimeout(() => {
         this.settle(request.id, 'escalated', null, null, 'timed out; escalated to a human');
       }, timeoutMs);
+      // Do not let a pending gate pin the process open: the timer is a fallback, not the reason the
+      // process is alive.
+      timer.unref?.();
       this.pending.set(request.id, { request, resolve, timer });
     });
   }
@@ -99,20 +115,16 @@ export class ApprovalGate {
   }
 
   decisions(): readonly ApprovalRecord[] {
-    return this.history;
+    // A copy: handing out the internal array lets a caller mutate the gate's history.
+    return [...this.history];
   }
 
   stats(): ApprovalStats {
-    const decided = this.history.filter((record) => record.decidedAt !== null);
-    const overrides = decided.filter(
-      (record) => record.outcome === 'denied' || record.outcome === 'edited',
-    ).length;
-    const totalLatency = decided.reduce((sum, record) => sum + (record.latencyMs ?? 0), 0);
     return {
-      decided: decided.length,
-      overrides,
-      overrideRate: decided.length === 0 ? 0 : overrides / decided.length,
-      averageLatencyMs: decided.length === 0 ? 0 : totalLatency / decided.length,
+      decided: this.decidedCount,
+      overrides: this.overrides,
+      overrideRate: this.decidedCount === 0 ? 0 : this.overrides / this.decidedCount,
+      averageLatencyMs: this.decidedCount === 0 ? 0 : this.totalLatencyMs / this.decidedCount,
     };
   }
 
@@ -147,6 +159,14 @@ export class ApprovalGate {
       latencyMs: decidedAt - pending.request.raisedAt,
     };
     this.history.push(record);
+    if (this.history.length > MAX_HISTORY) {
+      this.history.shift();
+    }
+    this.decidedCount += 1;
+    if (record.outcome === 'denied' || record.outcome === 'edited') {
+      this.overrides += 1;
+    }
+    this.totalLatencyMs += record.latencyMs ?? 0;
     pending.resolve({ request: pending.request, record });
     return record;
   }

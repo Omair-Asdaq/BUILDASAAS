@@ -18,6 +18,35 @@ import type {
 } from './types.js';
 
 /**
+ * The analytics catalogue is authored from the product's flows, independently of the metric list.
+ * Deriving events from `metrics` made `metricsHaveEvents` a restatement of how `metrics` was
+ * built; an event now declares which *named* metrics it actually emits, so the gate measures the
+ * coupling between two artifacts instead of the generator's own shape (ROADMAP 3.x).
+ */
+const EVENT_CATALOGUE: { id: string; name: string; metricNames: string[] }[] = [
+  { id: 'signup', name: 'user signed up', metricNames: ['activation'] },
+  { id: 'data-source-connected', name: 'data source connected', metricNames: ['activation'] },
+  { id: 'first-export', name: 'first export completed', metricNames: ['activation', 'retention'] },
+  { id: 'export-run', name: 'export run', metricNames: ['retention'] },
+  { id: 'subscription-started', name: 'subscription started', metricNames: ['conversion', 'revenue'] },
+  { id: 'subscription-cancelled', name: 'subscription cancelled', metricNames: ['churn'] },
+];
+
+/**
+ * Every success metric must be emitted by at least one event. `metrics.length > 0` keeps the check
+ * honest on an empty product: `every` over no metrics would otherwise be vacuously true.
+ */
+export function metricsHaveEvents(
+  metrics: readonly SuccessMetric[],
+  events: readonly AnalyticsEvent[],
+): boolean {
+  return (
+    metrics.length > 0 &&
+    metrics.every((metric) => events.some((event) => event.metricIds.includes(metric.id)))
+  );
+}
+
+/**
  * Phase 3 pipeline: turns a selected concept into a coherent PRD (ROADMAP 3.1–3.12). Generation
  * is deterministic so the artifact and its gate are reproducible.
  */
@@ -32,7 +61,7 @@ export class SpecPipeline {
     const edgeCases = this.edgeCases(productId);
     const requirements = this.requirements(concept, productId);
     const metrics = this.metrics(productId);
-    const analyticsEvents = this.analyticsEvents(metrics);
+    const analyticsEvents = this.analyticsEvents(productId, metrics);
     const pricing = this.pricing();
 
     const spec: ProductSpec = {
@@ -57,10 +86,10 @@ export class SpecPipeline {
     const conflicts = detectConflicts(requirements);
     const gate = {
       requirementsTestable: requirements.every((requirement) => requirement.acceptanceCriteria.length > 0),
-      noUnresolvedConflicts: conflicts.length === 0,
-      metricsHaveEvents: metrics.every((metric) =>
-        analyticsEvents.some((event) => event.metricIds.includes(metric.id)),
-      ),
+      // Real coupling: `detectConflicts` is an independent checker over the generated requirement
+      // set. The non-empty guard only removes the vacuous case where there is nothing to check.
+      noUnresolvedConflicts: requirements.length > 0 && conflicts.length === 0,
+      metricsHaveEvents: metricsHaveEvents(metrics, analyticsEvents),
       billingComplete: validateBilling().complete,
     };
 
@@ -200,11 +229,20 @@ export class SpecPipeline {
     }));
   }
 
-  private analyticsEvents(metrics: readonly SuccessMetric[]): AnalyticsEvent[] {
-    return metrics.map((metric) => ({
-      id: `${metric.id}:event`,
-      name: metric.name,
-      metricIds: [metric.id],
+  private analyticsEvents(
+    productId: string,
+    metrics: readonly SuccessMetric[],
+  ): AnalyticsEvent[] {
+    const metricIdByName = new Map(metrics.map((metric) => [metric.name, metric.id]));
+    return EVENT_CATALOGUE.map((entry) => ({
+      id: `${productId}:event-${entry.id}`,
+      name: entry.name,
+      // Only the metrics this event actually emits: a catalogue entry naming a metric the product
+      // does not track contributes no id, which is exactly what the coupling gate should see.
+      metricIds: entry.metricNames.flatMap((name) => {
+        const metricId = metricIdByName.get(name);
+        return metricId === undefined ? [] : [metricId];
+      }),
     }));
   }
 

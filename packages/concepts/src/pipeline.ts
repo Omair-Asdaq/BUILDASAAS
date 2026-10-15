@@ -92,7 +92,13 @@ export class ConceptPipeline {
   combineConcepts(concepts: readonly Concept[]): Concept[] {
     const groups = new Map<string, Concept[]>();
     for (const concept of concepts) {
-      const key = [...concept.problemIds].sort().join(',');
+      // A concept with no supporting problems shares nothing with any other: grouping them all
+      // under one empty key would merge unrelated concepts into a single bogus one, so each
+      // problem-less concept gets a key of its own.
+      const key =
+        concept.problemIds.length === 0
+          ? `solo:${concept.id}`
+          : [...concept.problemIds].sort().join(',');
       const group = groups.get(key);
       if (group === undefined) {
         groups.set(key, [concept]);
@@ -103,7 +109,13 @@ export class ConceptPipeline {
     const merged: Concept[] = [];
     for (const [, group] of groups) {
       const [first, ...rest] = group;
-      if (first === undefined || rest.length === 0) {
+      if (first === undefined) {
+        continue;
+      }
+      if (rest.length === 0) {
+        // Nothing to combine with: the concept is already distinct, so keep it as it stands
+        // instead of discarding it.
+        merged.push(first);
         continue;
       }
       merged.push({
@@ -119,7 +131,8 @@ export class ConceptPipeline {
   hardFilter(concept: Concept): FilterResult {
     const reasons: string[] = [];
     const haystack = `${concept.title} ${concept.valueProp}`.toLowerCase();
-    if (this.config.blockedMarkets.some((market) => haystack.includes(market))) {
+    // Whole-word matching only: a substring test blocks 'adulting' as a blocked 'adult' market.
+    if (this.config.blockedMarkets.some((market) => mentionsWord(haystack, market))) {
       reasons.push('legal: blocked market');
     }
     if (concept.tamUsd < this.config.minTamUsd) {
@@ -198,10 +211,16 @@ export class ConceptPipeline {
     const distinctConcepts = new Set(concepts.map((concept) => concept.title)).size;
     const gate = {
       distinctConcepts,
-      minConceptsMet: distinctConcepts >= this.config.minConcepts,
+      // Counted over the *survivors*, not the generated candidates: a floor measured against
+      // candidates would be met by concepts the hard filter just rejected, and `every` over an
+      // empty survivor set is vacuously true.
+      survivingConcepts: survivors.length,
+      minConceptsMet: survivors.length >= this.config.minConcepts,
       noDuplicateMerges: new Set(merged.map((concept) => concept.id)).size === merged.length,
-      allAxesScored: scores.every((score) => Object.keys(score.axes).length === 13),
-      everyConceptHasKillPath: stressTests.every((test) => test.killCriteria.length > 0),
+      allAxesScored:
+        scores.length > 0 && scores.every((score) => Object.keys(score.axes).length === 13),
+      everyConceptHasKillPath:
+        stressTests.length > 0 && stressTests.every((test) => test.killCriteria.length > 0),
     };
 
     return {
@@ -226,4 +245,18 @@ export class ConceptPipeline {
 
 function lowestAxisOf(score: ConceptScore): string {
   return Object.entries(score.axes).sort(([, a], [, b]) => a - b)[0]?.[0] ?? 'unknown';
+}
+
+/**
+ * Whole-word match: the blocked term must stand on its own, so 'adult' no longer matches
+ * 'adulting' and 'weapons' no longer matches a title like 'weaponsmithing'. Surrounding
+ * punctuation (`adult-market`) still counts as a boundary.
+ */
+function mentionsWord(haystack: string, term: string): boolean {
+  const needle = term.trim().toLowerCase();
+  if (needle.length === 0) {
+    return false;
+  }
+  const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:[^a-z0-9]|$)`).test(haystack);
 }

@@ -31,6 +31,29 @@ describe('eval harness', () => {
     expect(report.summary.passRate).toBe(0);
   });
 
+  it('requires a real URL or a locator-bearing citation, not a bare digit', async () => {
+    const harness = new EvalHarness([citesSource]);
+    const cited = await harness.run(CASES, { produce: () => Promise.resolve('per the spec [2]'), sampleRate: 0 });
+    expect(cited.summary.passed).toBe(3);
+
+    const bareDigit = await harness.run(CASES, { produce: () => Promise.resolve('there are 3 items'), sampleRate: 0 });
+    expect(bareDigit.summary.passed).toBe(0);
+  });
+
+  it('fails closed on an empty check list', () => {
+    expect(() => new EvalHarness([])).toThrow(/at least one deterministic check/);
+  });
+
+  it('rejects a sampleRate outside [0,1]', async () => {
+    const harness = new EvalHarness([nonEmptyOutput]);
+    await expect(
+      harness.run(CASES, { produce: () => Promise.resolve('x'), sampleRate: 1.5 }),
+    ).rejects.toThrow(/sampleRate/);
+    await expect(
+      harness.run(CASES, { produce: () => Promise.resolve('x'), sampleRate: -0.1 }),
+    ).rejects.toThrow(/sampleRate/);
+  });
+
   it('only samples the expensive judge', async () => {
     let calls = 0;
     const judge: Judge = {

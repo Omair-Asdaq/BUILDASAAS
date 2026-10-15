@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { SpecPipeline, detectConflicts } from './index.js';
-import type { Requirement } from './index.js';
+import { SpecPipeline, detectConflicts, metricsHaveEvents } from './index.js';
+import type { Requirement, SuccessMetric } from './index.js';
 import type { Concept } from '@buildasaas/concepts';
 
 const concept: Concept = {
@@ -45,6 +45,22 @@ describe('spec pipeline', () => {
     for (const metric of spec.metrics) {
       expect(spec.analyticsEvents.some((event) => event.metricIds.includes(metric.id))).toBe(true);
     }
+  });
+
+  it('fails the metrics gate when no event emits a metric', () => {
+    const { spec } = new SpecPipeline().run(concept);
+    expect(metricsHaveEvents(spec.metrics, spec.analyticsEvents)).toBe(true);
+
+    // The events are authored from the product's flows, not derived from the metric list, so a
+    // metric no event emits is genuinely uncovered — and an empty product cannot pass vacuously.
+    const untracked: SuccessMetric = {
+      id: 'metric-untracked',
+      name: 'untracked',
+      target: 1,
+      source: 'product analytics',
+    };
+    expect(metricsHaveEvents([...spec.metrics, untracked], spec.analyticsEvents)).toBe(false);
+    expect(metricsHaveEvents([], spec.analyticsEvents)).toBe(false);
   });
 
   it('makes every requirement testable', () => {

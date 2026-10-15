@@ -5,8 +5,11 @@ import type {
   ArchitectureSpec,
   Component,
   DataTable,
+  ObservabilityDesign,
+  ObservedSignal,
   Phase4Result,
   SecurityControl,
+  Slo,
   TechChoice,
   UiScreen,
 } from './types.js';
@@ -20,6 +23,34 @@ export function everyRequirementHasComponent(
   return requirementIds.every((id) =>
     components.some((component) => component.requirementIds.includes(id)),
   );
+}
+
+/**
+ * A requirement is observable only when a signal actually watches it: the check reads the signals'
+ * own bindings (via `requirementCoverage`), so a requirement nothing observes — or one whose kind
+ * could not be inferred — is reported uncovered instead of being assumed observable.
+ */
+export function everyRequirementObservable(
+  requirementIds: readonly string[],
+  observability: Pick<ObservabilityDesign, 'requirementCoverage'>,
+): boolean {
+  const covered = new Set(observability.requirementCoverage);
+  return requirementIds.every((id) => covered.has(id));
+}
+
+/**
+ * Requirement ids follow the PRD convention `<product>:<kind>-<n>`, so the kind (and therefore the
+ * observability binding) is readable from the id itself.
+ */
+function requirementKind(requirementId: string): 'functional' | 'nonfunctional' | null {
+  const tail = requirementId.slice(requirementId.lastIndexOf(':') + 1).toLowerCase();
+  if (tail.startsWith('nfr')) {
+    return 'nonfunctional';
+  }
+  if (tail.startsWith('req')) {
+    return 'functional';
+  }
+  return null;
 }
 
 export function componentGraphValid(components: readonly Component[]): boolean {
@@ -138,9 +169,7 @@ export class ArchitecturePipeline {
     const gate = {
       everyRequirementHasComponent: everyRequirementHasComponent(requirementIds, components),
       everyEndpointHasAuthz: apis.every((endpoint) => endpoint.authz.length > 0),
-      everyRequirementObservable: requirementIds.every((id) =>
-        spec.observability.requirementCoverage.includes(id),
-      ),
+      everyRequirementObservable: everyRequirementObservable(requirementIds, spec.observability),
       everyScreenHasAllStates: screens.every((screen) =>
         SCREEN_STATES.every((state) => screen.states.includes(state)),
       ),
@@ -149,7 +178,10 @@ export class ArchitecturePipeline {
         spec.infra.rtoMinutes > 0 &&
         spec.infra.autoscaling.length > 0 &&
         spec.infra.backup.length > 0,
-      everyTechChoiceJustified: tech.every((choice) => choice.rationale.length > 0),
+      // Aligned with `TechChoice`: a choice counts as justified only with an ADR *and* a rationale.
+      everyTechChoiceJustified: tech.every(
+        (choice) => choice.adr !== null && choice.rationale.length > 0,
+      ),
       everyRequirementHasSecurityControl: everyRequirementHasSecurityControl(
         requirementIds,
         spec.securityBaseline,
@@ -228,17 +260,42 @@ export class ArchitecturePipeline {
     ];
   }
 
-  private observability(requirementIds: readonly string[]) {
+  /**
+   * Every SLI/SLO/alert names the requirements it watches, and `requirementCoverage` is the union
+   * of those bindings — not a copy of the input. A requirement whose kind cannot be read from its
+   * id binds to nothing, so it stays uncovered and fails the gate rather than being assumed
+   * observable.
+   */
+  private observability(requirementIds: readonly string[]): ObservabilityDesign {
+    const functional = requirementIds.filter((id) => requirementKind(id) === 'functional');
+    const nonfunctional = requirementIds.filter((id) => requirementKind(id) === 'nonfunctional');
+    const all = [...functional, ...nonfunctional];
+
+    const slis: ObservedSignal[] = [
+      { name: 'availability', requirementIds: [...all] },
+      { name: 'request latency', requirementIds: [...nonfunctional] },
+      { name: 'job success rate', requirementIds: [...nonfunctional] },
+    ];
+    const slos: Slo[] = [
+      { name: 'availability', target: 0.999, requirementIds: [...all] },
+      { name: 'p95 latency (ms)', target: 300, requirementIds: [...nonfunctional] },
+      { name: 'job success rate', target: 0.99, requirementIds: [...nonfunctional] },
+    ];
+    const alerts: ObservedSignal[] = [
+      { name: 'error-rate', requirementIds: [...functional] },
+      { name: 'latency', requirementIds: [...nonfunctional] },
+      { name: 'job-failures', requirementIds: [...nonfunctional] },
+    ];
+    const requirementCoverage = [
+      ...new Set([...slis, ...slos, ...alerts].flatMap((signal) => signal.requirementIds)),
+    ];
+
     return {
-      slis: ['request latency', 'availability', 'job success rate'],
-      slos: [
-        { name: 'availability', target: 0.999 },
-        { name: 'p95 latency (ms)', target: 300 },
-        { name: 'job success rate', target: 0.99 },
-      ],
+      slis,
+      slos,
       dashboards: ['service health', 'product KPIs'],
-      alerts: ['error-rate', 'latency', 'job-failures'],
-      requirementCoverage: [...requirementIds],
+      alerts,
+      requirementCoverage,
     };
   }
 

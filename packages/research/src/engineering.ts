@@ -48,6 +48,8 @@ export interface AdmittedFinding extends Finding {
   freshSources: number;
   freshCitations: number;
   staleCitations: number;
+  /** Citations whose url resolved to no host at all. Counted, so they never vanish silently. */
+  unresolvableCitations: number;
 }
 
 export interface AdmissionDecision {
@@ -62,11 +64,16 @@ export const DEFAULT_MAX_CITATION_AGE_DAYS = 180;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** `www.a.example`, `a.example` and `a.example.` are one source, not three. */
+function normalizeHost(host: string): string {
+  return host.toLowerCase().replace(/^www\./, '').replace(/\.$/, '');
+}
+
 /** The host a citation resolves to, or null when the url cannot be read at all. */
 export function citationHost(url: string): string | null {
   try {
     const host = new URL(url).hostname;
-    return host === '' ? null : host;
+    return host === '' ? null : normalizeHost(host);
   } catch {
     return null;
   }
@@ -74,7 +81,8 @@ export function citationHost(url: string): string | null {
 
 /**
  * Fail closed on the date: an unparseable `publishedAt` is stale rather than fresh, so a record
- * with a broken timestamp cannot be the citation an admission rests on.
+ * with a broken timestamp cannot be the citation an admission rests on. A date in the future is
+ * refused for the same reason — it cannot be evidence of the present state of anything.
  */
 export function isCitationFresh(
   citation: Citation,
@@ -85,7 +93,7 @@ export function isCitationFresh(
   if (Number.isNaN(published)) {
     return false;
   }
-  return now - published < maxAgeDays * DAY_MS;
+  return published <= now && now - published < maxAgeDays * DAY_MS;
 }
 
 /** Distinct hosts among the citations — the multi-source check, counted rather than assumed. */
@@ -115,7 +123,12 @@ export function admitFinding(finding: Finding, options: AdmissionOptions): Admis
   const maxAgeDays = options.maxAgeDays ?? DEFAULT_MAX_CITATION_AGE_DAYS;
   const reasons: string[] = [];
 
-  const resolvable = finding.citations.filter((citation) => citationHost(citation.url) !== null);
+  // Read each host once: the host decides whether a citation is resolvable, and the unresolvable
+  // ones are counted rather than dropped — a citation that cites nothing is a fact about the
+  // finding, not a detail to hide.
+  const hosts = finding.citations.map((citation) => citationHost(citation.url));
+  const resolvable = finding.citations.filter((_citation, index) => hosts[index] !== null);
+  const unresolvableCitations = finding.citations.length - resolvable.length;
   if (resolvable.length === 0) {
     reasons.push('no cited source: a finding is admitted only with at least one resolvable citation');
   }
@@ -139,6 +152,7 @@ export function admitFinding(finding: Finding, options: AdmissionOptions): Admis
       freshSources,
       freshCitations: fresh.length,
       staleCitations: resolvable.length - fresh.length,
+      unresolvableCitations,
     },
   };
 }
@@ -194,7 +208,9 @@ export class GuardedSourceFetcher implements WebFetcher {
   ) {}
 
   async fetch(url: string): Promise<WebFetchResult> {
-    assertSafeOutboundUrl(url, this.guard);
-    return await this.delegate.fetch(url);
+    // The guard returns the parsed url it validated; passing *that* to the delegate means the
+    // request can only ever go to the url the guard actually approved (normalised, not raw).
+    const validated = assertSafeOutboundUrl(url, this.guard);
+    return await this.delegate.fetch(validated.toString());
   }
 }

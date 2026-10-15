@@ -3,7 +3,14 @@ import { randomUUID } from 'node:crypto';
 import type { PolicyDecision, PolicyResult } from '@buildasaas/shared-types';
 
 import type { DecisionSink } from './sink.js';
-import type { ActionClass, AuthorizeRequest, KillSwitch, PolicyConfig } from './types.js';
+import type {
+  ActionClass,
+  AuthorizeRequest,
+  BudgetPolicy,
+  CircuitBreakers,
+  KillSwitch,
+  PolicyConfig,
+} from './types.js';
 
 const DEFAULTS = {
   allowedActions: [] as string[],
@@ -38,24 +45,31 @@ export interface PolicyEngineOptions extends PolicyConfig {
  * irreversible/sensitive guards → allow.
  */
 export class PolicyEngine {
-  private readonly config: PolicyConfig;
   private readonly allowed: Set<string>;
   private readonly irreversible: Set<string>;
   private readonly sensitive: Set<string>;
   private readonly readOnly: Set<string>;
   private readonly spend: Set<string>;
   private readonly deploy: Set<string>;
+  private readonly killSwitches: readonly KillSwitch[];
+  private readonly breakers: CircuitBreakers | undefined;
+  private readonly budget: BudgetPolicy | undefined;
   private readonly sink: DecisionSink | undefined;
   private readonly now: () => string;
 
   constructor(options: PolicyEngineOptions = {}) {
-    this.config = options;
     this.allowed = new Set(options.allowedActions ?? DEFAULTS.allowedActions);
     this.irreversible = new Set(options.irreversibleActions ?? DEFAULTS.irreversibleActions);
     this.sensitive = new Set(options.sensitiveActions ?? DEFAULTS.sensitiveActions);
     this.readOnly = new Set(options.readOnlyActions ?? DEFAULTS.readOnlyActions);
     this.spend = new Set(options.spendActions ?? DEFAULTS.spendActions);
     this.deploy = new Set(options.deployActions ?? DEFAULTS.deployActions);
+    // Snapshot EVERY input at construction. Holding the caller's objects by reference let a caller
+    // mutate killSwitches/breakers/budget after build and change a later decision — authority must
+    // be immutable once the engine exists.
+    this.killSwitches = (options.killSwitches ?? []).map((entry) => ({ ...entry }));
+    this.breakers = options.breakers === undefined ? undefined : { ...options.breakers };
+    this.budget = options.budget === undefined ? undefined : { ...options.budget };
     this.sink = options.sink;
     this.now = options.now ?? ((): string => new Date().toISOString());
   }
@@ -139,7 +153,7 @@ export class PolicyEngine {
   }
 
   private matchKillSwitch(request: AuthorizeRequest): KillSwitch | undefined {
-    const switches = this.config.killSwitches ?? [];
+    const switches = this.killSwitches;
     const productId = request.context?.productId;
     const agent = request.context?.agent ?? request.actor;
     return switches.find((entry) => {
@@ -159,7 +173,7 @@ export class PolicyEngine {
   private breakerDecision(
     request: AuthorizeRequest,
   ): { result: PolicyResult; reason: string } | undefined {
-    const breakers = this.config.breakers;
+    const breakers = this.breakers;
     if (breakers === undefined) {
       return undefined;
     }
@@ -182,7 +196,7 @@ export class PolicyEngine {
   private budgetDecision(
     request: AuthorizeRequest,
   ): { result: PolicyResult; reason: string } | undefined {
-    const budget = this.config.budget;
+    const budget = this.budget;
     if (budget === undefined) {
       return undefined;
     }
