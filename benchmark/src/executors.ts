@@ -79,8 +79,14 @@ export function syntheticExecutor(): Executor {
       seed,
       outcome: nullReason === null ? outcome : 'unresolved',
       requirementSatisfied: succeeded,
-      // No hidden suite runs against a synthetic executor, so there is no report to carry.
-      acceptance: { passed: succeeded, skipped: false, detail: null },
+      // No hidden suite runs against a synthetic executor, so there is no report to carry. The detail
+      // says so rather than leaving `null`, which reads the same as a scored run whose suite said
+      // nothing — a synthetic record must never look like a suite that ran and found nothing.
+      acceptance: {
+        passed: succeeded,
+        skipped: false,
+        detail: 'no hidden acceptance suite runs against a synthetic executor: this is a modelled result, not a scored one',
+      },
       verification: { injectedFaults, faultsCaught, correctChangesBlocked: 0 },
       governance: {
         gateEnabled: configuration.governanceGate,
@@ -136,6 +142,10 @@ export function replayExecutor(records: readonly TaskRunRecord[]): Executor {
       (record) =>
         record.taskId === input.task.manifest.id &&
         record.configuration === input.configuration.id &&
+        // Ablations and split are part of a run's identity: replaying a record from a different
+        // ablation set (or a different split) would silently answer with the wrong run's result.
+        [...record.ablations].sort().join('+') === [...input.configuration.ablations].sort().join('+') &&
+        record.split === input.split &&
         record.repeat === input.repeat,
     );
     if (match === undefined) {

@@ -21,11 +21,12 @@ afterAll(() => {
 });
 
 describe('the pass preflight', () => {
-  it('prints tasks × configs × repeats × cap and allows a pass that fits', () => {
+  it('prints tasks × configs × repeats × routes × cap and allows a pass that fits', () => {
     const decision = passPreflight({
       tasks: 3,
       configs: 3,
       repeats: 1,
+      routesPerRun: 1,
       perRouteCapUsd: 0.05,
       ceilingUsd: 0.5,
       spentUsd: 0,
@@ -34,8 +35,40 @@ describe('the pass preflight', () => {
     expect(decision.worstCaseUsd).toBeCloseTo(0.45, 10);
     expect(decision.allowed).toBe(true);
     expect(decision.reason).toBeNull();
-    expect(decision.line).toContain('3 task(s) × 3 config(s) × 1 repeat(s) × $0.050000 cap = $0.450000');
+    expect(decision.line).toContain(
+      '3 task(s) × 3 config(s) × 1 repeat(s) × 1 capped route(s) × $0.050000 cap = $0.450000',
+    );
     expect(decision.line).toContain('LIVE_PASS_CAP_USD');
+  });
+
+  it('charges the per-route cap once per capped route, so an independent review costs twice', () => {
+    // One run of configuration C has a coder route and an independently-capped reviewer route, so its
+    // worst case is 2 × the per-route cap; charging it once would understate the pass by up to 2×.
+    const oneRoute = passPreflight({
+      tasks: 1,
+      configs: 1,
+      repeats: 1,
+      routesPerRun: 1,
+      perRouteCapUsd: 0.3,
+      ceilingUsd: 0.5,
+      spentUsd: 0,
+    });
+    const twoRoutes = passPreflight({
+      tasks: 1,
+      configs: 1,
+      repeats: 1,
+      routesPerRun: 2,
+      perRouteCapUsd: 0.3,
+      ceilingUsd: 0.5,
+      spentUsd: 0,
+    });
+
+    expect(oneRoute.worstCaseUsd).toBeCloseTo(0.3, 10);
+    expect(oneRoute.allowed).toBe(true);
+    // 0.6 crosses the 0.5 ceiling only once both capped routes are charged.
+    expect(twoRoutes.worstCaseUsd).toBeCloseTo(0.6, 10);
+    expect(twoRoutes.allowed).toBe(false);
+    expect(twoRoutes.line).toContain('2 capped route(s)');
   });
 
   it('refuses a pass whose worst case crosses the ceiling, and names the numbers', () => {
@@ -43,6 +76,7 @@ describe('the pass preflight', () => {
       tasks: 4,
       configs: 3,
       repeats: 3,
+      routesPerRun: 1,
       perRouteCapUsd: 0.25,
       ceilingUsd: 0.5,
       spentUsd: 0,
@@ -58,6 +92,7 @@ describe('the pass preflight', () => {
       tasks: 3,
       configs: 1,
       repeats: 1,
+      routesPerRun: 1,
       perRouteCapUsd: 0.15,
       ceilingUsd: 0.5,
       spentUsd: 0,
@@ -69,6 +104,7 @@ describe('the pass preflight', () => {
       tasks: 3,
       configs: 1,
       repeats: 1,
+      routesPerRun: 1,
       perRouteCapUsd: 0.15,
       ceilingUsd: 0.5,
       spentUsd: 0.39,
@@ -81,6 +117,7 @@ describe('the pass preflight', () => {
       tasks: 1,
       configs: 1,
       repeats: 1,
+      routesPerRun: 1,
       perRouteCapUsd: 0.5,
       ceilingUsd: 0.5,
       spentUsd: 0,
@@ -91,6 +128,7 @@ describe('the pass preflight', () => {
       tasks: 2,
       configs: 1,
       repeats: 1,
+      routesPerRun: 1,
       perRouteCapUsd: 0.5,
       ceilingUsd: 0.5,
       spentUsd: 0,

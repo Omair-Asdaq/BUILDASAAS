@@ -77,6 +77,33 @@ function groupKey(record: TaskRunRecord): string {
   return `${record.configuration}|${[...record.ablations].sort().join('+')}`;
 }
 
+/**
+ * The key of the group this one is paired with for memory: the same configuration and the same
+ * ablations **except** `no-memory`. Two groups with the same memory key differ only by memory, which
+ * is exactly the pairing `memory.usefulnessDelta` measures. Anything else (a different configuration,
+ * or another ablation) differs by more than memory and must not be pooled.
+ */
+function memoryKey(key: string): string {
+  const [configuration = '', ablations = ''] = key.split('|');
+  const kept = (ablations === '' ? [] : ablations.split('+')).filter((ablation) => ablation !== 'no-memory');
+  return `${configuration}|${kept.join('+')}`;
+}
+
+/** The records of every other group that differs from `key` only by memory. */
+function memoryCounterparts(
+  key: string,
+  groups: ReadonlyMap<string, readonly TaskRunRecord[]>,
+): TaskRunRecord[] {
+  const own = memoryKey(key);
+  const pool: TaskRunRecord[] = [];
+  for (const [otherKey, records] of groups) {
+    if (otherKey !== key && memoryKey(otherKey) === own) {
+      pool.push(...records);
+    }
+  }
+  return pool;
+}
+
 function summarizeSeries(perRepeat: readonly BenchmarkMetrics[]): Series[] {
   const names = perRepeat.flatMap((metrics) => metrics.metrics.map((metric) => metric));
   const byName = new Map<MetricName, { unit: MetricUnit; values: number[] }>();
@@ -133,8 +160,17 @@ export function summarize(records: readonly TaskRunRecord[], meta: ReportMeta): 
   for (const [key, group] of [...groups.entries()].sort(([a], [b]) => (a < b ? -1 : 1))) {
     const [configuration = 'A', ablations = ''] = key.split('|');
     const repeats = [...new Set(group.map((record) => record.repeat))].sort((a, b) => a - b);
-    const perRepeat = repeats.map((repeat) => computeMetrics(group.filter((record) => record.repeat === repeat)));
-    const overall = computeMetrics(group);
+    // `memoryEnabled` is fixed per configuration, so the memory pairing only exists across the two
+    // configurations that differ by the `no-memory` ablation. Pool those records so the metric can
+    // compute; the counterpart's matching repeat is used for the per-repeat series.
+    const memoryPool = memoryCounterparts(key, groups);
+    const perRepeat = repeats.map((repeat) =>
+      computeMetrics(
+        group.filter((record) => record.repeat === repeat),
+        memoryPool.filter((record) => record.repeat === repeat),
+      ),
+    );
+    const overall = computeMetrics(group, memoryPool);
     const findings = new Set<string>(overall.findings);
     for (const metrics of perRepeat) {
       for (const finding of metrics.findings) {

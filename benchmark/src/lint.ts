@@ -196,9 +196,23 @@ export function lintCorpus(root: string, options: { split?: { dev: readonly stri
         });
       }
 
-      // The answer key must not be reachable from the snapshot.
-      const snapshotDir = join(dir, asString(manifest.snapshot) === '' ? 'snapshot' : asString(manifest.snapshot));
-      const snapshotFiles = filesUnder(snapshotDir);
+      // The answer key must not be reachable from the snapshot. The snapshot name comes from the
+      // manifest — untrusted authoring input — so it is resolved and required to stay inside the task
+      // directory *before* anything is read; `../..` must not walk the lint out of the corpus.
+      const snapshotName = asString(manifest.snapshot) === '' ? 'snapshot' : asString(manifest.snapshot);
+      const snapshotDir = join(dir, snapshotName);
+      const taskDir = resolve(dir);
+      const resolvedSnapshot = resolve(snapshotDir);
+      const snapshotContained =
+        resolvedSnapshot === taskDir || resolvedSnapshot.startsWith(`${taskDir}${sep}`);
+      if (!snapshotContained) {
+        problems.push({
+          rule: 'malformed-manifest',
+          taskId: id,
+          detail: `manifest.snapshot escapes the task directory: ${snapshotName}`,
+        });
+      }
+      const snapshotFiles = snapshotContained ? filesUnder(snapshotDir) : [];
       const snapshotNames = new Set(snapshotFiles.map((file) => file.split(/[\\/]/).pop() ?? file));
       for (const entry of acceptance) {
         const acceptancePath = join(dir, entry);

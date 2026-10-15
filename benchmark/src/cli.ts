@@ -55,7 +55,12 @@ function parseArgs(argv: readonly string[]): Args {
     if (token === undefined || !token.startsWith('--')) {
       continue;
     }
-    const [name = '', inline] = token.slice(2).split('=');
+    const body = token.slice(2);
+    // Split on the **first** `=` only: a value may itself contain `=` (`--flag=a=b` must keep `a=b`),
+    // and splitting on every `=` silently truncates the value at the second one.
+    const eq = body.indexOf('=');
+    const name = eq === -1 ? body : body.slice(0, eq);
+    const inline = eq === -1 ? undefined : body.slice(eq + 1);
     if (inline !== undefined) {
       flags.set(name, inline);
       continue;
@@ -232,7 +237,10 @@ function commandFreeze(root: string, flags: Map<string, string>): number {
 async function commandRun(root: string, flags: Map<string, string>): Promise<number> {
   const splitName = flags.get('split') ?? 'dev';
   const executorFlag = flags.get('executor') ?? 'synthetic';
-  const repeats = Number.parseInt(flags.get('repeats') ?? (splitName === 'test' ? String(TEST_RUN_REPEATS) : '1'), 10);
+  // Parsed strictly, with `Number` rather than `parseInt`: `parseInt('3x')` is `3`, which would run a
+  // different number of repeats than the owner typed. A bad value becomes `NaN`, which `runSplit`
+  // rejects before anything runs — the refusal lives in one place.
+  const repeats = Number(flags.get('repeats') ?? (splitName === 'test' ? String(TEST_RUN_REPEATS) : '1'));
   const environment = (flags.get('environment') ?? 'sandbox') as 'sandbox' | 'real';
 
   const tasks = loadTasks(root);
@@ -279,6 +287,9 @@ async function commandRun(root: string, flags: Map<string, string>): Promise<num
       // ledger's recorded spend, which is what makes one ceiling hold over A, B and C together.
       configs: 1,
       repeats,
+      // An independent review has two independently-capped routes (`runBudget`), so its worst case is
+      // twice the per-route cap; A and B use the coder route alone.
+      routesPerRun: needsReviewerRoute(configuration) ? 2 : 1,
       perRouteCapUsd: routeCap,
       ceilingUsd: passCap,
       spentUsd: ledger.spentUsd,
@@ -377,6 +388,7 @@ async function commandCalibrate(root: string, flags: Map<string, string>): Promi
     tasks: tasks.length,
     configs: 1,
     repeats: 1,
+    routesPerRun: needsReviewerRoute(configuration) ? 2 : 1,
     perRouteCapUsd: routeCap,
     ceilingUsd: passCap,
     spentUsd: ledger.spentUsd,
@@ -452,6 +464,9 @@ async function commandCapstone(root: string, flags: Map<string, string>): Promis
       tasks: CAPSTONE_SCENARIOS,
       configs: 1,
       repeats: 1,
+      // The capstone always drives the real agent path with an independent review (`liveRunParts`
+      // below), so it has two independently-capped routes per scenario.
+      routesPerRun: 2,
       perRouteCapUsd: routeCap,
       ceilingUsd: passCap,
       spentUsd: ledger.spentUsd,
@@ -630,7 +645,14 @@ function commandClean(root: string, flags: Map<string, string>): number {
  * pass ledger is the one file it keeps). No model is called, no network is opened, no container starts.
  */
 async function commandDiscriminate(root: string, flags: Map<string, string>): Promise<number> {
-  const timeoutMs = Number.parseInt(flags.get('timeout-ms') ?? '120000', 10);
+  // A strict parse: `parseInt('abc')` is `NaN`, and `spawnSync({ timeout: NaN })` disables the gate's
+  // timeout entirely, so a suite that hangs would never be killed. A bad value is refused here.
+  const timeoutRaw = flags.get('timeout-ms') ?? '120000';
+  const timeoutMs = Number(timeoutRaw);
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1) {
+    console.error(`discriminate refused — --timeout-ms must be an integer >= 1 (got '${timeoutRaw}')`);
+    return 1;
+  }
   const scoreRoot = flags.get('score-root') ?? join(root, '.out', 'discriminate');
   const tasks = [...loadTasks(root), ...loadCalibrationTasks(root)];
   const runner = localVitestRunner({ scoreRoot, timeoutMs });

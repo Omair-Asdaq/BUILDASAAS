@@ -1,9 +1,10 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { resolveConfiguration } from './configurations.js';
+import { checksumManifest } from './checksums.js';
 import { CorpusSplitMismatchError, RecordMismatchError, applyScore, runSplit, type RunOptions } from './runner.js';
 import { syntheticExecutor } from './executors.js';
 import { record, writeTaskFixture, type TaskFixtureInput } from './fixtures.js';
@@ -75,6 +76,32 @@ describe('the test split is guarded before anything runs', () => {
   it('refuses a test run that is frozen but not confirmed', async () => {
     const tasks = corpus(FIXTURES);
     await expect(runSplit(options(tasks, { splitName: 'test', repeats: 3 }))).rejects.toThrow(/confirmation/);
+  });
+
+  it('refuses a test run whose corpus no longer matches the recorded checksums', async () => {
+    const tasks = corpus(FIXTURES);
+    const root = roots[roots.length - 1] ?? tmpdir();
+    const split = computeSplit(tasks, { seed: 'runner', devFraction: 0.4 });
+    const checksums = checksumManifest(tasks, split);
+    const heldOut = tasks.find((task) => task.manifest.id === split.test[0]);
+    expect(heldOut).toBeDefined();
+    if (heldOut === undefined) {
+      return;
+    }
+    // Edit the held-out task on disk, leaving `checksums.json`/`FREEZE.json` untouched: the recorded
+    // manifest is stale, so a run authorised from it would run held-out material that has changed.
+    writeFileSync(join(heldOut.dir, 'spec.md'), '# changed after the checksums were recorded\n', 'utf8');
+    await expect(
+      runSplit(
+        options(loadTasks(root), {
+          split,
+          splitName: 'test',
+          repeats: 3,
+          confirmed: true,
+          checksums,
+        }),
+      ),
+    ).rejects.toThrow(TestSplitNotAuthorisedError);
   });
 
   it('refuses an unknown split name and a non-positive repeat count', async () => {

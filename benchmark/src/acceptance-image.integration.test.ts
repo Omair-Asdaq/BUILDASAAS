@@ -27,6 +27,15 @@ import type { Task } from './types.js';
 // the services. Declared so the gate names the reason rather than reading as a silent skip.
 const enabled = process.env.LIVE_ACCEPTANCE_DOCKER === '1';
 
+// A deliberate gate is not a silent pass: when it is off, say so loudly. The suite below is skipped
+// (not run, not passed), which a plain test summary otherwise shows the same as a passing file.
+if (!enabled) {
+  console.warn(
+    'acceptance-image integration: SKIPPED — not run and not passed. Set LIVE_ACCEPTANCE_DOCKER=1 ' +
+      '(and build the acceptance image) to exercise the real runner and image.',
+  );
+}
+
 /** `/…/benchmark/` from this file, whether it runs from `src/` (vitest) or `dist/` (a build). */
 const BENCHMARK_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const TASK_ID = '005a-soft-delete-filter-repository';

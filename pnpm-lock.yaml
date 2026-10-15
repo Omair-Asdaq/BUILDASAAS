@@ -445,9 +445,6 @@ importers:
       '@buildasaas/runtime':
         specifier: workspace:*
         version: link:../runtime
-      '@buildasaas/shared-types':
-        specifier: workspace:*
-        version: link:../shared-types
     devDependencies:
       '@types/node':
         specifier: ^22.10.0

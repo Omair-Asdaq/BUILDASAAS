@@ -105,6 +105,50 @@ describe('the summary', () => {
     expect(memory?.mean).toBeNull();
   });
 
+  it('computes memory.usefulnessDelta by pooling the two configurations that differ only by memory', () => {
+    // `memoryEnabled` is a configuration property, so a single configuration can never contain both
+    // sides of the pairing. The memory-on and the `no-memory` groups are pooled for this one metric.
+    const report = summarize(
+      [
+        record({ taskId: 'a', configuration: 'C', memoryEnabled: true }),
+        record({
+          taskId: 'b',
+          configuration: 'C',
+          memoryEnabled: true,
+          outcome: 'failed',
+          requirementSatisfied: false,
+          acceptance: { passed: false, skipped: false, detail: null },
+        }),
+        record({
+          taskId: 'a',
+          configuration: 'C',
+          ablations: ['no-memory'],
+          memoryEnabled: false,
+          outcome: 'failed',
+          requirementSatisfied: false,
+          acceptance: { passed: false, skipped: false, detail: null },
+        }),
+        record({
+          taskId: 'b',
+          configuration: 'C',
+          ablations: ['no-memory'],
+          memoryEnabled: false,
+          outcome: 'failed',
+          requirementSatisfied: false,
+          acceptance: { passed: false, skipped: false, detail: null },
+        }),
+      ],
+      META,
+    );
+
+    const withMemory = report.configurations.find(
+      (configuration) => configuration.configuration === 'C' && configuration.ablations.length === 0,
+    );
+    const memory = withMemory?.overall.metrics.find((metric) => metric.name === 'memory.usefulnessDelta');
+    // On memory `a` succeeds and `b` fails; off memory both fail. One task helped, none hurt → 0.5.
+    expect(memory?.value).toBeCloseTo(0.5, 10);
+  });
+
   it('names the executor in the findings unless it was live', () => {
     expect(summarize([record({ taskId: 'a' })], META).findings.join(' ')).toContain('not live model results');
     const live = summarize([record({ taskId: 'a' })], { ...META, executor: 'live' });

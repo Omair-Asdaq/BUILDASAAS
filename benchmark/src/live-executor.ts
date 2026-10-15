@@ -169,6 +169,12 @@ export interface LiveExecutorOptions {
   acceptanceTimeoutMs?: number;
   /** Injected in every test: a deterministic fake. Defaults to the SSRF-guarded real transport. */
   transport?: Transport;
+  /**
+   * The explicit flag the real network transport requires. Without it, an executor built with no
+   * `transport` is refused before the first call, so safety does not depend on every test remembering
+   * to inject a fake: `loadLiveRun` is the one live entry point and it sets this; nothing else does.
+   */
+  allowRealNetwork?: boolean;
   runner?: SandboxRunner;
   /** Wired only when supplied; the record states whether memory actually ran. */
   memory?: AgentPathDeps['memory'];
@@ -815,10 +821,9 @@ export function liveRunParts(env: NodeJS.ProcessEnv, options: { needsReviewerRou
   const coder = liveRouteFrom(env, 'MODEL_');
   const reviewer = liveReviewerRouteFrom(env, options.needsReviewerRoute);
   const acceptanceImage = (env.LIVE_ACCEPTANCE_IMAGE ?? '').trim();
-  const maxRevisions = Number.parseInt((env.LIVE_AGENT_MAX_REVISIONS ?? '3').trim(), 10);
-  if (!Number.isInteger(maxRevisions) || maxRevisions < 1) {
-    throw new Error('LIVE_AGENT_MAX_REVISIONS must be an integer >= 1');
-  }
+  // Parsed by the strict helper: `Number.parseInt('3x')` is `3`, which would silently accept junk
+  // (`LIVE_AGENT_MAX_REVISIONS=3x`) as the revision bound.
+  const maxRevisions = positiveInteger(env, 'LIVE_AGENT_MAX_REVISIONS', 3);
   return {
     coder,
     ...(reviewer === undefined ? {} : { reviewer }),
@@ -859,7 +864,12 @@ export function loadLiveRun(
   }
   try {
     const parts = liveRunParts(env, { needsReviewerRoute: options.needsReviewerRoute });
-    return { ok: true, ...createLiveExecutor({ root: options.root, ...parts }), root: options.root };
+    // This is the one path allowed to reach the network, and only through the guarded transport.
+    return {
+      ok: true,
+      ...createLiveExecutor({ root: options.root, allowRealNetwork: true, ...parts }),
+      root: options.root,
+    };
   } catch (error) {
     return { ok: false, reason: error instanceof Error ? error.message : String(error) };
   }
@@ -894,6 +904,16 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
     const reviewerRoute = reviewerRouteFor(configuration, options);
     const started = now();
     const counters: CallCounters = { calls: 0, retries: 0, malformedOutputs: 0 };
+    // Fail closed before a workspace, a budget or a gateway exists: a real network transport is only
+    // reached when it was injected (a test's fake) or explicitly allowed (the live path). Otherwise a
+    // test that forgets `transport` would call a real model instead of failing, which is the one thing
+    // this suite must never do by accident.
+    if (options.transport === undefined && options.allowRealNetwork !== true) {
+      throw new Error(
+        'no transport was injected and the real network transport was not allowed: a test must inject a ' +
+          'fake, and only the live path (allowRealNetwork) may reach the network',
+      );
+    }
     const transport = countingTransport(options.transport ?? liveTransport(), counters);
     const runner = runnerFor(options);
 
@@ -1017,7 +1037,15 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
     } catch (error) {
       // The run either decided a failure or could not decide. Collapsing them would assert a verdict
       // the run does not have.
-      outcome = error instanceof StageOutcome && error.outcome === 'unresolved' ? 'unresolved' : 'failed';
+      // A reviewer whose family equals the coder's is not independent — a configuration the run cannot
+      // decide, not a failed attempt. When the agent path raises that as a stage failure it must still
+      // read `unresolved` here, never `failed`: a same-family review is "never a pass", and the
+      // benchmark's rule is that a run which produced no decided result is undecided, not failed.
+      const notIndependent = error instanceof StageOutcome && /not independent/i.test(error.message);
+      outcome =
+        error instanceof StageOutcome && (error.outcome === 'unresolved' || notIndependent)
+          ? 'unresolved'
+          : 'failed';
       // A failure must never name nothing. An empty reason reads as "no failure" everywhere the record
       // is counted, so a throw with no message still gets a reason that names its class.
       const message = error instanceof Error ? error.message.trim() : String(error).trim();

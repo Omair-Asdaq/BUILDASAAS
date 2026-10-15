@@ -68,6 +68,21 @@ export function verifyChecksums(
       problems.push(`the checksum manifest names a task that is not in the test split: ${id}`);
     }
   }
+  // The freeze hash covers `devTasks` too (`checksumManifestHash` hashes the whole manifest), so a dev
+  // task that changed after recording silently changes the frozen artifact unless it is verified here.
+  for (const [id, hash] of Object.entries(computed.devTasks)) {
+    const seen = recorded.devTasks[id];
+    if (seen === undefined) {
+      problems.push(`dev task is not covered by the checksum manifest: ${id}`);
+    } else if (seen !== hash) {
+      problems.push(`dev task changed since the checksums were recorded: ${id}`);
+    }
+  }
+  for (const id of Object.keys(recorded.devTasks)) {
+    if (!(id in computed.devTasks)) {
+      problems.push(`the checksum manifest names a task that is not in the dev split: ${id}`);
+    }
+  }
   if (recorded.testSplit !== computed.testSplit) {
     problems.push('the recorded test-split checksum does not match the test split on disk');
   }

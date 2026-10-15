@@ -1152,3 +1152,14 @@ describe('the acceptance run has a stated ceiling, and a timeout fails closed', 
     expect(request?.timeoutMs).toBe(ACCEPTANCE_TIMEOUT_MS);
   });
 });
+
+describe('a run cannot reach the network by accident', () => {
+  it('refuses a run with no injected transport unless the real network was explicitly allowed', async () => {
+    const { task } = corpus();
+    // No `transport` and no `allowRealNetwork`: the executor must refuse before any call rather than
+    // silently falling back to the real network transport.
+    const { transport: _injected, ...withoutTransport } = options();
+    void _injected;
+    await expect(run(withoutTransport, task, configuration('A'))).rejects.toThrow(/no transport was injected/);
+  });
+});

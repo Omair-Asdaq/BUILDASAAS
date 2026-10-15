@@ -864,14 +864,15 @@ export async function runHarnessSelfTest(options: SelfTestOptions): Promise<Self
       tasks: 3,
       configs: 1,
       repeats: 1,
+      routesPerRun: 1,
       perRouteCapUsd: 0.05,
       ceilingUsd: 0.5,
       spentUsd: 0,
     });
     add(
-      'the pass preflight prints tasks × configs × repeats × cap and allows a pass under the ceiling',
+      'the pass preflight prints tasks × configs × repeats × routes × cap and allows a pass under the ceiling',
       fits.allowed &&
-        fits.line.includes('3 task(s) × 1 config(s) × 1 repeat(s) × $0.050000 cap = $0.150000') &&
+        fits.line.includes('3 task(s) × 1 config(s) × 1 repeat(s) × 1 capped route(s) × $0.050000 cap = $0.150000') &&
         fits.line.includes('LIVE_PASS_CAP_USD'),
       fits.line,
     );
@@ -879,6 +880,7 @@ export async function runHarnessSelfTest(options: SelfTestOptions): Promise<Self
       tasks: 4,
       configs: 3,
       repeats: 3,
+      routesPerRun: 1,
       perRouteCapUsd: 0.25,
       ceilingUsd: 0.5,
       spentUsd: 0,
@@ -890,6 +892,24 @@ export async function runHarnessSelfTest(options: SelfTestOptions): Promise<Self
         (crosses.reason ?? '').includes('LIVE_PASS_CAP_USD'),
       crosses.reason ?? 'not refused',
     );
+    // A run with an independent review uses two independently-capped routes, so its worst case is
+    // twice the per-route cap: charging the cap once per run would cross the ceiling silently.
+    const twoRoutes = passPreflight({
+      tasks: 1,
+      configs: 1,
+      repeats: 1,
+      routesPerRun: 2,
+      perRouteCapUsd: 0.3,
+      ceilingUsd: 0.5,
+      spentUsd: 0,
+    });
+    add(
+      'the pass preflight charges the per-route cap once per capped route, so an independent review is not understated',
+      Math.abs(twoRoutes.worstCaseUsd - 0.6) < 1e-9 &&
+        !twoRoutes.allowed &&
+        twoRoutes.line.includes('2 capped route(s)'),
+      twoRoutes.line,
+    );
     const passLedgerPath = join(work, 'pass', PASS_LEDGER_FILE);
     writePassLedger(passLedgerPath, { spentUsd: 0.12, runs: 2 });
     const reread = readPassLedger(passLedgerPath);
@@ -897,6 +917,7 @@ export async function runHarnessSelfTest(options: SelfTestOptions): Promise<Self
       tasks: 3,
       configs: 1,
       repeats: 1,
+      routesPerRun: 1,
       perRouteCapUsd: 0.15,
       ceilingUsd: 0.5,
       spentUsd: reread.spentUsd,

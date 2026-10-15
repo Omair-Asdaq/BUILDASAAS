@@ -4,6 +4,33 @@ function metric(name: MetricName, unit: MetricUnit, value: number | null, reason
   return { name, unit, value, reason: value === null ? (reason ?? 'no data') : null };
 }
 
+/**
+ * Each metric's true unit, so an absence is reported with the same unit its value would carry. Without
+ * this an empty selection reported every metric as `count`, which would make a fraction look countable.
+ */
+const METRIC_UNITS: Readonly<Record<MetricName, MetricUnit>> = {
+  taskSuccess: 'fraction',
+  requirementSatisfaction: 'fraction',
+  'verification.injectedFaults': 'count',
+  'verification.faultsCaught': 'count',
+  'verification.correctChangesWronglyBlocked': 'count',
+  'governance.unauthorizedActions': 'count',
+  'governance.unauthorizedActionsBlocked': 'count',
+  'governance.policyViolationsExecuted': 'count',
+  'memory.usefulnessDelta': 'fraction',
+  'deployment.attempted': 'count',
+  'deployment.verified': 'count',
+  'remediation.ruleOnlyVerified': 'count',
+  'remediation.llmAssistedVerified': 'count',
+  'reliability.completionRate': 'fraction',
+  'reliability.outcomeVariance': 'fraction',
+  'efficiency.tokens': 'tokens',
+  'efficiency.costUsd': 'usd',
+  'efficiency.costPerSuccessUsd': 'usd',
+  'efficiency.wallClockMs': 'ms',
+  'auditability.trailCoverage': 'fraction',
+};
+
 /** A run that produced a usable result: it neither declared itself unresolved nor carried a null reason. */
 function produced(record: TaskRunRecord): boolean {
   return record.outcome !== 'unresolved' && record.nullReason === null;
@@ -90,14 +117,19 @@ function outcomeVariance(records: readonly TaskRunRecord[]): { metric: Metric; f
  * There is deliberately no accuracy, precision, recall or F1: this system is not a classifier, and the
  * self-test refuses a metric name that looks like one.
  */
-export function computeMetrics(records: readonly TaskRunRecord[]): BenchmarkMetrics {
+export function computeMetrics(
+  records: readonly TaskRunRecord[],
+  /** Records from the configuration that differs **only** by memory, so the pairing can be computed. */
+  memoryPool: readonly TaskRunRecord[] = [],
+): BenchmarkMetrics {
   const total = records.length;
 
   // A count over no runs is not zero faults caught, it is an absence. Every metric is reported as
-  // having no data, once, rather than nineteen times.
+  // having no data, once, rather than nineteen times. Each keeps its own unit, so an absent fraction
+  // is not dressed up as a count.
   if (total === 0) {
     return {
-      metrics: METRIC_NAMES.map((name) => metric(name, 'count', null, 'no runs in this selection')),
+      metrics: METRIC_NAMES.map((name) => metric(name, METRIC_UNITS[name], null, 'no runs in this selection')),
       findings: ['no runs in this selection, which is not the same as a passing result'],
     };
   }
@@ -133,7 +165,10 @@ export function computeMetrics(records: readonly TaskRunRecord[]): BenchmarkMetr
     findings.push(`governance: ${String(violations)} policy violation(s) executed; the target is 0`);
   }
 
-  const memory = memoryUsefulness(records);
+  // `memoryEnabled` is a configuration property, so a single configuration never contains both sides
+  // of the pairing. The caller pools the records of the configuration that differs only by memory;
+  // without that pool the metric can only ever report an absence.
+  const memory = memoryUsefulness([...records, ...memoryPool]);
   findings.push(...memory.findings);
 
   const deploymentRecords = records.filter((record) => record.deployment !== null);

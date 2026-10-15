@@ -7,10 +7,11 @@ import { dirname } from 'node:path';
  * experiment. This is the ceiling over the whole pass, and — the important part — it is enforced
  * *before* the first call, from a ledger that survives between invocations.
  *
- * The worst case is `tasks × configs × repeats × per-route cap`, the formula a reader can check by hand.
- * It counts the per-route cap once per run and is deliberately coarse: a run whose review is independent
- * has two capped routes, so its own bound is up to twice the per-route cap. The per-route cap remains the
- * hard bound on any single run; this is the bound on the pass.
+ * The worst case is `tasks × configs × repeats × routes-per-run × per-route cap`, the formula a reader can
+ * check by hand. A run whose review is independent has **two** independently-capped routes (coder +
+ * reviewer), so charging the cap once per run would understate its worst case by up to 2×; `routesPerRun`
+ * is the number of capped routes a run of *this* configuration uses (1 for A/B, 2 for C). The per-route
+ * cap remains the hard bound on any single route; this is the bound on the pass.
  */
 export interface PassLedger {
   /** USD this pass has already been *measured* to spend, summed over the runs recorded so far. */
@@ -67,6 +68,12 @@ export interface PassPreflightInput {
   configs: number;
   /** Repeats each task/configuration pair gets. */
   repeats: number;
+  /**
+   * The number of independently-capped routes one run of this configuration uses: 1 for A/B (coder
+   * only), 2 for C (coder and its independent reviewer). `runBudget` caps each route separately, so a
+   * run's own worst case is `routesPerRun × perRouteCapUsd`.
+   */
+  routesPerRun: number;
   /** `LIVE_BUDGET_CAP_USD`: the USD ceiling one route gets per run. */
   perRouteCapUsd: number;
   /** `LIVE_PASS_CAP_USD`: the ceiling over the whole pass. */
@@ -85,12 +92,14 @@ export interface PassDecision {
 }
 
 export function passPreflight(input: PassPreflightInput): PassDecision {
-  const worstCaseUsd = input.tasks * input.configs * input.repeats * input.perRouteCapUsd;
+  const worstCaseUsd =
+    input.tasks * input.configs * input.repeats * input.routesPerRun * input.perRouteCapUsd;
   const projectedUsd = input.spentUsd + worstCaseUsd;
   const allowed = projectedUsd <= input.ceilingUsd;
   const line =
     `live pass preflight: ${String(input.tasks)} task(s) × ${String(input.configs)} config(s) × ` +
-    `${String(input.repeats)} repeat(s) × $${input.perRouteCapUsd.toFixed(6)} cap = ` +
+    `${String(input.repeats)} repeat(s) × ${String(input.routesPerRun)} capped route(s) × ` +
+    `$${input.perRouteCapUsd.toFixed(6)} cap = ` +
     `$${worstCaseUsd.toFixed(6)} worst case; already recorded $${input.spentUsd.toFixed(6)} of ` +
     `$${input.ceilingUsd.toFixed(6)} (LIVE_PASS_CAP_USD)`;
   return {

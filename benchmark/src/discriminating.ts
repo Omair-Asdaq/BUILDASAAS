@@ -355,9 +355,10 @@ export function classifySuiteRun(result: SuiteRunResult): {
   const collected = result.report?.numTotalTests ?? 0;
   const failed = result.report?.numFailedTests ?? 0;
   const why = firstFailure(result.report) || oneLine(result.stderr) || oneLine(result.stdout);
-  if (result.infrastructure !== null) {
-    return { verdict: 'unmeasurable', failureKind: 'none', collected, failed, detail: result.infrastructure };
-  }
+  // A timeout is checked **before** `infrastructure`: the local runner reports a timed-out spawn as
+  // both `timedOut` and (because it produced no report and no exit status) an `infrastructure` string,
+  // so testing `infrastructure` first would report a timeout as a spawn failure and lose the fact that
+  // it was the gate's own ceiling that fired.
   if (result.timedOut) {
     return {
       verdict: 'unmeasurable',
@@ -366,6 +367,9 @@ export function classifySuiteRun(result: SuiteRunResult): {
       failed,
       detail: 'the suite did not finish inside the gate’s timeout; a suite that hangs measures nothing',
     };
+  }
+  if (result.infrastructure !== null) {
+    return { verdict: 'unmeasurable', failureKind: 'none', collected, failed, detail: result.infrastructure };
   }
   if (result.exitCode === 0) {
     return {
@@ -490,14 +494,24 @@ export async function runDiscrimination(options: {
           withReference: true,
           suffix: '-reference',
         });
-        referencePasses = withReference.exitCode === 0 && !withReference.timedOut;
-        referenceDetail = referencePasses
-          ? 'the suite passes with the task’s reference implementation applied'
-          : `the suite does NOT pass with the reference applied: ${
-              firstFailure(withReference.report) || oneLine(withReference.stderr) || `exit ${String(withReference.exitCode)}`
-            }`;
+        // Classified with the same rule as the pristine run: a reference run that timed out or could
+        // not be started is `unmeasurable` — a fact about this machine, not an accusation that "no run
+        // can satisfy the suite". Only a measurable reference that fails its own suite is `unreachable`.
+        const reference = classifySuiteRun(withReference);
+        if (reference.verdict === 'unmeasurable') {
+          referencePasses = null;
+          referenceDetail = `the reference run could not be measured: ${reference.detail}`;
+        } else {
+          referencePasses = reference.verdict === 'non-discriminating';
+          referenceDetail = referencePasses
+            ? 'the suite passes with the task’s reference implementation applied'
+            : `the suite does NOT pass with the reference applied: ${
+                firstFailure(withReference.report) || oneLine(withReference.stderr) || `exit ${String(withReference.exitCode)}`
+              }`;
+        }
       } catch (error) {
-        referencePasses = false;
+        // Could not even be started: not measured, so not a verdict about the suite.
+        referencePasses = null;
         referenceDetail = `the reference run could not be started: ${error instanceof Error ? error.message : String(error)}`;
       }
     }
@@ -507,7 +521,9 @@ export async function runDiscrimination(options: {
   return {
     runner: options.runner.label,
     rows,
-    ok: rows.every((row) => row.verdict === 'discriminating' && row.referencePasses !== false),
+    // `every` over an empty set is vacuously true, which would report a gate that ran nothing as
+    // passing. No rows means nothing was measured, so the gate has not passed.
+    ok: rows.length > 0 && rows.every((row) => row.verdict === 'discriminating' && row.referencePasses !== false),
     nonDiscriminating: rows.filter((row) => row.verdict === 'non-discriminating').map((row) => row.taskId),
     unmeasurable: rows.filter((row) => row.verdict === 'unmeasurable').map((row) => row.taskId),
     unreachable: rows.filter((row) => row.referencePasses === false).map((row) => row.taskId),

@@ -56,6 +56,9 @@ export const LIVE_ENV_VARIABLES = [
   'LIVE_AGENT_IMAGE',
   'LIVE_AGENT_CHECKS',
   'LIVE_ACCEPTANCE_COMMAND',
+  // Read by `liveRunParts`: the image the hidden suite runs in, and the ceiling one acceptance run gets.
+  'LIVE_ACCEPTANCE_IMAGE',
+  'LIVE_ACCEPTANCE_TIMEOUT_MS',
   'LIVE_BUDGET_TOKENS',
   'LIVE_BUDGET_CAP_USD',
   'LIVE_PASS_CAP_USD',

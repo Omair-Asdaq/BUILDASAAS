@@ -207,7 +207,11 @@ describe('the pipeline', () => {
 
   it('trains nothing: there is no model call anywhere in the pipeline', async () => {
     const run = await runTrainingPipeline(options());
-    expect(JSON.stringify(run)).not.toMatch(/finetune|lora|qlora/i);
+    const serialized = JSON.stringify(run);
+    // A positive control: the serialized pipeline is non-trivial, so the negative assertion below can
+    // actually fail. Without it, `not.toMatch` over an empty or unknown shape proves nothing.
+    expect(serialized).toContain('frozen');
+    expect(serialized).not.toMatch(/finetune|lora|qlora/i);
   });
 });
 

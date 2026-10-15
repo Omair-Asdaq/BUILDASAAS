@@ -119,6 +119,16 @@ describe('the lint refuses each authoring defect', () => {
     writeFileSync(join(dir, 'manifest.json'), '{ not json\n', 'utf8');
     expect(rulesFor(root)).toContain('malformed-manifest');
   });
+
+  it('refuses a snapshot path that escapes the task directory', () => {
+    const root = corpusRoot();
+    const dir = writeTaskFixture(root, { id: 'escapes', set: 'primary' });
+    editManifest(dir, (manifest) => {
+      manifest.snapshot = '../../../../etc';
+    });
+    // The snapshot name is untrusted manifest input; it must be contained before anything is read.
+    expect(rulesFor(root)).toContain('malformed-manifest');
+  });
 });
 
 describe('the lint reports the planned sizes', () => {

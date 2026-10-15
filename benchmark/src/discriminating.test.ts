@@ -93,6 +93,18 @@ describe('the discriminating-corpus gate classifies a suite by what the pristine
     expect(crashing.verdict).toBe('unmeasurable');
     expect(crashing.detail).toContain('not evidence about the suite');
   });
+
+  it('reports a timeout as a timeout even when the runner also reported infrastructure noise', () => {
+    // The local runner sets both on a timed-out spawn; the timeout branch must win, or the gate's own
+    // ceiling firing would be misreported as the machine's problem.
+    const classified = classifySuiteRun({
+      ...FAILING_ASSERTION,
+      timedOut: true,
+      infrastructure: 'the suite process produced no report and no exit status',
+    });
+    expect(classified.verdict).toBe('unmeasurable');
+    expect(classified.detail).toContain('did not finish inside the gate’s timeout');
+  });
 });
 
 describe('the discriminating-corpus gate over a corpus', () => {
@@ -137,6 +149,39 @@ describe('the discriminating-corpus gate over a corpus', () => {
     // Both copies are run, in their own roots: the pristine verdict is never read from the reference run.
     expect(report.rows[0]?.verdict).toBe('discriminating');
     expect(seen).toEqual(['pristine', 'reference']);
+  });
+
+  it('does not call an unmeasurable reference run unreachable', async () => {
+    const root = corpusRoot();
+    const dir = writeTaskFixture(root, { id: 'ref-timeout', set: 'primary' });
+    mkdirSync(join(dir, 'reference', 'src'), { recursive: true });
+    writeFileSync(join(dir, 'reference', 'src', 'value.ts'), 'export const value = 1;\n', 'utf8');
+    const tasks = loadTasks(root);
+    // The pristine run discriminates, but the reference run could not be measured (a timeout). That is
+    // a fact about this machine, not "no run can satisfy the suite".
+    const runner: SuiteRunner = {
+      label: 'scripted',
+      run: ({ scoreDir }: SuiteRequest) =>
+        Promise.resolve(
+          scoreDir.endsWith('-reference')
+            ? result({ timedOut: true, infrastructure: 'the suite process produced no report and no exit status' })
+            : FAILING_ASSERTION,
+        ),
+    };
+    const report = await runDiscrimination({ tasks, scoreRoot: join(root, '.out'), runner });
+
+    expect(report.rows[0]?.referencePasses).toBeNull();
+    expect(report.unreachable).toEqual([]);
+    expect(report.ok).toBe(true);
+  });
+
+  it('does not report a gate that ran nothing as passing', async () => {
+    const root = corpusRoot();
+    const runner: SuiteRunner = { label: 'none', run: () => Promise.resolve(FAILING_ASSERTION) };
+    const report = await runDiscrimination({ tasks: [], scoreRoot: join(root, '.out'), runner });
+    expect(report.rows).toEqual([]);
+    // `every` over no rows is vacuously true; an empty run measured nothing, so the gate has not passed.
+    expect(report.ok).toBe(false);
   });
 });
 

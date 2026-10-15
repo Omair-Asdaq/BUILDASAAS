@@ -1,4 +1,5 @@
-import { assertRunAuthorised, type RunAuthorisation } from './freeze.js';
+import { assertRunAuthorised, TestSplitNotAuthorisedError, type RunAuthorisation } from './freeze.js';
+import { verifyChecksums } from './checksums.js';
 import { summarize, type BenchmarkReport } from './reporter.js';
 import type { Executor } from './executors.js';
 import type { AcceptanceScore, Scorer } from './live-executor.js';
@@ -72,6 +73,17 @@ export async function runSplit(options: RunOptions): Promise<RunResult> {
   const splitName = options.splitName as SplitName;
   if (!Number.isInteger(options.repeats) || options.repeats < 1) {
     throw new CorpusSplitMismatchError(`repeats must be an integer >= 1, got ${String(options.repeats)}`);
+  }
+
+  // A test run is authorised from the *recorded* checksum manifest, so an edited held-out task with an
+  // untouched `checksums.json`/`FREEZE.json` would otherwise still run as "frozen". The corpus on disk is
+  // re-verified here, before authorisation, so the freeze means what it claims. A `null` manifest cannot
+  // be verified — a test run needs one — and `assertRunAuthorised` refuses it below for exactly that.
+  if (splitName === 'test' && options.checksums !== null) {
+    const verified = verifyChecksums(options.checksums, options.tasks, options.split);
+    if (!verified.ok) {
+      throw new TestSplitNotAuthorisedError(verified.problems);
+    }
   }
 
   const authorisation = assertRunAuthorised({
