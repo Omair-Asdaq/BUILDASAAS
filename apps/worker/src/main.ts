@@ -3,11 +3,12 @@ import { fileURLToPath } from 'node:url';
 
 import {
   DeploymentService,
+  ENVIRONMENTS,
   createDeploymentProvider,
   deploymentStageHandlers,
   loadDeploymentConfigIfConfigured,
 } from '@buildasaas/deployment';
-import type { DeploymentServiceDeps, Environment } from '@buildasaas/deployment';
+import type { DeploymentConfig, DeploymentServiceDeps, Environment } from '@buildasaas/deployment';
 import {
   MemoryGovernor,
   PostgresApprovalStore,
@@ -28,9 +29,16 @@ import { RunExecutor } from '@buildasaas/runtime';
 import type { RunRequest, StageHandler } from '@buildasaas/runtime';
 import { BullMqEngine, WORKFLOW_QUEUE, createWorker, loadRedisUrl } from '@buildasaas/workflow';
 
-import { createAgentPathHandlers, defaultAgentPathPorts, loadAgentPathWorkerConfig } from './agent-path.js';
+import {
+  createAgentPathHandlers,
+  defaultAgentPathPorts,
+  loadAgentPathWorkerConfig,
+  readList,
+  validateAgentPathModelEnv,
+} from './agent-path.js';
 import { buildProcessor, eventLogAlertSink } from './index.js';
 import { loadStageHandlers } from './handlers.js';
+import { MAINTENANCE_JOB, runScheduledMaintenance, scheduleMaintenance } from './maintenance.js';
 import { RECONCILE_JOB, runReconciliation, scheduleReconciliation } from './reconcile-job.js';
 import {
   DEPLOYMENT_RECONCILE_JOB,
@@ -85,130 +93,170 @@ export async function bootstrapWorker(
   const redisUrl = loadRedisUrl(env);
   const queueName = options.queueName ?? WORKFLOW_QUEUE;
 
+  // Configuration that can throw is validated **before** any connection is opened: a boot that opens
+  // a pool and then throws on a later loader leaks the connection and leaves a process that cannot
+  // exit (audit C4). These loaders are pure — they read the environment and refuse a bad value.
+  const policy = loadPolicyEngine(env);
+  const deploymentConfig = loadDeploymentConfigIfConfigured(env);
+  const agentPathConfig = loadAgentPathWorkerConfig(env);
+  if (agentPathConfig !== undefined) {
+    // The agent path's MODEL_*/REVIEW_MODEL_* group is validated here too, so a malformed group does
+    // not surface only after the pool is open.
+    validateAgentPathModelEnv(env);
+  }
+
   const pool = createPool(databaseUrl);
+  // Cleanups are registered as resources open, so a failure anywhere in the build closes whatever was
+  // already opened (the BullMQ worker and ioredis hold the event loop open — without this the process
+  // hangs rather than exiting).
+  const cleanups: Array<() => Promise<void>> = [() => pool.end()];
   try {
     await runMigrations(pool);
+
+    const eventLog = new PostgresEventLog(pool);
+    const effects = new PostgresEffectLedger(pool);
+    const runs = new PostgresRunStore(pool);
+    // Constructed once each and passed in, rather than rebuilt per subsystem: two provenance/approval
+    // stores over the same pool are the same connection costs spent twice for no benefit.
+    const provenance = new PostgresProvenanceStore(pool);
+    const approvalStore = new PostgresApprovalStore(pool);
+    // One governor for both the remediation knowledge sink and the maintenance sweep.
+    const knowledge = new MemoryGovernor({ store: new PostgresKnowledgeStore(pool) });
+
+    const deployment = buildDeployment(
+      deploymentConfig,
+      env,
+      pool,
+      policy,
+      eventLog,
+      provenance,
+      approvalStore,
+    );
+
+    // A deployment stage's key must not silently shadow a handler from WORKER_HANDLERS: which one ran
+    // would be a coin toss, and the loser's absence would be invisible.
+    const handlers = { ...(options.handlers ?? {}) };
+    for (const [stage, handler] of Object.entries(deployment?.handlers ?? {})) {
+      if (handlers[stage] !== undefined) {
+        throw new Error(
+          `worker: stage '${stage}' is registered both by WORKER_HANDLERS and by the deployment subsystem`,
+        );
+      }
+      handlers[stage] = handler;
+    }
+
+    // The agent path is a subsystem like deployment: it contributes plan/code/test/review to the same
+    // registry the worker loads through WORKER_HANDLERS, so the path is reachable from a running worker.
+    // A duplicate key is a coin toss about which handler ran, so it is refused the same way.
+    const agentPath = buildAgentPathWiring(agentPathConfig, env, pool, policy);
+    for (const [stage, handler] of Object.entries(agentPath ?? {})) {
+      if (handlers[stage] !== undefined) {
+        throw new Error(`worker: stage '${stage}' is registered by more than one subsystem or handler module`);
+      }
+      handlers[stage] = handler;
+    }
+
+    const executor = new RunExecutor({
+      tracer: new Tracer(),
+      policy,
+      eventLog,
+      effects,
+      runs,
+      handlers,
+      alerts: eventLogAlertSink(eventLog),
+      // Resolved, never declared: a stage's `trusted` claim is substantiated against the provenance
+      // table, so an unsubstantiated claim reads as untrusted and a live-system action is refused
+      // (R18–R20). Required on the executor, so the running system cannot omit it.
+      resolveProvenance: (provenanceId) => provenance.taintOf(provenanceId),
+    });
+
+    // The alert consumer (R26/R40). A producer connection of its own, because a repair task is a new
+    // run: it is enqueued on the same queue, under the invariant that the intent row is written first
+    // (R55) and the request travels in the payload (ADR 0010).
+    const remediationEngine = new BullMqEngine<RunRequest>(redisUrl, queueName);
+    cleanups.push(() => remediationEngine.close());
+    const repairQueue: RepairQueue = {
+      request: (input) => runs.request(input),
+      start: (input) => remediationEngine.start(input),
+    };
+    const remediationDeps: RemediationJobDeps = {
+      eventLog,
+      policy,
+      killSwitches: new PostgresKillSwitchStore(pool),
+      approvals: approvalStore,
+      knowledge,
+      // The rollback path exists only when a provider is configured; the repair path only when the
+      // agent path is. Absent, the loop recommends and stops rather than improvising an action.
+      ...(deployment === undefined
+        ? {}
+        : {
+            rollback: {
+              service: deployment.service,
+              store: deployment.deployments,
+              ...(deployment.provenanceId === undefined ? {} : { provenanceId: deployment.provenanceId }),
+            },
+          }),
+      ...(agentPath === undefined ? {} : { repair: repairQueue }),
+    };
+
+    const namedJobs: Record<string, () => Promise<void>> = {
+      [RECONCILE_JOB]: () => runReconciliation({ runs, eventLog }).then(() => undefined),
+      ...(deployment === undefined
+        ? {}
+        : {
+            [DEPLOYMENT_RECONCILE_JOB]: () =>
+              runDeploymentReconciliation({
+                deployments: deployment.deployments,
+                provider: deployment.provider,
+                eventLog,
+              }).then(() => undefined),
+          }),
+      // Serialized by an advisory lock inside: the loop's handled markers make a redelivery
+      // idempotent, but only once the first worker has finished.
+      [REMEDIATION_JOB]: () => runScheduledRemediation(pool, remediationDeps).then(() => undefined),
+      // Rule 12 — the daily maintenance sweep. Registered by name so the scheduled job is handled
+      // rather than treated as a run with no request, and scheduled below.
+      [MAINTENANCE_JOB]: () =>
+        runScheduledMaintenance({ pool, eventLog, governor: knowledge }).then(() => undefined),
+    };
+
+    // Retry attempts and backoff are applied by the producer when it adds the job; the consumer does
+    // not need the queue retry policy, so it is not read here.
+    const worker = createWorker<RunRequest>(redisUrl, buildProcessor(executor, namedJobs), { queueName });
+    cleanups.push(() => worker.close());
+
+    // Register the sweeps, then let them run on the queue like any other job: a reconciler that nothing
+    // schedules is the same gap this was meant to close.
+    await scheduleReconciliation(redisUrl, queueName);
+    if (deployment !== undefined) {
+      await scheduleDeploymentReconciliation(redisUrl, queueName);
+    }
+    await scheduleRemediation(redisUrl, queueName);
+    await scheduleMaintenance(redisUrl, queueName);
+
+    return {
+      queueName,
+      pool,
+      eventLog,
+      effects,
+      runs,
+      executor,
+      worker,
+      handlers,
+      close: async () => {
+        await worker.close();
+        await remediationEngine.close();
+        await pool.end();
+      },
+    };
   } catch (error) {
-    await pool.end();
+    // Close the resources that were opened before the failure, newest first, ignoring any secondary
+    // failure — the original error is the one worth reporting.
+    for (const cleanup of cleanups.reverse()) {
+      await cleanup().catch(() => undefined);
+    }
     throw error;
   }
-
-  const eventLog = new PostgresEventLog(pool);
-  const effects = new PostgresEffectLedger(pool);
-  const runs = new PostgresRunStore(pool);
-  const provenance = new PostgresProvenanceStore(pool);
-  const policy = loadPolicyEngine(env);
-  const deployment = buildDeployment(env, pool, policy, eventLog);
-
-  // A deployment stage's key must not silently shadow a handler from WORKER_HANDLERS: which one ran
-  // would be a coin toss, and the loser's absence would be invisible.
-  const handlers = { ...(options.handlers ?? {}) };
-  for (const [stage, handler] of Object.entries(deployment?.handlers ?? {})) {
-    if (handlers[stage] !== undefined) {
-      throw new Error(
-        `worker: stage '${stage}' is registered both by WORKER_HANDLERS and by the deployment subsystem`,
-      );
-    }
-    handlers[stage] = handler;
-  }
-
-  // The agent path is a subsystem like deployment: it contributes plan/code/test/review to the same
-  // registry the worker loads through WORKER_HANDLERS, so the path is reachable from a running worker.
-  // A duplicate key is a coin toss about which handler ran, so it is refused the same way.
-  const agentPath = buildAgentPathWiring(env, pool, policy);
-  for (const [stage, handler] of Object.entries(agentPath ?? {})) {
-    if (handlers[stage] !== undefined) {
-      throw new Error(`worker: stage '${stage}' is registered by more than one subsystem or handler module`);
-    }
-    handlers[stage] = handler;
-  }
-
-  const executor = new RunExecutor({
-    tracer: new Tracer(),
-    policy,
-    eventLog,
-    effects,
-    runs,
-    handlers,
-    alerts: eventLogAlertSink(eventLog),
-    // Resolved, never declared: a stage's `trusted` claim is substantiated against the provenance
-    // table, so an unsubstantiated claim reads as untrusted and a live-system action is refused
-    // (R18–R20). Required on the executor, so the running system cannot omit it.
-    resolveProvenance: (provenanceId) => provenance.taintOf(provenanceId),
-  });
-
-  // The alert consumer (R26/R40). A producer connection of its own, because a repair task is a new
-  // run: it is enqueued on the same queue, under the invariant that the intent row is written first
-  // (R55) and the request travels in the payload (ADR 0010).
-  const remediationEngine = new BullMqEngine<RunRequest>(redisUrl, queueName);
-  const repairQueue: RepairQueue = {
-    request: (input) => runs.request(input),
-    start: (input) => remediationEngine.start(input),
-  };
-  const remediationDeps: RemediationJobDeps = {
-    eventLog,
-    policy,
-    killSwitches: new PostgresKillSwitchStore(pool),
-    approvals: new PostgresApprovalStore(pool),
-    knowledge: new MemoryGovernor({ store: new PostgresKnowledgeStore(pool) }),
-    // The rollback path exists only when a provider is configured; the repair path only when the
-    // agent path is. Absent, the loop recommends and stops rather than improvising an action.
-    ...(deployment === undefined
-      ? {}
-      : {
-          rollback: {
-            service: deployment.service,
-            store: deployment.deployments,
-            ...(deployment.provenanceId === undefined ? {} : { provenanceId: deployment.provenanceId }),
-          },
-        }),
-    ...(agentPath === undefined ? {} : { repair: repairQueue }),
-  };
-
-  const namedJobs: Record<string, () => Promise<void>> = {
-    [RECONCILE_JOB]: () => runReconciliation({ runs, eventLog }).then(() => undefined),
-    ...(deployment === undefined
-      ? {}
-      : {
-          [DEPLOYMENT_RECONCILE_JOB]: () =>
-            runDeploymentReconciliation({
-              deployments: deployment.deployments,
-              provider: deployment.provider,
-              eventLog,
-            }).then(() => undefined),
-        }),
-    // Serialized by an advisory lock inside: the loop's handled markers make a redelivery
-    // idempotent, but only once the first worker has finished.
-    [REMEDIATION_JOB]: () => runScheduledRemediation(pool, remediationDeps).then(() => undefined),
-  };
-
-  // Retry attempts and backoff are applied by the producer when it adds the job; the consumer does
-  // not need the queue retry policy, so it is not read here.
-  const worker = createWorker<RunRequest>(redisUrl, buildProcessor(executor, namedJobs), { queueName });
-
-  // Register the sweeps, then let them run on the queue like any other job: a reconciler that nothing
-  // schedules is the same gap this was meant to close.
-  await scheduleReconciliation(redisUrl, queueName);
-  if (deployment !== undefined) {
-    await scheduleDeploymentReconciliation(redisUrl, queueName);
-  }
-  await scheduleRemediation(redisUrl, queueName);
-
-  return {
-    queueName,
-    pool,
-    eventLog,
-    effects,
-    runs,
-    executor,
-    worker,
-    handlers,
-    close: async () => {
-      await worker.close();
-      await remediationEngine.close();
-      await pool.end();
-    },
-  };
 }
 
 interface DeploymentWiring {
@@ -227,11 +275,11 @@ interface DeploymentWiring {
  * unchanged and an agent-path stage is a missing handler that fails loudly.
  */
 function buildAgentPathWiring(
+  config: ReturnType<typeof loadAgentPathWorkerConfig>,
   env: NodeJS.ProcessEnv,
   pool: ReturnType<typeof createPool>,
   policy: ReturnType<typeof loadPolicyEngine>,
 ): Record<string, StageHandler> | undefined {
-  const config = loadAgentPathWorkerConfig(env);
   if (config === undefined) {
     return undefined;
   }
@@ -246,21 +294,21 @@ function buildAgentPathWiring(
  * not advertise work it cannot do.
  */
 function buildDeployment(
+  config: DeploymentConfig | undefined,
   env: NodeJS.ProcessEnv,
   pool: ReturnType<typeof createPool>,
   policy: ReturnType<typeof loadPolicyEngine>,
   eventLog: PostgresEventLog,
+  provenance: PostgresProvenanceStore,
+  approvalStore: PostgresApprovalStore,
 ): DeploymentWiring | undefined {
-  const config = loadDeploymentConfigIfConfigured(env);
   if (config === undefined) {
     return undefined;
   }
 
   const provider = createDeploymentProvider(config);
   const deployments = new PostgresDeploymentStore(pool);
-  const provenance = new PostgresProvenanceStore(pool);
-  const approvalStore = new PostgresApprovalStore(pool);
-  const allowed = readList(env.DEPLOYMENT_ENVIRONMENTS) as Environment[];
+  const allowed = readEnvironments(env.DEPLOYMENT_ENVIRONMENTS);
   const stages = readList(env.DEPLOYMENT_STAGES);
 
   const deps: DeploymentServiceDeps = {
@@ -290,26 +338,38 @@ function buildDeployment(
     },
   };
 
+  // One service instance for the whole process: `DeploymentService` is stateless (every fact it reads
+  // is in `deps.store`), so the alert consumer's rollback and every deployment stage share it rather
+  // than each constructing a second one over the same deps.
+  const service = new DeploymentService(deps);
+
   return {
     provider,
     deployments,
-    // `DeploymentService` is stateless — every fact it reads is in `deps.store` — so the instance the
-    // alert consumer holds is equivalent to the one each stage handler builds for itself.
-    service: new DeploymentService(deps),
+    service,
     ...(config.provenanceId === undefined ? {} : { provenanceId: config.provenanceId }),
     handlers: deploymentStageHandlers(deps, {
       stages: stages.length === 0 ? ['deploy'] : stages,
       actor: config.actor,
       ...(config.provenanceId === undefined ? {} : { provenanceId: config.provenanceId }),
+      service,
     }),
   };
 }
 
-function readList(value: string | undefined): string[] {
-  return (value ?? '')
-    .split(',')
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0);
+/**
+ * The environments a principal may deploy into, validated against the known set: an unrecognised name
+ * would silently grant nothing (or something unintended), so it is refused at boot.
+ */
+function readEnvironments(value: string | undefined): Environment[] {
+  const entries = readList(value);
+  const unknown = entries.filter((entry) => !(ENVIRONMENTS as readonly string[]).includes(entry));
+  if (unknown.length > 0) {
+    throw new Error(
+      `unknown DEPLOYMENT_ENVIRONMENTS ${unknown.join(', ')}; known environments are ${ENVIRONMENTS.join(', ')}`,
+    );
+  }
+  return entries as Environment[];
 }
 
 function isInvokedDirectly(): boolean {
@@ -322,29 +382,53 @@ async function main(): Promise<void> {
   // given, and a silent empty registry turns every run into a failed stage (audit F8).
   const handlers = await loadStageHandlers(process.env.WORKER_HANDLERS);
   const runtime = await bootstrapWorker(process.env, { handlers });
-  console.log(
-    `worker ready — queue '${runtime.queueName}' with ${Object.keys(handlers).length} stage handler(s)`,
-  );
 
-  // The BullMQ worker holds the event loop open; these make the shutdown explicit so a restart is
-  // clean rather than a killed process.
-  const shutdown = (signal: string): void => {
-    console.log(`worker: ${signal} — shutting down`);
-    void runtime.close().then(() => {
-      process.exit(0);
-    });
+  let closed = false;
+  const close = async (): Promise<void> => {
+    if (closed) {
+      return;
+    }
+    closed = true;
+    await runtime.close();
   };
-  process.once('SIGINT', () => {
-    shutdown('SIGINT');
-  });
-  process.once('SIGTERM', () => {
-    shutdown('SIGTERM');
-  });
+
+  try {
+    // The merged registry, not just WORKER_HANDLERS: the running worker also runs the deployment and
+    // agent-path stages, so the count that matters is what the executor will actually dispatch.
+    console.log(
+      `worker ready — queue '${runtime.queueName}' with ${Object.keys(runtime.handlers).length} stage handler(s)`,
+    );
+
+    // The BullMQ worker holds the event loop open; these make the shutdown explicit so a restart is
+    // clean rather than a killed process.
+    const shutdown = (signal: string): void => {
+      console.log(`worker: ${signal} — shutting down`);
+      close().then(
+        () => process.exit(0),
+        (error: unknown) => {
+          console.error(`worker: shutdown failed: ${describeError(error)}`);
+          process.exit(1);
+        },
+      );
+    };
+    process.once('SIGINT', () => {
+      shutdown('SIGINT');
+    });
+    process.once('SIGTERM', () => {
+      shutdown('SIGTERM');
+    });
+  } catch (error) {
+    // An error after the runtime was built must close it: ioredis keeps the event loop alive, so
+    // failing without closing leaves a process that never exits.
+    await close();
+    throw error;
+  }
 }
 
 if (isInvokedDirectly()) {
   main().catch((error: unknown) => {
     console.error(`worker: ${describeError(error)}`);
-    process.exitCode = 1;
+    // Explicit exit: `process.exitCode = 1` alone does not terminate a process with a live connection.
+    process.exit(1);
   });
 }

@@ -3,6 +3,7 @@ import type { RunRequest, StageHandler } from '@buildasaas/runtime';
 import { BullMqEngine } from '@buildasaas/workflow';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { integrationGate } from './integration.js';
 import { bootstrapWorker } from './main.js';
 import type { WorkerRuntime } from './main.js';
 
@@ -22,7 +23,9 @@ const QUEUE = `buildasaas-boot-${Date.now()}`;
  * Everything in this file is gated: it is a `*.integration.test.ts` discovered by `pnpm verify:db`,
  * so a run in which it did not execute is reported as a skip, not as a pass.
  */
-describe.skipIf(databaseUrl === '' || redisUrl === '')('worker bootstrap <-> postgres + redis', () => {
+const gate = integrationGate(['DATABASE_URL', 'REDIS_URL']);
+
+describe.skipIf(!gate.enabled)('worker bootstrap <-> postgres + redis', () => {
   let runtime!: WorkerRuntime;
   let engine!: BullMqEngine<RunRequest>;
   let pool!: ReturnType<typeof createPool>;

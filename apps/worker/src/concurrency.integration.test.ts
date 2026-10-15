@@ -7,6 +7,7 @@ import { BullMqEngine, createWorker } from '@buildasaas/workflow';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { buildProcessor } from './index.js';
+import { integrationGate } from './integration.js';
 
 const databaseUrl = process.env.DATABASE_URL ?? '';
 const redisUrl = process.env.REDIS_URL ?? '';
@@ -30,7 +31,9 @@ async function awaitClaimRow(pool: ReturnType<typeof createPool>, runId: string)
  * is that the `stage_effect` primary key is the only mechanism, and that there is no lease, fencing
  * token, or version check anywhere. These tests exercise the real database and the real queue.
  */
-describe.skipIf(databaseUrl === '' || redisUrl === '')('concurrency <-> postgres + redis', () => {
+const gate = integrationGate(['DATABASE_URL', 'REDIS_URL']);
+
+describe.skipIf(!gate.enabled)('concurrency <-> postgres + redis', () => {
   let pool!: ReturnType<typeof createPool>;
 
   beforeAll(async () => {
@@ -168,8 +171,10 @@ describe.skipIf(databaseUrl === '' || redisUrl === '')('concurrency <-> postgres
     try {
       const runId = `run-two-workers-${Date.now()}`;
       const both = new Set<string>();
-      const done = new Promise<void>((resolve) => {
-        engine.start({ runId, request: request(runId) }).catch(() => undefined);
+      const done = new Promise<void>((resolve, reject) => {
+        // A rejected enqueue must reject `done` rather than being swallowed: swallowing it would make
+        // the test wait forever (until the timeout) and hide the real failure.
+        engine.start({ runId, request: request(runId) }).catch(reject);
         for (const worker of [first, second]) {
           worker.on('completed', (job) => {
             both.add(job.data.runId);

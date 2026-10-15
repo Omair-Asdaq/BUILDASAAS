@@ -8,12 +8,12 @@ import type { SandboxRunRequest, SandboxRunResult, SandboxRunner } from '@builda
 import { BullMqEngine } from '@buildasaas/workflow';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { createAgentPathHandlers } from './agent-path.js';
+import { createAgentPathHandlers, runWorkspaceSegment } from './agent-path.js';
 import type { AgentPathWorkerConfig } from './agent-path.js';
+import { integrationGate } from './integration.js';
 import { bootstrapWorker } from './main.js';
 import type { WorkerRuntime } from './main.js';
 
-const databaseUrl = process.env.DATABASE_URL ?? '';
 const redisUrl = process.env.REDIS_URL ?? '';
 /** Unique per run: a stale job on a reused queue name would make these assertions ambiguous. */
 const QUEUE = `buildasaas-agent-path-${Date.now()}`;
@@ -64,7 +64,9 @@ const STAGES: StageSpec[] = [
  * verifiable. The model, the sandbox and the acceptance leg are fakes, because a provider call and a
  * container are gated separately — this leg is about the durable path being reachable.
  */
-describe.skipIf(databaseUrl === '' || redisUrl === '')('agent path <-> postgres + redis', () => {
+const gate = integrationGate(['DATABASE_URL', 'REDIS_URL']);
+
+describe.skipIf(!gate.enabled)('agent path <-> postgres + redis', () => {
   let runtime!: WorkerRuntime;
   let engine!: BullMqEngine<RunRequest>;
   const roots: string[] = [];
@@ -167,7 +169,9 @@ describe.skipIf(databaseUrl === '' || redisUrl === '')('agent path <-> postgres 
       expect(await withHandlers.eventLog.verify()).toEqual({ valid: true, brokenAtSeq: null });
 
       // The coder's write landed in this run's own workspace under the configured root.
-      expect(existsSync(join(base, 'runs', runId, 'workspace', 'src', 'app.ts'))).toBe(true);
+      expect(existsSync(join(base, 'runs', runWorkspaceSegment(runId), 'workspace', 'src', 'app.ts'))).toBe(
+        true,
+      );
     } finally {
       await runEngine.close();
       await withHandlers.close();

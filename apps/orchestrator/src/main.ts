@@ -38,6 +38,11 @@ export interface OrchestratorRuntime {
   readonly runs: PostgresRunStore;
   readonly killSwitch: PostgresKillSwitchStore;
   readonly policy: PolicyEngine;
+  /**
+   * The producer's model access. Built (and `MODEL_*` therefore required) even though the producer
+   * does not call it: this is the same configuration the run path uses, so validating it here fails
+   * the boot on a missing/malformed model rather than the first run.
+   */
   readonly gateway: ModelGateway;
   readonly engine: BullMqEngine<RunRequest>;
   /** Enqueue a run; the request travels in the payload (ADR 0010). */
@@ -73,8 +78,10 @@ export async function bootstrapOrchestrator(
   const runs = new PostgresRunStore(pool);
   const killSwitch = new PostgresKillSwitchStore(pool);
   const policy = loadPolicyEngine(env);
-  // Built, not used here: it is the producer's model access, and building it is what makes a missing
-  // or malformed MODEL_* configuration fail the boot rather than the first run.
+  // The producer never calls the model itself — the worker's stages do — but the gateway is built
+  // here deliberately: a missing or malformed MODEL_* then fails the boot rather than the first run,
+  // and the same configuration is what the run path will use. (Requiring MODEL_* from the producer is
+  // therefore intentional; a producer-only deployment still supplies it.)
   const gateway = buildGateway(modelConfig);
   const engine = new BullMqEngine<RunRequest>(redisUrl, queueName, queueConfig, {
     // Report what happened to the *run*, not to the job. A job marked 'completed' says nothing about
@@ -107,25 +114,30 @@ function isInvokedDirectly(): boolean {
 
 async function main(): Promise<void> {
   const runtime = await bootstrapOrchestrator();
-  console.log(`orchestrator ready — queue '${runtime.queueName}'`);
+  try {
+    console.log(`orchestrator ready — queue '${runtime.queueName}'`);
 
-  const flag = process.argv.indexOf('--request');
-  if (flag !== -1) {
-    const path = process.argv[flag + 1];
-    if (path === undefined) {
-      throw new Error('--request needs a path to a JSON run request');
+    const flag = process.argv.indexOf('--request');
+    if (flag !== -1) {
+      const path = process.argv[flag + 1];
+      if (path === undefined) {
+        throw new Error('--request needs a path to a JSON run request');
+      }
+      const request = JSON.parse(readFileSync(path, 'utf8')) as RunRequest;
+      await runtime.startRun(request);
+      console.log(`enqueued run '${request.runId}'`);
     }
-    const request = JSON.parse(readFileSync(path, 'utf8')) as RunRequest;
-    await runtime.startRun(request);
-    console.log(`enqueued run '${request.runId}'`);
+  } finally {
+    // Closed on every path: an error after bootstrap must not leave the ioredis/pool connection open,
+    // which would keep the process alive instead of exiting.
+    await runtime.close();
   }
-
-  await runtime.close();
 }
 
 if (isInvokedDirectly()) {
   main().catch((error: unknown) => {
     console.error(`orchestrator: ${describeError(error)}`);
-    process.exitCode = 1;
+    // Explicit exit: with a live connection, `process.exitCode = 1` alone does not terminate.
+    process.exit(1);
   });
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { HttpResponse, Transport } from '@buildasaas/model-gateway';
+import type { BudgetCheck, HttpResponse, Transport } from '@buildasaas/model-gateway';
 
 import { buildGateway, loadModelConfig } from './index.js';
 import type { ModelConfig } from './index.js';
@@ -69,6 +69,15 @@ describe('buildGateway', () => {
     expect(second.costUsd).toBe(0);
     expect(calls).toBe(1);
     expect(gateway.cacheStats()).toMatchObject({ hits: 1, misses: 1, rate: 0.5 });
+  });
+
+  it('refuses a budget with no prices, because pricing at zero would never trip it', () => {
+    const budget: BudgetCheck = { reserve: () => {}, release: () => {}, reconcile: () => {} };
+    expect(() => buildGateway(config, { budget })).toThrow(/pricePerMillion is required/);
+    // With prices supplied, the same budget is accepted.
+    expect(() =>
+      buildGateway(config, { budget, pricePerMillion: { input: 1, output: 2 } }),
+    ).not.toThrow();
   });
 
   it('leaves the semantic cache off unless enabled', async () => {

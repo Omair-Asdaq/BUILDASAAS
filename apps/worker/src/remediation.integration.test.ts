@@ -17,6 +17,7 @@ import { PolicyEngine } from '@buildasaas/policy';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { eventLogAlertSink } from './index.js';
+import { integrationGate } from './integration.js';
 import { REMEDIATION_ACTOR, runAlertRemediation } from './remediation-job.js';
 import type { RemediationJobDeps } from './remediation-job.js';
 
@@ -59,7 +60,9 @@ function deploymentRecord(overrides: Partial<DeploymentRecordData> = {}): Deploy
  * `knowledge_item`. The provider is the simulated one — a real Docker stack is gated separately
  * (`DEPLOYMENT_DOCKER=1`) — so this leg proves the durable path, not a container.
  */
-describe.skipIf(databaseUrl === '')('the alert consumer <-> postgres', () => {
+const gate = integrationGate(['DATABASE_URL']);
+
+describe.skipIf(!gate.enabled)('the alert consumer <-> postgres', () => {
   let pool!: ReturnType<typeof createPool>;
   let eventLog!: PostgresEventLog;
   let deployments!: PostgresDeploymentStore;

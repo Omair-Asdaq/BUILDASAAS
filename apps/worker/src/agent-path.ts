@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
@@ -105,7 +106,8 @@ function required(env: NodeJS.ProcessEnv, name: string): string {
   return value;
 }
 
-function readList(value: string | undefined): string[] {
+/** Splits a comma-separated env value into trimmed, non-empty entries. Shared by every loader here. */
+export function readList(value: string | undefined): string[] {
   return (value ?? '')
     .split(',')
     .map((entry) => entry.trim())
@@ -131,6 +133,11 @@ function parseChecks(raw: string | undefined, name: string): AgentPathCheck[] {
     throw new Error(`${name} must be a JSON array of {"name","command"}`);
   }
   return parsed.map((entry) => {
+    // Each entry is cast below, so it must be an object first: a `null` entry would be dereferenced
+    // rather than refused, which is a crash at boot in place of a message.
+    if (typeof entry !== 'object' || entry === null) {
+      throw new Error(`${name}: every check must be an object of {"name","command"}`);
+    }
     const check = entry as { name?: unknown; command?: unknown };
     if (typeof check.name !== 'string' || check.name.trim() === '') {
       throw new Error(`${name}: every check needs a name`);
@@ -174,10 +181,23 @@ export function loadAgentPathWorkerConfig(
   };
 }
 
-/** A filesystem segment safe to interpolate into a path: a run id is untrusted input. */
-function safeSegment(runId: string): string {
+/** How much of the readable (sanitized) run id is kept ahead of its digest. */
+const RUN_SEGMENT_PREFIX_MAX = 96;
+/** How many runs' paths are held before the oldest is evicted (see `createAgentPathHandlers`). */
+export const MAX_TRACKED_AGENT_PATH_RUNS = 256;
+
+/**
+ * The filesystem segment for a run id: safe to interpolate into a path, and **injective**.
+ *
+ * Sanitizing alone is not injective — `run/1` and `run_1` both collapse to `run_1` — so two distinct
+ * runs would be given the same directory and share one workspace. A short digest of the **raw** id is
+ * appended, so distinct ids map to distinct segments while the readable prefix is preserved.
+ */
+export function runWorkspaceSegment(runId: string): string {
   const safe = runId.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+$/, '');
-  return safe === '' ? 'run' : safe.slice(0, 128);
+  const prefix = safe === '' ? 'run' : safe.slice(0, RUN_SEGMENT_PREFIX_MAX);
+  const digest = createHash('sha256').update(runId).digest('hex').slice(0, 16);
+  return `${prefix}-${digest}`;
 }
 
 /**
@@ -200,7 +220,8 @@ export function createAgentPathHandlers(
       throw new Error(`agent path: stage params for run '${runId}' must carry a non-empty 'spec'`);
     }
     const projectId = typeof params.projectId === 'string' ? params.projectId : undefined;
-    const runRoot = join(config.root, 'runs', safeSegment(runId));
+    // Injective (see `runWorkspaceSegment`), so two distinct runs never share a workspace.
+    const runRoot = join(config.root, 'runs', runWorkspaceSegment(runId));
     const workspaceDir = join(runRoot, 'workspace');
     // The path snapshots the workspace before its first write, and a snapshot of a directory that
     // does not exist is an error rather than an empty baseline — so the directory is created here.
@@ -226,15 +247,27 @@ export function createAgentPathHandlers(
       ...(projectId === undefined ? {} : { projectId }),
       ...(ports.memory === undefined ? {} : { memory: ports.memory }),
     });
+    // A worker serves an unbounded number of runs, so the per-run cache is bounded rather than
+    // growing for the life of the process. The oldest entry is evicted once the cap is reached; a run
+    // whose entry is evicted mid-flight rebuilds a fresh path on its next stage, which is a lost
+    // session rather than a wrong one.
+    if (paths.size >= MAX_TRACKED_AGENT_PATH_RUNS) {
+      const oldest = paths.keys().next().value;
+      if (oldest !== undefined) {
+        paths.delete(oldest);
+      }
+    }
     paths.set(runId, built);
     return built;
   };
 
+  // Each `run` is async so a synchronous failure inside `pathFor` (a missing spec, a bad run id)
+  // becomes a rejected promise, which is what every caller's `.catch` expects.
   return {
-    plan: { run: (context) => pathFor(context.runId, context.params).handlers.plan.run(context) },
-    code: { run: (context) => pathFor(context.runId, context.params).handlers.code.run(context) },
-    test: { run: (context) => pathFor(context.runId, context.params).handlers.test.run(context) },
-    review: { run: (context) => pathFor(context.runId, context.params).handlers.review.run(context) },
+    plan: { run: async (context) => pathFor(context.runId, context.params).handlers.plan.run(context) },
+    code: { run: async (context) => pathFor(context.runId, context.params).handlers.code.run(context) },
+    test: { run: async (context) => pathFor(context.runId, context.params).handlers.test.run(context) },
+    review: { run: async (context) => pathFor(context.runId, context.params).handlers.review.run(context) },
   };
 }
 
@@ -305,15 +338,20 @@ export interface ModelEnv {
 const REQUIRED_PROVIDER_VARS = ['API_KEY', 'BASE_URL', 'NAME'] as const;
 
 function readModelGroup(env: NodeJS.ProcessEnv, prefix: string): ModelEnv | undefined {
+  const providerVar = `${prefix}PROVIDER`;
   const required = REQUIRED_PROVIDER_VARS.map((suffix) => `${prefix}${suffix}`);
-  const present = required.filter((name) => (env[name] ?? '').trim() !== '');
+  const isSet = (name: string): boolean => (env[name] ?? '').trim() !== '';
+  const present = [...required, providerVar].filter(isSet);
   if (present.length === 0) {
     return undefined;
   }
-  if (present.length < required.length) {
-    // `PROVIDER` is the one optional member (`openai` by default); the other three are the group.
+  const missing = required.filter((name) => !isSet(name));
+  if (missing.length > 0) {
+    // `PROVIDER` is the one optional member (`openai` by default); the other three are the group. A
+    // set-but-incomplete group — including `PROVIDER` alone — is refused rather than treated as "no
+    // second provider": a half-configured group is not a state a review can be argued from.
     throw new Error(
-      `${prefix}* must be configured as a group — ${required.join(', ')} (and optionally ${prefix}PROVIDER) — ` +
+      `${prefix}* must be configured as a group — ${required.join(', ')} (and optionally ${providerVar}) — ` +
         `a partial group is refused (got only ${present.join(', ')}); the key is never echoed`,
     );
   }
@@ -411,10 +449,28 @@ export interface AgentPathRuntimeDeps {
 }
 
 /**
+ * Validates the agent path's model environment **without building any adapter**, so a malformed
+ * `MODEL_*`/`REVIEW_MODEL_*` group can fail the boot before a database pool is opened (a pool that is
+ * opened and then abandoned leaks its connection and keeps the process alive).
+ */
+export function validateAgentPathModelEnv(env: NodeJS.ProcessEnv): void {
+  const coder = readModelGroup(env, 'MODEL_');
+  if (coder === undefined) {
+    throw new Error('MODEL_API_KEY, MODEL_BASE_URL and MODEL_NAME are required when the agent path is configured');
+  }
+  const reviewer = loadReviewModelConfig(env) ?? coder;
+  // Called for its validation only: a bad `MODEL_COST_CAP_USD` is refused here rather than mid-run.
+  void readCostCaps(env, [routeKey(coder.provider, coder.model), routeKey(reviewer.provider, reviewer.model)]);
+}
+
+/**
  * The default ports: two gateways (coder and reviewer, each routed at its own model), the Docker
- * sandbox, Postgres-backed memory. The reviewer's slot uses `REVIEW_MODEL_*` when it is configured
- * and the coder's model otherwise — a declared family that shares a model is still reported "not
- * independent" by the path, so the degraded case cannot pass.
+ * sandbox, Postgres-backed memory.
+ *
+ * When `REVIEW_MODEL_*` is **absent** the reviewer's gateway falls back to the coder's model, so the
+ * reviewer slot's declared family is forced to the coder's. A separately-declared `reviewerFamily`
+ * would otherwise let a coder model pass the path's independence check and review itself; forcing the
+ * family makes the path report "not independent", so the degraded case cannot pass.
  */
 export function defaultAgentPathPorts(
   env: NodeJS.ProcessEnv,
@@ -426,7 +482,11 @@ export function defaultAgentPathPorts(
   if (coder === undefined) {
     throw new Error('MODEL_API_KEY, MODEL_BASE_URL and MODEL_NAME are required when the agent path is configured');
   }
-  const reviewer = loadReviewModelConfig(env) ?? coder;
+  const reviewerModel = loadReviewModelConfig(env);
+  const reviewer = reviewerModel ?? coder;
+  // No `REVIEW_MODEL_*` means the reviewer *is* the coder: the family must say so, or the path's
+  // independence check is satisfied by configuration the run does not follow.
+  const reviewerFamily = reviewerModel === undefined ? config.coderFamily : config.reviewerFamily;
   const caps = readCostCaps(env, [
     routeKey(coder.provider, coder.model),
     routeKey(reviewer.provider, reviewer.model),
@@ -440,7 +500,7 @@ export function defaultAgentPathPorts(
 
   return {
     coder: { family: config.coderFamily, tier, model: gateways.coder },
-    reviewer: { family: config.reviewerFamily, tier, model: gateways.reviewer },
+    reviewer: { family: reviewerFamily, tier, model: gateways.reviewer },
     policy: deps.policy,
     // The guard root, so a check's workspace (under `<root>/runs/<runId>/workspace`) can be mounted;
     // without it every request that carries a workspace is refused before a container starts.

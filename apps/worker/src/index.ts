@@ -42,7 +42,9 @@ export function buildProcessor(
   jobs: ProcessorJobs = {},
 ): (data: WorkflowJobData<RunRequest>, jobName?: string, attempt?: number) => Promise<void> {
   return async (data, jobName, attempt) => {
-    const named = jobName === undefined ? undefined : jobs[jobName];
+    // Own-property lookup only: `jobs['constructor']` (or 'toString') reads through the prototype
+    // chain and would resolve a truthy non-job, so a job name that names nothing must not.
+    const named = jobName === undefined || !Object.hasOwn(jobs, jobName) ? undefined : jobs[jobName];
     if (named !== undefined) {
       await named();
       return;

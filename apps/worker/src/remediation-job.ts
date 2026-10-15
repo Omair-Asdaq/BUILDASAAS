@@ -18,8 +18,10 @@ import type {
   RemediationKnowledgeEntry,
   RemediationKnowledgeSink,
   RemediationReport,
+  RollbackAction,
   Verification,
 } from '@buildasaas/operations';
+import { AGENT_PATH_STAGE_SPECS } from '@buildasaas/runtime';
 import type { Authorizer, RunRequest, StageSpec } from '@buildasaas/runtime';
 import type { RunKind } from '@buildasaas/shared-types';
 import { BullMqEngine } from '@buildasaas/workflow';
@@ -37,12 +39,9 @@ export const REMEDIATION_ACTOR = 'system:remediation';
  * plan -> code -> test -> review machinery (Phase 3) every other build uses. Nothing here reaches
  * beyond what that path already authorizes for itself.
  */
-export const REMEDIATION_STAGES: readonly StageSpec[] = [
-  { key: 'plan', action: 'read', resource: 'model:planner', retrySafe: true },
-  { key: 'code', action: 'write', resource: 'workspace', retrySafe: false },
-  { key: 'test', action: 'sandbox_exec', resource: 'sandbox:tests', retrySafe: true },
-  { key: 'review', action: 'read', resource: 'model:reviewer', retrySafe: true },
-];
+// Derived from the agent path's own specs rather than copied: a repair run must be authorized to do
+// exactly what the path registers, and a hand-maintained duplicate silently drifts from that.
+export const REMEDIATION_STAGES: readonly StageSpec[] = AGENT_PATH_STAGE_SPECS.map((spec) => ({ ...spec }));
 
 /** The producer steps a repair run needs: the intent row first (R55), then the immutable request. */
 export interface RepairQueue {
@@ -176,8 +175,8 @@ function approvalChecker(deps: RemediationJobDeps): RemediationApprovalChecker {
 function rollbackAction(
   rollback: NonNullable<RemediationJobDeps['rollback']>,
   actor: string,
-): (input: ActionInput) => Promise<ActionOutcome> {
-  return async (input) => {
+): RollbackAction {
+  const action = async (input: ActionInput): Promise<ActionOutcome> => {
     const runId = input.alert.runId;
     if (runId === undefined) {
       return { status: 'refused', detail: 'the alert names no run, so no deployment can be identified' };
@@ -233,6 +232,9 @@ function rollbackAction(
         };
     }
   };
+  // The rollback re-authorizes itself inside `DeploymentService.rollback` (as `rollback`, a live-system
+  // action), so it declares the contract the remediation loop enforces before it will call the port.
+  return Object.assign(action, { liveSystemAuthorized: true as const });
 }
 
 /**

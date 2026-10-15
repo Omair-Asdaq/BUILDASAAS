@@ -32,6 +32,13 @@ export interface GatewayOptions {
  * second provider is a configuration change and not a code change.
  */
 export function buildGateway(config: ModelConfig, options: GatewayOptions = {}): ModelGateway {
+  // A budget enforced against prices that default to zero would never trip: cost would always be 0.
+  // Refuse the combination rather than installing a ceiling that cannot stop anything.
+  if (options.budget !== undefined && options.pricePerMillion === undefined) {
+    throw new Error(
+      'buildGateway: pricePerMillion is required when a budget is enforced — pricing at zero would never trip it',
+    );
+  }
   const transport = options.transport ?? defaultTransport;
   const adapter: ProviderAdapter =
     config.provider === 'anthropic'

@@ -6,11 +6,14 @@ import type { EventSink, RunRequest, StageHandler } from '@buildasaas/runtime';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { buildProcessor } from './index.js';
+import { integrationGate } from './integration.js';
 
 const databaseUrl = process.env.DATABASE_URL ?? '';
 
 /** Real Postgres. The real ledger, the real event log; only the failure is injected. */
-describe.skipIf(databaseUrl === '')('effect integrity <-> postgres', () => {
+const gate = integrationGate(['DATABASE_URL']);
+
+describe.skipIf(!gate.enabled)('effect integrity <-> postgres', () => {
   let pool!: ReturnType<typeof createPool>;
 
   beforeAll(async () => {

@@ -64,8 +64,14 @@ export async function runScheduledMaintenance(
  * Registers the daily repeatable job. Idempotent on the queue side: BullMQ keys repeatables by
  * name and interval, so re-registering does not create duplicates.
  */
-export async function scheduleMaintenance(redisUrl: string, everyMs: number = DAILY_MS): Promise<void> {
-  const engine = new BullMqEngine(redisUrl);
+export async function scheduleMaintenance(
+  redisUrl: string,
+  queueName: string,
+  everyMs: number = DAILY_MS,
+): Promise<void> {
+  // The queue is named, exactly as the other schedulers name theirs: registering on BullMQ's default
+  // queue would place the job where the worker never consumes it.
+  const engine = new BullMqEngine(redisUrl, queueName);
   try {
     await engine.schedule(MAINTENANCE_JOB, { runId: 'memory-maintenance', name: MAINTENANCE_JOB }, everyMs);
   } finally {

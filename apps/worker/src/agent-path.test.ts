@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import type { createPool } from '@buildasaas/memory';
 import { PolicyEngine } from '@buildasaas/policy';
 import { Tracer } from '@buildasaas/observability';
 import type { Span } from '@buildasaas/observability';
@@ -23,8 +24,10 @@ import {
   SandboxAcceptance,
   createAgentPathHandlers,
   createPathGateways,
+  defaultAgentPathPorts,
   loadAgentPathWorkerConfig,
   loadReviewModelConfig,
+  runWorkspaceSegment,
 } from './agent-path.js';
 import type { AgentPathPorts, AgentPathWorkerConfig, ModelEnv } from './agent-path.js';
 
@@ -151,6 +154,13 @@ describe('agent-path worker configuration', () => {
     ).toThrow(/needs a non-empty command array/);
   });
 
+  it('refuses a null check entry instead of dereferencing it', () => {
+    const base = { AGENT_PATH_ROOT: '.', AGENT_PATH_IMAGE: 'node:20' };
+    expect(() => loadAgentPathWorkerConfig({ ...base, AGENT_PATH_CHECKS: '[null]' })).toThrow(
+      /every check must be an object/,
+    );
+  });
+
   it('requires a declared coder and reviewer family — neither is inferred', () => {
     const base = {
       AGENT_PATH_ROOT: '.',
@@ -217,7 +227,7 @@ describe('a run through the wired stages', () => {
     expect(reviewed.detail).toContain('accepted');
 
     // The coder wrote into the run's own directory, which is what keeps two runs apart.
-    const written = join(settings.root, 'runs', 'run-1', 'workspace', 'src', 'a.ts');
+    const written = join(settings.root, 'runs', runWorkspaceSegment('run-1'), 'workspace', 'src', 'a.ts');
     expect(existsSync(written)).toBe(true);
     expect(readFileSync(written, 'utf8')).toBe('first');
   });
@@ -231,13 +241,25 @@ describe('a run through the wired stages', () => {
     await handlers.plan.run(context('run-b'));
     await handlers.code.run(context('run-b'));
 
-    expect(existsSync(join(settings.root, 'runs', 'run-a', 'workspace', 'src', 'a.ts'))).toBe(true);
-    expect(existsSync(join(settings.root, 'runs', 'run-b', 'workspace', 'src', 'a.ts'))).toBe(true);
+    expect(
+      existsSync(join(settings.root, 'runs', runWorkspaceSegment('run-a'), 'workspace', 'src', 'a.ts')),
+    ).toBe(true);
+    expect(
+      existsSync(join(settings.root, 'runs', runWorkspaceSegment('run-b'), 'workspace', 'src', 'a.ts')),
+    ).toBe(true);
   });
 
-  it('refuses a run whose stage params carry no specification', () => {
+  it('gives run ids that sanitize to the same segment distinct directories', () => {
+    // `run/1` and `run_1` both sanitize to `run_1`; without the digest they would share one workspace.
+    expect(runWorkspaceSegment('run/1')).not.toBe(runWorkspaceSegment('run_1'));
+    expect(runWorkspaceSegment('run/1')).not.toContain('/');
+  });
+
+  it('refuses a run whose stage params carry no specification, as a rejection', async () => {
     const handlers = createAgentPathHandlers(config(), ports());
-    expect(() => handlers.plan.run(context('run-1', ''))).toThrow(/must carry a non-empty 'spec'/);
+    // The handler is async, so a synchronous failure inside it is a rejected promise — not an
+    // exception that escapes `.catch` callers.
+    await expect(handlers.plan.run(context('run-1', ''))).rejects.toThrow(/must carry a non-empty 'spec'/);
   });
 });
 
@@ -265,8 +287,8 @@ describe('the acceptance leg scores the run’s own tree', () => {
     const seen = runner.runs
       .filter((entry) => entry.command[1] === 'acceptance.mjs')
       .map((entry) => entry.workspace);
-    const a = join(settings.root, 'runs', 'run-a', 'workspace');
-    const b = join(settings.root, 'runs', 'run-b', 'workspace');
+    const a = join(settings.root, 'runs', runWorkspaceSegment('run-a'), 'workspace');
+    const b = join(settings.root, 'runs', runWorkspaceSegment('run-b'), 'workspace');
     expect(seen.length).toBeGreaterThan(0);
     // Neither run may score the other's tree, and neither may score no tree at all: the shared
     // instance ran every case with no mount, which made the verdict a statement about the image.
@@ -294,8 +316,8 @@ describe('the acceptance leg scores the run’s own tree', () => {
       handlers.plan.run(context('run-b')).then(() => handlers.code.run(context('run-b'))),
     ]).then(() => {
       expect(built).toEqual([
-        join(settings.root, 'runs', 'run-a', 'workspace'),
-        join(settings.root, 'runs', 'run-b', 'workspace'),
+        join(settings.root, 'runs', runWorkspaceSegment('run-a'), 'workspace'),
+        join(settings.root, 'runs', runWorkspaceSegment('run-b'), 'workspace'),
       ]);
     });
   });
@@ -327,6 +349,13 @@ describe('the reviewer model group (Phase 3b)', () => {
     expect(() =>
       loadReviewModelConfig({ REVIEW_MODEL_BASE_URL: 'https://x', REVIEW_MODEL_NAME: 'm' }),
     ).toThrow(/must be configured as a group/);
+  });
+
+  it('refuses a PROVIDER-only group instead of treating it as unconfigured', () => {
+    // `REVIEW_MODEL_PROVIDER` alone is a set-but-incomplete group, not "no second provider".
+    expect(() => loadReviewModelConfig({ REVIEW_MODEL_PROVIDER: 'anthropic' })).toThrow(
+      /must be configured as a group/,
+    );
   });
 
   it('never echoes the key when it refuses the group', () => {
@@ -429,6 +458,47 @@ describe('the reviewer route is wired to the reviewer’s model (Phase L1)', () 
       `release:${route}`,
       `reconcile:${route}`,
     ]);
+  });
+});
+
+describe('the default reviewer slot cannot review with the coder’s model (Phase L1)', () => {
+  const modelEnv = {
+    MODEL_API_KEY: 'k',
+    MODEL_BASE_URL: 'https://api.commandcode.ai',
+    MODEL_NAME: 'coder-model',
+  };
+
+  function deps(): { pool: ReturnType<typeof createPool>; policy: PolicyEngine } {
+    return {
+      pool: {} as unknown as ReturnType<typeof createPool>,
+      policy: new PolicyEngine({ allowedActions: [] }),
+    };
+  }
+
+  it('forces the reviewer family to the coder’s when REVIEW_MODEL_* is absent', () => {
+    const settings = config();
+    const ports = defaultAgentPathPorts(modelEnv, deps(), settings);
+    // The reviewer gateway falls back to the coder's model, so the slot must not claim a separate
+    // family: otherwise a coder model passes the independence check and reviews itself.
+    expect(ports.coder.family).toBe(settings.coderFamily);
+    expect(ports.reviewer.family).toBe(settings.coderFamily);
+  });
+
+  it('keeps the declared reviewer family when REVIEW_MODEL_* is configured', () => {
+    const settings = config();
+    const ports = defaultAgentPathPorts(
+      {
+        ...modelEnv,
+        REVIEW_MODEL_API_KEY: 'rk',
+        REVIEW_MODEL_BASE_URL: 'https://api.anthropic.com',
+        REVIEW_MODEL_NAME: 'reviewer-model',
+        REVIEW_MODEL_PROVIDER: 'anthropic',
+      },
+      deps(),
+      settings,
+    );
+    expect(ports.coder.family).toBe(settings.coderFamily);
+    expect(ports.reviewer.family).toBe(settings.reviewerFamily);
   });
 });
 

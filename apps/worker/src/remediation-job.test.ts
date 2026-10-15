@@ -6,6 +6,7 @@ import type {
   PostgresEventLog,
 } from '@buildasaas/memory';
 import { PolicyEngine } from '@buildasaas/policy';
+import { AGENT_PATH_STAGE_SPECS } from '@buildasaas/runtime';
 import { describe, expect, it } from 'vitest';
 
 import { REMEDIATION_STAGES, runAlertRemediation } from './remediation-job.js';
@@ -85,6 +86,11 @@ function base(log: FakeLog): RemediationJobDeps {
 }
 
 describe('the alert consumer wiring', () => {
+  it('derives its stages from the agent path’s own specs, not a copy that can drift', () => {
+    expect(REMEDIATION_STAGES).toEqual([...AGENT_PATH_STAGE_SPECS]);
+    expect(REMEDIATION_STAGES.map((stage) => stage.key)).toEqual(['plan', 'code', 'test', 'review']);
+  });
+
   it('recommends only when no rollback or repair path is wired', async () => {
     const log = new FakeLog();
     await log.raise('span.error', 'span.error: code');

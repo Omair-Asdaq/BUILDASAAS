@@ -3,6 +3,12 @@ import type { RunKind } from '@buildasaas/shared-types';
 /**
  * The stage sequence for each run kind. This is data, not logic: the orchestrator plans from it and
  * the control path (dispatch → independent review → gate) is unchanged.
+ *
+ * These names are **aspirational**, not a registry of wired handlers: most name no handler anywhere in
+ * the repository. The one run kind whose stages are actually implemented is `build`, whose handler
+ * registry is the agent path's `plan`/`code`/`test`/`review` (see `@buildasaas/runtime`'s
+ * `AGENT_PATH_STAGE_SPECS`); the rest are a roadmap and a caller must not assume a handler exists for
+ * them — a missing handler fails loudly rather than being skipped.
  */
 export const STAGE_SEQUENCES: Record<RunKind, readonly string[]> = {
   research: ['scope', 'collect', 'normalize', 'score'],

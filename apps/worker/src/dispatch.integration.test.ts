@@ -6,6 +6,7 @@ import { BullMqEngine, createWorker } from '@buildasaas/workflow';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import { buildProcessor } from './index.js';
+import { integrationGate } from './integration.js';
 
 const databaseUrl = process.env.DATABASE_URL ?? '';
 const redisUrl = process.env.REDIS_URL ?? '';
@@ -19,7 +20,9 @@ const QUEUE = `buildasaas-dispatch-${Date.now()}`;
  * was chosen for: between enqueue and consume the producer has written nothing, and the run still
  * completes. That test fails on the rejected design, where the worker re-reads a projection.
  */
-describe.skipIf(databaseUrl === '' || redisUrl === '')('run dispatch <-> postgres + redis', () => {
+const gate = integrationGate(['DATABASE_URL', 'REDIS_URL']);
+
+describe.skipIf(!gate.enabled)('run dispatch <-> postgres + redis', () => {
   let pool: ReturnType<typeof createPool>;
   let engine: BullMqEngine<RunRequest> | undefined;
   let worker: ReturnType<typeof createWorker<RunRequest>> | undefined;

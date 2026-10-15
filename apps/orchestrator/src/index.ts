@@ -112,10 +112,23 @@ export interface AgentExecutorOptions {
  */
 export function buildAgentExecutor(
   deps: Omit<RunExecutorDeps, 'tracer' | 'orchestrator'>,
-  worker: RosterExecutor = echoWorker,
+  worker?: RosterExecutor,
   options: AgentExecutorOptions = {},
 ): RunExecutor {
-  const mesh = options.mesh ?? meshFromRoster(worker, { resolveProvenance: deps.resolveProvenance });
+  const reviewScore = options.verifierScore ?? 0.8;
+  // The default (placeholder) roster worker must answer a review dispatch with a score. Without one
+  // the orchestrator's own verifier would stand in, which is a *self*-review and is refused (Phase
+  // 3b) — so the app's default wiring would never accept a stage. A real deployment replaces this
+  // worker; the score it returns is what makes the dispatched reviewer an actual reviewer.
+  const rosterWorker: RosterExecutor =
+    worker ??
+    ((card, skillId, payload) =>
+      Promise.resolve(
+        skillId === 'review-artifact'
+          ? { by: card.id, skillId, payload, score: reviewScore }
+          : { by: card.id, skillId, payload },
+      ));
+  const mesh = options.mesh ?? meshFromRoster(rosterWorker, { resolveProvenance: deps.resolveProvenance });
   const orchestrator = new Orchestrator(mesh, fixedVerifier(options.verifierScore ?? 0.8), {
     ...(options.memory === undefined ? {} : { memory: options.memory }),
     ...(options.projectId === undefined ? {} : { projectId: options.projectId }),
