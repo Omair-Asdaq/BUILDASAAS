@@ -1,0 +1,233 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import type { ApprovalRecord } from '@buildasaas/approvals';
+import { ApprovalSchema, RunListSchema, RunSchema } from '@buildasaas/contracts';
+
+import { createApp } from './app.js';
+import { InMemoryControlPlane } from './fakes.js';
+
+const TOKEN = 'a-test-token-that-is-long-enough';
+const auth = { Authorization: `Bearer ${TOKEN}` };
+const json = { ...auth, 'Content-Type': 'application/json' };
+const stage = { key: 'build', action: 'sandbox_exec', resource: 'repo' };
+
+function approval(overrides: Partial<ApprovalRecord> = {}): ApprovalRecord {
+  return {
+    id: 'ap-1',
+    runId: 'run-1',
+    stageId: 'approve:deploy',
+    gateKey: 'deploy',
+    operations: ['deploy release r1 to staging'],
+    requiredRoles: [],
+    raisedAt: Date.now() - 500,
+    decidedAt: null,
+    outcome: null,
+    actor: null,
+    role: null,
+    rationale: null,
+    latencyMs: null,
+    ...overrides,
+  };
+}
+
+let plane: InMemoryControlPlane;
+let app: ReturnType<typeof createApp>;
+
+function build(roles: string[] = []): void {
+  app = createApp(plane.deps(), {
+    token: TOKEN,
+    operator: 'operator',
+    operatorRoles: roles,
+    corsOrigin: null,
+    streamPollMs: 100,
+  });
+}
+
+beforeEach(() => {
+  plane = new InMemoryControlPlane();
+  build();
+});
+
+describe('authentication', () => {
+  it('refuses every route without the token, except health', async () => {
+    expect((await app.request('/api/health')).status).toBe(200);
+    for (const path of ['/api/runs', '/api/approvals', '/api/kill-switch', '/api/alerts', '/api/stream']) {
+      expect((await app.request(path)).status, path).toBe(401);
+      expect((await app.request(path, { headers: { Authorization: 'Bearer wrong' } })).status, path).toBe(401);
+    }
+  });
+
+  it('accepts a query token only on the stream', async () => {
+    expect((await app.request(`/api/runs?token=${TOKEN}`)).status).toBe(401);
+  });
+
+  it('reports not-ready as 503 rather than ok', async () => {
+    app = createApp(
+      { ...plane.deps(), ready: () => Promise.reject(new Error('db down')) },
+      { token: TOKEN, operator: 'operator', operatorRoles: [], corsOrigin: null, streamPollMs: 100 },
+    );
+    expect((await app.request('/api/health')).status).toBe(503);
+  });
+});
+
+describe('runs', () => {
+  it('starts a run as the operator, never as a caller-named actor', async () => {
+    const created = await app.request('/api/runs', {
+      method: 'POST',
+      headers: json,
+      body: JSON.stringify({ kind: 'build', stages: [stage] }),
+    });
+    expect(created.status).toBe(202);
+    const { runId } = (await created.json()) as { runId: string };
+    expect(plane.started[0]?.actor).toBe('operator');
+
+    const spoofed = await app.request('/api/runs', {
+      method: 'POST',
+      headers: json,
+      body: JSON.stringify({ kind: 'build', stages: [stage], actor: 'admin' }),
+    });
+    expect(spoofed.status).toBe(400);
+
+    const listed = RunListSchema.parse(await (await app.request('/api/runs', { headers: auth })).json());
+    expect(listed.runs.map((run) => run.runId)).toEqual([runId]);
+    const one = RunSchema.parse(await (await app.request(`/api/runs/${runId}`, { headers: auth })).json());
+    expect(one.status).toBe('pending');
+  });
+
+  it('refuses a repeated run id instead of enqueueing it twice', async () => {
+    const body = JSON.stringify({ runId: 'run-x', kind: 'build', stages: [stage] });
+    expect((await app.request('/api/runs', { method: 'POST', headers: json, body })).status).toBe(202);
+    expect((await app.request('/api/runs', { method: 'POST', headers: json, body })).status).toBe(409);
+    expect(plane.started).toHaveLength(1);
+  });
+
+  it('answers 404 for an unknown run, never a synthesized pending', async () => {
+    expect((await app.request('/api/runs/nope', { headers: auth })).status).toBe(404);
+    expect((await app.request('/api/runs/nope/events', { headers: auth })).status).toBe(404);
+  });
+
+  it('refuses malformed bodies and filters', async () => {
+    expect((await app.request('/api/runs', { method: 'POST', headers: json, body: '{' })).status).toBe(400);
+    expect((await app.request('/api/runs?status=done', { headers: auth })).status).toBe(400);
+    expect((await app.request('/api/runs?limit=-1', { headers: auth })).status).toBe(400);
+  });
+
+  it("returns only the run's own events", async () => {
+    await plane.startRun({ runId: 'run-1', actor: 'operator', kind: 'build', stages: [] });
+    await plane.append({ actor: 'system', type: 'stage.succeeded', payload: { runId: 'run-1' } });
+    await plane.append({ actor: 'system', type: 'stage.succeeded', payload: { runId: 'run-2' } });
+    const body = (await (await app.request('/api/runs/run-1/events', { headers: auth })).json()) as {
+      events: { seq: number }[];
+    };
+    expect(body.events.map((event) => event.seq)).toEqual([1]);
+  });
+});
+
+describe('approvals', () => {
+  const decide = (id: string, body: unknown): Promise<Response> =>
+    Promise.resolve(
+      app.request(`/api/approvals/${id}/decision`, { method: 'POST', headers: json, body: JSON.stringify(body) }),
+    );
+
+  it('decides once, records it in the audit chain, and answers 409 to a second decision', async () => {
+    plane.approvalRecords.set('ap-1', approval());
+    const pending = (await (await app.request('/api/approvals', { headers: auth })).json()) as { approvals: unknown[] };
+    expect(pending.approvals).toHaveLength(1);
+
+    const first = await decide('ap-1', { outcome: 'approved' });
+    expect(first.status).toBe(200);
+    const decided = ApprovalSchema.parse(await first.json());
+    expect(decided).toMatchObject({ outcome: 'approved', actor: 'operator' });
+    expect(plane.eventRows.at(-1)).toMatchObject({ type: 'approval.decided', actor: 'operator' });
+
+    expect((await decide('ap-1', { outcome: 'denied', rationale: 'changed my mind' })).status).toBe(409);
+    expect(plane.getApproval('ap-1')?.outcome).toBe('approved');
+  });
+
+  it('requires a rationale to deny', async () => {
+    plane.approvalRecords.set('ap-1', approval());
+    expect((await decide('ap-1', { outcome: 'denied' })).status).toBe(400);
+    expect(plane.getApproval('ap-1')?.decidedAt).toBeNull();
+  });
+
+  it('refuses a role-restricted approval the operator holds no role for, and allows it with the role', async () => {
+    plane.approvalRecords.set('ap-1', approval({ requiredRoles: ['deployer'] }));
+    expect((await decide('ap-1', { outcome: 'approved' })).status).toBe(403);
+    expect(plane.getApproval('ap-1')?.decidedAt).toBeNull();
+
+    build(['deployer']);
+    const allowed = await decide('ap-1', { outcome: 'approved' });
+    expect(allowed.status).toBe(200);
+    expect(ApprovalSchema.parse(await allowed.json()).role).toBe('deployer');
+  });
+
+  it('answers 404 for an unknown approval', async () => {
+    expect((await decide('missing', { outcome: 'approved' })).status).toBe(404);
+  });
+});
+
+describe('kill switch', () => {
+  it('sets a switch, audits it, and validates the scope reference', async () => {
+    const put = (body: unknown): Promise<Response> =>
+      Promise.resolve(app.request('/api/kill-switch', { method: 'PUT', headers: json, body: JSON.stringify(body) }));
+    expect((await put({ scope: 'product', enabled: true, reason: 'stop' })).status).toBe(400);
+    const set = await put({ scope: 'global', enabled: true, reason: 'incident' });
+    expect(set.status).toBe(200);
+    expect(plane.eventRows.at(-1)).toMatchObject({ type: 'kill_switch.set', payload: { enabled: true } });
+    const listed = (await (await app.request('/api/kill-switch', { headers: auth })).json()) as {
+      switches: { enabled: boolean }[];
+    };
+    expect(listed.switches).toHaveLength(1);
+  });
+});
+
+describe('alerts', () => {
+  it('acknowledges an alert once and refuses a non-alert sequence', async () => {
+    const alert = await plane.append({ actor: 'system', type: 'alert.raised', payload: { rule: 'r' } });
+    const other = await plane.append({ actor: 'system', type: 'stage.succeeded', payload: {} });
+    const ack = (seq: number): Promise<Response> =>
+      Promise.resolve(app.request(`/api/alerts/${seq}/ack`, { method: 'POST', headers: auth }));
+
+    expect(await (await ack(alert.seq)).json()).toEqual({ seq: alert.seq, outcome: 'acked' });
+    expect(await (await ack(alert.seq)).json()).toEqual({ seq: alert.seq, outcome: 'already-acked' });
+    expect((await ack(other.seq)).status).toBe(404);
+    expect((await ack(0)).status).toBe(400);
+
+    const unacked = (await (await app.request('/api/alerts?unacked=true', { headers: auth })).json()) as {
+      alerts: unknown[];
+    };
+    expect(unacked.alerts).toHaveLength(0);
+  });
+});
+
+describe('stream', () => {
+  it('delivers events after the resume point, each with its sequence as the SSE id', async () => {
+    await plane.append({ actor: 'system', type: 'a', payload: {} });
+    await plane.append({ actor: 'system', type: 'b', payload: {} });
+    const controller = new AbortController();
+    const response = await app.request(`/api/stream?token=${TOKEN}&since=1`, { signal: controller.signal });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toMatch(/text\/event-stream/);
+
+    const reader = response.body!.getReader();
+    const decoder = new TextDecoder();
+    let text = '';
+    while (!text.includes('id: 2')) {
+      const chunk = await reader.read();
+      if (chunk.done) {
+        break;
+      }
+      const bytes: unknown = chunk.value;
+      text += decoder.decode(bytes as Uint8Array);
+    }
+    controller.abort();
+    await reader.cancel().catch(() => {});
+    expect(text).toContain('event: ready');
+    expect(text).toContain('id: 2');
+    expect(text).not.toContain('id: 1\n');
+  });
+
+  it('refuses a malformed resume point', async () => {
+    expect((await app.request(`/api/stream?token=${TOKEN}&since=abc`)).status).toBe(400);
+  });
+});

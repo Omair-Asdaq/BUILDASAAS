@@ -1,0 +1,50 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  CreateRunBodySchema,
+  DecisionBodySchema,
+  RUN_KINDS,
+  RUN_STATUSES,
+  SetKillSwitchBodySchema,
+} from './index.js';
+
+const stage = { key: 'build', action: 'sandbox_exec', resource: 'repo' };
+
+describe('contracts', () => {
+  it('keeps every persisted run state distinct', () => {
+    expect(RUN_STATUSES).toEqual(['pending', 'running', 'succeeded', 'failed', 'unresolved']);
+  });
+
+  it('accepts a run without an actor and refuses one that names an actor', () => {
+    expect(CreateRunBodySchema.safeParse({ kind: 'build', stages: [stage] }).success).toBe(true);
+    expect(
+      CreateRunBodySchema.safeParse({ kind: 'build', stages: [stage], actor: 'someone-else' }).success,
+    ).toBe(false);
+  });
+
+  it('refuses a run with no stages, an unknown kind, or an id with path characters', () => {
+    expect(CreateRunBodySchema.safeParse({ kind: 'build', stages: [] }).success).toBe(false);
+    expect(CreateRunBodySchema.safeParse({ kind: 'nope', stages: [stage] }).success).toBe(false);
+    expect(
+      CreateRunBodySchema.safeParse({ kind: 'build', runId: '../x', stages: [stage] }).success,
+    ).toBe(false);
+    expect(RUN_KINDS).toContain('build');
+  });
+
+  it('requires a rationale to deny, not to approve', () => {
+    expect(DecisionBodySchema.safeParse({ outcome: 'approved' }).success).toBe(true);
+    expect(DecisionBodySchema.safeParse({ outcome: 'denied' }).success).toBe(false);
+    expect(DecisionBodySchema.safeParse({ outcome: 'denied', rationale: '   ' }).success).toBe(false);
+    expect(DecisionBodySchema.safeParse({ outcome: 'denied', rationale: 'unsafe' }).success).toBe(true);
+    expect(DecisionBodySchema.safeParse({ outcome: 'escalated', rationale: 'x' }).success).toBe(false);
+  });
+
+  it('requires a scope reference exactly when the switch is scoped', () => {
+    const ok = (body: unknown): boolean => SetKillSwitchBodySchema.safeParse(body).success;
+    expect(ok({ scope: 'global', enabled: true, reason: 'stop' })).toBe(true);
+    expect(ok({ scope: 'global', scopeRef: 'p1', enabled: true, reason: 'stop' })).toBe(false);
+    expect(ok({ scope: 'product', enabled: true, reason: 'stop' })).toBe(false);
+    expect(ok({ scope: 'product', scopeRef: 'p1', enabled: false, reason: 'resume' })).toBe(true);
+    expect(ok({ scope: 'global', enabled: true, reason: '' })).toBe(false);
+  });
+});

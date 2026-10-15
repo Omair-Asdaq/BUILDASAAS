@@ -1,0 +1,121 @@
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { serve } from '@hono/node-server';
+import type { ServerType } from '@hono/node-server';
+
+import {
+  PostgresAlertStore,
+  PostgresApprovalStore,
+  PostgresEventLog,
+  PostgresKillSwitchStore,
+  PostgresRunStore,
+  createPool,
+  loadDatabaseUrl,
+  runMigrations,
+} from '@buildasaas/memory';
+import { describeError } from '@buildasaas/observability';
+import { loadQueueConfig, startRun } from '@buildasaas/orchestrator';
+import type { RunRequest } from '@buildasaas/runtime';
+import { BullMqEngine, WORKFLOW_QUEUE, loadRedisUrl } from '@buildasaas/workflow';
+
+import { createApp } from './app.js';
+import { loadApiConfig } from './config.js';
+
+export interface ApiRuntime {
+  readonly server: ServerType;
+  readonly port: number;
+  close(): Promise<void>;
+}
+
+/**
+ * Validates every configuration first, then connects, migrates and listens. A failure after the pool
+ * opens closes what was opened, so a refused boot leaves no connection holding the process alive.
+ */
+export async function bootstrapApi(env: NodeJS.ProcessEnv = process.env): Promise<ApiRuntime> {
+  const config = loadApiConfig(env);
+  const databaseUrl = loadDatabaseUrl(env);
+  const redisUrl = loadRedisUrl(env);
+  const queueConfig = loadQueueConfig(env);
+
+  const pool = createPool(databaseUrl);
+  let engine: BullMqEngine<RunRequest> | undefined;
+  try {
+    await runMigrations(pool);
+    const runs = new PostgresRunStore(pool);
+    const events = new PostgresEventLog(pool);
+    engine = new BullMqEngine<RunRequest>(redisUrl, WORKFLOW_QUEUE, queueConfig, {
+      resolveRunStatus: (runId) => runs.statusOf(runId),
+    });
+    const queue = engine;
+    const app = createApp(
+      {
+        runs,
+        startRun: (request) => startRun(queue, runs, request),
+        events,
+        audit: events,
+        approvals: new PostgresApprovalStore(pool),
+        killSwitch: new PostgresKillSwitchStore(pool),
+        alerts: new PostgresAlertStore(pool),
+        ready: async () => {
+          await pool.query('SELECT 1');
+          return true;
+        },
+      },
+      config,
+    );
+
+    const server = await new Promise<ServerType>((resolveServer, reject) => {
+      const listening = serve({ fetch: app.fetch, port: config.port, hostname: config.host }, () =>
+        resolveServer(listening),
+      );
+      listening.once('error', reject);
+    });
+
+    let closed = false;
+    return {
+      server,
+      port: config.port,
+      close: async () => {
+        if (closed) {
+          return;
+        }
+        closed = true;
+        await new Promise<void>((done) => server.close(() => done()));
+        await queue.close();
+        await pool.end();
+      },
+    };
+  } catch (error) {
+    await engine?.close().catch(() => {});
+    await pool.end().catch(() => {});
+    throw error;
+  }
+}
+
+function isInvokedDirectly(): boolean {
+  const entry = process.argv[1];
+  return entry !== undefined && resolve(entry) === fileURLToPath(import.meta.url);
+}
+
+if (isInvokedDirectly()) {
+  bootstrapApi()
+    .then((runtime) => {
+      console.log(`api listening on port ${runtime.port}`);
+      const shutdown = (): void => {
+        runtime.close().then(
+          () => process.exit(0),
+          (error: unknown) => {
+            console.error(`api: shutdown: ${describeError(error)}`);
+            process.exit(1);
+          },
+        );
+      };
+      process.once('SIGINT', shutdown);
+      process.once('SIGTERM', shutdown);
+    })
+    .catch((error: unknown) => {
+      console.error(`api: ${describeError(error)}`);
+      process.exit(1);
+    });
+}

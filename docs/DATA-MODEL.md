@@ -219,6 +219,13 @@ documented union is refused by the database rather than trusted from a TypeScrip
 by `pg_constraint` existence checks, so applying it to a database whose table already carries the
 constraints is a no-op. See `docs/MEMORY.md`.
 
+Migration `0016_control_plane` (implemented) serves the operator's reads in `apps/api`: an
+`event_log_run ((payload->>'runId'), seq)` index for a run's timeline, `event_log_type (type, seq)`
+for the alert list, a partial `approval_pending` index for the approvals inbox, and a new table
+`alert_ack` — `alert_seq (PK, → event_log.seq) · acked_by · acked_at`. Acknowledging an alert writes
+its own row; the hash-chained `event_log` row that raised the alert is never rewritten. See
+`docs/API.md`.
+
 ## 10. Indexing & retention
 
 - pgvector: HNSW index on `embedding.vector`; cosine distance.

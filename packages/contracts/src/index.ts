@@ -1,0 +1,148 @@
+import { z } from 'zod';
+
+/**
+ * The control plane's wire contract (`apps/api` ↔ `apps/control-ui`). One definition, parsed on both
+ * sides: the server refuses a body that does not match, and the client refuses a response that does
+ * not, so a drift between them is an error rather than a silently wrong screen.
+ */
+
+/** Every persisted run state, kept distinct: `unresolved` is not `failed`, and nothing is "done". */
+export const RUN_STATUSES = ['pending', 'running', 'succeeded', 'failed', 'unresolved'] as const;
+export const RunStatusSchema = z.enum(RUN_STATUSES);
+export type RunStatus = z.infer<typeof RunStatusSchema>;
+
+export const RUN_KINDS = [
+  'research',
+  'concept',
+  'spec',
+  'arch',
+  'build',
+  'verify',
+  'release',
+  'operate',
+  'improve',
+  'portfolio',
+] as const;
+export const RunKindSchema = z.enum(RUN_KINDS);
+
+const Id = z
+  .string()
+  .min(1)
+  .max(200)
+  .regex(/^[A-Za-z0-9._:-]+$/, 'letters, digits and . _ : - only');
+
+export const StageSpecSchema = z.strictObject({
+  key: z.string().min(1).max(200),
+  action: z.string().min(1).max(200),
+  resource: z.string().min(1).max(500),
+  params: z.record(z.string(), z.unknown()).optional(),
+  capability: z.string().min(1).optional(),
+  skillId: z.string().min(1).optional(),
+  retrySafe: z.boolean().optional(),
+  trustLabel: z.enum(['trusted', 'untrusted']).optional(),
+  provenanceId: z.string().min(1).optional(),
+});
+
+/**
+ * A run as the operator submits it. The actor is never part of the body: it is the authenticated
+ * principal, so a caller cannot attribute a run to someone else. `runId` is generated when absent.
+ */
+export const CreateRunBodySchema = z.strictObject({
+  runId: Id.optional(),
+  kind: RunKindSchema,
+  productId: Id.optional(),
+  stages: z.array(StageSpecSchema).min(1).max(100),
+});
+export type CreateRunBody = z.infer<typeof CreateRunBodySchema>;
+
+export const RunSchema = z.object({
+  runId: z.string(),
+  kind: z.string(),
+  actor: z.string(),
+  productId: z.string().nullable(),
+  status: RunStatusSchema,
+  attempt: z.number().int().nullable(),
+  reason: z.string().nullable(),
+  requestedAt: z.string(),
+  startedAt: z.string().nullable(),
+  finishedAt: z.string().nullable(),
+});
+export type Run = z.infer<typeof RunSchema>;
+
+export const EventSchema = z.object({
+  seq: z.number().int(),
+  actor: z.string(),
+  type: z.string(),
+  payload: z.unknown(),
+  at: z.string(),
+});
+export type Event = z.infer<typeof EventSchema>;
+
+export const ApprovalSchema = z.object({
+  id: z.string(),
+  runId: z.string(),
+  stageId: z.string(),
+  gateKey: z.string(),
+  /** The exact operations being approved — never a summary (Lies-in-the-Loop defense). */
+  operations: z.array(z.string()),
+  requiredRoles: z.array(z.string()),
+  raisedAt: z.number(),
+  decidedAt: z.number().nullable(),
+  outcome: z.enum(['approved', 'denied', 'edited', 'escalated']).nullable(),
+  actor: z.string().nullable(),
+  role: z.string().nullable(),
+  rationale: z.string().nullable(),
+  latencyMs: z.number().nullable(),
+});
+export type Approval = z.infer<typeof ApprovalSchema>;
+
+/** A denial must say why; an approval may. */
+export const DecisionBodySchema = z.discriminatedUnion('outcome', [
+  z.strictObject({ outcome: z.literal('approved'), rationale: z.string().max(4000).default('') }),
+  z.strictObject({ outcome: z.literal('denied'), rationale: z.string().trim().min(1).max(4000) }),
+]);
+export type DecisionBody = z.infer<typeof DecisionBodySchema>;
+
+export const KillSwitchScopeSchema = z.enum(['global', 'product', 'agent']);
+export const KillSwitchSchema = z.object({
+  id: z.string(),
+  scope: KillSwitchScopeSchema,
+  scopeRef: z.string().nullable(),
+  enabled: z.boolean(),
+  reason: z.string(),
+  at: z.string(),
+});
+export type KillSwitch = z.infer<typeof KillSwitchSchema>;
+
+/** `global` has no reference; `product` and `agent` must name one. */
+export const SetKillSwitchBodySchema = z
+  .strictObject({
+    scope: KillSwitchScopeSchema,
+    scopeRef: z.string().min(1).max(200).nullable().default(null),
+    enabled: z.boolean(),
+    reason: z.string().trim().min(1).max(2000),
+  })
+  .refine((body) => (body.scope === 'global') === (body.scopeRef === null), {
+    message: 'scopeRef is required for product/agent switches and must be null for global',
+    path: ['scopeRef'],
+  });
+export type SetKillSwitchBody = z.infer<typeof SetKillSwitchBodySchema>;
+
+export const AlertSchema = z.object({
+  seq: z.number().int(),
+  at: z.string(),
+  alert: z.unknown(),
+  ackedBy: z.string().nullable(),
+  ackedAt: z.string().nullable(),
+});
+export type Alert = z.infer<typeof AlertSchema>;
+
+export const ErrorSchema = z.object({ error: z.string(), issues: z.array(z.unknown()).optional() });
+export type ApiError = z.infer<typeof ErrorSchema>;
+
+export const RunListSchema = z.object({ runs: z.array(RunSchema) });
+export const EventListSchema = z.object({ events: z.array(EventSchema) });
+export const ApprovalListSchema = z.object({ approvals: z.array(ApprovalSchema) });
+export const KillSwitchListSchema = z.object({ switches: z.array(KillSwitchSchema) });
+export const AlertListSchema = z.object({ alerts: z.array(AlertSchema) });
+export const CreatedRunSchema = z.object({ runId: z.string() });

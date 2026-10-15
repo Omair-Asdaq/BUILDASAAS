@@ -1,0 +1,281 @@
+import { randomUUID } from 'node:crypto';
+
+import { Hono } from 'hono';
+import type { Context } from 'hono';
+import { cors } from 'hono/cors';
+import { streamSSE } from 'hono/streaming';
+import type { z } from 'zod';
+
+import { authorizeDecision } from '@buildasaas/approvals';
+import {
+  CreateRunBodySchema,
+  DecisionBodySchema,
+  RunStatusSchema,
+  SetKillSwitchBodySchema,
+} from '@buildasaas/contracts';
+import type { StageSpecSchema } from '@buildasaas/contracts';
+import type { ChainedEvent } from '@buildasaas/memory';
+import { describeError } from '@buildasaas/observability';
+import type { RunRequest, StageSpec } from '@buildasaas/runtime';
+
+import { bearerToken, tokenMatches } from './auth.js';
+import type { ApiConfig } from './config.js';
+import type { ApiDeps } from './ports.js';
+
+type AppConfig = Pick<ApiConfig, 'token' | 'operator' | 'operatorRoles' | 'corsOrigin' | 'streamPollMs'>;
+
+/** How many events one SSE poll delivers; a backlog drains over successive polls. */
+const STREAM_BATCH = 200;
+
+function toEvent(event: ChainedEvent): { seq: number; actor: string; type: string; payload: unknown; at: string } {
+  return { seq: event.seq, actor: event.actor, type: event.type, payload: event.payload, at: event.at };
+}
+
+/** zod's optionals are `T | undefined`; `StageSpec`'s are absent-or-`T` (exactOptionalPropertyTypes). */
+function toStageSpec(stage: z.infer<typeof StageSpecSchema>): StageSpec {
+  return {
+    key: stage.key,
+    action: stage.action,
+    resource: stage.resource,
+    ...(stage.params === undefined ? {} : { params: stage.params }),
+    ...(stage.capability === undefined ? {} : { capability: stage.capability }),
+    ...(stage.skillId === undefined ? {} : { skillId: stage.skillId }),
+    ...(stage.retrySafe === undefined ? {} : { retrySafe: stage.retrySafe }),
+    ...(stage.trustLabel === undefined ? {} : { trustLabel: stage.trustLabel }),
+    ...(stage.provenanceId === undefined ? {} : { provenanceId: stage.provenanceId }),
+  };
+}
+
+async function parseBody<S extends z.ZodType>(
+  c: Context,
+  schema: S,
+): Promise<{ ok: true; value: z.infer<S> } | { ok: false; response: Response }> {
+  let raw: unknown;
+  try {
+    raw = await c.req.json();
+  } catch {
+    return { ok: false, response: c.json({ error: 'body must be JSON' }, 400) };
+  }
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success) {
+    return { ok: false, response: c.json({ error: 'invalid body', issues: parsed.error.issues }, 400) };
+  }
+  return { ok: true, value: parsed.data };
+}
+
+function positiveInt(raw: string | undefined, fallback: number): number | null {
+  if (raw === undefined || raw === '') {
+    return fallback;
+  }
+  return /^\d+$/.test(raw) ? Number(raw) : null;
+}
+
+/**
+ * The control plane over HTTP. Every route except `/api/health` requires the bearer token; every
+ * mutation acts as the configured operator and is appended to the hash-chained log, so the audit
+ * trail of "who flipped the kill switch" is the same chain that records what the engine did.
+ */
+export function createApp(deps: ApiDeps, config: AppConfig): Hono {
+  const app = new Hono();
+  const resolveRoles = (actor: string): string[] => (actor === config.operator ? config.operatorRoles : []);
+
+  if (config.corsOrigin !== null) {
+    app.use('/api/*', cors({ origin: config.corsOrigin, allowHeaders: ['Authorization', 'Content-Type'] }));
+  }
+
+  app.get('/api/health', async (c) => {
+    const ready = deps.ready === undefined ? true : await deps.ready().catch(() => false);
+    return c.json({ ok: ready }, ready ? 200 : 503);
+  });
+
+  app.use('/api/*', async (c, next) => {
+    // EventSource cannot set headers, so the stream alone also accepts `?token=`. That puts the token
+    // in a URL, which is acceptable only because the API is local and single-operator (docs/API.md).
+    const presented =
+      bearerToken(c.req.header('Authorization')) ??
+      (c.req.path === '/api/stream' ? (c.req.query('token') ?? null) : null);
+    if (!tokenMatches(presented, config.token)) {
+      return c.json({ error: 'unauthorized' }, 401);
+    }
+    await next();
+    return undefined;
+  });
+
+  app.onError((error, c) => {
+    // Never the stack, and through the scrubbing describer, so a credential in an error stays out.
+    console.error(`api: ${c.req.method} ${c.req.path}: ${describeError(error)}`);
+    return c.json({ error: 'internal error' }, 500);
+  });
+
+  app.get('/api/runs', async (c) => {
+    const statusRaw = c.req.query('status');
+    const status = statusRaw === undefined ? undefined : RunStatusSchema.safeParse(statusRaw);
+    if (status !== undefined && !status.success) {
+      return c.json({ error: `unknown status '${statusRaw}'` }, 400);
+    }
+    const limit = positiveInt(c.req.query('limit'), 50);
+    if (limit === null) {
+      return c.json({ error: 'limit must be a positive integer' }, 400);
+    }
+    const before = c.req.query('before');
+    if (before !== undefined && Number.isNaN(Date.parse(before))) {
+      return c.json({ error: 'before must be an ISO-8601 timestamp' }, 400);
+    }
+    const runs = await deps.runs.list({
+      limit,
+      ...(status === undefined ? {} : { status: status.data }),
+      ...(before === undefined ? {} : { before }),
+    });
+    return c.json({ runs });
+  });
+
+  app.post('/api/runs', async (c) => {
+    const body = await parseBody(c, CreateRunBodySchema);
+    if (!body.ok) {
+      return body.response;
+    }
+    const runId = body.value.runId ?? `run-${randomUUID()}`;
+    // A repeat id is refused rather than silently ignored: `startRun` is idempotent on the intent row
+    // but would still enqueue a second job carrying this (possibly different) request.
+    if ((await deps.runs.get(runId)) !== null) {
+      return c.json({ error: `run '${runId}' already exists` }, 409);
+    }
+    const request: RunRequest = {
+      runId,
+      actor: config.operator,
+      kind: body.value.kind,
+      stages: body.value.stages.map(toStageSpec),
+      ...(body.value.productId === undefined ? {} : { productId: body.value.productId }),
+    };
+    await deps.startRun(request);
+    return c.json({ runId }, 202);
+  });
+
+  app.get('/api/runs/:id', async (c) => {
+    const run = await deps.runs.get(c.req.param('id'));
+    // Absent is 404, never a synthesized `pending`: no record means the system knows nothing.
+    return run === null ? c.json({ error: 'run not found' }, 404) : c.json(run);
+  });
+
+  app.get('/api/runs/:id/events', async (c) => {
+    const runId = c.req.param('id');
+    if ((await deps.runs.get(runId)) === null) {
+      return c.json({ error: 'run not found' }, 404);
+    }
+    const events = await deps.events.readByRun(runId);
+    return c.json({ events: events.map(toEvent) });
+  });
+
+  app.get('/api/runs/:id/approvals', async (c) => {
+    const approvals = await deps.approvals.listByRun(c.req.param('id'));
+    return c.json({ approvals });
+  });
+
+  app.get('/api/approvals', async (c) => {
+    const state = c.req.query('state') ?? 'pending';
+    if (state !== 'pending') {
+      return c.json({ error: "only state=pending is supported; use /api/runs/:id/approvals for history" }, 400);
+    }
+    return c.json({ approvals: await deps.approvals.listPending() });
+  });
+
+  app.post('/api/approvals/:id/decision', async (c) => {
+    const id = c.req.param('id');
+    const body = await parseBody(c, DecisionBodySchema);
+    if (!body.ok) {
+      return body.response;
+    }
+    const existing = await deps.approvals.get(id);
+    if (existing === null) {
+      return c.json({ error: 'approval not found' }, 404);
+    }
+    if (existing.decidedAt !== null) {
+      return c.json({ error: 'approval already decided', approval: existing }, 409);
+    }
+    let role: string | null;
+    try {
+      role = authorizeDecision(existing, config.operator, resolveRoles);
+    } catch (error) {
+      return c.json({ error: describeError(error) }, 403);
+    }
+    const decided = await deps.approvals.decide(id, {
+      outcome: body.value.outcome,
+      actor: config.operator,
+      role,
+      rationale: body.value.rationale,
+    });
+    if (decided === null) {
+      // Lost the race to a concurrent decision: the stored one stands.
+      return c.json({ error: 'approval already decided', approval: await deps.approvals.get(id) }, 409);
+    }
+    await deps.audit.append({
+      actor: config.operator,
+      type: 'approval.decided',
+      payload: { runId: decided.runId, approvalId: id, outcome: decided.outcome, role },
+    });
+    return c.json(decided);
+  });
+
+  app.get('/api/kill-switch', async (c) => c.json({ switches: await deps.killSwitch.list() }));
+
+  app.put('/api/kill-switch', async (c) => {
+    const body = await parseBody(c, SetKillSwitchBodySchema);
+    if (!body.ok) {
+      return body.response;
+    }
+    const record = await deps.killSwitch.set(body.value);
+    await deps.audit.append({
+      actor: config.operator,
+      type: 'kill_switch.set',
+      payload: { scope: record.scope, scopeRef: record.scopeRef, enabled: record.enabled, reason: record.reason },
+    });
+    return c.json(record);
+  });
+
+  app.get('/api/alerts', async (c) => {
+    const unackedOnly = c.req.query('unacked') === 'true';
+    return c.json({ alerts: await deps.alerts.list({ unackedOnly }) });
+  });
+
+  app.post('/api/alerts/:seq/ack', async (c) => {
+    const seq = positiveInt(c.req.param('seq'), 0);
+    if (seq === null || seq === 0) {
+      return c.json({ error: 'seq must be a positive integer' }, 400);
+    }
+    const outcome = await deps.alerts.ack(seq, config.operator);
+    if (outcome === 'not-found') {
+      return c.json({ error: 'alert not found' }, 404);
+    }
+    return c.json({ seq, outcome });
+  });
+
+  app.get('/api/stream', async (c) => {
+    // Resume from the last delivered sequence; a fresh client starts at the tip, not at genesis.
+    const resumeRaw = c.req.header('Last-Event-ID') ?? c.req.query('since');
+    let cursor = positiveInt(resumeRaw, -1);
+    if (cursor === null) {
+      return c.json({ error: 'Last-Event-ID / since must be a non-negative integer' }, 400);
+    }
+    if (cursor === -1) {
+      const tip = await deps.events.read(1);
+      cursor = tip[0]?.seq ?? 0;
+    }
+    let position = cursor;
+    return streamSSE(c, async (stream) => {
+      await stream.writeSSE({ event: 'ready', data: JSON.stringify({ seq: position }) });
+      while (!stream.aborted) {
+        const batch = await deps.events.readSince(position, STREAM_BATCH);
+        for (const event of batch) {
+          await stream.writeSSE({ id: String(event.seq), event: 'event', data: JSON.stringify(toEvent(event)) });
+          position = event.seq;
+        }
+        if (batch.length < STREAM_BATCH) {
+          await stream.sleep(config.streamPollMs);
+        }
+      }
+    });
+  });
+
+  app.notFound((c) => c.json({ error: 'not found' }, 404));
+  return app;
+}

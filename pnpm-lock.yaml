@@ -188,6 +188,42 @@ importers:
         specifier: ^2.1.0
         version: 2.1.9(@types/node@22.20.4)(supports-color@7.2.0)
 
+  apps/api:
+    dependencies:
+      '@buildasaas/approvals':
+        specifier: workspace:*
+        version: link:../../packages/approvals
+      '@buildasaas/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@buildasaas/memory':
+        specifier: workspace:*
+        version: link:../../packages/memory
+      '@buildasaas/observability':
+        specifier: workspace:*
+        version: link:../../packages/observability
+      '@buildasaas/orchestrator':
+        specifier: workspace:*
+        version: link:../orchestrator
+      '@buildasaas/runtime':
+        specifier: workspace:*
+        version: link:../../packages/runtime
+      '@buildasaas/shared-types':
+        specifier: workspace:*
+        version: link:../../packages/shared-types
+      '@buildasaas/workflow':
+        specifier: workspace:*
+        version: link:../../packages/workflow
+      '@hono/node-server':
+        specifier: ^2.1.5
+        version: 2.1.5(hono@4.13.13)
+      hono:
+        specifier: ^4.13.13
+        version: 4.13.13
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
   apps/control-ui:
     dependencies:
       react:
@@ -345,6 +381,12 @@ importers:
       '@types/node':
         specifier: ^22.10.0
         version: 22.20.4
+
+  packages/contracts:
+    dependencies:
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
 
   packages/deployment:
     dependencies:
@@ -975,6 +1017,12 @@ packages:
   '@eslint/plugin-kit@0.4.1':
     resolution: {integrity: sha512-43/qtrDUokr7LJqoF2c3+RInu/t4zfrpYdoSDfYyhg52rwLV6TnOvdG4fXm7IkSB3wErkcmJS9iEhjVtOSEjjA==}
     engines: {node: ^18.18.0 || ^20.9.0 || >=21.1.0}
+
+  '@hono/node-server@2.1.5':
+    resolution: {integrity: sha512-MgP/I06GdvsilDspMk/qmRzpk8LOUStP6jFAbSRi40W09DhoyUn+Mj7eyKICPqeYKybOjVFLVIAQzvu1bfIa7Q==}
+    engines: {node: '>=20'}
+    peerDependencies:
+      hono: ^4 || ^5.0.0-0
 
   '@humanfs/core@0.19.2':
     resolution: {integrity: sha512-UhXNm+CFMWcbChXywFwkmhqjs3PRCmcSa/hfBgLIb7oQ5HNb1wS0icWsGtSAUNgefHeI+eBrA8I1fxmbHsGdvA==}
@@ -1617,6 +1665,10 @@ packages:
     resolution: {integrity: sha512-EykJT/Q1KjTWctppgIAgfSO0tKVuZUjhgMr17kqTumMl6Afv3EISleU7qZUzoXDFTAHTDC4NOoG/ZxU3EvlMPQ==}
     engines: {node: '>=8'}
 
+  hono@4.13.13:
+    resolution: {integrity: sha512-CQ46U0ZkAGmbT/4UxdzzGJpacP2IeKgY4a5/tOI9AABbpOMfK739wfDXmv1usCk+3RkKj1hQy4/fjhiwa2xlrA==}
+    engines: {node: '>=16.9.0'}
+
   ignore@5.3.2:
     resolution: {integrity: sha512-hsBTNUqQTDwkWtcdYI2i06Y/nUBEsNEDJKjWdigLvegy8kDuJAS8uRlpkkcQpyEXL0Z/pjDy5HBmMjRCJ2gq+g==}
     engines: {node: '>= 4'}
@@ -2113,6 +2165,9 @@ packages:
     resolution: {integrity: sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q==}
     engines: {node: '>=10'}
 
+  zod@4.6.7:
+    resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
+
 snapshots:
 
   '@babel/code-frame@7.29.7':
@@ -2419,6 +2474,10 @@ snapshots:
     dependencies:
       '@eslint/core': 0.17.0
       levn: 0.4.1
+
+  '@hono/node-server@2.1.5(hono@4.13.13)':
+    dependencies:
+      hono: 4.13.13
 
   '@humanfs/core@0.19.2':
     dependencies:
@@ -3053,6 +3112,8 @@ snapshots:
 
   has-flag@4.0.0: {}
 
+  hono@4.13.13: {}
+
   ignore@5.3.2: {}
 
   ignore@7.0.10: {}
@@ -3493,3 +3554,5 @@ snapshots:
   yallist@3.1.1: {}
 
   yocto-queue@0.1.0: {}
+
+  zod@4.6.7: {}

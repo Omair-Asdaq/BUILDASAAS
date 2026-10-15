@@ -1,0 +1,74 @@
+# Control-plane API
+
+`apps/api` is the operator's HTTP surface over the engine: submit runs, read their status and timeline,
+decide approvals, flip the kill switch, acknowledge alerts, and follow the event log live. Before it
+existed, none of these had a channel: approvals and kill switches were written only by tests, and run
+status could be read only from the database.
+
+It is a [Hono](https://hono.dev) app (`apps/api/src/app.ts`, `createApp(deps, config)`) over ports the
+API declares (`apps/api/src/ports.ts`), satisfied structurally by the Postgres stores in
+`@buildasaas/memory` and by `InMemoryControlPlane` (`apps/api/src/fakes.ts`) in tests. Request and
+response shapes are the zod schemas in `@buildasaas/contracts` (`packages/contracts/src/index.ts`),
+the same ones the UI parses.
+
+## Running it
+
+```bash
+docker compose up -d                       # Postgres + Redis
+pnpm --filter @buildasaas/api build
+API_TOKEN=<24+ chars> DATABASE_URL=... REDIS_URL=... node apps/api/dist/main.js
+```
+
+`loadApiConfig` (`apps/api/src/config.ts`) validates everything before a connection opens. The
+variables are documented in `.env.example`. **`API_TOKEN` is required** (≥ 24 characters): an API with
+no token would hand the kill switch to anyone who can reach the port, so the boot is refused instead.
+The token is never echoed — a refused one is reported by length only. The server binds `127.0.0.1`
+unless `API_HOST` says otherwise.
+
+## Authentication and identity
+
+Every route except `GET /api/health` needs `Authorization: Bearer <API_TOKEN>`, compared in constant
+time. The stream alone also accepts `?token=`, because `EventSource` cannot set headers; that puts the
+token in a URL, which is acceptable only because this API is local and single-operator.
+
+There is one principal, `API_OPERATOR` (default `operator`). The actor is **never** taken from a
+request body — `POST /api/runs` refuses a body that names one — so a caller cannot attribute work to
+someone else. The operator's roles come from `API_OPERATOR_ROLES` and are checked with
+`authorizeDecision` (`packages/approvals/src/gate.ts`), the same rule the in-memory gate uses.
+
+Every mutation is appended to the hash-chained `event_log` as the operator (`approval.decided`,
+`kill_switch.set`), so the audit trail of a human decision is the same chain that records the engine.
+
+## Routes
+
+| Route | Answer |
+|---|---|
+| `GET /api/health` | `200 {ok:true}`, or `503` when the database does not answer. Unauthenticated |
+| `POST /api/runs` | `202 {runId}`; records the intent row, then enqueues (`startRun`, ADR 0010). `409` on a repeated `runId`, `400` on a body that does not match `CreateRunBodySchema` |
+| `GET /api/runs?status=&limit=&before=` | Newest first. `status` is one persisted state; there is no merged "done" |
+| `GET /api/runs/:id` | The run record. **`404` when absent** — never a synthesized `pending` |
+| `GET /api/runs/:id/events` | The run's timeline from `event_log` (index `event_log_run`) |
+| `GET /api/runs/:id/approvals` | Every approval raised for the run, decided or not |
+| `GET /api/approvals` | The pending inbox, oldest first |
+| `POST /api/approvals/:id/decision` | `{outcome:'approved', rationale?}` or `{outcome:'denied', rationale}` — a denial must say why. `404` unknown, `403` when the operator lacks a required role, **`409` when already decided** |
+| `GET /api/kill-switch` / `PUT /api/kill-switch` | List, or set `{scope, scopeRef, enabled, reason}`. `global` takes no `scopeRef`; `product`/`agent` require one |
+| `GET /api/alerts?unacked=true` | `alert.raised` events, newest first, with their acknowledgement |
+| `POST /api/alerts/:seq/ack` | `acked` or `already-acked`; `404` for a sequence that is not an alert |
+| `GET /api/stream` | Server-sent events (below) |
+
+A decision is atomic: `PostgresApprovalStore.decide` updates only while `decided_at IS NULL`, so of two
+concurrent decisions exactly one lands and the other answers `409` (proved against Postgres in
+`packages/memory/src/control-plane.integration.test.ts`). `record`, which upserts, is not used for this.
+
+## The live stream
+
+`GET /api/stream` tails `event_log` by sequence. It first sends `event: ready` with the starting
+sequence, then one `event: event` per row with `id: <seq>` and the event as JSON. A client resumes with
+`Last-Event-ID` (browsers send it automatically) or `?since=<seq>`, so a reconnect neither replays nor
+skips. A new client starts at the chain's tip, not at genesis. It polls every `API_STREAM_POLL_MS`.
+
+## Not yet served
+
+Costs and phase artifacts have no route: the cost ledger is in-memory only (`InMemoryCostLedger`), so
+there is nothing durable to read, and no run kind yet produces artifacts an operator would open. Both
+arrive with the `product` run kind.

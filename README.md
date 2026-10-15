@@ -25,6 +25,7 @@ authority over irreversible, sensitive, and budgeted actions.
 | [docs/AGENT-PROFILES.md](docs/AGENT-PROFILES.md) | Per-agent profiles grounded in the book library: rules, refusals, failure modes, metrics, and recorded source contradictions |
 | [docs/MEMORY.md](docs/MEMORY.md) | Layered memory: working/project/global/external, promotion rules, provenance, contradictions, staleness, maintenance, retrieval and feedback |
 | [docs/CACHING.md](docs/CACHING.md) | Completion, semantic, embedding and retrieval caches: keys, gates, bounds, the replay-boundary rule, and the hit-rate KPI/alert |
+| [docs/API.md](docs/API.md) | The control-plane HTTP API (`apps/api`): auth, every route, the live event stream, and what each answer means |
 | [docs/VERIFYING.md](docs/VERIFYING.md) | Verification tiers, the bounded service-boot procedure, and `pnpm verify:db` (a skip is not a pass) |
 | [docs/EVALUATION-BENCHMARK.md](docs/EVALUATION-BENCHMARK.md) | The benchmark harness: task manifests, the dev/test split and its freeze, configurations and ablations, the metrics, the runner and the dev-only training pipeline |
 | [docs/SECURITY-REVIEW.md](docs/SECURITY-REVIEW.md) | The security pass: each finding, its fix, and the proof, plus the secure-by-default checklist emitted with generated products |
@@ -88,9 +89,10 @@ With `DATABASE_URL` set, the Postgres-backed integration tests in `@buildasaas/m
 
 Workspace layout:
 
-- `apps/` — `orchestrator` (control-loop driver), `worker` (BullMQ worker host),
+- `apps/` — `orchestrator` (control-loop driver), `worker` (BullMQ worker host), `api` (the
+  operator's HTTP control plane: runs, approvals, kill switch, alerts, live event stream — `docs/API.md`),
   `control-ui` (human control plane UI; placeholder — approval logic lives in `@buildasaas/approvals`).
-- `packages/` — `shared-types`, `workflow`, `model-gateway`, `memory`, `policy`,
+- `packages/` — `shared-types`, `contracts` (the zod wire contract shared by `api` and `control-ui`), `workflow`, `model-gateway`, `memory`, `policy`,
   `sandbox`, `observability`, `agent-runtime`, `approvals`, `evaluation`, `runtime`,
   `research`, `concepts`, `spec`, `architecture`, `implementation`, `verification`,
   `operations`, `growth`, `pipeline`, `deployment`.
