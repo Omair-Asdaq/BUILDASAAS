@@ -9,6 +9,21 @@ export interface OpenAiAdapterConfig {
   baseUrl?: string;
   transport: Transport;
   embedModel?: string;
+  /**
+   * Chooses the request-body key for the output ceiling, per model. Reasoning models (the o-series,
+   * gpt-5) reject `max_tokens` and expect `max_completion_tokens`, so sending the wrong key either
+   * errors or silently ignores the ceiling. Defaults to {@link defaultMaxTokensParam}; set it when a
+   * self-hosted gateway names its reasoning models differently.
+   */
+  maxTokensParam?: (model: string) => 'max_tokens' | 'max_completion_tokens';
+}
+
+/**
+ * The body key for the output ceiling. The o-series and gpt-5 reasoning models expect
+ * `max_completion_tokens`; every other chat model still uses `max_tokens`.
+ */
+function defaultMaxTokensParam(model: string): 'max_tokens' | 'max_completion_tokens' {
+  return /^(o[1-9]|gpt-5)/i.test(model) ? 'max_completion_tokens' : 'max_tokens';
 }
 
 interface OpenAiUsage {
@@ -77,10 +92,11 @@ export class OpenAiAdapter implements ProviderAdapter {
     }
     messages.push({ role: 'user', content: request.prompt });
 
+    const maxTokensKey = (this.config.maxTokensParam ?? defaultMaxTokensParam)(request.model);
     const body: Record<string, unknown> = {
       model: request.model,
       messages,
-      max_tokens: request.maxTokens ?? 1024,
+      [maxTokensKey]: request.maxTokens ?? 1024,
     };
     if (request.temperature !== undefined) {
       body.temperature = request.temperature;
@@ -101,13 +117,15 @@ export class OpenAiAdapter implements ProviderAdapter {
       body: JSON.stringify(body),
     });
 
-    const raw = await response.json();
-    if (typeof raw !== 'object' || raw === null) {
-      throw new ProviderError('openai', response.status, 'malformed response body', null, true);
+    let raw: unknown;
+    try {
+      raw = await response.json();
+    } catch {
+      raw = undefined; // a non-JSON error body (an HTML error page, say) must not disable retries
     }
-    const data = raw as ChatCompletionResponse;
 
     if (!response.ok) {
+      const data = (typeof raw === 'object' && raw !== null ? raw : {}) as ChatCompletionResponse;
       // A provider that answers with an error can still report usage; it is kept so it is charged.
       throw new ProviderError(
         'openai',
@@ -116,6 +134,10 @@ export class OpenAiAdapter implements ProviderAdapter {
         usageOf(data.usage),
       );
     }
+    if (typeof raw !== 'object' || raw === null) {
+      throw new ProviderError('openai', response.status, 'malformed response body', null, true);
+    }
+    const data = raw as ChatCompletionResponse;
 
     const choice = data.choices?.[0];
     const content = choice?.message?.content;
@@ -141,17 +163,36 @@ export class OpenAiAdapter implements ProviderAdapter {
       body: JSON.stringify({ model: this.embedModel, input: text }),
     });
 
-    const raw = await response.json();
+    let raw: unknown;
+    try {
+      raw = await response.json();
+    } catch {
+      raw = undefined;
+    }
+
+    if (!response.ok) {
+      const data = (typeof raw === 'object' && raw !== null ? raw : {}) as EmbeddingResponse;
+      throw new ProviderError('openai', response.status, data.error?.message ?? 'openai embed failed');
+    }
     if (typeof raw !== 'object' || raw === null) {
       throw new ProviderError('openai', response.status, 'malformed response body', null, true);
     }
     const data = raw as EmbeddingResponse;
 
-    if (!response.ok) {
-      throw new ProviderError('openai', response.status, data.error?.message ?? 'openai embed failed');
+    const embedding: unknown = data.data?.[0]?.embedding;
+    // A shape that is not a non-empty vector of finite numbers is a failed step, not a valid
+    // (if lossy) embedding: silently dropping components would return a shorter vector that compares
+    // against nothing, so fail closed instead.
+    if (!Array.isArray(embedding) || embedding.length === 0) {
+      throw new ProviderError('openai', response.status, 'malformed embedding response', null, true);
     }
-
-    const embedding = data.data?.[0]?.embedding;
-    return Array.isArray(embedding) ? embedding.filter((value) => typeof value === 'number') : [];
+    const vector: number[] = [];
+    for (const component of embedding) {
+      if (typeof component !== 'number' || !Number.isFinite(component)) {
+        throw new ProviderError('openai', response.status, 'malformed embedding response', null, true);
+      }
+      vector.push(component);
+    }
+    return vector;
   }
 }

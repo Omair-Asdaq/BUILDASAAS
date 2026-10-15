@@ -118,13 +118,33 @@ export interface ModelGateway {
 
 const MAX_TOKENS_PER_CALL = 1_000_000;
 
+/**
+ * Conservative prompt-token count for the pre-call reservation. ASCII is ~4 characters per token,
+ * but non-ASCII text (CJK, emoji) is closer to one token per code point, so a flat `/4` under-counts
+ * it and would under-reserve past what the call actually spends. ASCII is charged at 1/4 and every
+ * other code point at a full token: the estimate may over-reserve ASCII, never under-reserve
+ * non-ASCII (fail closed).
+ */
+function estimatePromptTokens(prompt: string): number {
+  let ascii = 0;
+  let nonAscii = 0;
+  for (const char of prompt) {
+    if ((char.codePointAt(0) ?? 0) < 0x80) {
+      ascii += 1;
+    } else {
+      nonAscii += 1;
+    }
+  }
+  return Math.ceil(ascii / 4) + nonAscii;
+}
+
 /** Rough token estimate used for the pre-call budget reservation. */
 export function estimateTokens(request: CompletionRequest): number {
   const requested = request.maxTokens ?? 1024;
   if (!Number.isFinite(requested) || requested < 0) {
     throw new GatewayError(`invalid maxTokens: ${String(requested)}`);
   }
-  const promptTokens = Math.ceil(request.prompt.length / 4);
+  const promptTokens = estimatePromptTokens(request.prompt);
   return Math.max(1, Math.min(MAX_TOKENS_PER_CALL, promptTokens + requested));
 }
 
@@ -189,18 +209,9 @@ export class DefaultModelGateway implements ModelGateway {
       throw new GatewayError(`no route configured for tier ${request.tier}`);
     }
 
-    const key = completionCacheKey(request, primary);
-    const hit = this.cache.get(key);
+    const hit = this.exactCacheHit(request, primary);
     if (hit !== undefined) {
-      const result: CompletionResult = {
-        ...hit,
-        cached: true,
-        cacheKind: 'exact',
-        similarity: null,
-        costUsd: 0,
-      };
-      this.recordHit(request, result, hit.costUsd, hit.tokensIn, hit.tokensOut);
-      return result;
+      return hit;
     }
 
     let embedding: number[] | undefined;
@@ -217,6 +228,9 @@ export class DefaultModelGateway implements ModelGateway {
             cacheKind: 'semantic',
             similarity: match.similarity,
             costUsd: 0,
+            // A hit never called a provider, so it has no provider latency; the ledger records 0 and
+            // the result must agree rather than carry the original call's latency.
+            latencyMs: 0,
           };
           this.recordHit(request, result, match.result.costUsd, match.result.tokensIn, match.result.tokensOut);
           return result;
@@ -235,13 +249,19 @@ export class DefaultModelGateway implements ModelGateway {
         continue;
       }
 
-      // May throw `BudgetExceededError`: a hard token ceiling refuses the call rather than letting a
-      // fallback chain spend beside an exhausted budget.
-      // The reservation must bound the call that is actually made. The provider-cost reservation
-      // below uses the defaulted request, so this must too: with a large `defaultMaxTokens` the raw
+      // A prior fallback may have stored this exact request under *its* target's key. The read is per
+      // target — symmetric with the write — so a fallback's completion is reused on the next call that
+      // falls through to the same target, instead of being stored where nothing ever looks.
+      const targetHit = this.exactCacheHit(request, target);
+      if (targetHit !== undefined) {
+        return targetHit;
+      }
+
+      // The reservation is taken per *attempt* inside `callTarget` (not once per target), so a
+      // retry's own tokens are bounded too. `estimateTokens` uses the defaulted request, so the
+      // reservation bounds the call that is actually made: with a large `defaultMaxTokens` the raw
       // request would reserve `maxTokens ?? 1024` and under-bound the very call it exists to stop.
       const estimate = estimateTokens(this.withDefaultMaxTokens(request));
-      this.budget?.reserve(estimate);
 
       const outcome = await this.callTarget(request, target, adapter, estimate, embedding);
       if (outcome.ok) {
@@ -271,6 +291,10 @@ export class DefaultModelGateway implements ModelGateway {
 
     for (let attempt = 1; attempt <= this.retry.maxAttempts; attempt += 1) {
       const started = this.now();
+      // Reserved per attempt, so a retry cannot run beside an abandoned reservation. A hard token
+      // ceiling throws `BudgetExceededError` here, which aborts the whole call rather than falling
+      // through to the next provider.
+      this.budget?.reserve(estimate);
       let reservation: number | undefined;
       try {
         // The reservation is an upper bound taken before the call, so this route's cap can only be
@@ -378,12 +402,28 @@ export class DefaultModelGateway implements ModelGateway {
     return { ok: false, reason };
   }
 
+  /**
+   * Embeddings are **not** covered by the token budget or the per-route cost caps, which gate
+   * completion calls only: a provider that answers `embed` reports no token usage, so there is no
+   * actual to reconcile a reservation against and no price to reserve with. Embedding traffic is
+   * metered separately (see {@link embeddingCacheStats}); routing it through those controls is a
+   * follow-up.
+   */
   async embed(text: string): Promise<number[]> {
+    return this.embedText(text, true);
+  }
+
+  /**
+   * The shared body of {@link embed}. `countTraffic` is false for the gateway's own semantic-lookup
+   * embedding: that call is not caller embedding traffic, so it must not move the hit/miss counters
+   * a caller reads (the cache saving is still recorded).
+   */
+  private async embedText(text: string, countTraffic: boolean): Promise<number[]> {
     const attempts: { provider: string; reason: string }[] = [];
     // A hit/miss is counted once per logical call, not once per provider attempted (H2).
     let counted = false;
     const count = (kind: 'hit' | 'miss'): void => {
-      if (counted) {
+      if (counted || !countTraffic) {
         return;
       }
       counted = true;
@@ -469,14 +509,47 @@ export class DefaultModelGateway implements ModelGateway {
     return estimate;
   }
 
-  /** Replaces a reservation with what the provider actually charged. */
+  /**
+   * Replaces a reservation with what the provider actually charged. An **unpriced** model computes a
+   * cost of 0 (`computeCost` has no price to use), which would let a per-route cap never accumulate
+   * spend and never trip — so for a model with no pricing entry the cap is settled at the reserved
+   * upper bound instead. The ledger still records the computed cost, so "unmeasured" stays distinct
+   * from "measured zero".
+   */
   private reconcileProviderCost(target: RouteTarget, reservation: number | undefined, costUsd: number): void {
     if (reservation === undefined) {
       return;
     }
     const route = routeKey(target.provider, target.model);
+    const priced = this.pricing.some(
+      (entry) => entry.provider === target.provider && entry.model === target.model,
+    );
     this.providerCaps?.release(route, reservation);
-    this.providerCaps?.reconcile(route, costUsd);
+    this.providerCaps?.reconcile(route, priced ? costUsd : reservation);
+  }
+
+  /**
+   * A read of the exact cache under one target's key, symmetric with the write in `callTarget`. The
+   * target is part of the key, so the lookup must name the target (the primary first, then each
+   * fallback), not a fixed one — otherwise a fallback's stored completion is never looked up.
+   */
+  private exactCacheHit(request: CompletionRequest, target: RouteTarget): CompletionResult | undefined {
+    const stored = this.cache.get(completionCacheKey(request, target));
+    if (stored === undefined) {
+      return undefined;
+    }
+    const result: CompletionResult = {
+      ...stored,
+      cached: true,
+      cacheKind: 'exact',
+      similarity: null,
+      costUsd: 0,
+      // No provider was called, so the result's latency agrees with the ledger's 0 (a hit is not the
+      // original call's latency).
+      latencyMs: 0,
+    };
+    this.recordHit(request, result, stored.costUsd, stored.tokensIn, stored.tokensOut);
+    return result;
   }
 
   private recordHit(
@@ -518,23 +591,32 @@ export class DefaultModelGateway implements ModelGateway {
     this.span.setAttribute(CACHE_ATTRIBUTES.kind, kind);
     this.span.setAttribute(CACHE_ATTRIBUTES.hit, hit);
     this.span.setAttribute(CACHE_ATTRIBUTES.savedUsd, savedUsd);
-    if (similarity !== null) {
-      this.span.setAttribute(CACHE_ATTRIBUTES.similarity, similarity);
-    }
+    // Always set, with `0` as the "no semantic similarity" sentinel: leaving it unset when there is
+    // no value makes a non-cache call and a semantic hit with a missing score indistinguishable.
+    this.span.setAttribute(CACHE_ATTRIBUTES.similarity, similarity ?? 0);
   }
 
   /** Semantic lookup embeds the prompt; a failure to embed simply skips the semantic cache. */
   private async tryEmbed(text: string): Promise<number[] | undefined> {
     try {
-      return await this.embed(text);
+      // Not caller embedding traffic: the semantic lookup is the gateway's own work.
+      return await this.embedText(text, false);
     } catch {
       return undefined;
     }
   }
 
-  /** The request as the provider should see it: an unnamed `max_tokens` becomes the configured default. */
+  /**
+   * The request as the provider should see it: an unnamed `max_tokens` becomes the configured
+   * default, and the ceiling is clamped to `MAX_TOKENS_PER_CALL`. The clamp is what keeps the sent
+   * request and the reservation in agreement — `estimateTokens` reserves against
+   * `MAX_TOKENS_PER_CALL`, so a request asking for more output than that would be sent un-clamped
+   * and under-bound the very call the reservation exists to stop.
+   */
   private withDefaultMaxTokens(request: CompletionRequest): CompletionRequest {
-    return request.maxTokens === undefined ? { ...request, maxTokens: this.defaultMaxTokens } : request;
+    const requested = request.maxTokens ?? this.defaultMaxTokens;
+    const maxTokens = Math.min(requested, MAX_TOKENS_PER_CALL);
+    return maxTokens === request.maxTokens ? request : { ...request, maxTokens };
   }
 
   private toProviderRequest(request: CompletionRequest, model: string): ProviderCompletionRequest {

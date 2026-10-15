@@ -53,8 +53,13 @@ export function boundingPrice(
   if (known.length === 0) {
     return undefined;
   }
+  // Selected by the largest *single* rate, not the sum: `upperBoundCost` prices every estimated
+  // token at `Math.max(input, output)`, so a bound chosen by the sum can pick a candidate whose max
+  // rate is lower than another's and thus under-bound the very call this exists to cap.
   return known.reduce((max, entry) =>
-    entry.inputPerMillion + entry.outputPerMillion > max.inputPerMillion + max.outputPerMillion ? entry : max,
+    Math.max(entry.inputPerMillion, entry.outputPerMillion) > Math.max(max.inputPerMillion, max.outputPerMillion)
+      ? entry
+      : max,
   );
 }
 

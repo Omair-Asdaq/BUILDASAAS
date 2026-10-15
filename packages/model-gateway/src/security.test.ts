@@ -3,6 +3,7 @@ import {
   TokenBudget,
   assertSafeOutboundUrl,
   estimateTokens,
+  guardedTransport,
   toFiniteInt,
 } from './index.js';
 
@@ -44,6 +45,11 @@ describe('outbound request guard (SSRF defense)', () => {
       assertSafeOutboundUrl('https://evil.example.com', { allowedHosts: ['api.example.com'] }),
     ).toThrow(/not allowlisted/);
   });
+
+  it('rejects a non-positive or non-finite guard timeout up front', () => {
+    expect(() => guardedTransport({ timeoutMs: 0 })).toThrow(/timeoutMs/);
+    expect(() => guardedTransport({ timeoutMs: Number.NaN })).toThrow(/timeoutMs/);
+  });
 });
 
 describe('untrusted provider numbers', () => {
@@ -60,6 +66,13 @@ describe('untrusted provider numbers', () => {
   it('rejects an invalid maxTokens before it can bypass the budget', () => {
     expect(() => estimateTokens({ tier: 'M', prompt: 'hi', maxTokens: Number.NaN })).toThrow(/invalid maxTokens/);
     expect(() => estimateTokens({ tier: 'M', prompt: 'hi', maxTokens: -1 })).toThrow(/invalid maxTokens/);
+  });
+
+  it('charges non-ASCII text at least one token per code point', () => {
+    // A flat `/4` would count these three code points as one token; they are closer to three.
+    expect(estimateTokens({ tier: 'M', prompt: '日本語', maxTokens: 0 })).toBeGreaterThanOrEqual(3);
+    // ASCII keeps the ~4-chars-per-token estimate.
+    expect(estimateTokens({ tier: 'M', prompt: 'abcd', maxTokens: 0 })).toBe(1);
   });
 });
 

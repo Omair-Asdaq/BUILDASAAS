@@ -81,6 +81,9 @@ function makeGateway(options: { failAnthropic?: boolean } = {}): {
       ],
     },
     ledger,
+    // A deterministic no-op sleep: a fallback over a retryable failure (the `failAnthropic` path)
+    // would otherwise back off on a real `setTimeout` and make these routing tests wait ~750ms.
+    sleep: (): Promise<void> => Promise.resolve(),
   });
   return { gateway, ledger, calls };
 }
@@ -112,6 +115,7 @@ describe('model-gateway routing', () => {
     const gateway = new DefaultModelGateway({
       providers: { anthropic: new AnthropicAdapter({ apiKey: 'k', transport }) },
       routes: { M: [{ provider: 'anthropic', model: 'claude-sonnet-4-5' }] },
+      sleep: (): Promise<void> => Promise.resolve(),
     });
 
     await expect(gateway.complete({ tier: 'M', prompt: 'hi' })).rejects.toBeInstanceOf(
@@ -141,6 +145,40 @@ describe('model-gateway caching', () => {
     await gateway.complete({ tier: 'M', prompt: 'hi', promptVersion: 'p1' });
     await gateway.complete({ tier: 'M', prompt: 'hi', promptVersion: 'p2' });
     expect(calls).toHaveLength(2);
+  });
+
+  it('reuses a fallback completion: it is written and read under the same target key', async () => {
+    const urls: string[] = [];
+    const transport: Transport = (url) => {
+      urls.push(url);
+      if (url.includes('anthropic')) {
+        return Promise.resolve(jsonResponse(500, { error: { message: 'anthropic unavailable' } }));
+      }
+      return Promise.resolve(gptOk());
+    };
+    const gateway = new DefaultModelGateway({
+      providers: {
+        anthropic: new AnthropicAdapter({ apiKey: 'k', transport }),
+        openai: new OpenAiAdapter({ apiKey: 'k', transport }),
+      },
+      routes: {
+        M: [
+          { provider: 'anthropic', model: 'claude-sonnet-4-5' },
+          { provider: 'openai', model: 'gpt-4.1' },
+        ],
+      },
+      retry: { maxAttempts: 1, baseDelayMs: 0 },
+    });
+    const request = { tier: 'M' as const, prompt: 'hi', promptVersion: 'p1' };
+
+    expect((await gateway.complete(request)).provider).toBe('openai');
+    const second = await gateway.complete(request);
+    expect(second.provider).toBe('openai');
+    expect(second.cached).toBe(true);
+    expect(second.cacheKind).toBe('exact');
+    // The answering target is called once: the second call is served from the cache it wrote under
+    // that target's key, not re-issued because the read looked only under the primary's.
+    expect(urls.filter((url) => url.includes('openai'))).toHaveLength(1);
   });
 });
 
@@ -195,6 +233,17 @@ describe('model-gateway embeddings', () => {
     });
 
     await expect(gateway.embed('hello')).resolves.toEqual([0.1, 0.2, 0.3]);
+  });
+
+  it('fails closed on a malformed embedding instead of silently dropping components', async () => {
+    const transport: Transport = () =>
+      Promise.resolve(jsonResponse(200, { data: [{ embedding: [0.1, 'nope', 0.3] }] }));
+    const gateway = new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport }) },
+      routes: {},
+    });
+
+    await expect(gateway.embed('hello')).rejects.toThrow(/malformed embedding/);
   });
 });
 
@@ -648,6 +697,39 @@ describe('finish_reason and JSON mode (Phase L)', () => {
     expect(Object.prototype.hasOwnProperty.call(plain, 'response_format')).toBe(false);
   });
 
+  it('sends max_completion_tokens for a reasoning model and max_tokens for a chat model', async () => {
+    const bodies: string[] = [];
+    const transport: Transport = (_url, init) => {
+      bodies.push(init.body ?? '');
+      return Promise.resolve(
+        jsonResponse(200, {
+          choices: [{ message: { content: 'x' } }],
+          usage: { prompt_tokens: 1, completion_tokens: 1 },
+        }),
+      );
+    };
+    const chatModel = new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport }) },
+      routes: { M: [{ provider: 'openai', model: 'gpt-4.1' }] },
+      pricing: PRICING,
+    });
+    const reasoningModel = new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport }) },
+      routes: { M: [{ provider: 'openai', model: 'o3-mini' }] },
+      pricing: PRICING,
+    });
+
+    await chatModel.complete({ tier: 'M', prompt: 'hi' });
+    const chat = JSON.parse(bodies[0] ?? '{}') as Record<string, unknown>;
+    expect(chat.max_tokens).toBeDefined();
+    expect(Object.prototype.hasOwnProperty.call(chat, 'max_completion_tokens')).toBe(false);
+
+    await reasoningModel.complete({ tier: 'M', prompt: 'hi' });
+    const reasoning = JSON.parse(bodies[1] ?? '{}') as Record<string, unknown>;
+    expect(reasoning.max_completion_tokens).toBeDefined();
+    expect(Object.prototype.hasOwnProperty.call(reasoning, 'max_tokens')).toBe(false);
+  });
+
   it('never serves a JSON-mode reply to the same prompt without it (the format is part of the key)', async () => {
     const urls: string[] = [];
     const transport: Transport = (url) => {
@@ -748,5 +830,25 @@ describe('the reservation matches the call (Phase L)', () => {
       providerCaps: new ProviderCostCaps({ [route]: bound - 0.01 }),
     });
     await expect(aCentShort.complete(request)).rejects.toThrow(/cost cap exceeded/);
+  });
+
+  it('clamps an over-large maxTokens in the request that is sent, matching the reservation', async () => {
+    const bodies: string[] = [];
+    const transport: Transport = (_url, init) => {
+      bodies.push(init.body ?? '');
+      return Promise.resolve(
+        jsonResponse(200, {
+          choices: [{ message: { content: 'hello' } }],
+          usage: { prompt_tokens: 1, completion_tokens: 1 },
+        }),
+      );
+    };
+    const gateway = gatewayWith({ defaultMaxTokens: DEFAULT, transport });
+
+    await gateway.complete({ ...request, maxTokens: 5_000_000 });
+
+    const body = JSON.parse(bodies[0] ?? '{}') as Record<string, unknown>;
+    // MAX_TOKENS_PER_CALL (1_000_000), not the raw ceiling the caller named.
+    expect(body.max_tokens).toBe(1_000_000);
   });
 });

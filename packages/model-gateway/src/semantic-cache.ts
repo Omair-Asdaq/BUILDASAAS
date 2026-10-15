@@ -14,8 +14,17 @@ export interface SemanticCacheEntry {
   model: string;
   system: string | null;
   maxTokens: number | null;
+  /** Decoding parameters that change the reply's distribution, not just the prompt's meaning. */
+  temperature: number | null;
+  seed: number | null;
   promptVersion: string | null;
   cacheScope: string;
+  /**
+   * The requested output format, canonicalised to its JSON so two structurally equal formats compare
+   * equal; `null` when the request did not opt in. Part of the namespace: a JSON-mode reply must
+   * never be served to a plain request that happens to share the prompt (§2.3).
+   */
+  responseFormat: string | null;
 }
 
 export interface SemanticMatch {
@@ -163,8 +172,11 @@ export class InMemorySemanticCache implements SemanticCache {
       model: target.model,
       system: request.system ?? null,
       maxTokens: request.maxTokens ?? null,
+      temperature: request.temperature ?? null,
+      seed: request.seed ?? null,
       promptVersion: request.promptVersion ?? null,
       cacheScope: request.cacheScope ?? 'global',
+      responseFormat: responseFormatKey(request.responseFormat),
       insertedAt: at,
       usedAt: at,
     });
@@ -219,7 +231,15 @@ function sameNamespace(entry: SemanticCacheEntry, request: CompletionRequest, ta
     entry.model === target.model &&
     entry.system === (request.system ?? null) &&
     entry.maxTokens === (request.maxTokens ?? null) &&
+    entry.temperature === (request.temperature ?? null) &&
+    entry.seed === (request.seed ?? null) &&
     entry.promptVersion === (request.promptVersion ?? null) &&
-    entry.cacheScope === (request.cacheScope ?? 'global')
+    entry.cacheScope === (request.cacheScope ?? 'global') &&
+    entry.responseFormat === responseFormatKey(request.responseFormat)
   );
+}
+
+/** Canonical, comparable form of an optional response format: JSON, or `null` when not opted in. */
+function responseFormatKey(format: CompletionRequest['responseFormat']): string | null {
+  return format === undefined ? null : JSON.stringify(format);
 }

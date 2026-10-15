@@ -60,13 +60,15 @@ export class AnthropicAdapter implements ProviderAdapter {
       body: JSON.stringify(body),
     });
 
-    const raw = await response.json();
-    if (typeof raw !== 'object' || raw === null) {
-      throw new ProviderError('anthropic', response.status, 'malformed response body', null, true);
+    let raw: unknown;
+    try {
+      raw = await response.json();
+    } catch {
+      raw = undefined; // a non-JSON error body must not turn a retryable 429/5xx into a hard failure
     }
-    const data = raw as AnthropicMessagesResponse;
 
     if (!response.ok) {
+      const data = (typeof raw === 'object' && raw !== null ? raw : {}) as AnthropicMessagesResponse;
       // The credential is never included in the error message.
       throw new ProviderError(
         'anthropic',
@@ -75,6 +77,10 @@ export class AnthropicAdapter implements ProviderAdapter {
         usageOf(data.usage),
       );
     }
+    if (typeof raw !== 'object' || raw === null) {
+      throw new ProviderError('anthropic', response.status, 'malformed response body', null, true);
+    }
+    const data = raw as AnthropicMessagesResponse;
 
     const text = (data.content ?? [])
       .map((part) => (typeof part?.text === 'string' ? part.text : ''))

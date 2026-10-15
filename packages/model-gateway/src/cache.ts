@@ -139,7 +139,9 @@ export function cacheKey(request: CompletionRequest): string {
     temperature: request.temperature ?? null,
     seed: request.seed ?? null,
     promptVersion: request.promptVersion ?? null,
-    cacheScope: request.cacheScope ?? null,
+    // One convention across both caches: an absent scope *is* `'global'`, matching the semantic
+    // cache, so an explicit `'global'` and an unnamed scope share a key instead of forking it.
+    cacheScope: request.cacheScope ?? 'global',
   });
 }
 

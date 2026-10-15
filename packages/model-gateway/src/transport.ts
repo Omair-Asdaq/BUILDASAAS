@@ -26,20 +26,40 @@ export interface OutboundGuard {
   timeoutMs?: number;
 }
 
-const LOCALHOST = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+const LOCALHOST = new Set(['localhost', '127.0.0.1', '::1']);
 
-/** Loopback, private and link-local ranges — including the cloud metadata address. */
-const PRIVATE_HOST = [
+/** IPv4 loopback, private and link-local ranges — including the cloud metadata address. */
+const IPV4_PRIVATE = [
   /^127\./,
   /^10\./,
   /^192\.168\./,
   /^169\.254\./, // link-local, e.g. 169.254.169.254 metadata
   /^0\./,
   /^172\.(1[6-9]|2\d|3[01])\./,
-  /^\[?::1\]?$/,
-  /^\[?f[cd][0-9a-f]{2}:/i, // unique-local
-  /^\[?fe80:/i, // link-local v6
 ];
+
+/**
+ * True for loopback, private, link-local and unspecified hosts, including the IPv6 forms the
+ * WHATWG URL parser actually emits. `new URL` normalises `[::ffff:127.0.0.1]` to `[::ffff:7f00:1]`
+ * and `::` stays `::`, so bracket-stripped string matching alone misses the SSRF holes; IPv4-mapped
+ * IPv6 (`::ffff:…`) is blocked wholesale because legitimate public hosts are not addressed that way.
+ */
+function isPrivateHost(rawHostname: string): boolean {
+  const host = rawHostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (host === '') {
+    return true;
+  }
+  if (host === '::' || host === '::1') {
+    return true;
+  }
+  if (host.startsWith('::ffff:')) {
+    return true;
+  }
+  if (/^f[cd][0-9a-f]{2}:/.test(host) || /^fe80:/.test(host)) {
+    return true;
+  }
+  return IPV4_PRIVATE.some((pattern) => pattern.test(host));
+}
 
 /** Reject an outbound URL that could be used to reach internal services or leak credentials. */
 export function assertSafeOutboundUrl(rawUrl: string, guard: OutboundGuard = {}): URL {
@@ -51,7 +71,8 @@ export function assertSafeOutboundUrl(rawUrl: string, guard: OutboundGuard = {})
   }
 
   const hostname = url.hostname;
-  const allowLocal = guard.allowInsecureLocalhost === true && LOCALHOST.has(hostname);
+  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  const allowLocal = guard.allowInsecureLocalhost === true && LOCALHOST.has(host);
 
   if (url.protocol !== 'https:' && !(allowLocal && url.protocol === 'http:')) {
     throw new Error(`outbound request blocked: scheme '${url.protocol}' is not allowed`);
@@ -59,10 +80,10 @@ export function assertSafeOutboundUrl(rawUrl: string, guard: OutboundGuard = {})
   if (url.username !== '' || url.password !== '') {
     throw new Error('outbound request blocked: credentials in the url are not allowed');
   }
-  if (PRIVATE_HOST.some((pattern) => pattern.test(hostname)) && !allowLocal) {
+  if (isPrivateHost(hostname) && !allowLocal) {
     throw new Error(`outbound request blocked: private or link-local host '${hostname}'`);
   }
-  if (guard.allowedHosts !== undefined && !guard.allowedHosts.includes(hostname)) {
+  if (guard.allowedHosts !== undefined && !guard.allowedHosts.some((entry) => entry.toLowerCase() === host)) {
     throw new Error(`outbound request blocked: host '${hostname}' is not allowlisted`);
   }
   return url;
@@ -76,6 +97,11 @@ export function toFiniteInt(value: unknown, fallback = 0): number {
 
 export function guardedTransport(guard: OutboundGuard = {}): Transport {
   const timeoutMs = guard.timeoutMs ?? 30_000;
+  // A non-finite or non-positive timeout would make `AbortSignal.timeout` throw per request (or fire
+  // immediately), so reject it once, up front, rather than failing on every call.
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    throw new Error(`outbound guard: timeoutMs must be a positive finite number (got ${String(guard.timeoutMs)})`);
+  }
   return async (url, init) => {
     const safe = assertSafeOutboundUrl(url, guard);
     const response = await fetch(safe, { ...init, signal: AbortSignal.timeout(timeoutMs) });

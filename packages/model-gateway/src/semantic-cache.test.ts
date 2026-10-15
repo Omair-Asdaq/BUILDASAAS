@@ -121,6 +121,32 @@ describe('InMemorySemanticCache', () => {
       cache.lookup({ ...request, prompt: 'y' }, [1, 0], { provider: 'openai', model: 'gpt-4.1' }),
     ).toBeUndefined();
   });
+
+  it('never serves a JSON-mode entry to a plain request (the format is part of the namespace)', () => {
+    const cache = new InMemorySemanticCache({ threshold: 0.97 });
+    const jsonMode: CompletionRequest = {
+      ...base,
+      prompt: 'x',
+      temperature: 0,
+      semanticEligible: true,
+      responseFormat: { type: 'json_object' },
+    };
+    cache.insert(jsonMode, [1, 0], TARGET, result('json'));
+
+    // Same prompt, same embedding, but no responseFormat: a different reply, so a different namespace.
+    expect(
+      cache.lookup({ ...base, prompt: 'x', temperature: 0, semanticEligible: true }, [1, 0], TARGET),
+    ).toBeUndefined();
+    expect(cache.lookup(jsonMode, [1, 0], TARGET)?.result.text).toBe('json');
+  });
+
+  it('separates entries that differ only by seed', () => {
+    const cache = new InMemorySemanticCache({ threshold: 0.97 });
+    cache.insert({ ...base, prompt: 'x', temperature: 0, semanticEligible: true, seed: 1 }, [1, 0], TARGET, result('one'));
+    expect(
+      cache.lookup({ ...base, prompt: 'x', temperature: 0, semanticEligible: true, seed: 2 }, [1, 0], TARGET),
+    ).toBeUndefined();
+  });
 });
 
 describe('gateway semantic cache (opt-in, hard-gated)', () => {

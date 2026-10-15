@@ -55,10 +55,6 @@ export class InMemoryCostLedger implements CostLedger {
     return this.entries.reduce((sum, entry) => sum + entry.costUsd, 0);
   }
 
-  totalTokens(): number {
-    return this.entries.reduce((sum, entry) => sum + entry.tokensIn + entry.tokensOut, 0);
-  }
-
   // A failed attempt is a spend record, not a cache outcome, so it is excluded from the hit rate.
   hits(): number {
     return this.entries.filter((entry) => entry.outcome === 'succeeded' && entry.cacheKind !== 'none')
