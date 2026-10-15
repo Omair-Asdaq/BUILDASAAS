@@ -205,6 +205,13 @@ interface Session {
   baseline: Map<string, string> | null;
   evidence: TestEvidence | null;
   verdict: ReviewVerdict | null;
+  /**
+   * A human accepted the last candidate at the revision bound. Once set, the `test` and `review`
+   * stages short-circuit on the accepted evidence/verdict instead of re-running: the candidate failed
+   * the checks by construction, so re-running them would re-fail a work product a human already
+   * accepted, and no run could ever complete.
+   */
+  accepted: boolean;
 }
 
 function assertRevisions(value: number): number {
@@ -272,11 +279,16 @@ function parseCandidate(completion: PathCompletion): Candidate {
     throw new StageOutcome('failed', 'the coder returned no files');
   }
   const files: WorkspaceChange[] = raw.map((entry) => {
-    const file = entry as { path?: unknown; content?: unknown };
-    if (typeof file.path !== 'string' || file.path.trim() === '' || typeof file.content !== 'string') {
+    // A `null` (or non-object) entry in the `files` array is untrusted model output, so it is a
+    // declared failure rather than a raw `TypeError` on `file.path` (which would escape the
+    // `StageOutcome` channel and be reported as an unknown outcome). The path is trimmed once and the
+    // trimmed value stored, so a padded path cannot disagree with the one that is authorised.
+    const file = (entry ?? {}) as { path?: unknown; content?: unknown };
+    const path = typeof file.path === 'string' ? file.path.trim() : '';
+    if (path === '' || typeof file.content !== 'string') {
       throw new StageOutcome('failed', 'the coder returned a file without a path or content');
     }
-    return { path: file.path, content: file.content };
+    return { path, content: file.content };
   });
   return { summary, files };
 }
@@ -336,6 +348,9 @@ export class FileWorkspace implements WorkspacePort {
       } else if (entry.isFile()) {
         found.push(relative(this.workspace, child).split(sep).join('/'));
       }
+      // Symlinks are intentionally excluded: `Dirent.isFile()`/`isDirectory()` are false for them
+      // (neither follows the link), so a symlink is neither walked nor listed. Following one would let
+      // a link inside the workspace point outside it, which is exactly what the guard root forbids.
     }
   }
 
@@ -350,7 +365,12 @@ export class FileWorkspace implements WorkspacePort {
 
   read(path: string): Promise<string | null> {
     const target = this.pathOf(path);
-    return Promise.resolve(existsSync(target) ? readFileSync(target, 'utf8') : null);
+    // `existsSync` is true for a directory too, and `readFileSync` on one throws `EISDIR`. A path that
+    // is not a regular file has no content to read, so it reads as absent rather than throwing — the
+    // same shape a missing file already has.
+    return Promise.resolve(
+      existsSync(target) && statSync(target).isFile() ? readFileSync(target, 'utf8') : null,
+    );
   }
 
   write(path: string, content: string): Promise<void> {
@@ -386,6 +406,22 @@ export function checkFailureReason(result: {
 }): string {
   return result.stderr.trim() || result.stdout.trim() || `exited ${String(result.exitCode)}`;
 }
+
+/**
+ * The stage specs the agent path registers, with their `retrySafe` declarations.
+ *
+ * Exported so a caller that must run the *same* stages — the worker's remediation loop — derives them
+ * from here rather than copying them: a duplicate that drifts silently changes what a repair run is
+ * authorized to do.
+ */
+export const AGENT_PATH_STAGE_SPECS: readonly StageSpec[] = [
+  { key: 'plan', action: 'read', resource: 'model:planner', retrySafe: true },
+  // Not retry-safe: a revision may already have written files, so a re-run is not known to be
+  // harmless and the ledger must keep the claim rather than release it.
+  { key: 'code', action: 'write', resource: 'workspace', retrySafe: false },
+  { key: 'test', action: 'sandbox_exec', resource: 'sandbox:tests', retrySafe: true },
+  { key: 'review', action: 'read', resource: 'model:reviewer', retrySafe: true },
+];
 
 /**
  * Build the agent path. The returned handlers are the four stages; `code` owns the **bounded
@@ -440,10 +476,14 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     const notPassed = checks.filter((check) => check.status !== 'passed');
     const skipped = notPassed.filter((check) => check.status === 'skipped');
     const detail =
-      notPassed.length === 0
-        ? `${checks.length} check(s) passed`
-        : `${notPassed.length} of ${checks.length} check(s) did not pass` +
-          (skipped.length > 0 ? ` (${skipped.length} skipped — a skip is not a pass)` : '');
+      checks.length === 0
+        ? // Nothing was even configured, so nothing passed: `0 check(s) passed` would read as a pass
+          // while `passed` is false. Name the absence instead.
+          'no checks were configured, so nothing passed'
+        : notPassed.length === 0
+          ? `${checks.length} check(s) passed`
+          : `${notPassed.length} of ${checks.length} check(s) did not pass` +
+            (skipped.length > 0 ? ` (${skipped.length} skipped — a skip is not a pass)` : '');
     return { checks, passed: notPassed.length === 0 && checks.length > 0, detail };
   };
 
@@ -598,7 +638,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       if (plan === '') {
         throw new StageOutcome('failed', 'the planner returned an empty plan');
       }
-      sessions.set(deps.runId, { plan, baseline: null, evidence: null, verdict: null });
+      sessions.set(deps.runId, { plan, baseline: null, evidence: null, verdict: null, accepted: false });
       context.span.setAttribute('agent_path.plan_chars', plan.length);
       return { detail: plan };
     },
@@ -606,13 +646,23 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
 
   const codeHandler: StageHandler = {
     async run(context) {
-      const session = sessions.get(deps.runId) ?? { plan: '', baseline: null, evidence: null, verdict: null };
+      const session = sessions.get(deps.runId) ?? { plan: '', baseline: null, evidence: null, verdict: null, accepted: false };
       sessions.set(deps.runId, session);
 
       // The baseline is what the reviewer's diff is measured from, and what a rejected revision is
       // reverted to — so a revision starts from the specification's state, not the last attempt's.
       session.baseline = await readCurrent();
       await deps.workspace.snapshot();
+
+      // Independence is computed once, before spending any of the revision budget: no number of
+      // revisions can make a same-family reviewer independent, so burning the budget and then handing
+      // off only delays a confirmed failure. A declared family, never inferred.
+      if (deps.coder.family === deps.reviewer.family) {
+        throw new StageOutcome(
+          'failed',
+          `reviewer family '${deps.reviewer.family}' equals the coder's — not independent`,
+        );
+      }
 
       let findings: string[] = [];
       for (let attempt = 1; attempt <= maxRevisions; attempt += 1) {
@@ -647,6 +697,9 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
           evidence: [session.evidence?.detail ?? 'no test evidence'],
         });
         if (raised.record.outcome === 'approved') {
+          // Record the acceptance on the session so the later stages short-circuit: the candidate
+          // failed the checks, so re-running them would re-fail work a human already accepted.
+          session.accepted = true;
           return { detail: `revision bound reached; a human accepted the last candidate` };
         }
       }
@@ -661,8 +714,19 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
 
   const testHandler: StageHandler = {
     async run(context) {
-      const evidence = await runChecks();
       const session = sessions.get(deps.runId);
+      if (session?.accepted === true) {
+        // A human accepted the candidate at the revision bound. Re-running the checks (which it failed)
+        // would re-fail an accepted candidate and no run could ever complete, so the accepted evidence
+        // is reported as-is.
+        const accepted = session.evidence;
+        context.span.setAttribute('agent_path.checks', accepted?.checks.length ?? 0);
+        return { detail: accepted?.detail ?? 'a human accepted the candidate at the revision bound' };
+      }
+      // Reuse the evidence the `code` stage already recorded for this candidate: the checks were run
+      // there, and re-executing the sandbox for a fact already known only doubles the time and the
+      // sandbox authorizations.
+      const evidence = session?.evidence ?? (await runChecks());
       if (session !== undefined) {
         session.evidence = evidence;
       }
@@ -676,11 +740,16 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
 
   const reviewHandler: StageHandler = {
     async run() {
-      const session = sessions.get(deps.runId) ?? { plan: '', baseline: null, evidence: null, verdict: null };
+      const session = sessions.get(deps.runId) ?? { plan: '', baseline: null, evidence: null, verdict: null, accepted: false };
       sessions.set(deps.runId, session);
+      if (session.accepted === true) {
+        // The candidate was accepted by a human; the reviewer must not be asked to re-fail it.
+        return { detail: session.verdict?.detail ?? 'a human accepted the candidate at the revision bound' };
+      }
+      // Reuse the verdict the `code` stage already computed, rather than asking the reviewer twice.
       const evidence =
         session.evidence ?? { checks: [], passed: false, detail: 'no test evidence was recorded' };
-      const verdict = await review(session, evidence);
+      const verdict = session.verdict ?? (await review(session, evidence));
       session.verdict = verdict;
       if (!verdict.independent) {
         throw new StageOutcome('failed', verdict.detail);
@@ -692,14 +761,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     },
   };
 
-  const specs: readonly StageSpec[] = [
-    { key: 'plan', action: 'read', resource: 'model:planner', retrySafe: true },
-    // Not retry-safe: a revision may already have written files, so a re-run is not known to be
-    // harmless and the ledger must keep the claim rather than release it.
-    { key: 'code', action: 'write', resource: 'workspace', retrySafe: false },
-    { key: 'test', action: 'sandbox_exec', resource: 'sandbox:tests', retrySafe: true },
-    { key: 'review', action: 'read', resource: 'model:reviewer', retrySafe: true },
-  ];
+  const specs: readonly StageSpec[] = AGENT_PATH_STAGE_SPECS;
 
   return {
     handlers: { plan: planHandler, code: codeHandler, test: testHandler, review: reviewHandler },

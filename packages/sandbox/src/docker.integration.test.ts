@@ -33,6 +33,15 @@ function sandboxWorkspace(): string {
   return workspace;
 }
 
+/**
+ * The suite below is gated on SANDBOX_DOCKER=1 so the default `pnpm test` stays runnable without
+ * Docker. A whole-suite `skipIf` otherwise reads as a silent pass (green, with nothing run), so this
+ * always-present marker names why the integration suite did not execute.
+ */
+it.runIf(!enabled)('docker sandbox integration is gated off (set SANDBOX_DOCKER=1 to run it)', () => {
+  expect(enabled).toBe(false);
+});
+
 describe.skipIf(!enabled)('docker sandbox integration', () => {
   beforeAll(async () => {
     await new Promise<void>((resolve, reject) => {
@@ -70,7 +79,10 @@ describe.skipIf(!enabled)('docker sandbox integration', () => {
       command: ['sh', '-c', 'wget -q -T 5 -O- http://example.com || exit 7'],
       timeoutMs: 30_000,
     });
-    expect(result.exitCode).not.toBe(0);
+    // Assert the specific code the command produces when the connection is refused, not merely a
+    // non-zero exit: `not.toBe(0)` also passes when `wget` is absent (exit 127) or the shell itself
+    // fails, which would make a broken egress test look green.
+    expect(result.exitCode).toBe(7);
   }, 120_000);
 
   it('restores workspace state after untrusted work', async () => {

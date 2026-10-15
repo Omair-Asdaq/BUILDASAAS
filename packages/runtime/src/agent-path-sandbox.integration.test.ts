@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildAgentPath } from './agent-path.js';
 import type { AcceptancePort, CheckResult, PathModel, WorkspacePort } from './agent-path.js';
 import { StageOutcome } from './stage-outcome.js';
+import type { Authorizer } from './types.js';
 
 /**
  * The agent path's tester, run inside the real Docker sandbox.
@@ -49,12 +50,31 @@ const unusedModel: PathModel = {
 class SandboxAcceptance implements AcceptancePort {
   constructor(
     private readonly runner: DockerSandboxRunner,
+    private readonly policy: Authorizer,
     private readonly command: readonly string[] | null,
   ) {}
 
   async results(): Promise<readonly CheckResult[]> {
     if (this.command === null) {
       return [{ name: 'acceptance', status: 'skipped', detail: 'no acceptance suite configured' }];
+    }
+    // The acceptance leg runs a command in the sandbox exactly like a configured check, so it goes
+    // through the same `sandbox_exec` authorization — otherwise a deployment could gate the checks but
+    // let the acceptance suite run a command the policy never allowed.
+    const decision = this.policy.authorize({
+      actor: 'agent-path-sandbox',
+      action: 'sandbox_exec',
+      resource: 'sandbox:acceptance',
+      context: { trustLabel: 'untrusted' },
+    });
+    if (decision.result !== 'allow') {
+      return [
+        {
+          name: 'acceptance:export',
+          status: 'failed',
+          detail: `policy ${decision.result} for sandbox_exec on sandbox:acceptance — ${decision.reason}`,
+        },
+      ];
     }
     const result = await this.runner.run({ image: IMAGE, command: [...this.command] });
     return [
@@ -75,6 +95,8 @@ function span(): Span {
 
 describe.skipIf(!enabled)('agent path tester in the docker sandbox', () => {
   const runner = new DockerSandboxRunner();
+  // Shared by the path's checks and the acceptance port, so both authorize against the same policy.
+  const policy = new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec'] });
 
   beforeAll(async () => {
     await new Promise<void>((resolve, reject) => {
@@ -98,7 +120,7 @@ describe.skipIf(!enabled)('agent path tester in the docker sandbox', () => {
     return buildAgentPath({
       coder: { family: 'family-a', tier: 'L', model: unusedModel },
       reviewer: { family: 'family-b', tier: 'L', model: unusedModel },
-      policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec'] }),
+      policy,
       workspace: new FakeWorkspace(),
       runner,
       acceptance,
@@ -113,7 +135,7 @@ describe.skipIf(!enabled)('agent path tester in the docker sandbox', () => {
     });
   }
 
-  const acceptanceOk = (): AcceptancePort => new SandboxAcceptance(runner, ['sh', '-c', 'echo acceptance-ok']);
+  const acceptanceOk = (): AcceptancePort => new SandboxAcceptance(runner, policy, ['sh', '-c', 'echo acceptance-ok']);
 
   it('passes the test stage when the containerised check exits zero', async () => {
     const { handlers } = path(acceptanceOk(), 0);
@@ -131,7 +153,7 @@ describe.skipIf(!enabled)('agent path tester in the docker sandbox', () => {
   }, 120_000);
 
   it('never counts a skipped acceptance case as a pass', async () => {
-    const { handlers } = path(new SandboxAcceptance(runner, null), 0);
+    const { handlers } = path(new SandboxAcceptance(runner, policy, null), 0);
     const error = await handlers.test
       .run({ runId: 'run-sandbox', stageKey: 'test', params: {}, span: span() })
       .catch((caught: unknown) => caught);

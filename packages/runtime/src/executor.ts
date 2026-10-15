@@ -48,6 +48,35 @@ export class RunExecutor {
     const trace = this.deps.tracer.startTrace(request.runId);
     const runSpan = trace.root('workflow', { kind: request.kind, actor: request.actor });
 
+    try {
+      return await this.executeRun(request, options, trace, runSpan);
+    } catch (error) {
+      // A rejection from `runs.start`, `policy.authorize`, `effects.claim` or a pre-termination
+      // `eventLog.append` would otherwise escape with the run left `running` forever and the root span
+      // open. Fail closed: record an `unresolved` verdict before rethrowing, so a run cannot be
+      // stranded. The store's guarded `finish` means a verdict already recorded on the happy path wins.
+      const reason = error instanceof Error ? error.message : 'unknown error';
+      try {
+        await this.deps.runs.finish(request.runId, 'unresolved', reason);
+      } catch {
+        // The run record is the last resort; if even it cannot be written, there is nothing further to
+        // do here and the original failure is the one worth surfacing.
+      }
+      throw error;
+    } finally {
+      // The root span is ended exactly once, on every path — success, a caught failure or a throw — so
+      // a run never leaves an open span behind (R39/R40).
+      runSpan.end();
+    }
+  }
+
+  /** The run body, separated so the root span's `finally` can wrap every exit path. */
+  private async executeRun(
+    request: RunRequest,
+    options: ExecuteOptions,
+    trace: RunTrace,
+    runSpan: Span,
+  ): Promise<RunResult> {
     // The record comes before the announcement, so a run that is visible in the log is also visible in
     // the run table — which is what makes a run that vanished detectable (R55, R56).
     await this.deps.runs.start(request.runId, options.attempt);
@@ -89,7 +118,9 @@ export class RunExecutor {
         actor: request.actor,
         action: spec.action,
         resource: spec.resource,
-        ...(Object.keys(context).length === 0 ? {} : { context }),
+        // `context` always carries the resolved trust label, so it is always present — the previous
+        // `Object.keys(context).length === 0` guard was dead (the key set is never empty).
+        context,
       };
       const decision = this.deps.policy.authorize(authorizeRequest);
 
@@ -164,7 +195,12 @@ export class RunExecutor {
         if (outcome === 'failed') {
           // Re-running a body that cannot duplicate an effect is safe, so the claim is released and a
           // retry may re-attempt it. The ledger refuses to release an applied claim, so this cannot
-          // delete a completed effect.
+          // delete a completed effect. A *declared* `failed` on a stage that is not `retrySafe` is not
+          // released: the run verdict is `failed`, but the claim stays — so a redelivery of that stage
+          // reports `effect_stalled` and the run reads `unresolved` instead. That flip is deliberate:
+          // releasing a claim the stage never declared safe to repeat is the one thing that could
+          // apply the effect twice, and the ledger cannot tell a body that failed cleanly from one that
+          // failed after applying (audit F5).
           if (spec.retrySafe === true) {
             await ledger.release(key);
           }
@@ -177,11 +213,11 @@ export class RunExecutor {
         } else {
           // The body may have applied an effect before throwing, so the claim stays and nothing retries
           // it blindly. Calling this `failed` would assert that no effect was applied, which the
-          // executor cannot know (M39).
+          // executor cannot know (M39). The `retrySafe` arm is unreachable here (a retry-safe stage
+          // without a declaration takes the `failed` branch above), so only a declaration of
+          // `unresolved` reads the reason bare.
           const detail =
-            declared !== undefined || spec.retrySafe === true
-              ? reason
-              : `body failed and the stage is not declared retrySafe: ${reason}`;
+            declared !== undefined ? reason : `body failed and the stage is not declared retrySafe: ${reason}`;
           await this.deps.eventLog.append({
             actor: request.actor,
             type: 'stage.unresolved',
@@ -236,12 +272,13 @@ export class RunExecutor {
       }
     }
 
-    runSpan.end();
     // An `unresolved` stage makes the run unresolved, not failed: a failure is a claim about the
-    // world, and an effect that may or may not have been applied is not evidence for one (F2).
+    // world, and an effect that may or may not have been applied is not evidence for one (F2). A
+    // `blocked` stage is the same kind of non-verdict — it needs a human, which is not a failure — so
+    // it too reads `unresolved` and is never conflated with `failed`.
     const status: RunResult['status'] = ok
       ? 'succeeded'
-      : stages.some((stage) => stage.status === 'unresolved')
+      : stages.some((stage) => stage.status === 'unresolved' || stage.status === 'blocked')
         ? 'unresolved'
         : 'failed';
     const reason = ok ? undefined : stages.find((stage) => stage.status !== 'succeeded')?.detail;
@@ -257,6 +294,8 @@ export class RunExecutor {
       },
     });
 
+    // Evaluated before the root span ends (the `finally` in `execute` ends it), so the alert rules see
+    // the run's spans as they are closed by the loop rather than after the trace is sealed.
     await this.raiseAlerts(trace, request.runId);
 
     return { runId: request.runId, status, stages, traceId: trace.traceId };
@@ -364,7 +403,9 @@ export class RunExecutor {
       return `${outcome.producerId} -> ${outcome.reviewerId} (score ${outcome.score.toFixed(3)})`;
     }
 
-    const handler = this.deps.handlers[spec.key];
+    // Own-property lookup only: a stage keyed 'constructor' or 'toString' would otherwise resolve
+    // through the prototype chain to a truthy non-handler and run it as if it were wired.
+    const handler = Object.hasOwn(this.deps.handlers, spec.key) ? this.deps.handlers[spec.key] : undefined;
     if (handler === undefined) {
       throw new Error(`no handler for stage '${spec.key}'`);
     }

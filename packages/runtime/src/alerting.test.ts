@@ -66,6 +66,9 @@ describe('alert raising', () => {
     const result = await executor.execute(request);
 
     expect(result.status).toBe('unresolved');
-    expect(sink.types()).not.toContain('alert.raised');
+    // Assert the exact event list rather than `not.toContain('alert.raised')`: the executor never
+    // emits an `alert.raised` event, so that assertion could never fail. This pins that no alert event
+    // of any kind was appended when there is no sink.
+    expect(sink.types()).toEqual(['run.started', 'stage.unresolved', 'run.finished']);
   });
 });

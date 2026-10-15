@@ -2,11 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { InMemoryKnowledgeStore, MemoryGovernor } from '@buildasaas/memory';
 import { PolicyEngine } from '@buildasaas/policy';
 import { Tracer } from '@buildasaas/observability';
+import type { Trace } from '@buildasaas/observability';
 import type { TrustLabel } from '@buildasaas/shared-types';
 
 import { InMemoryEffectLedger, InMemoryEventSink, InMemoryRunStore, NO_PROVENANCE, RunExecutor } from './index.js';
 import { StageOutcome } from './stage-outcome.js';
-import type { MeshOrchestrator, RunRequest, StageHandler } from './index.js';
+import type { EffectLedger, MeshOrchestrator, RunRequest, StageHandler } from './index.js';
 
 function handler(detail: string): StageHandler {
   return { run: () => Promise.resolve({ detail }) };
@@ -298,5 +299,51 @@ describe('declared stage outcomes', () => {
     expect(result.stages[0]?.detail).toBe(
       'body failed and the stage is not declared retrySafe: plain boom',
     );
+  });
+});
+
+/** Captures the trace the executor created, so a test can inspect the spans after a throw. */
+class CapturingTracer extends Tracer {
+  trace?: Trace;
+  override startTrace(runId: string): Trace {
+    const trace = super.startTrace(runId);
+    this.trace = trace;
+    return trace;
+  }
+}
+
+/**
+ * A rejection from the executor's own infrastructure (`runs.start`, `policy.authorize`,
+ * `effects.claim`, a pre-termination `eventLog.append`) is not a stage failure and must not leave the
+ * run stranded `running` with an open span — the run would look forever in flight (F2/R55).
+ */
+describe('executor infrastructure failures', () => {
+  it('records an unresolved verdict and ends the root span when effects.claim throws', async () => {
+    const runs = new InMemoryRunStore();
+    const tracer = new CapturingTracer();
+    const ledger: EffectLedger = {
+      claim: () => Promise.reject(new Error('ledger down')),
+      complete: () => Promise.resolve(),
+      release: () => Promise.resolve(),
+    };
+    const exec = new RunExecutor({
+      tracer,
+      policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }),
+      eventLog: new InMemoryEventSink(),
+      effects: ledger,
+      runs,
+      handlers: { scaffold: handler('never reached') },
+      resolveProvenance: NO_PROVENANCE,
+    });
+
+    await expect(exec.execute(request)).rejects.toThrow('ledger down');
+
+    // Fail closed: not `running` (a stranded run) — the executor recorded an `unresolved` verdict.
+    expect(runs.runs.get('run-1')?.status).toBe('unresolved');
+    expect(runs.runs.get('run-1')?.reason).toBe('ledger down');
+    // The root span was ended on the throw path, so nothing is left open.
+    const rootSpan = tracer.trace?.spans().find((record) => record.name === 'workflow');
+    expect(rootSpan?.end).not.toBeNull();
+    expect(rootSpan?.durationMs).not.toBeNull();
   });
 });

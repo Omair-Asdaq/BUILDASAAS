@@ -5,6 +5,22 @@ import { buildDockerRunArgs } from './docker-args.js';
 import type { DockerRunnerConfig } from './docker-args.js';
 import type { SandboxRunRecord, SandboxRunRequest, SandboxRunResult, SandboxRunner } from './types.js';
 
+/**
+ * The most output retained per stream. An untrusted workload can write without bound (`yes`), and an
+ * uncapped accumulator would grow the host process's memory until the runner is OOM-killed — the
+ * sandbox would take the orchestrator down with it.
+ */
+const MAX_OUTPUT_BYTES = 1024 * 1024;
+
+/** Append `chunk` to `current`, retaining at most {@link MAX_OUTPUT_BYTES} (a character proxy for bytes). */
+function appendCapped(current: string, chunk: string): string {
+  if (current.length >= MAX_OUTPUT_BYTES) {
+    return current;
+  }
+  const next = current + chunk;
+  return next.length <= MAX_OUTPUT_BYTES ? next : next.slice(0, MAX_OUTPUT_BYTES);
+}
+
 /** Runs untrusted code in an ephemeral, hardened container (ADR 0005). */
 export class DockerSandboxRunner implements SandboxRunner {
   constructor(private readonly config: DockerRunnerConfig = {}) {}
@@ -21,6 +37,11 @@ export class DockerSandboxRunner implements SandboxRunner {
     const name = this.config.name ?? `buildasaas-sandbox-${randomUUID()}`;
     const args = buildDockerRunArgs(request, { ...this.config, name });
     const timeoutMs = request.timeoutMs ?? 60_000;
+    // A `setTimeout` on a non-finite or non-positive delay is a bug: NaN fires immediately, Infinity
+    // never fires. Reject it before building the promise so it surfaces as a rejection, not a hang.
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+      throw new Error(`sandbox timeoutMs must be a positive finite number (got ${String(request.timeoutMs)})`);
+    }
     const started = Date.now();
 
     return await new Promise<SandboxRunResult>((resolve, reject) => {
@@ -32,15 +53,17 @@ export class DockerSandboxRunner implements SandboxRunner {
       const timer = setTimeout(() => {
         timedOut = true;
         child.kill('SIGKILL');
-        // Force-remove the container; --rm only fires if the process exits cleanly.
-        spawn(binary, ['rm', '-f', name], { stdio: 'ignore' });
+        // Force-remove the container; --rm only fires if the process exits cleanly. This spawn is
+        // fire-and-forget: without an `error` listener (e.g. docker missing) it would emit an
+        // unhandled 'error' event and crash the process that is already tearing down a runaway.
+        spawn(binary, ['rm', '-f', name], { stdio: 'ignore' }).on('error', () => {});
       }, timeoutMs);
 
       child.stdout?.on('data', (chunk: Buffer) => {
-        stdout += chunk.toString('utf8');
+        stdout = appendCapped(stdout, chunk.toString('utf8'));
       });
       child.stderr?.on('data', (chunk: Buffer) => {
-        stderr += chunk.toString('utf8');
+        stderr = appendCapped(stderr, chunk.toString('utf8'));
       });
       child.on('error', (error) => {
         clearTimeout(timer);

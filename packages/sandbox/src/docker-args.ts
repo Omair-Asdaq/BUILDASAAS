@@ -35,6 +35,12 @@ export function buildDockerRunArgs(
   if (request.image.trim().length === 0) {
     throw new Error('sandbox image is required');
   }
+  // An image is placed among the `docker run` positionals, but a value beginning with `-` is parsed
+  // as a flag instead (e.g. `--privileged`), so reject it outright — `--` below is a second line of
+  // defence, not a substitute.
+  if (request.image.trim().startsWith('-')) {
+    throw new Error(`sandbox image must not begin with '-': ${request.image}`);
+  }
   if (request.command.length === 0) {
     throw new Error('sandbox command is required');
   }
@@ -59,12 +65,14 @@ export function buildDockerRunArgs(
     args.push('--network', config.egressNetwork);
   }
 
-  if (config.user !== undefined) {
-    args.push('--user', config.user);
-  }
+  // Default to an unprivileged uid:gid (65534 = `nobody`/`nogroup`). Running as root inside the
+  // container widens the blast radius of any escape and lets the workload rewrite mounts it should
+  // not. Override `config.user` to run as another account; the bind-mounted workspace must be
+  // writable by this uid — `-v ...:rw` does not change the host file's ownership.
+  args.push('--user', config.user ?? '65534:65534');
 
   if (request.workspace !== undefined) {
-    if (config.workspaceRoot === undefined) {
+    if (config.workspaceRoot === undefined || config.workspaceRoot.trim().length === 0) {
       throw new Error('sandbox workspace requires DockerRunnerConfig.workspaceRoot');
     }
     const workspace = assertInsideRoot(request.workspace, config.workspaceRoot, 'sandbox workspace');
@@ -75,7 +83,10 @@ export function buildDockerRunArgs(
     args.push('--env', `${key}=${value}`);
   }
 
-  args.push(request.image);
+  // `--` terminates Docker's own option parsing, so the image and command below can never be read as
+  // flags even if a caller slips one past the image check. (The leading-`-` rejection above is the
+  // primary defence.)
+  args.push('--', request.image);
   args.push(...request.command);
   return args;
 }

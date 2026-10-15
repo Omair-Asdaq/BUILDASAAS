@@ -350,17 +350,49 @@ describe('the revision loop', () => {
 
     expect(result.detail).toMatch(/a human accepted/);
   });
+
+  it('completes the full path when a human approves an exhausted handoff', async () => {
+    const approvals = new FakeApprovals('approved');
+    const acceptance = new FakeAcceptance([[FAILED]]);
+    const runner = new FakeRunner();
+    const { handlers } = buildAgentPath(
+      base({
+        acceptance,
+        approvals,
+        runner,
+        config: { image: 'node:20', checks: [{ name: 'build', command: ['pnpm', 'build'] }], maxRevisions: 1 },
+      }),
+    );
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+
+    const coded = await handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() });
+    expect(coded.detail).toMatch(/a human accepted the last candidate/);
+
+    const checksBeforeFollowUp = runner.commands.length;
+
+    // The `test` stage must not re-run the checks (which the accepted candidate failed) and re-fail it:
+    // an approved candidate that could never complete would make the acceptance meaningless.
+    const tested = await handlers.test.run({ runId: 'run-path', stageKey: 'test', params: {}, span: span() });
+    expect(runner.commands.length).toBe(checksBeforeFollowUp);
+    expect(tested.detail).toMatch(/did not pass/);
+
+    // The `review` stage must not ask the reviewer to reject what a human already accepted.
+    const reviewed = await handlers.review.run({ runId: 'run-path', stageKey: 'review', params: {}, span: span() });
+    expect(reviewed.detail).toMatch(/a human accepted/);
+  });
 });
 
 describe('review independence', () => {
-  it('never accepts a reviewer from the same family as the coder', async () => {
+  it('fails fast, without burning the revision budget, on a same-family reviewer', async () => {
     const approvals = new FakeApprovals('denied');
+    const runner = new FakeRunner();
     const { handlers } = buildAgentPath(
       base({
         approvals,
+        runner,
         coder: { family: 'family-a', tier: 'L', model: new FakeModel(() => patch('first')) },
         reviewer: { family: 'family-a', tier: 'L', model: new FakeModel(() => JSON.stringify({ accepted: true, findings: [] })) },
-        config: { image: 'node:20', checks: [{ name: 'build', command: ['pnpm', 'build'] }], maxRevisions: 1 },
+        config: { image: 'node:20', checks: [{ name: 'build', command: ['pnpm', 'build'] }], maxRevisions: 5 },
       }),
     );
     await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
@@ -369,7 +401,13 @@ describe('review independence', () => {
       .run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() })
       .catch((caught: unknown) => caught);
 
-    expect((error as StageOutcome).outcome).toBe('unresolved');
+    // A same-family reviewer is a confirmed failure, not an undecided one: no number of revisions
+    // could make it independent, so the stage fails immediately rather than exhausting the budget.
+    expect((error as StageOutcome).outcome).toBe('failed');
+    expect((error as StageOutcome).message).toMatch(/not independent/);
+    // No revision was spent and no human was asked.
+    expect(runner.commands).toEqual([]);
+    expect(approvals.raised).toEqual([]);
   });
 
   it('refuses a same-family review as a stage failure, saying why', async () => {
@@ -539,5 +577,16 @@ describe('an empty, a truncated and a malformed coder reply are three different 
 
     expect(error).toBeInstanceOf(StageOutcome);
     expect((error as StageOutcome).message).toMatch(/returned no JSON object/);
+  });
+
+  it('names a null file entry as a declared failure, never a raw TypeError', async () => {
+    const error = await runCode(new FakeModel(() => JSON.stringify({ summary: 'x', files: [null] })));
+
+    // A `null` entry is untrusted model output: it must fail through the `StageOutcome` channel (so
+    // the executor reports a confirmed failure), not throw a `TypeError` on `file.path` that escapes
+    // as an unknown outcome.
+    expect(error).toBeInstanceOf(StageOutcome);
+    expect((error as StageOutcome).outcome).toBe('failed');
+    expect((error as StageOutcome).message).toMatch(/without a path or content/);
   });
 });

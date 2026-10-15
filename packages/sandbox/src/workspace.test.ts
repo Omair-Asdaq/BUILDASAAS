@@ -7,6 +7,22 @@ import { assertInsideRoot, restoreWorkspace, snapshotWorkspace } from './index.j
 const root = mkdtempSync(join(tmpdir(), 'buildasaas-ws-'));
 const guard = { root };
 
+/**
+ * Symlink creation needs privileges (Windows without developer mode throws). Probe once so the
+ * symlink-rejection test is reported as skipped where it cannot run, rather than silently passing.
+ */
+const symlinksSupported = ((): boolean => {
+  const probe = mkdtempSync(join(tmpdir(), 'buildasaas-symprobe-'));
+  try {
+    symlinkSync(probe, join(probe, 'link'), 'dir');
+    return true;
+  } catch {
+    return false;
+  } finally {
+    rmSync(probe, { recursive: true, force: true });
+  }
+})();
+
 afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
@@ -28,6 +44,14 @@ describe('workspace snapshot/restore', () => {
 
     expect(readFileSync(join(workspace, 'keep.txt'), 'utf8')).toBe('original');
     expect(existsSync(join(workspace, 'extra.txt'))).toBe(false);
+  });
+
+  it('refuses a snapshot/restore whose source and destination are the same path', () => {
+    const same = join(root, 'same');
+    mkdirSync(same, { recursive: true });
+    // A no-op that would delete the tree it is about to read must be rejected, not performed.
+    expect(() => snapshotWorkspace(same, same, guard)).toThrow(/must differ/);
+    expect(() => restoreWorkspace(same, same, guard)).toThrow(/must differ/);
   });
 });
 
@@ -52,20 +76,16 @@ describe('path guard (catastrophic-delete defense)', () => {
     expect(() => assertInsideRoot(join(root, 'docker.sock'), root, 'workspace')).toThrow(/sensitive location/);
   });
 
-  it('rejects a symlink', () => {
+  (symlinksSupported ? it : it.skip)('rejects a symlink', () => {
     const outside = mkdtempSync(join(tmpdir(), 'buildasaas-outside-'));
     const link = join(root, 'link');
-    let created = false;
     try {
       symlinkSync(outside, link, 'dir');
-      created = true;
-    } catch {
-      created = false; // symlink creation can require privileges (e.g. Windows without dev mode)
-    }
-    if (created) {
       expect(() => assertInsideRoot(link, root, 'workspace')).toThrow(/symlink/);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+      rmSync(link, { force: true });
     }
-    rmSync(outside, { recursive: true, force: true });
   });
 
   it('accepts a directory strictly inside the root', () => {

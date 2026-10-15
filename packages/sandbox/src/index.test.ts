@@ -1,5 +1,8 @@
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_EGRESS_ALLOWLIST, buildDockerRunArgs, isEgressAllowed } from './index.js';
+import { DEFAULT_EGRESS_ALLOWLIST, DockerSandboxRunner, buildDockerRunArgs, isEgressAllowed } from './index.js';
 import type { SandboxRunRequest } from './index.js';
 
 const base: SandboxRunRequest = { image: 'alpine:3', command: ['echo', 'hi'] };
@@ -9,6 +12,22 @@ function valueAfter(args: string[], flag: string): string | undefined {
   const index = args.indexOf(flag);
   return index === -1 ? undefined : args[index + 1];
 }
+
+/**
+ * Symlink creation needs privileges (Windows without developer mode throws). Probe once so the
+ * symlink-rejection test is reported as skipped where it cannot run, rather than silently passing.
+ */
+const symlinksSupported = ((): boolean => {
+  const probe = mkdtempSync(join(tmpdir(), 'buildasaas-symprobe-'));
+  try {
+    symlinkSync(probe, join(probe, 'link'), 'dir');
+    return true;
+  } catch {
+    return false;
+  } finally {
+    rmSync(probe, { recursive: true, force: true });
+  }
+})();
 
 describe('docker run args', () => {
   it('blocks egress by default', () => {
@@ -24,6 +43,13 @@ describe('docker run args', () => {
     expect(valueAfter(args, '--memory')).toBe('512m');
     expect(valueAfter(args, '--cpus')).toBe('1');
     expect(valueAfter(args, '--pids-limit')).toBe('256');
+    // Runs as an unprivileged account by default, not root.
+    expect(valueAfter(args, '--user')).toBe('65534:65534');
+  });
+
+  it('honours an explicit container user', () => {
+    const args = buildDockerRunArgs(base, { user: '1000:1000' });
+    expect(valueAfter(args, '--user')).toBe('1000:1000');
   });
 
   it('honours explicit resource limits', () => {
@@ -35,14 +61,31 @@ describe('docker run args', () => {
 
   it('mounts only a validated workspace and never the docker socket', () => {
     const args = buildDockerRunArgs({ ...base, workspace: '/tmp/ws' }, guard);
-    const joined = args.join(' ');
-    expect(joined).toContain(':/workspace:rw');
-    expect(joined).toContain('/workspace');
-    expect(joined).not.toContain('docker.sock');
+    // The exact mount string, not just a substring: a wrong source or a missing `:rw` must fail.
+    expect(valueAfter(args, '-v')).toBe(`${resolve('/tmp/ws')}:/workspace:rw`);
+    expect(args).not.toContain('docker.sock');
+  });
+
+  (symlinksSupported ? it : it.skip)('rejects a symlinked workspace', () => {
+    const root = mkdtempSync(join(tmpdir(), 'buildasaas-symroot-'));
+    try {
+      const workspace = join(root, 'ws');
+      mkdirSync(workspace, { recursive: true });
+      const link = join(root, 'link');
+      symlinkSync(workspace, link, 'dir');
+      expect(() => buildDockerRunArgs({ ...base, workspace: link }, { workspaceRoot: root })).toThrow(
+        /symlink/,
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('requires a workspace root and rejects unsafe workspace paths', () => {
     expect(() => buildDockerRunArgs({ ...base, workspace: '/tmp/ws' })).toThrow(/workspaceRoot/);
+    expect(() => buildDockerRunArgs({ ...base, workspace: '/tmp/ws' }, { workspaceRoot: '   ' })).toThrow(
+      /workspaceRoot/,
+    );
     expect(() => buildDockerRunArgs({ ...base, workspace: '/etc/passwd' }, guard)).toThrow(/escapes the workspace root/);
     expect(() => buildDockerRunArgs({ ...base, workspace: '/tmp/../etc' }, guard)).toThrow(/escapes the workspace root/);
   });
@@ -50,6 +93,10 @@ describe('docker run args', () => {
   it('requires an image and a command', () => {
     expect(() => buildDockerRunArgs({ image: '   ', command: ['true'] })).toThrow(/image is required/);
     expect(() => buildDockerRunArgs({ image: 'alpine:3', command: [] })).toThrow(/command is required/);
+  });
+
+  it('rejects an image that begins with a dash, so it cannot be read as a flag', () => {
+    expect(() => buildDockerRunArgs({ image: '--privileged', command: ['true'] })).toThrow(/must not begin with/);
   });
 
   it('requires an egress proxy network when an allowlist is given', () => {
@@ -79,5 +126,24 @@ describe('egress helpers', () => {
     expect(DEFAULT_EGRESS_ALLOWLIST).toHaveLength(0);
     expect(isEgressAllowed('example.com', DEFAULT_EGRESS_ALLOWLIST)).toBe(false);
     expect(isEgressAllowed('registry.npmjs.org', ['registry.npmjs.org'])).toBe(true);
+  });
+
+  it('compares hosts case-insensitively and ignores a port', () => {
+    expect(isEgressAllowed('EXAMPLE.com', ['example.com'])).toBe(true);
+    expect(isEgressAllowed('example.com', ['  Example.COM  '])).toBe(true);
+    expect(isEgressAllowed('example.com:443', ['example.com'])).toBe(true);
+    expect(isEgressAllowed('evil.example.com', ['example.com'])).toBe(false);
+  });
+});
+
+describe('sandbox runner input validation', () => {
+  it('rejects a non-positive or non-finite timeout before spawning anything', async () => {
+    const runner = new DockerSandboxRunner();
+    await expect(runner.run({ image: 'alpine:3', command: ['true'], timeoutMs: 0 })).rejects.toThrow(
+      /timeoutMs/,
+    );
+    await expect(
+      runner.run({ image: 'alpine:3', command: ['true'], timeoutMs: Number.NaN }),
+    ).rejects.toThrow(/timeoutMs/);
   });
 });

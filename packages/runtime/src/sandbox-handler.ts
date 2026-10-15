@@ -17,9 +17,11 @@ export function sandboxHandler(runner: SandboxRunner, config: SandboxStageConfig
     async run(context) {
       const result = await runner.run({
         image: config.image,
-        command: config.command,
+        // The config arrays are copied, not passed by reference: the runner (or its request record)
+        // must not be able to mutate the caller's configuration through the array it was handed.
+        command: [...config.command],
         ...(config.workspace === undefined ? {} : { workspace: config.workspace }),
-        ...(config.egressAllowlist === undefined ? {} : { egressAllowlist: config.egressAllowlist }),
+        ...(config.egressAllowlist === undefined ? {} : { egressAllowlist: [...config.egressAllowlist] }),
         ...(config.timeoutMs === undefined ? {} : { timeoutMs: config.timeoutMs }),
       });
       context.span.setAttribute('sandbox.exitCode', result.exitCode);

@@ -1,13 +1,46 @@
-import { lstatSync } from 'node:fs';
-import { isAbsolute, parse, relative, resolve } from 'node:path';
+import { lstatSync, realpathSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 
 /** Paths that must never be handed to sandboxed code or recursively deleted. */
 export const SENSITIVE_PATH = /(docker\.sock|\.ssh|\.aws|\.kube|\.gnupg|id_rsa|id_ed25519)/i;
 
 /**
+ * Resolve `target` to its real path, tolerating components that do not exist yet: the deepest
+ * existing ancestor is resolved with `realpathSync` and the missing tail is re-appended. This is
+ * what closes the "symlinked parent directory" escape — `resolve()` alone is purely lexical.
+ */
+function realpathOfNearestExisting(target: string): string {
+  let current = resolve(target);
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      const real = realpathSync(current);
+      return tail.length === 0 ? real : join(real, ...tail.reverse());
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw error;
+      }
+      const parent = dirname(current);
+      if (parent === current) {
+        return resolve(target);
+      }
+      tail.push(basename(current));
+      current = parent;
+    }
+  }
+}
+
+function escapesRoot(realRoot: string, real: string): boolean {
+  const rel = relative(realRoot, real);
+  return rel === '' || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel);
+}
+
+/**
  * Refuse a path unless it is absolute, resolves strictly *inside* `root`, is not a filesystem
- * root, is not a sensitive location, and is not a symlink. Guards the two classic AI mistakes:
- * recursive-deleting an unvalidated path, and bind-mounting an arbitrary host path.
+ * root, is not a sensitive location, and is not a symlink — checking both the lexical path and its
+ * real path, so a symlinked parent directory cannot smuggle a mount or a recursive delete out of the
+ * root. Guards the two classic AI mistakes: recursive-deleting an unvalidated path, and
+ * bind-mounting an arbitrary host path.
  */
 export function assertInsideRoot(target: string, root: string, label: string): string {
   if (typeof target !== 'string' || target.trim().length === 0) {
@@ -28,7 +61,7 @@ export function assertInsideRoot(target: string, root: string, label: string): s
   }
 
   const rel = relative(resolvedRoot, resolved);
-  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) {
+  if (rel === '' || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
     throw new Error(`${label} escapes the workspace root: ${target}`);
   }
   if (SENSITIVE_PATH.test(resolved)) {
@@ -43,6 +76,15 @@ export function assertInsideRoot(target: string, root: string, label: string): s
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
       throw error;
     }
+  }
+
+  const realRoot = realpathOfNearestExisting(resolvedRoot);
+  const real = realpathOfNearestExisting(resolved);
+  if (escapesRoot(realRoot, real)) {
+    throw new Error(`${label} escapes the workspace root: ${target}`);
+  }
+  if (SENSITIVE_PATH.test(real)) {
+    throw new Error(`${label} points at a sensitive location: ${target}`);
   }
 
   return resolved;
