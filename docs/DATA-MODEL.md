@@ -213,6 +213,12 @@ and indexes behind R62. Both `memory` reads and `MemoryGovernor.retrieve` are no
 and an unscoped read returns the shared layers only (`global`/`external`) or, for the flat `memory`
 table, rows that belong to no project. See `docs/MEMORY.md` §6 and `docs/adr/0011-retrieval-project-scope.md`.
 
+Migration `0015_knowledge_item_checks` (implemented) adds `CHECK` constraints to
+`knowledge_item.layer`, `knowledge_item.status` and `knowledge_item.scope`, so a value outside the
+documented union is refused by the database rather than trusted from a TypeScript cast. It is guarded
+by `pg_constraint` existence checks, so applying it to a database whose table already carries the
+constraints is a no-op. See `docs/MEMORY.md`.
+
 ## 10. Indexing & retention
 
 - pgvector: HNSW index on `embedding.vector`; cosine distance.

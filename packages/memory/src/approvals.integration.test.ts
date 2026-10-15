@@ -1,16 +1,23 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { Pool } from 'pg';
 
 import { PostgresApprovalStore, createPool, runMigrations } from './index.js';
 import type { ApprovalRecord } from '@buildasaas/approvals';
+import { describeDb, databaseUrl } from './test-gate.js';
 
-const databaseUrl = process.env.DATABASE_URL ?? '';
-const ID = '11111111-1111-1111-1111-111111111111';
+/**
+ * Every row this suite writes is namespaced by a unique id and run id, and nothing is truncated: a
+ * sibling gated suite runs in parallel against this same database, so `TRUNCATE approval` would delete
+ * its rows mid-run. Assertions are scoped to this run's own ids instead.
+ */
+const ID = randomUUID();
+const RUN = `run-approval-${Date.now()}`;
 
 function record(overrides: Partial<ApprovalRecord>): ApprovalRecord {
   return {
     id: ID,
-    runId: 'run-1',
+    runId: RUN,
     stageId: 'stage-7.3',
     gateKey: 'release',
     operations: ['kubectl apply -f release.yaml'],
@@ -26,13 +33,12 @@ function record(overrides: Partial<ApprovalRecord>): ApprovalRecord {
   };
 }
 
-describe.skipIf(databaseUrl === '')('approval <-> postgres integration', () => {
+describeDb('approval <-> postgres integration', () => {
   let pool: Pool;
 
   beforeAll(async () => {
     pool = createPool(databaseUrl);
     await runMigrations(pool);
-    await pool.query('TRUNCATE approval');
   });
 
   afterAll(async () => {
@@ -55,6 +61,6 @@ describe.skipIf(databaseUrl === '')('approval <-> postgres integration', () => {
 
     const stored = await store.get(ID);
     expect(stored).toMatchObject({ outcome: 'approved', actor: 'alice', latencyMs: 42, rationale: 'ok' });
-    expect(await store.listByRun('run-1')).toHaveLength(1);
+    expect(await store.listByRun(RUN)).toHaveLength(1);
   });
 });

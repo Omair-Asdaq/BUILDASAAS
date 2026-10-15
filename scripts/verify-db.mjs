@@ -195,6 +195,10 @@ for (const pkg of packages) {
     execFileSync(process.execPath, [VITEST_CLI, 'run', '--reporter=json', `--outputFile=${reportPath}`], {
       cwd: join(ROOT, pkg.dir),
       stdio: 'inherit',
+      // The explicit opt-in the gated suites read: it turns a missing service into a loud failure
+      // rather than a silent skip, so a verify:db run cannot report "passed" for a suite that did not
+      // run (M18).
+      env: { ...process.env, BUILDASAAS_INTEGRATION_TESTS: '1' },
     });
   } catch {
     fail(`the test run failed in ${pkg.dir}`);

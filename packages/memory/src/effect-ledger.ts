@@ -23,24 +23,26 @@ export class PostgresEffectLedger {
    * attempt stalled), and the caller must not run the body.
    */
   async claim(key: EffectKey, detail: string): Promise<ClaimResult> {
-    const inserted = await this.pool.query(
+    // One statement, so the "claimed" vs "already-applied"/"stalled" decision is atomic. Previously
+    // the INSERT and the follow-up SELECT were separate statements: between them a concurrent delivery
+    // could set `applied_at`, so a loser could be classed `stalled` even though the effect had since
+    // been applied. `xmax = 0` distinguishes a row this statement inserted from one it updated, and
+    // `applied_at IS NOT NULL` is read in the same snapshot.
+    const result = await this.pool.query<{ inserted: boolean; applied: boolean }>(
       `INSERT INTO stage_effect (run_id, stage_key, effect_key, detail)
        VALUES ($1, $2, $3, $4)
-       ON CONFLICT (run_id, stage_key, effect_key) DO NOTHING
-       RETURNING run_id`,
+       ON CONFLICT (run_id, stage_key, effect_key) DO UPDATE SET detail = stage_effect.detail
+       RETURNING (xmax = 0) AS inserted, (applied_at IS NOT NULL) AS applied`,
       [key.runId, key.stageKey, key.effectKey, detail],
     );
-    if ((inserted.rowCount ?? 0) > 0) {
+    const row = result.rows[0];
+    if (row === undefined) {
+      return 'stalled';
+    }
+    if (row.inserted) {
       return 'claimed';
     }
-
-    const existing = await this.pool.query<{ applied: boolean }>(
-      `SELECT (applied_at IS NOT NULL) AS applied
-         FROM stage_effect
-        WHERE run_id = $1 AND stage_key = $2 AND effect_key = $3`,
-      [key.runId, key.stageKey, key.effectKey],
-    );
-    return existing.rows[0]?.applied === true ? 'already-applied' : 'stalled';
+    return row.applied ? 'already-applied' : 'stalled';
   }
 
   /**

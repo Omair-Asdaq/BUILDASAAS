@@ -225,9 +225,12 @@ describe('retrieval feedback', () => {
   });
 
   it('narrows a broad scope after repeated irrelevance', () => {
-    const weak = item({ id: 'w', retrievalScore: 0, scope: 'reusable' });
-    const updates = applyRetrievalFeedback([weak], { usedItemIds: [], success: true });
-    expect(updates[0]?.retrievalScore).toBe(0);
+    // Start above the clamp floor so the decay is observable: with a score of 0 the previous
+    // assertion (`retrievalScore === 0`) held whatever the delta was, and tested nothing.
+    const weak = item({ id: 'w', retrievalScore: 0.05, scope: 'reusable' });
+    const updates = applyRetrievalFeedback([weak], { usedItemIds: [], success: false });
+    expect(updates[0]?.delta).toBe(-0.02);
+    expect(updates[0]?.retrievalScore).toBeCloseTo(0.03, 6);
     expect(updates[0]?.scope).toBe('project');
   });
 });

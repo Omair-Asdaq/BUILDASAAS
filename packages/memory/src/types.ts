@@ -38,7 +38,12 @@ export interface MemorySearchResult extends MemoryRecord {
 
 export interface MemoryStore {
   remember(input: RememberInput): Promise<MemoryRecord>;
-  get(id: string): Promise<MemoryRecord | null>;
+  /**
+   * R62 — the single-row read obeys the same scope as {@link MemoryStore.search}/{@link
+   * MemoryStore.recent}: with a project id, only that project's rows; without one, only rows that
+   * belong to no project, so an unscoped `get` fails closed.
+   */
+  get(id: string, projectId?: string): Promise<MemoryRecord | null>;
   /**
    * R62 — with a project id, only that project's rows; without one, only rows that belong to no
    * project, so an unscoped read cannot be served another project's memory. The same rule governs

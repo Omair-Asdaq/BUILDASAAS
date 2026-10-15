@@ -13,13 +13,23 @@ export function corpusFingerprint(corpus: readonly KnowledgeItem[]): string {
   let maxLastVerifiedAt: string | null = null;
   let maxRetrievalScore = 0;
   const statusCounts: Partial<Record<KnowledgeStatus, number>> = {};
+  // Per-item digest. The aggregates above miss an edit that changes no count, no maximum and no
+  // status — e.g. rewriting a statement, re-verifying an item older than the max, or a score change
+  // that does not move the maximum. Folding each item's identity-bearing fields in makes any such edit
+  // change the fingerprint, which is what keeps the cache from serving just-edited knowledge.
+  const itemDigests: string[] = [];
   for (const item of corpus) {
     if (item.lastVerifiedAt !== null && (maxLastVerifiedAt === null || item.lastVerifiedAt > maxLastVerifiedAt)) {
       maxLastVerifiedAt = item.lastVerifiedAt;
     }
     maxRetrievalScore = Math.max(maxRetrievalScore, item.retrievalScore);
     statusCounts[item.status] = (statusCounts[item.status] ?? 0) + 1;
+    itemDigests.push(
+      `${item.id}|${item.status}|${item.lastVerifiedAt ?? ''}|${item.retrievalScore}|${item.contentHash}`,
+    );
   }
+  // Sorted so the fingerprint does not depend on corpus order; the values above are already order-independent.
+  itemDigests.sort();
   return createHash('sha256')
     .update(
       JSON.stringify({
@@ -27,6 +37,7 @@ export function corpusFingerprint(corpus: readonly KnowledgeItem[]): string {
         maxLastVerifiedAt,
         maxRetrievalScore,
         statusCounts,
+        itemDigests,
       }),
     )
     .digest('hex');
@@ -100,6 +111,12 @@ export class RetrievalCache {
       this.misses += 1;
       return undefined;
     }
+    // LRU, not FIFO: re-insert on a hit so the Map's insertion order tracks recency. Without this the
+    // eviction loop in `set` would drop the oldest *inserted* entry even if it is the most-used, and
+    // a hot key could be evicted while cold ones survive. The stored `at` is left unchanged, so the
+    // TTL still counts from when the entry was built, not from the last hit.
+    this.store.delete(key);
+    this.store.set(key, entry);
     this.hits += 1;
     return entry.value;
   }

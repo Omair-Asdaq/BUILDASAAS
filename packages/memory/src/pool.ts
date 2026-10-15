@@ -14,7 +14,15 @@ export interface PoolOptions {
  * operational event to record, not a reason to die.
  */
 export function createPool(databaseUrl: string, options: PoolOptions = {}): pg.Pool {
-  const pool = new pg.Pool({ connectionString: databaseUrl });
+  // Explicit bounds. Defaults leave `connectionTimeoutMillis` at 0 (wait forever for a connection when
+  // the database is unreachable) and cap idle clients only by process-wide defaults; an unreachable
+  // database would make every caller hang rather than fail. These are generous but finite.
+  const pool = new pg.Pool({
+    connectionString: databaseUrl,
+    max: 10,
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 5_000,
+  });
   const onError =
     options.onError ??
     ((error: Error) => {

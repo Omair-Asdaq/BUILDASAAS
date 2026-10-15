@@ -1,10 +1,9 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { Pool } from 'pg';
 
 import { PostgresEffectLedger, PostgresRunStore, createPool, reconcileRuns, runMigrations } from './index.js';
 import type { ReconciliationFinding } from './index.js';
-
-const databaseUrl = process.env.DATABASE_URL ?? '';
+import { describeDb, databaseUrl } from './test-gate.js';
 
 /**
  * R56 at the database: runs that never reached a terminal state are resolved to `unresolved` and
@@ -15,7 +14,7 @@ const databaseUrl = process.env.DATABASE_URL ?? '';
  * would resolve another suite's in-flight run — the isolation class this repository has already been
  * bitten by twice.
  */
-describe.skipIf(databaseUrl === '')('run reconciliation <-> postgres', () => {
+describeDb('run reconciliation <-> postgres', () => {
   let pool: Pool;
   let runs: PostgresRunStore;
 

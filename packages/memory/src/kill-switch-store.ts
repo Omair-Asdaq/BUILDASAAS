@@ -46,21 +46,34 @@ export class PostgresKillSwitchStore {
 
   /** Creates or replaces the switch for a given scope/ref. */
   async set(input: SetKillSwitchInput): Promise<KillSwitchRecord> {
-    await this.pool.query(
-      'DELETE FROM kill_switch WHERE scope = $1 AND scope_ref IS NOT DISTINCT FROM $2',
-      [input.scope, input.scopeRef],
-    );
-    const result = await this.pool.query<KillSwitchRow>(
-      `INSERT INTO kill_switch (id, scope, scope_ref, enabled, reason)
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING id, scope, scope_ref, enabled, reason, at`,
-      [randomUUID(), input.scope, input.scopeRef, input.enabled, input.reason],
-    );
-    const row = result.rows[0];
-    if (row === undefined) {
-      throw new Error('kill switch insert returned no row');
+    // Replace is DELETE-then-INSERT. Both must commit together: run them on one client inside a
+    // transaction so a failed INSERT cannot leave the old, *enabled* switch silently deleted (which
+    // would read as "no switch" and fail open — the exact state this table exists to prevent).
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        'DELETE FROM kill_switch WHERE scope = $1 AND scope_ref IS NOT DISTINCT FROM $2',
+        [input.scope, input.scopeRef],
+      );
+      const result = await client.query<KillSwitchRow>(
+        `INSERT INTO kill_switch (id, scope, scope_ref, enabled, reason)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING id, scope, scope_ref, enabled, reason, at`,
+        [randomUUID(), input.scope, input.scopeRef, input.enabled, input.reason],
+      );
+      await client.query('COMMIT');
+      const row = result.rows[0];
+      if (row === undefined) {
+        throw new Error('kill switch insert returned no row');
+      }
+      return toRecord(row);
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
     }
-    return toRecord(row);
   }
 
   async list(): Promise<KillSwitchRecord[]> {

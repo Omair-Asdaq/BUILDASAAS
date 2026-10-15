@@ -31,10 +31,13 @@ export class PostgresResearchStore {
   }
 
   async saveRawDoc(doc: RawDoc): Promise<void> {
+    // Idempotency is keyed on the content, not the row id: `content_hash` is UNIQUE, so a re-fetch of
+    // the same document arrives with a fresh id but the same hash. Conflicting on `id` would let that
+    // second insert raise a duplicate-key error on `content_hash` instead of being the no-op it is.
     await this.pool.query(
       `INSERT INTO raw_doc (id, source_id, url, content_hash, content, fetched_at)
        VALUES ($1, $2, $3, $4, $5, $6)
-       ON CONFLICT (id) DO NOTHING`,
+       ON CONFLICT (content_hash) DO NOTHING`,
       [doc.id, doc.sourceId, doc.url, doc.contentHash, doc.content, new Date(doc.fetchedAt).toISOString()],
     );
   }
@@ -73,10 +76,12 @@ export class PostgresResearchStore {
   }
 
   async listOpportunities(limit = 20): Promise<Opportunity[]> {
+    // Clamp: a LIMIT of 0, a fraction or a negative is not a meaningful page size, and Postgres
+    // rejects a non-integer. Fail to at least one row rather than passing the value straight through.
     const result = await this.pool.query<OpportunityRow>(
       `SELECT id, title, problem_ids, score, evidence_refs
        FROM opportunity ORDER BY score DESC LIMIT $1`,
-      [limit],
+      [Math.max(1, Math.floor(limit))],
     );
     return result.rows.map((row) => ({
       id: row.id,

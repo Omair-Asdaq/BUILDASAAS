@@ -135,6 +135,8 @@ const COLUMNS = `id, run_id, project_id, environment, service, release_id, artif
   provider_deployment_id, findings, verification, created_at, updated_at`;
 
 const STRATEGIES: readonly string[] = ['canary', 'blue-green', 'rolling', 'flagged'];
+const ENVIRONMENTS: readonly string[] = ['development', 'staging', 'production'];
+const MECHANISMS: readonly string[] = ['traffic-switch', 'redeploy-artifact'];
 const STATES: readonly string[] = [
   'requested',
   'blocked',
@@ -158,11 +160,39 @@ function asStrategy(value: string | null): PersistedReleaseStrategy | null {
   return value !== null && STRATEGIES.includes(value) ? (value as PersistedReleaseStrategy) : null;
 }
 
+/** Nullable whitelist: unknown values collapse to `null` (the value is optional on the record). */
+function asMechanism(value: string | null): PersistedRollbackMechanism | null {
+  return value !== null && MECHANISMS.includes(value) ? (value as PersistedRollbackMechanism) : null;
+}
+
+/**
+ * Non-nullable whitelists. A `text` column has no compile-time type, so a value written by an older
+ * build (or a manual edit) could be anything; the read validates against the union and fails closed
+ * rather than handing an unsound value to a consumer that trusts the type.
+ */
+function asState(value: string): PersistedDeploymentState {
+  if (!STATES.includes(value)) {
+    throw new Error(`deployment: unknown state '${value}' read from the database`);
+  }
+  return value as PersistedDeploymentState;
+}
+
+function asEnvironment(value: string): PersistedEnvironment {
+  if (!ENVIRONMENTS.includes(value)) {
+    throw new Error(`deployment: unknown environment '${value}' read from the database`);
+  }
+  return value as PersistedEnvironment;
+}
+
 function toRecord(row: DeploymentRow): DeploymentRecordData {
   return {
     deploymentId: row.id,
     runId: row.run_id,
-    target: { projectId: row.project_id, environment: row.environment, service: row.service },
+    target: {
+      projectId: row.project_id,
+      environment: asEnvironment(row.environment),
+      service: row.service,
+    },
     release: {
       releaseId: row.release_id,
       artifactId: row.artifact_id,
@@ -172,8 +202,8 @@ function toRecord(row: DeploymentRow): DeploymentRecordData {
     },
     strategy: asStrategy(row.strategy),
     rollbackOf: row.rollback_of,
-    mechanism: row.mechanism,
-    state: row.state,
+    mechanism: asMechanism(row.mechanism),
+    state: asState(row.state),
     reason: row.reason,
     provider: row.provider,
     providerDeploymentId: row.provider_deployment_id,
@@ -192,7 +222,16 @@ function toRecord(row: DeploymentRow): DeploymentRecordData {
 export class PostgresDeploymentStore {
   constructor(private readonly pool: Pool) {}
 
-  /** Written before any provider call, so a deployment lost in flight leaves a trace. */
+  /**
+   * Written before any provider call, so a deployment lost in flight leaves a trace.
+   *
+   * `ON CONFLICT (id)` suppresses only a repeat of the *same* row (same deploymentId) — the ordinary
+   * idempotent case. It deliberately does NOT suppress a violation of the partial
+   * `deployment_in_flight` unique index: a *different* deploymentId for the same identity means another
+   * delivery won a race, and the raised constraint is the signal `DeploymentService.open` catches to
+   * report the winner's record instead of deploying twice. Suppressing that would let the loser deploy
+   * a second time — the exact double-deploy the index exists to stop.
+   */
   async create(record: DeploymentRecordData): Promise<void> {
     await this.pool.query(
       `INSERT INTO deployment (id, run_id, project_id, environment, service, release_id, artifact_id,

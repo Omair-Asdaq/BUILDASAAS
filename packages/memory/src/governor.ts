@@ -4,6 +4,7 @@ import type { ApprovalGate } from '@buildasaas/approvals';
 
 import {
   assertScopeExplicit,
+  contentHash,
   evaluateGlobalCandidate,
   evaluateGlobalKnowledge,
   evaluateProjectPromotion,
@@ -144,7 +145,9 @@ export class MemoryGovernor {
     const ids = new Set([...used, ...this.lastRetrieved]);
     // Consume the retrieval set: a later, unrelated feedback call must not decay these items again.
     this.lastRetrieved = [];
-    const records = (await this.store.allItems()).filter((item) => ids.has(item.id));
+    // Fetch only the named items (one round-trip), rather than reading the whole corpus and filtering
+    // it in memory — the corpus grows without bound and feedback names at most a retrieval's worth.
+    const records = await this.store.getItems([...ids]);
     const updates = applyRetrievalFeedback(records, { usedItemIds: used, success: outcome.success });
     for (const update of updates) {
       const item = records.find((entry) => entry.id === update.itemId);
@@ -187,11 +190,14 @@ export class MemoryGovernor {
           ? 'global'
           : item.layer;
     const verified = status === 'project_knowledge' || status === 'global_knowledge';
+    // A promotion changes the layer, and the content hash is over `layer | topic | statement` — so it
+    // must be recomputed here, or the stored row's hash would still describe its pre-promotion layer.
     const updated: KnowledgeItem = {
       ...item,
       status,
       layer,
       lastVerifiedAt: verified ? new Date(this.now()).toISOString() : item.lastVerifiedAt,
+      contentHash: contentHash({ layer, topic: item.topic, statement: item.statement }),
     };
     await this.store.saveItem(updated);
     return updated;

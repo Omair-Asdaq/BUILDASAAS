@@ -413,11 +413,14 @@ CREATE INDEX IF NOT EXISTS growth_trace_link_product ON growth_trace_link (produ
 -- as the episodic projection.
 CREATE TABLE IF NOT EXISTS knowledge_item (
   id               uuid PRIMARY KEY,
-  layer            text NOT NULL,
-  status           text NOT NULL,
+  -- The layer/status/scope unions are enforced at the schema, not only trusted from application
+  -- casts: these columns are plain text, so an out-of-union value would otherwise persist and later
+  -- be cast unsoundly on read.
+  layer            text NOT NULL CHECK (layer IN ('working','project','global','external')),
+  status           text NOT NULL CHECK (status IN ('evidence','project_candidate','project_knowledge','global_candidate','global_knowledge','superseded','deprecated')),
   statement        text NOT NULL,
   topic            text NOT NULL,
-  scope            text NOT NULL,
+  scope            text NOT NULL CHECK (scope IN ('task','project','stack','environment','workload','reusable','hypothetical','deprecated')),
   confidence       numeric NOT NULL,
   project_id       text,
   provenance       jsonb NOT NULL,
@@ -609,6 +612,33 @@ ALTER TABLE memory ADD COLUMN IF NOT EXISTS project_id text;
 
 CREATE INDEX IF NOT EXISTS knowledge_item_project ON knowledge_item (project_id, layer);
 CREATE INDEX IF NOT EXISTS memory_project ON memory (project_id);
+`,
+  },
+  {
+    id: '0015_knowledge_item_checks',
+    sql: `
+-- The layer/status/scope unions are asserted in the schema. 0009 declares them inline for a fresh
+-- database, but a table created before that change keeps the old, unconstrained columns, so this
+-- migration adds the same CHECKs to an existing table. Guarded by pg_constraint so re-running (or a
+-- fresh database that already has them) is a no-op.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'knowledge_item_layer_check') THEN
+    ALTER TABLE knowledge_item
+      ADD CONSTRAINT knowledge_item_layer_check
+      CHECK (layer IN ('working','project','global','external'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'knowledge_item_status_check') THEN
+    ALTER TABLE knowledge_item
+      ADD CONSTRAINT knowledge_item_status_check
+      CHECK (status IN ('evidence','project_candidate','project_knowledge','global_candidate','global_knowledge','superseded','deprecated'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'knowledge_item_scope_check') THEN
+    ALTER TABLE knowledge_item
+      ADD CONSTRAINT knowledge_item_scope_check
+      CHECK (scope IN ('task','project','stack','environment','workload','reusable','hypothetical','deprecated'));
+  END IF;
+END $$;
 `,
   },
 ];

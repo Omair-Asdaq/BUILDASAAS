@@ -72,7 +72,8 @@ describe('MemoryGovernor.promote', () => {
     const promoted = await governor.promote(observed, 'project_knowledge', signals());
     expect(promoted.status).toBe('project_knowledge');
     expect(promoted.layer).toBe('project');
-    expect((await store.getItem(observed.id))?.status).toBe('project_knowledge');
+    // R62 — the single-row read is project-scoped, so it names the project the item belongs to.
+    expect((await store.getItem(observed.id, 'p1'))?.status).toBe('project_knowledge');
   });
 
   /** Rule 4: project knowledge → global candidate (step 1), which never raises an approval. */
@@ -193,14 +194,19 @@ describe('MemoryGovernor round trip', () => {
     const store = new InMemoryKnowledgeStore();
     const governor = new MemoryGovernor({ store });
     const observed = await governor.observe(observation({ confidence: 0.6 }));
-    await governor.promote(observed, 'project_knowledge', signals());
+    const promoted = await governor.promote(observed, 'project_knowledge', signals());
+    // Give the item headroom above the clamp floor, so a *second* decay would be observable. With a
+    // score of 0 the old assertion (`>= 0`) passed whether or not it decayed again — it was vacuous.
+    await store.saveItem({ ...promoted, retrievalScore: 0.5 });
 
     await governor.retrieve({ task: 'design payment retries', role: 'coding', projectId: 'p1' });
-    await governor.feedback([], { success: false }); // decays the retrieved items once
+    const [first] = await governor.feedback([], { success: false }); // decays the retrieved items once
+    expect(first?.delta).toBe(-0.02);
 
     const updates = await governor.feedback([], { success: false }); // must be a no-op
     expect(updates).toEqual([]);
-    expect((await store.getItem(observed.id))?.retrievalScore).toBeGreaterThanOrEqual(0);
+    // Exactly one decay: 0.5 - 0.02. Had the second call decayed too it would be 0.46.
+    expect((await store.getItem(observed.id, 'p1'))?.retrievalScore).toBeCloseTo(0.48, 6);
   });
 
   it('logs one entry per served item in a single batch (H3)', async () => {
@@ -229,7 +235,7 @@ describe('MemoryGovernor round trip', () => {
 
     expect(contradiction.resolution).toBe('competing-conditions');
     expect(await store.listContradictions()).toHaveLength(1);
-    const storedA = (await store.getItem(a.id)) as KnowledgeItem;
+    const storedA = (await store.getItem(a.id, 'p1')) as KnowledgeItem;
     expect(storedA.statement).toBe('cache everything');
   });
 });

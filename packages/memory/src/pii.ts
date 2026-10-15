@@ -14,9 +14,15 @@ export function containsPii(text: string): boolean {
   return new RegExp(EMAIL.source).test(sample) || new RegExp(PHONE.source).test(sample);
 }
 
-/** Replaces detected PII with typed placeholders. */
+/**
+ * Replaces detected PII with typed placeholders.
+ *
+ * The WHOLE string is redacted. Only *detection* is bounded ({@link MAX_PII_SCAN_CHARS}), and even
+ * that bound is a performance guard, never a licence to return truncated text: `redactPii` is what a
+ * caller stores or forwards, so truncating at the cap would silently drop every character past it.
+ */
 export function redactPii(text: string): string {
-  return bounded(text)
+  return text
     .replace(new RegExp(EMAIL.source, 'g'), '[redacted-email]')
     .replace(new RegExp(PHONE.source, 'g'), '[redacted-phone]');
 }

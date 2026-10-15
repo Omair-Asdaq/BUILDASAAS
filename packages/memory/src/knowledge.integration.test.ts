@@ -1,18 +1,25 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { Pool } from 'pg';
 
 import { MemoryGovernor, PostgresKnowledgeStore, createPool, runMigrations } from './index.js';
 import type { Observation, PromotionSignals } from './index.js';
+import { describeDb, databaseUrl } from './test-gate.js';
 
-const databaseUrl = process.env.DATABASE_URL ?? '';
+/**
+ * Namespaced by a unique topic and project id, with no TRUNCATE: a sibling gated suite runs in
+ * parallel against this database, so every assertion is scoped to this suite's own items rather than
+ * to a global row count.
+ */
+const SUITE = `knowledge-${Date.now()}`;
+const PROJECT = `${SUITE}-p1`;
 
 function observation(): Observation {
   return {
     kind: 'discovery',
-    statement: 'prefer idempotency keys on payment retries',
-    topic: 'billing',
+    statement: `${SUITE} prefer idempotency keys on payment retries`,
+    topic: SUITE,
     scope: 'project',
-    projectId: 'p1',
+    projectId: PROJECT,
     confidence: 0.6,
     provenance: {
       source: 'agent:backend',
@@ -36,22 +43,19 @@ function observation(): Observation {
 function signals(): PromotionSignals {
   return {
     independentObservations: 1,
-    projects: ['p1'],
+    projects: [PROJECT],
     reproducible: true,
     authoritativeSupport: false,
     contradictedByAuthority: false,
   };
 }
 
-describe.skipIf(databaseUrl === '')('knowledge <-> postgres integration', () => {
+describeDb('knowledge <-> postgres integration', () => {
   let pool: Pool;
 
   beforeAll(async () => {
     pool = createPool(databaseUrl);
     await runMigrations(pool);
-    // No TRUNCATE: the sibling retention suite runs in parallel against this database and depends on
-    // rows in `knowledge_retrieval_log`, which this cascade would delete mid-run. Every assertion
-    // below is scoped to this suite's own items instead.
   });
 
   afterAll(async () => {
@@ -66,26 +70,26 @@ describe.skipIf(databaseUrl === '')('knowledge <-> postgres integration', () => 
     const promoted = await governor.promote(observed, 'project_knowledge', signals());
     expect(promoted.status).toBe('project_knowledge');
 
-    const loaded = await store.getItem(observed.id);
-    expect(loaded).toMatchObject({ statement: 'prefer idempotency keys on payment retries' });
+    // R62 — the single-row read is project-scoped, so it names the project the item belongs to.
+    const loaded = await store.getItem(observed.id, PROJECT);
+    expect(loaded).toMatchObject({ statement: `${SUITE} prefer idempotency keys on payment retries` });
     expect(loaded?.evidence).toHaveLength(1);
 
-    // R62 — the read is project-scoped, so it names the project the observation belongs to.
-    const context = await governor.retrieve({ task: 'design payment retries', role: 'coding', projectId: 'p1' });
+    const context = await governor.retrieve({ task: `${SUITE}-task`, role: 'coding', projectId: PROJECT });
     expect(context.items.length).toBeGreaterThan(0);
 
     const updates = await governor.feedback([observed.id], { success: true });
     expect(updates.find((update) => update.itemId === observed.id)?.delta).toBeGreaterThan(0);
 
     const report = await governor.maintain();
-    expect(report.items.length).toBeGreaterThan(0);
+    expect(report.items.some((item) => item.id === observed.id)).toBe(true);
   });
 
   it('records a contradiction', async () => {
     const store = new PostgresKnowledgeStore(pool);
     const governor = new MemoryGovernor({ store });
-    const a = await governor.observe({ ...observation(), statement: 'cache everything', topic: 'perf' });
-    const b = await governor.observe({ ...observation(), statement: 'cache nothing', topic: 'perf' });
+    const a = await governor.observe({ ...observation(), statement: `${SUITE} cache everything`, topic: `${SUITE}-perf` });
+    const b = await governor.observe({ ...observation(), statement: `${SUITE} cache nothing`, topic: `${SUITE}-perf` });
 
     await governor.contradict(a, b, {
       conditions: { a: 'read-heavy', b: 'write-heavy' },

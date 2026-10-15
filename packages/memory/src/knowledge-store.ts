@@ -3,6 +3,7 @@ import type { Pool } from 'pg';
 
 import type { TrustLabel } from '@buildasaas/shared-types';
 
+import { KNOWLEDGE_SCOPES } from './lifecycle.js';
 import type { Contradiction, Evidence, KnowledgeItem, Provenance } from './lifecycle.js';
 
 /** One line in the retrieval log. */
@@ -22,7 +23,19 @@ export interface RetrievalLogEntry {
  */
 export interface MemoryGovernorStore {
   saveItem(item: KnowledgeItem): Promise<void>;
-  getItem(id: string): Promise<KnowledgeItem | null>;
+  /**
+   * R62 — the single-row read applies the same visibility rule as {@link scopedItems}: shared layers
+   * (`global`, `external`) are everyone's, and a `project`/`working` row is returned only when its
+   * project matches the caller's. With no project id only the shared layers are returned, so an
+   * unscoped read fails closed.
+   */
+  getItem(id: string, projectId?: string): Promise<KnowledgeItem | null>;
+  /**
+   * The caller's own rows, fetched by id in one round-trip (feedback bookkeeping names the items it
+   * just retrieved). Being keyed by id — which the caller obtained from a scoped read — this bypasses
+   * the layer predicate, so it must never be fed ids from an unscoped source.
+   */
+  getItems(ids: readonly string[]): Promise<KnowledgeItem[]>;
   /** Every row, for maintenance and feedback bookkeeping — not a read path served to an agent. */
   allItems(): Promise<KnowledgeItem[]>;
   /**
@@ -74,9 +87,18 @@ export class InMemoryKnowledgeStore implements MemoryGovernorStore {
     return Promise.resolve();
   }
 
-  getItem(id: string): Promise<KnowledgeItem | null> {
+  getItem(id: string, projectId?: string): Promise<KnowledgeItem | null> {
     const item = this.items.get(id);
-    return Promise.resolve(item === undefined ? null : clone(item));
+    if (item === undefined || !visibleToProject(item, projectId)) {
+      return Promise.resolve(null);
+    }
+    return Promise.resolve(clone(item));
+  }
+
+  getItems(ids: readonly string[]): Promise<KnowledgeItem[]> {
+    const wanted = new Set(ids);
+    const found = [...this.items.values()].filter((item) => wanted.has(item.id));
+    return Promise.resolve(found.map((item) => clone(item)));
   }
 
   allItems(): Promise<KnowledgeItem[]> {
@@ -169,14 +191,47 @@ function toEvidence(row: EvidenceRow): Evidence {
   };
 }
 
+/** The DB columns are plain `text`; a value outside the union is rejected rather than cast blindly. */
+const LAYERS: readonly string[] = ['working', 'project', 'global', 'external'];
+const STATUSES: readonly string[] = [
+  'evidence',
+  'project_candidate',
+  'project_knowledge',
+  'global_candidate',
+  'global_knowledge',
+  'superseded',
+  'deprecated',
+];
+
+function asLayer(value: string): KnowledgeItem['layer'] {
+  if (!LAYERS.includes(value)) {
+    throw new Error(`knowledge: unknown layer '${value}' read from the database`);
+  }
+  return value as KnowledgeItem['layer'];
+}
+
+function asStatus(value: string): KnowledgeItem['status'] {
+  if (!STATUSES.includes(value)) {
+    throw new Error(`knowledge: unknown status '${value}' read from the database`);
+  }
+  return value as KnowledgeItem['status'];
+}
+
+function asScope(value: string): KnowledgeItem['scope'] {
+  if (!KNOWLEDGE_SCOPES.includes(value as KnowledgeItem['scope'])) {
+    throw new Error(`knowledge: unknown scope '${value}' read from the database`);
+  }
+  return value as KnowledgeItem['scope'];
+}
+
 function toItem(row: ItemRow, evidence: Evidence[]): KnowledgeItem {
   return {
     id: row.id,
-    layer: row.layer as KnowledgeItem['layer'],
-    status: row.status as KnowledgeItem['status'],
+    layer: asLayer(row.layer),
+    status: asStatus(row.status),
     statement: row.statement,
     topic: row.topic,
-    scope: row.scope as KnowledgeItem['scope'],
+    scope: asScope(row.scope),
     confidence: row.confidence,
     projectId: row.project_id,
     provenance: row.provenance,
@@ -249,11 +304,12 @@ export class PostgresKnowledgeStore implements MemoryGovernorStore {
       );
 
       await client.query('DELETE FROM knowledge_evidence WHERE item_id = $1', [item.id]);
-      for (const evidence of item.evidence) {
-        await client.query(
-          `INSERT INTO knowledge_evidence (id, item_id, kind, summary, provenance, trust_label, observed_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-          [
+      // One multi-row INSERT for all evidence rows, not one round-trip per row.
+      if (item.evidence.length > 0) {
+        const values: unknown[] = [];
+        const tuples = item.evidence.map((evidence, index) => {
+          const base = index * 7;
+          values.push(
             randomUUID(),
             item.id,
             evidence.kind,
@@ -261,22 +317,36 @@ export class PostgresKnowledgeStore implements MemoryGovernorStore {
             evidence.provenance === null ? null : JSON.stringify(evidence.provenance),
             evidence.trustLabel,
             evidence.observedAt,
-          ],
+          );
+          return `($${base + 1},$${base + 2},$${base + 3},$${base + 4},$${base + 5},$${base + 6},$${base + 7})`;
+        });
+        await client.query(
+          `INSERT INTO knowledge_evidence (id, item_id, kind, summary, provenance, trust_label, observed_at)
+           VALUES ${tuples.join(', ')}`,
+          values,
         );
       }
       await client.query('COMMIT');
     } catch (error) {
-      await client.query('ROLLBACK');
+      await client.query('ROLLBACK').catch(() => {});
       throw error;
     } finally {
       client.release();
     }
   }
 
-  async getItem(id: string): Promise<KnowledgeItem | null> {
+  async getItem(id: string, projectId?: string): Promise<KnowledgeItem | null> {
+    // R62 — the same visibility rule `scopedItems` applies, expressed once: shared layers are
+    // everyone's, and an unowned project layer is invisible to any caller.
+    const shared = `layer IN ('global','external')`;
+    const where =
+      projectId === undefined
+        ? `id = $1 AND ${shared}`
+        : `id = $1 AND (${shared} OR (layer IN ('working','project') AND project_id = $2))`;
+    const params = projectId === undefined ? [id] : [id, projectId];
     const result = await this.pool.query<ItemRow>(
-      `SELECT ${ITEM_COLUMNS} FROM knowledge_item WHERE id = $1`,
-      [id],
+      `SELECT ${ITEM_COLUMNS} FROM knowledge_item WHERE ${where}`,
+      params,
     );
     const row = result.rows[0];
     if (row === undefined) {
@@ -288,6 +358,14 @@ export class PostgresKnowledgeStore implements MemoryGovernorStore {
       [id],
     );
     return toItem(row, evidence.rows.map(toEvidence));
+  }
+
+  /** Batch read by id — one item query and one evidence query, instead of a full-corpus scan. */
+  async getItems(ids: readonly string[]): Promise<KnowledgeItem[]> {
+    if (ids.length === 0) {
+      return [];
+    }
+    return this.selectItems('WHERE id = ANY($1)', [ids]);
   }
 
   async allItems(): Promise<KnowledgeItem[]> {

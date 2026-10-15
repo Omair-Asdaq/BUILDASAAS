@@ -9,6 +9,12 @@ const MIGRATION_LOCK_KEY = 0x6d696700 & 0x7fffffff;
 export async function runMigrations(pool: Pool): Promise<string[]> {
   const client = await pool.connect();
   try {
+    // Bound the wait before taking the session advisory lock. `pg_advisory_lock` blocks indefinitely,
+    // so a stuck concurrent runner would hang this one forever with no output. `lock_timeout` makes a
+    // contended lock fail fast; `statement_timeout` is a generous backstop against any single runaway
+    // statement. Both are set before acquiring, so the lock wait itself is subject to `lock_timeout`.
+    await client.query("SET lock_timeout = '10s'");
+    await client.query("SET statement_timeout = '600s'");
     await client.query('SELECT pg_advisory_lock($1)', [MIGRATION_LOCK_KEY]);
     await client.query(
       'CREATE TABLE IF NOT EXISTS schema_migrations (id text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())',
@@ -29,13 +35,16 @@ export async function runMigrations(pool: Pool): Promise<string[]> {
         await client.query('COMMIT');
         applied.push(migration.id);
       } catch (error) {
-        await client.query('ROLLBACK');
+        // A failed rollback must not mask the original cause: swallow only the rollback's own error.
+        await client.query('ROLLBACK').catch(() => {});
         throw error;
       }
     }
     return applied;
   } finally {
-    await client.query('SELECT pg_advisory_unlock($1)', [MIGRATION_LOCK_KEY]);
+    // Likewise the unlock: if the connection already died, its lock is released with it — the unlock
+    // error is noise and must not replace whatever the caller is about to see.
+    await client.query('SELECT pg_advisory_unlock($1)', [MIGRATION_LOCK_KEY]).catch(() => {});
     client.release();
   }
 }

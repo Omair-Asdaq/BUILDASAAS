@@ -25,6 +25,16 @@ export function stableStringify(value: unknown): string {
 /** Keys that must never be assigned onto an object built from untrusted payload data. */
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
+/**
+ * Key ordering is part of the **persisted** chain: every existing event's hash was computed with
+ * `localeCompare`, so it cannot be swapped for code-unit order without making the whole audit trail
+ * unverifiable. Removing the locale-dependence would need a versioned hash scheme and a migration of
+ * the stored hashes — not a comparator swap.
+ */
+function compareKeys(a: string, b: string): number {
+  return a.localeCompare(b);
+}
+
 function sortValue(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map((item) => sortValue(item));
@@ -33,7 +43,7 @@ function sortValue(value: unknown): unknown {
     const record = value as Record<string, unknown>;
     // Null prototype + dangerous-key filter: an untrusted payload cannot pollute other objects.
     const sorted = Object.create(null) as Record<string, unknown>;
-    for (const key of Object.keys(record).sort((a, b) => a.localeCompare(b))) {
+    for (const key of Object.keys(record).sort(compareKeys)) {
       if (DANGEROUS_KEYS.has(key)) {
         continue;
       }
@@ -44,14 +54,39 @@ function sortValue(value: unknown): unknown {
   return value;
 }
 
+/**
+ * Deep-copies a payload with the {@link DANGEROUS_KEYS} removed, so the value that is persisted equals
+ * the value that is hashed. Without this an untrusted payload's `__proto__`/`constructor`/`prototype`
+ * keys would be stripped from the hash (via {@link sortValue}) but written verbatim to the `jsonb`
+ * column, making the stored row and its hash disagree.
+ */
+export function sanitizePayload(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizePayload(item));
+  }
+  if (value !== null && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    const clean: Record<string, unknown> = {};
+    for (const key of Object.keys(record)) {
+      if (DANGEROUS_KEYS.has(key)) {
+        continue;
+      }
+      clean[key] = sanitizePayload(record[key]);
+    }
+    return clean;
+  }
+  return value;
+}
+
 export function computeEventHash(prevHash: string, input: EventInput): string {
-  const material = [
-    prevHash,
-    input.actor,
-    input.type,
-    stableStringify(input.payload ?? null),
-    input.at,
-  ].join('\n');
+  // The material format is FIXED: it is the exact byte string every persisted event's hash was
+  // computed over. Re-encoding it (e.g. as a JSON array, for injectivity) changes every hash and
+  // makes the existing chain fail verification at its first row — an audit-trail break, which is
+  // worse than the narrow collision the re-encoding would close. A hardening here needs a versioned
+  // hash scheme applied to *new* events, not a change to the format.
+  const material = [prevHash, input.actor, input.type, stableStringify(input.payload ?? null), input.at].join(
+    '\n',
+  );
   return createHash('sha256').update(material).digest('hex');
 }
 
@@ -60,8 +95,19 @@ export interface ChainVerification {
   brokenAtSeq: number | null;
 }
 
+/**
+ * A tip the source attests to. Internal linkage alone cannot detect a **truncated tail**: dropping the
+ * last `n` events leaves a still-valid prefix, so a verifier that recomputes from genesis reports
+ * "valid" for a chain an attacker shortened. When the source that served the events also reports its
+ * high-water mark, pinning the last event to it turns truncation into a detected break.
+ */
+export interface ChainAnchor {
+  /** The highest `seq` the source attests to (its high-water mark). */
+  lastSeq: number;
+}
+
 /** Recomputes the chain from genesis; any edit breaks the hash and is detected. */
-export function verifyChain(events: readonly ChainedEvent[]): ChainVerification {
+export function verifyChain(events: readonly ChainedEvent[], anchor?: ChainAnchor): ChainVerification {
   let prev = GENESIS_HASH;
   for (const event of events) {
     if (event.prevHash !== prev) {
@@ -77,6 +123,14 @@ export function verifyChain(events: readonly ChainedEvent[]): ChainVerification 
       return { valid: false, brokenAtSeq: event.seq };
     }
     prev = event.hash;
+  }
+  // The prefix is internally consistent. If the source named its tip, the last event must reach it —
+  // otherwise the tail was removed and the remaining chain is a valid prefix of the real one.
+  if (anchor !== undefined) {
+    const last = events[events.length - 1];
+    if (last === undefined || last.seq !== anchor.lastSeq) {
+      return { valid: false, brokenAtSeq: last?.seq ?? null };
+    }
   }
   return { valid: true, brokenAtSeq: null };
 }

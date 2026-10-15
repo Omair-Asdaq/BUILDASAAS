@@ -67,7 +67,9 @@ export class PostgresPolicyDecisionStore implements PolicyDecisionStore {
     const result = await this.pool.query<DecisionRow>(
       `SELECT id, actor, action, resource, result, reason, context, at
        FROM policy_decision ORDER BY at DESC LIMIT $1`,
-      [limit],
+      // Clamp: a zero, fractional or negative page size is not meaningful and a non-integer would be
+      // rejected by Postgres; fall back to at least one row.
+      [Math.max(1, Math.floor(limit))],
     );
     return result.rows.map((row) => toRecord(row));
   }

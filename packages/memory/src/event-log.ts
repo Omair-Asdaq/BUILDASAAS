@@ -1,6 +1,6 @@
 import type { Pool } from 'pg';
 
-import { GENESIS_HASH, computeEventHash, verifyChain } from './chain.js';
+import { GENESIS_HASH, computeEventHash, sanitizePayload, verifyChain } from './chain.js';
 import type { ChainVerification, ChainedEvent } from './chain.js';
 
 export interface AppendEventInput {
@@ -46,8 +46,15 @@ export class PostgresEventLog implements EventLog {
   constructor(private readonly pool: Pool) {}
 
   async append(input: AppendEventInput): Promise<ChainedEvent> {
-    const at = input.at ?? new Date().toISOString();
-    const payload = input.payload ?? null;
+    // Normalize `at` at the boundary: the caller may pass any ISO-8601 shape (or none), but the value
+    // that is hashed must equal the value that is persisted *and* read back. Postgres stores a
+    // `timestamptz` and `row.at.toISOString()` returns millisecond-precision UTC, so a raw caller
+    // string like `2026-01-01T00:00:00Z` would be hashed but read back as `…000Z` — a hash mismatch on
+    // every read. Round-tripping through `Date` makes hash-input and storage identical.
+    const at = new Date(input.at ?? Date.now()).toISOString();
+    // Store the sanitized payload, so what is hashed (dangerous keys dropped by the hasher) is exactly
+    // what is persisted and later re-hashed.
+    const payload = input.payload === null || input.payload === undefined ? null : sanitizePayload(input.payload);
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
@@ -77,7 +84,8 @@ export class PostgresEventLog implements EventLog {
         at,
       };
     } catch (error) {
-      await client.query('ROLLBACK');
+      // Don't let a failed rollback mask the original error: `.catch(() => {})` keeps the thrown cause.
+      await client.query('ROLLBACK').catch(() => {});
       throw error;
     } finally {
       client.release();
@@ -107,9 +115,17 @@ export class PostgresEventLog implements EventLog {
     // report a truncated chain as broken — or, with an oldest-first window, miss the recent rows
     // entirely (R59). A single SELECT is one consistent snapshot, so appends during the read cannot
     // produce a false verdict. The trade-off is memory: the chain is held in full.
-    const result = await this.pool.query<EventRow>(
-      'SELECT seq, actor, type, payload, prev_hash, hash, at FROM event_log ORDER BY seq ASC',
+    //
+    // The same snapshot also carries the high-water mark (`max(seq)` in this very statement), which is
+    // passed as the anchor. Without it a deleted tail would still verify — the remaining rows form a
+    // valid prefix. Reading the mark in the same statement keeps the anchor consistent with the rows.
+    const result = await this.pool.query<EventRow & { high_water: string | null }>(
+      `SELECT seq, actor, type, payload, prev_hash, hash, at,
+              (SELECT max(seq) FROM event_log) AS high_water
+         FROM event_log ORDER BY seq ASC`,
     );
-    return verifyChain(result.rows.map((row) => toChainedEvent(row)));
+    const events = result.rows.map((row) => toChainedEvent(row));
+    const highWater = result.rows[0]?.high_water ?? null;
+    return highWater === null ? verifyChain(events) : verifyChain(events, { lastSeq: Number(highWater) });
   }
 }

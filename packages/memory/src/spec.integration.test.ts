@@ -1,18 +1,20 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { Pool } from 'pg';
 
 import { PostgresSpecStore, createPool, runMigrations } from './index.js';
+import { describeDb, databaseUrl } from './test-gate.js';
 
-const databaseUrl = process.env.DATABASE_URL ?? '';
-const PRODUCT = 'concept-opp-1';
+/** Unique per run, and no TRUNCATE: a sibling gated suite shares this database, so the product id and
+ * every row id are namespaced and reads are scoped by the product id. */
+const SUITE = `spec-${Date.now()}`;
+const PRODUCT = `${SUITE}-product`;
 
-describe.skipIf(databaseUrl === '')('spec <-> postgres integration', () => {
+describeDb('spec <-> postgres integration', () => {
   let pool: Pool;
 
   beforeAll(async () => {
     pool = createPool(databaseUrl);
     await runMigrations(pool);
-    await pool.query('TRUNCATE requirement, metric, pricing_plan, journey, job, persona CASCADE');
   });
 
   afterAll(async () => {

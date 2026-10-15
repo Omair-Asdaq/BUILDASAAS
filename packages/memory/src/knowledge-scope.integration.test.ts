@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { Pool } from 'pg';
 
 import {
@@ -10,8 +10,7 @@ import {
   runMigrations,
 } from './index.js';
 import type { KnowledgeItem, Observation, PromotionSignals } from './index.js';
-
-const databaseUrl = process.env.DATABASE_URL ?? '';
+import { describeDb, databaseUrl } from './test-gate.js';
 
 /**
  * R62 — a project-scoped read returns only rows that belong to that project or to everyone. Every row
@@ -51,7 +50,7 @@ const SIGNALS: PromotionSignals = {
 /** The default budget is deliberately small; these reads assert membership, not ranking. */
 const UNCAPPED = { maxItems: 500, maxChars: 1_000_000 } as const;
 
-describe.skipIf(databaseUrl === '')('knowledge project scope (R62) <-> postgres integration', () => {
+describeDb('knowledge project scope (R62) <-> postgres integration', () => {
   let pool: Pool;
   let store: PostgresKnowledgeStore;
   let governor: MemoryGovernor;
@@ -106,13 +105,19 @@ describe.skipIf(databaseUrl === '')('knowledge project scope (R62) <-> postgres 
 
   it('never serves an unattributed row to a project-scoped caller', async () => {
     const contextA = await governor.retrieve({ task: `${SUITE}-task-a2`, projectId: PROJECT_A, ...UNCAPPED });
-    expect(contextA.items.map((entry) => entry.item.id)).not.toContain(unattributed.id);
+    const idsA = contextA.items.map((entry) => entry.item.id);
+    // Precondition: the read returned this project's own row, so the exclusion below is not vacuous.
+    expect(idsA).toContain(projectA.id);
+    expect(idsA).not.toContain(unattributed.id);
   });
 
   it('fails closed: an unscoped read returns only global/external rows', async () => {
     const context = await governor.retrieve({ task: `${SUITE}-task-none`, ...UNCAPPED });
     const ids = context.items.map((entry) => entry.item.id);
 
+    // Precondition: the unscoped read still returns the shared layer, so "every row is shared" is a
+    // real property of a non-empty result and not vacuously true of an empty one.
+    expect(ids).toContain(shared.id);
     expect(context.items.every((entry) => entry.item.layer === 'global' || entry.item.layer === 'external')).toBe(
       true,
     );
@@ -121,6 +126,7 @@ describe.skipIf(databaseUrl === '')('knowledge project scope (R62) <-> postgres 
     expect(ids).not.toContain(unattributed.id);
 
     const unscoped = await store.scopedItems();
+    expect(unscoped.map((item) => item.id)).toContain(shared.id);
     expect(unscoped.every((item) => item.layer === 'global' || item.layer === 'external')).toBe(true);
   });
 

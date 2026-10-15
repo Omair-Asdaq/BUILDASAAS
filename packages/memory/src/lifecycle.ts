@@ -177,9 +177,13 @@ export function contentHash(item: Pick<KnowledgeItem, 'layer' | 'topic' | 'state
 export function newEvidenceItem(observation: Observation, id: string): KnowledgeItem {
   const scope = assertScopeExplicit(observation.scope);
   const evidence: Evidence[] = observation.evidence ?? [];
+  // The content hash is over `layer | topic | statement`, so it must be built from the item's *real*
+  // layer rather than a literal that can drift from it. It is recomputed again in `applyStatus` when a
+  // promotion changes the layer, or the hash would no longer describe the stored row.
+  const layer: MemoryLayer = 'working';
   const item: KnowledgeItem = {
     id,
-    layer: 'working',
+    layer,
     status: 'evidence',
     statement: observation.statement,
     topic: observation.topic,
@@ -194,7 +198,7 @@ export function newEvidenceItem(observation: Observation, id: string): Knowledge
     supersededBy: null,
     deprecated: false,
     stale: false,
-    contentHash: contentHash({ layer: 'working', topic: observation.topic, statement: observation.statement }),
+    contentHash: contentHash({ layer, topic: observation.topic, statement: observation.statement }),
     evidence,
     failure: observation.failure ?? null,
     decision: observation.decision ?? null,
@@ -402,18 +406,31 @@ const SCOPE_STALENESS_DAYS: Record<KnowledgeScope, number> = {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * The horizon for a scope the table does not know. `item.scope` is typed as {@link KnowledgeScope},
+ * but a value that arrived from storage or an untrusted caller can be outside it at runtime; rather
+ * than return `undefined` (and make `isStale` compare against `NaN`), fall back to the shortest
+ * horizon a project-scoped item ever gets — treating the unknown as stale sooner, which fails closed.
+ */
+const DEFAULT_STALENESS_DAYS = SCOPE_STALENESS_DAYS.task;
+
 /** Rule 11 — scope-dependent staleness horizon in days. */
 export function staleAfterDays(item: KnowledgeItem): number {
   if (item.layer === 'external') {
     return 90;
   }
-  return SCOPE_STALENESS_DAYS[item.scope];
+  return SCOPE_STALENESS_DAYS[item.scope] ?? DEFAULT_STALENESS_DAYS;
 }
 
 /** Rule 11 — is the item older than its scope's horizon? `now` is injected (epoch ms). */
 export function isStale(item: KnowledgeItem, now: number): boolean {
   const reference = item.lastVerifiedAt ?? item.createdAt;
   const ageMs = now - Date.parse(reference);
+  // An unparseable date is not "fresh": `NaN >= x` is false, so a malformed timestamp would otherwise
+  // sail past the staleness check. Treat it as stale (fail closed) — the age cannot be established.
+  if (Number.isNaN(ageMs)) {
+    return true;
+  }
   return ageMs >= staleAfterDays(item) * DAY_MS;
 }
 

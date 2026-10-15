@@ -89,7 +89,10 @@ export class PostgresRunStore {
   /** Marks the run as executing. Guarded so a redelivery cannot reopen a finished run. */
   async start(runId: string, attempt?: number): Promise<void> {
     await this.pool.query(
-      `UPDATE run SET status = 'running', started_at = COALESCE(started_at, now()), attempt = $2
+      // COALESCE, not a bare assignment: an omitted attempt must leave the recorded value alone, not
+      // overwrite it with NULL. A redelivery that does not know the attempt number must not erase it.
+      `UPDATE run SET status = 'running', started_at = COALESCE(started_at, now()),
+                      attempt = COALESCE($2::integer, attempt)
         WHERE id = $1 AND status IN ('pending', 'running')`,
       [runId, attempt ?? null],
     );

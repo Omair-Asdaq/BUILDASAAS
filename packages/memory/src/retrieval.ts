@@ -207,8 +207,10 @@ export function buildRetrievalContext(
   let chars = 0;
   let omitted = 0;
   for (const entry of ranked) {
-    if (entry.item.failure !== null && profile.includeNegative) {
-      // Negative knowledge is surfaced in its own section, not the general list.
+    if (entry.item.failure !== null) {
+      // Negative knowledge is surfaced ONLY in its own section, never the general list. When the
+      // profile excludes it (`includeNegative: false`) it is dropped here rather than leaking into
+      // `items` — the asymmetry that a failure could still rank as ordinary knowledge is made explicit.
       continue;
     }
     const key = contentKey(entry.item);

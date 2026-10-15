@@ -1,12 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { Pool } from 'pg';
 
 import { PostgresKnowledgeStore, advisoryLockKey, createPool, runMigrations, withAdvisoryLock } from './index.js';
+import { describeDb, databaseUrl } from './test-gate.js';
 
-const databaseUrl = process.env.DATABASE_URL ?? '';
-
-describe.skipIf(databaseUrl === '')('retention <-> postgres integration', () => {
+describeDb('retention <-> postgres integration', () => {
   let pool: Pool;
   let store: PostgresKnowledgeStore;
 
@@ -70,29 +69,52 @@ describe.skipIf(databaseUrl === '')('retention <-> postgres integration', () => 
     );
     const boundary = before.rows[0]?.max ?? '0';
 
-    await store.pruneRetrievalLog(0, Date.parse('2030-01-01T00:00:00.000Z'));
+    // A unique, genuinely-old retrieval row, so the prune below has something of *ours* to remove
+    // without reaching across the whole shared table. The cutoff (2026-06-01, 30-day retention)
+    // leaves the sibling suites' rows — written "now" — untouched, so this cannot delete their data.
+    const taskHash = `retention-audit-${randomUUID()}`;
+    await store.logRetrievalBatch([
+      {
+        id: randomUUID(),
+        taskHash,
+        itemId: 'i',
+        role: 'coding',
+        tier: 1,
+        outcome: 'retrieved',
+        at: '2000-01-01T00:00:00.000Z',
+      },
+    ]);
+    expect(await store.pruneRetrievalLog(30, Date.parse('2026-06-01T00:00:00.000Z'))).toBeGreaterThanOrEqual(1);
 
-    // Scoped to the rows that existed before the prune: sibling suites append to the same event log
-    // concurrently, so a global before/after count also races. Appends only add higher sequence
-    // numbers, so nothing at or below the boundary may disappear.
+    // The audit trail (event_log) is untouched: appends only add higher sequence numbers, so
+    // nothing at or below the boundary may disappear.
     const after = await pool.query<{ count: string }>(
       'SELECT count(*)::text AS count FROM event_log WHERE seq <= $1',
       [boundary],
     );
     expect(after.rows[0]?.count).toBe(before.rows[0]?.count);
+
+    // And our own stale row was the thing pruned.
+    const remaining = await pool.query<{ count: string }>(
+      'SELECT count(*)::text AS count FROM knowledge_retrieval_log WHERE task_hash = $1',
+      [taskHash],
+    );
+    expect(remaining.rows[0]?.count).toBe('0');
   });
 
   it('runs under an advisory lock and skips when another session holds it (C1)', async () => {
     const key = advisoryLockKey('memory.maintenance.test');
     const other = await pool.connect();
     try {
-      await other.query('SELECT pg_advisory_lock($1)', [key]);
+      // The two-int key form: `advisoryLockKey` returns a `[classid, objid]` pair, matching
+      // `withAdvisoryLock`, so the counterparty must take/ release both halves.
+      await other.query('SELECT pg_advisory_lock($1, $2)', [key[0], key[1]]);
 
       const skipped = await withAdvisoryLock(pool, key, () => Promise.resolve('should not run'));
       expect(skipped.ran).toBe(false);
       expect(skipped.result).toBeUndefined();
     } finally {
-      await other.query('SELECT pg_advisory_unlock($1)', [key]);
+      await other.query('SELECT pg_advisory_unlock($1, $2)', [key[0], key[1]]);
       other.release();
     }
 

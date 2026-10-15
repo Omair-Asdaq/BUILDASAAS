@@ -1,9 +1,9 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { Pool } from 'pg';
 
 import { PostgresEffectLedger, createPool, runMigrations } from './index.js';
+import { describeDb, databaseUrl } from './test-gate.js';
 
-const databaseUrl = process.env.DATABASE_URL ?? '';
 /**
  * Unique per suite execution. The ledger keys used to be fixed (`run-ledger`, `run-race`, …), which
  * forced a `TRUNCATE stage_effect` in `beforeAll` to make repeat runs deterministic — and that
@@ -16,7 +16,7 @@ const RUN = `run-ledger-${Date.now()}`;
  * R6/R7 at the database: the primary key is the serialization point, so concurrent deliveries of one
  * effect cannot both win. The in-memory ledger cannot demonstrate this — only Postgres can.
  */
-describe.skipIf(databaseUrl === '')('effect ledger <-> postgres integration', () => {
+describeDb('effect ledger <-> postgres integration', () => {
   let pool: Pool;
   let ledger: PostgresEffectLedger;
 

@@ -168,12 +168,31 @@ export class PostgresPhaseStore {
   }
 
   async saveTraceLinks(productId: string, links: readonly TraceLinkRow[]): Promise<void> {
-    for (const link of links) {
-      await this.pool.query(
+    if (links.length === 0) {
+      return;
+    }
+    // One multi-row INSERT on a single transaction: the links belong to one write, so they are
+    // committed together (or not at all) in one round-trip instead of row-by-row.
+    const values: unknown[] = [];
+    const tuples = links.map((link, index) => {
+      const base = index * 7;
+      values.push(randomUUID(), productId, link.fromType, link.fromId, link.toType, link.toId, link.relation);
+      return `($${base + 1},$${base + 2},$${base + 3},$${base + 4},$${base + 5},$${base + 6},$${base + 7})`;
+    });
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
         `INSERT INTO growth_trace_link (id, product_id, from_type, from_id, to_type, to_id, relation)
-         VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-        [randomUUID(), productId, link.fromType, link.fromId, link.toType, link.toId, link.relation],
+         VALUES ${tuples.join(', ')}`,
+        values,
       );
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
     }
   }
 

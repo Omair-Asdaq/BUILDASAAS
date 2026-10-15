@@ -60,7 +60,7 @@ export class PostgresConceptStore {
       `SELECT s.concept_id, c.title, s.total
        FROM concept_score s JOIN concept c ON c.id = s.concept_id
        ORDER BY s.total DESC LIMIT $1`,
-      [limit],
+      [Math.max(1, Math.floor(limit))],
     );
     return result.rows.map((row) => ({
       conceptId: row.concept_id,

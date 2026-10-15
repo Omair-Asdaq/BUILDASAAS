@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { Pool } from 'pg';
 
 import {
@@ -9,20 +9,18 @@ import {
   createPool,
   runMigrations,
 } from './index.js';
+import { describeDb, databaseUrl } from './test-gate.js';
 
-const databaseUrl = process.env.DATABASE_URL ?? '';
-
-describe.skipIf(databaseUrl === '')('memory <-> postgres integration', () => {
+describeDb('memory <-> postgres integration', () => {
   let pool: Pool;
 
   beforeAll(async () => {
     pool = createPool(databaseUrl);
     await runMigrations(pool);
-    // The `event_log` is deliberately NOT truncated. It is shared with the sibling gated suites,
-    // which run in parallel against this same database — truncating it here deletes their rows
-    // mid-run and makes the gate flaky. Every assertion below is scoped to this suite's own rows,
-    // so nothing is gained by clearing the table.
-    await pool.query('TRUNCATE memory, embedding, provenance, adr RESTART IDENTITY CASCADE');
+    // Nothing is truncated here. This database is shared with the sibling gated suites (including
+    // knowledge-scope), which run in parallel and write to `memory`/`embedding`/`provenance`/`adr`;
+    // a TRUNCATE would delete their rows mid-run. Every assertion below is scoped to this suite's
+    // own rows (by id), so nothing is gained by clearing the tables.
   });
 
   afterAll(async () => {
@@ -64,7 +62,11 @@ describe.skipIf(databaseUrl === '')('memory <-> postgres integration', () => {
 
   it('round-trips memory and finds it by similarity', async () => {
     const store = new PostgresMemoryStore(pool);
-    const vector = Array.from({ length: VECTOR_DIMS }, (_, index) => (index === 0 ? 1 : 0));
+    // A distinctive direction, so the record is the nearest neighbour on its own merits rather than by
+    // a tie with a sibling suite's row. `search` reads the whole table (it is not project-scoped), so
+    // the assertion is about *this* record being found, not about it being the global first row.
+    const axis = VECTOR_DIMS - 1;
+    const vector = Array.from({ length: VECTOR_DIMS }, (_, index) => (index === axis ? 1 : 0));
     const record = await store.remember({
       kind: 'semantic',
       summary: 'invoice export is a top request',
@@ -76,9 +78,10 @@ describe.skipIf(databaseUrl === '')('memory <-> postgres integration', () => {
     expect(record.pii).toBe(false);
     expect(await store.get(record.id)).toMatchObject({ summary: 'invoice export is a top request' });
 
-    const results = await store.search(vector, 5);
-    expect(results[0]?.id).toBe(record.id);
-    expect(results[0]?.distance).toBeCloseTo(0, 5);
+    const results = await store.search(vector, 10);
+    const mine = results.find((entry) => entry.id === record.id);
+    expect(mine).toBeDefined();
+    expect(mine?.distance).toBeCloseTo(0, 5);
   });
 
   it('tags PII at write', async () => {

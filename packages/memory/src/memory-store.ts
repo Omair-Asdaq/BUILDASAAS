@@ -88,18 +88,28 @@ export class PostgresMemoryStore implements MemoryStore {
       }
       return toRecord(row);
     } catch (error) {
-      await client.query('ROLLBACK');
+      await client.query('ROLLBACK').catch(() => {});
       throw error;
     } finally {
       client.release();
     }
   }
 
-  async get(id: string): Promise<MemoryRecord | null> {
+  /**
+   * One record by id. R62 — scoped like {@link search} and {@link recent}: with a project id only
+   * that project's rows match, and without one the read fails closed to rows that belong to no
+   * project, so `get` cannot leak another product's memory.
+   */
+  async get(id: string, projectId?: string): Promise<MemoryRecord | null> {
+    const scope = projectId === undefined ? 'project_id IS NULL' : 'project_id = $2';
+    const params: unknown[] = [id];
+    if (projectId !== undefined) {
+      params.push(projectId);
+    }
     const result = await this.pool.query<MemoryRow>(
       `SELECT id, kind, summary, source_run_id, provenance_ref, trust_label, pii, ttl_at, consolidated_from, created_at
-       FROM memory WHERE id = $1`,
-      [id],
+       FROM memory WHERE id = $1 AND ${scope}`,
+      params,
     );
     const row = result.rows[0];
     return row === undefined ? null : toRecord(row);
