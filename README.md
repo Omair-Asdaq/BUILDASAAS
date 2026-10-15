@@ -53,7 +53,8 @@ authority over irreversible, sensitive, and budgeted actions.
 
 ## At a glance
 
-- **Control plane:** Temporal workflows encode the master loop
+- **Control plane:** a Postgres run record plus a BullMQ queue (ADR 0002's fallback, ADR 0010) carry
+  the master loop
   (Research → Opportunity → Concept → Spec → Architecture → Build → Verify → Deploy →
   Operate → Improve → Portfolio).
 - **Knowledge plane:** Postgres + pgvector, append-only event log, ADRs, traceability

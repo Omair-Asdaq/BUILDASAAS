@@ -33,8 +33,9 @@ delivery; the per-stage text below remains the design of record.
 | Retries, breaker, alerts | Configurable attempts/backoff, a Redis-backed consecutive-failure breaker that pauses the worker and reports once, and the `AlertSink` that gives the alert rules their first reader | `docs/SYSTEM-RISKS.md` R1, R39/R40 |
 | Injection control | Policy refuses a live-system action from untrusted lineage (before the breakers); artifacts carry provenance; privileged mesh handoffs are blocked by red-team findings | `docs/SECURITY-REVIEW.md` A3, `docs/AGENTIC-MESH.md` §5 |
 
-Not yet delivered: the remaining Phase 4 items in `docs/ARCHITECTURE-IMPROVEMENTS.md` (async embedding
-provider, SSE streaming, Redis-backed caches, evidence-write amplification); a *running* service —
+Not yet delivered: an async embedding provider, SSE streaming, Redis-backed caches and the
+evidence-write amplification fix (none of them is itemised in `docs/ARCHITECTURE-IMPROVEMENTS.md`, which
+is a proposal, not a backlog); a *running* service —
 nothing yet boots a producer and a worker together, so the path is executable but not deployed; and the
 open risks in `docs/SYSTEM-RISKS.md` (R3's loop half, R23's approval threshold, R48's roster
 justification). The injection-defense layer is delivered for privileged actions; screening at the fetch
