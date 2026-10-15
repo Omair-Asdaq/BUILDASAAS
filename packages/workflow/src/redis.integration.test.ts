@@ -5,7 +5,14 @@ import type { Worker } from 'bullmq';
 import { BullMqEngine, createWorker, redisConnection } from './index.js';
 import type { WorkflowJobData } from './index.js';
 
+// verify-db:requires REDIS_INTEGRATION=1 — this suite needs a live Redis, which the default
+// `pnpm verify` does not start. Gated on an explicit opt-in so it is a named gate, never a silent
+// skip: opting in without REDIS_URL fails loudly rather than reporting green.
+const enabled = process.env.REDIS_INTEGRATION === '1';
 const redisUrl = process.env.REDIS_URL ?? '';
+if (enabled && redisUrl === '') {
+  throw new Error('REDIS_INTEGRATION=1 requires REDIS_URL to be set — a silent skip is not a pass');
+}
 /**
  * Unique per run. It used to be a fixed name, which was a latent hazard on its own and became a real
  * one once Redis gained AOF: a stalled job from an earlier run would now survive a restart and be
@@ -13,7 +20,7 @@ const redisUrl = process.env.REDIS_URL ?? '';
  */
 const QUEUE = `buildasaas-integration-${Date.now()}`;
 
-describe.skipIf(redisUrl === '')('workflow <-> redis integration', () => {
+describe.skipIf(!enabled)('workflow <-> redis integration', () => {
   let engine: BullMqEngine | undefined;
   let worker: Worker<WorkflowJobData> | undefined;
 

@@ -63,18 +63,40 @@ export interface RedisConnection {
   host: string;
   port: number;
   password?: string;
+  username?: string;
+  db?: number;
+  /** Present only for `rediss://`, so a TLS URL is never silently downgraded to plaintext. */
+  tls?: object;
   maxRetriesPerRequest: null;
 }
 
 export function redisConnection(redisUrl: string): RedisConnection {
   const parsed = new URL(redisUrl);
+  // `URL.hostname` keeps the brackets around an IPv6 literal; ioredis wants the bare address.
   const connection: RedisConnection = {
-    host: parsed.hostname,
+    host: parsed.hostname.replace(/^\[|\]$/g, ''),
     port: parsed.port === '' ? 6379 : Number(parsed.port),
     maxRetriesPerRequest: null,
   };
+  if (!Number.isInteger(connection.port) || connection.port <= 0) {
+    throw new Error(`workflow: REDIS_URL port must be a positive integer (got '${parsed.port}')`);
+  }
   if (parsed.password !== '') {
     connection.password = parsed.password;
+  }
+  if (parsed.username !== '') {
+    connection.username = parsed.username;
+  }
+  if (parsed.pathname !== '' && parsed.pathname !== '/') {
+    const db = Number(parsed.pathname.replace(/^\//, ''));
+    if (!Number.isInteger(db) || db < 0) {
+      throw new Error(`workflow: REDIS_URL db path must be a non-negative integer (got '${parsed.pathname}')`);
+    }
+    connection.db = db;
+  }
+  // Preserve the scheme: dropping it made `rediss://` connect over plaintext.
+  if (parsed.protocol === 'rediss:') {
+    connection.tls = {};
   }
   return connection;
 }
@@ -91,7 +113,8 @@ export function loadRedisUrl(env: NodeJS.ProcessEnv = process.env): string {
   try {
     new URL(url);
   } catch {
-    throw new Error(`REDIS_URL is not a valid URL (got '${url}')`);
+    // Never echo the raw URL: it may carry a password, and this message reaches a log.
+    throw new Error('REDIS_URL is not a valid URL');
   }
   return url;
 }
@@ -114,7 +137,8 @@ export function redactRedisUrl(url: string): string {
 
 /** Strip `scheme://user:pass@` credentials out of arbitrary text (error messages included). */
 export function redactSecrets(text: string): string {
-  return text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^@\s/]+@/gi, '$1[redacted]@');
+  // `[^\s@]+` (not `[^\s@/]+`) because a password may itself contain a slash.
+  return text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s@]+@/gi, '$1[redacted]@');
 }
 
 const STATE_MAP: Record<string, RunStatus> = {
@@ -126,6 +150,18 @@ const STATE_MAP: Record<string, RunStatus> = {
   completed: 'succeeded',
   failed: 'failed',
 };
+
+/**
+ * Bounded job retention. The old `removeOnComplete: true` deleted a finished job the instant it
+ * completed, which also erased the only thing `status()` can fall back to when no run record is
+ * configured — `status()` reads the queue job's state, so a just-finished run read back as `pending`.
+ * Keeping completed jobs for a day (and failed ones for a week), capped by count, bounds the keyspace
+ * without making a run's own delivery state unreadable.
+ */
+const JOB_RETENTION = {
+  removeOnComplete: { age: 86_400, count: 5_000 },
+  removeOnFail: { age: 604_800, count: 5_000 },
+} as const;
 
 /** Durable control plane backed by BullMQ over Redis (ADR 0002 fallback). */
 export class BullMqEngine<TRequest = unknown> implements WorkflowEngine<TRequest> {
@@ -170,7 +206,7 @@ export class BullMqEngine<TRequest = unknown> implements WorkflowEngine<TRequest
     await this.queue.add(
       'run',
       { runId: options.runId, request: options.request },
-      { jobId: options.runId, ...this.retryOptions() },
+      { jobId: options.runId, ...this.retryOptions(), ...JOB_RETENTION },
     );
   }
 
@@ -183,13 +219,17 @@ export class BullMqEngine<TRequest = unknown> implements WorkflowEngine<TRequest
     await this.queue.add(
       name,
       { runId, name, ...(payload === undefined ? {} : { payload }) },
-      { jobId: `${runId}-${name}-${Date.now()}`, ...this.retryOptions() },
+      {
+        jobId: `${runId}-${name}-${Date.now()}`,
+        ...this.retryOptions(),
+        ...JOB_RETENTION,
+      },
     );
   }
 
   /** Registers a repeatable job on this queue (used for scheduled maintenance; see ADR 0009). */
   async schedule(name: string, data: WorkflowJobData<TRequest>, everyMs: number): Promise<void> {
-    await this.queue.add(name, data, { repeat: { every: everyMs }, removeOnComplete: true, removeOnFail: 100 });
+    await this.queue.add(name, data, { repeat: { every: everyMs }, ...JOB_RETENTION });
   }
 
   /**
@@ -199,7 +239,13 @@ export class BullMqEngine<TRequest = unknown> implements WorkflowEngine<TRequest
    * (R60). Without a record, the queue's state is all there is.
    */
   async status(runId: string): Promise<RunStatus> {
-    const recorded = await this.resolveRunStatus?.(runId);
+    let recorded: RunStatus | null | undefined;
+    try {
+      recorded = await this.resolveRunStatus?.(runId);
+    } catch {
+      // A throwing resolver must not reject `status`: fall back to the queue's delivery state.
+      recorded = undefined;
+    }
     if (recorded !== null && recorded !== undefined) {
       return recorded;
     }
@@ -232,30 +278,38 @@ export function createWorker<TRequest = unknown>(
   processor: (data: WorkflowJobData<TRequest>, jobName: string, attempt: number) => Promise<void>,
   options: WorkerOptions = {},
 ): Worker<WorkflowJobData<TRequest>> {
-  const breakerRedis = new Redis(redisConnection(redisUrl));
+  let breakerRedis: Redis;
+  try {
+    breakerRedis = new Redis(redisConnection(redisUrl));
+  } catch (error) {
+    // Never let a connection error carry the credential-bearing URL into a log.
+    const reason = error instanceof Error ? redactSecrets(error.message) : 'unknown error';
+    throw new Error(
+      `workflow: failed to create breaker connection for ${redactRedisUrl(redisUrl)}: ${reason}`,
+    );
+  }
   const queueName = options.queueName ?? WORKFLOW_QUEUE;
   const breaker = new ConsecutiveFailureBreaker(breakerRedis, {
     namespace: queueName,
     ...(options.breaker ?? {}),
   });
 
-  // A holder, because the handler needs to pause the worker that is constructing it.
-  const holder: { worker?: Worker<WorkflowJobData<TRequest>> } = {};
   const worker = new Worker<WorkflowJobData<TRequest>>(
     queueName,
     async (job: Job<WorkflowJobData<TRequest>>) => {
+      // Scope the short-circuit to the tripped job name. Pausing the whole worker stopped every
+      // unrelated job on the queue and was never resumed (R3); the Redis marker expires with the
+      // breaker window, so only this name is refused, and it resumes on its own.
+      if (await breaker.tripped(job.name)) {
+        throw new Error(`workflow: breaker open for job '${job.name}'; refusing to run`);
+      }
       try {
         // The delivery number is passed through so the executor can record it: without it a
         // redelivery is indistinguishable from a second run in the audit trail (R57).
         await processor(job.data, job.name, job.attemptsMade);
         await breaker.succeeded(job.name);
       } catch (error) {
-        const trip = await breaker.failed(job.name);
-        if (trip !== null) {
-          // Stop consuming: the next attempt is another wasted call on a known-broken job.
-          // `true` = do not wait for active jobs, because this job IS the active one.
-          await holder.worker?.pause(true);
-        }
+        await breaker.failed(job.name);
         throw error;
       }
     },
@@ -264,7 +318,6 @@ export function createWorker<TRequest = unknown>(
       ...(options.concurrency === undefined ? {} : { concurrency: options.concurrency }),
     },
   );
-  holder.worker = worker;
 
   // The breaker owns its own connection; close it with the worker so the process can exit.
   worker.on('closed', () => {

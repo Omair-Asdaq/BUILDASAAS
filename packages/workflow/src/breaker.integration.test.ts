@@ -3,7 +3,14 @@ import { describe, expect, it } from 'vitest';
 import { BullMqEngine, createWorker } from './index.js';
 import type { BreakerTrip } from './index.js';
 
+// verify-db:requires REDIS_INTEGRATION=1 — this suite needs a live Redis, which the default
+// `pnpm verify` does not start. Gated on an explicit opt-in so it is a named gate, never a silent
+// skip: opting in without REDIS_URL fails loudly rather than reporting green.
+const enabled = process.env.REDIS_INTEGRATION === '1';
 const redisUrl = process.env.REDIS_URL ?? '';
+if (enabled && redisUrl === '') {
+  throw new Error('REDIS_INTEGRATION=1 requires REDIS_URL to be set — a silent skip is not a pass');
+}
 /** Unique per run: breaker counters live in Redis for a day, so a reused name would start warm. */
 const RUN = Date.now();
 const QUEUE_TRIP = `buildasaas-breaker-trip-${RUN}`;
@@ -16,8 +23,8 @@ const QUEUE_RESET = `buildasaas-breaker-reset-${RUN}`;
  * — nothing paused the worker. It is deliberately not passing a threshold, so it also pins the
  * default (three consecutive failures).
  */
-describe.skipIf(redisUrl === '')('failure breaker <-> redis integration', () => {
-  it('pauses consumption after three consecutive failures, reporting the trip once', async () => {
+describe.skipIf(!enabled)('failure breaker <-> redis integration', () => {
+  it('short-circuits only the tripped job name after three consecutive failures, reporting once', async () => {
     const engine = new BullMqEngine(redisUrl, QUEUE_TRIP, { attempts: 1, backoffMs: 0 });
     const trips: BreakerTrip[] = [];
     const worker = createWorker(redisUrl, () => Promise.reject(new Error('always fails')), {
@@ -49,7 +56,10 @@ describe.skipIf(redisUrl === '')('failure breaker <-> redis integration', () => 
       // Give the breaker its tick to act on the threshold it just crossed.
       await new Promise((resolve) => setTimeout(resolve, 250));
 
-      expect(worker.isPaused()).toBe(true);
+      // The whole worker is NOT paused: a single bad job name must not halt unrelated jobs on the
+      // queue, so the short-circuit is scoped to the tripped name (see breaker.test.ts for the proof
+      // that an unrelated name still processes).
+      expect(worker.isPaused()).toBe(false);
       expect(trips).toHaveLength(1);
       expect(trips[0]?.failures).toBe(3);
     } finally {

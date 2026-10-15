@@ -22,6 +22,22 @@ describe('workflow', () => {
       maxRetriesPerRequest: null,
     });
   });
+
+  it('preserves the TLS scheme, db path, username and IPv6 host', () => {
+    expect(redisConnection('rediss://user:pw@[::1]:6380/2')).toEqual({
+      host: '::1',
+      port: 6380,
+      username: 'user',
+      password: 'pw',
+      db: 2,
+      tls: {},
+      maxRetriesPerRequest: null,
+    });
+  });
+
+  it('rejects a non-positive port', () => {
+    expect(() => redisConnection('redis://localhost:0')).toThrow(/positive integer/);
+  });
 });
 
 describe('credential redaction', () => {
