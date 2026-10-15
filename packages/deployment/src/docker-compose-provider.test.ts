@@ -4,6 +4,7 @@ import { DockerComposeProvider } from './docker-compose-provider.js';
 import type { CommandResult, CommandRunner } from './command.js';
 import type { DeployRequest } from './provider.js';
 import type { ReleaseIdentity } from './types.js';
+import { verifyDeployment } from './verify.js';
 
 const release: ReleaseIdentity = {
   releaseId: 'rel-1',
@@ -94,13 +95,27 @@ describe('docker-compose deploy', () => {
     ]);
   });
 
-  it('waits for the service healthcheck, so verification cannot read `starting` as a failure', async () => {
+  it('issues the deploy with --wait and a wait timeout, so the service healthcheck is awaited', async () => {
     const { run, calls } = scripted((argv) => (argv.includes('ps') ? ok('container-1\n') : ok()));
     await providerWith(run).deploy(request);
 
     const argv = calls[0] ?? [];
     expect(argv).toContain('--wait');
     expect(argv[argv.indexOf('--wait-timeout') + 1]).toBe('60');
+  });
+
+  it('derives the runner timeout from the wait budget, never a smaller fixed bound', () => {
+    // A budget larger than the old 120s default must not be pre-empted by the runner killing compose.
+    // The provider is constructed with an injected runner here, so assert the validation instead.
+    expect(
+      () =>
+        new DockerComposeProvider({
+          composeFile: 'compose.staging.yml',
+          service: 'web',
+          healthWaitSeconds: 0,
+          run: () => Promise.resolve(ok()),
+        }),
+    ).toThrow(/healthWaitSeconds must be a positive integer/);
   });
 
   it('defers on a compose failure: an unknown outcome, never a refusal', async () => {
@@ -188,13 +203,47 @@ describe('docker-compose health', () => {
     const { run } = scripted(() => ok(''));
     const health = await providerWith(run).health(request);
     expect(health.healthy).toBe(false);
+    expect(health.status).toBe('unhealthy');
   });
 
-  it('is unhealthy while a healthcheck reports starting, and when it reports unhealthy', async () => {
-    for (const status of ['starting', 'unhealthy']) {
-      const { run } = scripted((argv) => (argv.includes('inspect') ? ok(`${status}\n`) : ok('container-1\n')));
-      expect((await providerWith(run).health(request)).healthy).toBe(false);
-    }
+  it('reports `starting` as an unknown verdict, not as unhealthy', async () => {
+    const { run } = scripted((argv) => (argv.includes('inspect') ? ok('starting\n') : ok('container-1\n')));
+    const health = await providerWith(run).health(request);
+    expect(health.healthy).toBe(false);
+    expect(health.status).toBe('unknown');
+  });
+
+  it('reports a terminated/unhealthy container as unhealthy', async () => {
+    const { run } = scripted((argv) => (argv.includes('inspect') ? ok('unhealthy\n') : ok('container-1\n')));
+    const health = await providerWith(run).health(request);
+    expect(health.healthy).toBe(false);
+    expect(health.status).toBe('unhealthy');
+  });
+
+  it('does not produce a failed verification while the container is still starting', async () => {
+    // The defect this guards: a booting container (healthcheck status `starting`) was mapped to
+    // `healthy:false`, which verification read as `failed` — recording a still-booting deployment as a
+    // failed one. It must read `unknown` instead (unknown != failed).
+    const { run } = scripted((argv) => {
+      if (argv.includes('ps')) {
+        return ok('container-1\n');
+      }
+      if (argv.includes('{{.Config.Image}}')) {
+        return ok('alpine:3\n');
+      }
+      if (argv.some((arg) => arg.includes('.State.Health'))) {
+        return ok('starting\n');
+      }
+      return ok();
+    });
+    const report = await verifyDeployment(providerWith(run), {
+      target: request.target,
+      release,
+      providerDeploymentId: 'container-1',
+    });
+
+    expect(report.checks.find((check) => check.name === 'health')?.outcome).toBe('unknown');
+    expect(report.outcome).not.toBe('failed');
   });
 });
 

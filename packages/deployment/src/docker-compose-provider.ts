@@ -68,8 +68,18 @@ export class DockerComposeProvider implements DeploymentProvider {
     if (options.service.trim() === '') {
       throw new Error('docker-compose provider: service is required');
     }
+    const healthWaitSeconds = options.healthWaitSeconds ?? 60;
+    if (!Number.isInteger(healthWaitSeconds) || healthWaitSeconds < 1) {
+      throw new Error(
+        `docker-compose provider: healthWaitSeconds must be a positive integer (got ${String(options.healthWaitSeconds)})`,
+      );
+    }
     this.options = options;
-    this.run = options.run ?? spawnRunner();
+    // The runner's timeout must outlast the deploy's wait budget. `up --wait` may legitimately block
+    // for the whole health timeout, so a hard-coded 120s runner timeout would SIGKILL a compose call
+    // that is behaving correctly whenever the budget is larger than it. Derive the timeout from the
+    // budget instead (plus headroom for the ps/inspect/exec calls that follow).
+    this.run = options.run ?? spawnRunner((healthWaitSeconds + 30) * 1000);
   }
 
   capabilities(): ProviderCapabilities {
@@ -146,27 +156,45 @@ export class DockerComposeProvider implements DeploymentProvider {
     const image = this.imageFor(request.release);
     const containerId = await this.containerId(image);
     if (containerId === null) {
-      return { healthy: false, detail: `no '${this.options.service}' container is running` };
+      return { healthy: false, status: 'unhealthy', detail: `no '${this.options.service}' container is running` };
     }
     const state = await this.run([this.dockerBinary(), 'inspect', '--format', STATE_FORMAT, containerId]);
     if (state.exitCode !== 0) {
       throw new Error(`docker inspect failed (exit ${String(state.exitCode)}): ${lastLine(state.stderr)}`);
     }
     const status = state.stdout.trim();
+    // `starting` is a healthcheck that has not reported yet — indeterminate, not a failure. Reporting
+    // it as `unhealthy` is what recorded a booting container as a FAILED deployment (the race fixed on
+    // 2026-10-12): "unknown != failed".
+    if (status === 'starting') {
+      return {
+        healthy: false,
+        status: 'unknown',
+        detail: `container ${containerId} is starting; its healthcheck has not reported yet`,
+      };
+    }
     const up = status === 'healthy' || status === 'running';
     if (!up) {
-      return { healthy: false, detail: `container ${containerId} is ${status}` };
+      return { healthy: false, status: 'unhealthy', detail: `container ${containerId} is ${status}` };
     }
     const check = this.options.behaviouralCheck;
     if (check === undefined) {
-      return { healthy: true, detail: `container ${containerId} is ${status} (no behavioural check configured)` };
+      return {
+        healthy: true,
+        status: 'healthy',
+        detail: `container ${containerId} is ${status} (no behavioural check configured)`,
+      };
     }
     const ran = await this.compose(['exec', '-T', this.options.service, ...check], {
       RELEASE_IMAGE: image,
     });
     return ran.exitCode === 0
-      ? { healthy: true, detail: `container ${containerId} is ${status}; behavioural check passed` }
-      : { healthy: false, detail: `behavioural check failed: ${lastLine(ran.stderr) || lastLine(ran.stdout)}` };
+      ? { healthy: true, status: 'healthy', detail: `container ${containerId} is ${status}; behavioural check passed` }
+      : {
+          healthy: false,
+          status: 'unhealthy',
+          detail: `behavioural check failed: ${lastLine(ran.stderr) || lastLine(ran.stdout)}`,
+        };
   }
 
   /**

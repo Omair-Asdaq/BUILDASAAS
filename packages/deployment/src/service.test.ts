@@ -70,6 +70,7 @@ class RecordingAlerts implements AlertSink {
 function build(options: {
   provider?: SimulatedDeploymentProvider;
   environments?: Environment[];
+  noAuthority?: boolean;
   approval?: { approved: boolean; by?: string };
   alerts?: RecordingAlerts;
   smokePasses?: boolean;
@@ -89,7 +90,8 @@ function build(options: {
     policy: options.policy ?? new PolicyEngine({ allowedActions: ['deploy', 'rollback'] }),
     store,
     events,
-    environments: () => Promise.resolve(accepted),
+    // No authority configured at all is a distinct case from an authority that returns nothing.
+    ...(options.noAuthority === true ? {} : { environments: () => Promise.resolve(accepted) }),
     ...(options.noResolver === true
       ? {}
       : { resolveProvenance: (id: string) => Promise.resolve(trusted.includes(id) ? 'trusted' : null) }),
@@ -236,9 +238,20 @@ describe('refusals, which are not failures', () => {
     expect(record.state).toBe('succeeded');
   });
 
-  it('authorises nothing when no environment authority is configured', async () => {
+  it('authorises nothing when the environment authority returns no environments', async () => {
     reset();
     const { service, provider } = build({ environments: [] });
+
+    const { record } = await service.deploy(request({ target: target({ environment: 'development' }) }));
+
+    expect(record.state).toBe('rejected');
+    expect(record.reason).toMatch(/holds no capability/);
+    expect(provider.calls().deploy).toHaveLength(0);
+  });
+
+  it('authorises nothing when no environment authority is configured at all', async () => {
+    reset();
+    const { service, provider } = build({ noAuthority: true });
 
     const { record } = await service.deploy(request({ target: target({ environment: 'development' }) }));
 
@@ -462,19 +475,70 @@ describe('a lost acknowledgement is reconciled, not retried', () => {
     expect(provider.calls().deploy).toHaveLength(0);
   });
 
-  it('resolves a provider that answers "unknown" as unresolved', async () => {
+  it('resolves a reconcilable record to unresolved when the provider answers "unknown"', async () => {
     reset();
-    const provider = new SimulatedDeploymentProvider({ deploy: ['lost-ack'] });
-    const { service, store } = build({ provider });
-    const { record } = await service.deploy(request());
-    // Now the provider has forgotten: it answers, and the answer is that it does not know.
+    const { store } = build();
+    // A record abandoned in a reconcilable state that is not yet `unresolved`.
+    await store.create(abandoned('dep-stuck', 'deploying'));
+    // The provider answers, and the answer is that it does not know.
     const forgetful = new SimulatedDeploymentProvider({ observe: 'unknown' });
 
     clock += 60_000;
     const report = await reconcileDeployments({ store, provider: forgetful, staleAfterMs: 30_000, now: () => clock });
 
     expect(report.resolved[0]?.resolvedState).toBe('unresolved');
+    expect((await store.get('dep-stuck'))?.state).toBe('unresolved');
+  });
+
+  it('does not re-resolve a record already in the target state (no every-sweep rewrite)', async () => {
+    reset();
+    // The provider applied the change and the answer never arrived, so the record is already unresolved.
+    const provider = new SimulatedDeploymentProvider({ deploy: ['lost-ack'] });
+    const { service, store } = build({ provider });
+    const { record } = await service.deploy(request());
+    expect(record.state).toBe('unresolved');
+    const forgetful = new SimulatedDeploymentProvider({ observe: 'unknown' });
+
+    clock += 60_000;
+    const report = await reconcileDeployments({ store, provider: forgetful, staleAfterMs: 30_000, now: () => clock });
+
+    // The provider still answers `unknown`, but the record is already `unresolved`: re-writing it would
+    // re-fire `onResolved` on every sweep, so `resolve` reports no change and nothing is resolved.
+    expect(report.resolved).toHaveLength(0);
     expect((await store.get(record.deploymentId))?.state).toBe('unresolved');
+  });
+});
+
+describe('reconciliation maps a rollback to rolled_back, not succeeded', () => {
+  it('resolves a stale rollback_pending record whose expected release is running to rolled_back', async () => {
+    reset();
+    const { store } = build();
+    const previous = release({ releaseId: 'rel-41', artifactId: 'art-41', digest: digest(41) });
+    await store.create({
+      ...abandoned('dep-rollback', 'rollback_pending'),
+      release: previous,
+      rollbackOf: 'dep-broken',
+      mechanism: 'traffic-switch',
+    });
+
+    const observing = {
+      observe: () =>
+        Promise.resolve({
+          kind: 'running' as const,
+          providerDeploymentId: 'container-1',
+          release: previous,
+          detail: 'container-1 is running rel-41',
+        }),
+    };
+
+    clock += 60_000;
+    const report = await reconcileDeployments({ store, provider: observing, staleAfterMs: 30_000, now: () => clock });
+
+    expect(report.resolved).toHaveLength(1);
+    // A rollback that took effect is `rolled_back`, never `succeeded`: the record says it reverts a
+    // deployment (`rollbackOf`), so resolving it to `succeeded` would misreport what happened.
+    expect(report.resolved[0]?.resolvedState).toBe('rolled_back');
+    expect((await store.get('dep-rollback'))?.state).toBe('rolled_back');
   });
 });
 

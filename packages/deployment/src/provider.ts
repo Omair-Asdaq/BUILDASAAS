@@ -42,7 +42,15 @@ export interface ProviderObservation {
 }
 
 export interface ProviderHealth {
+  /** Whether the provider is willing to call this release up. `unknown` is never `true`. */
   healthy: boolean;
+  /**
+   * The verdict in three states, not two. A container that is still booting (`starting`) is neither
+   * healthy nor failed: it is not evidence that the deployment failed, so mapping it to
+   * `healthy:false` and then to a `failed` verification would violate "unknown != failed". Callers
+   * that care about the difference (verification) read `status`; `healthy` stays the coarse boolean.
+   */
+  status: 'healthy' | 'unhealthy' | 'unknown';
   detail: string;
 }
 

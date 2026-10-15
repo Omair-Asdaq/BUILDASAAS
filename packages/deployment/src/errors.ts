@@ -13,15 +13,3 @@ export class ProviderRejection extends Error {
     this.name = 'ProviderRejection';
   }
 }
-
-/**
- * The request was refused before any provider effect: no authority, or preflight failed. Distinct from
- * a provider rejection because nothing was ever attempted, and distinct from a failure because the
- * environment was never touched.
- */
-export class DeploymentRefused extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'DeploymentRefused';
-  }
-}

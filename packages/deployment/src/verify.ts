@@ -88,7 +88,9 @@ export async function verifyDeployment(
     const health = await provider.health({ deploymentId: input.providerDeploymentId, target: input.target, release: input.release });
     checks.push({
       name: 'health',
-      outcome: health.healthy ? 'passed' : 'failed',
+      // `unknown` (e.g. a container still starting) is not a failure: a healthcheck that has not
+      // reported yet is not evidence that the release is unhealthy, so it must not read `failed`.
+      outcome: health.status === 'unknown' ? 'unknown' : health.healthy ? 'passed' : 'failed',
       detail: health.detail,
     });
   } catch (error) {

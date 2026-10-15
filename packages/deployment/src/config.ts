@@ -31,6 +31,14 @@ export interface DeploymentConfig {
   compose?: ComposeConfig;
 }
 
+/**
+ * Splits a comma-separated environment value into entries.
+ *
+ * Deliberately naive: the only caller is `DEPLOYMENT_COMPOSE_BEHAVIOURAL_CHECK`, an argv, and no argv
+ * element may itself contain a comma — so there is no need for (and no support for) quoting or
+ * escaping. A value that needs a literal comma would have to be supplied some other way; that
+ * limitation is stated here rather than discovered.
+ */
 function readList(value: string | undefined): string[] {
   return (value ?? '')
     .split(',')

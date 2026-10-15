@@ -1,11 +1,18 @@
 import { StageOutcome } from '@buildasaas/runtime';
 import type { StageContext, StageHandler } from '@buildasaas/runtime';
+import { RELEASE_STRATEGIES } from '@buildasaas/operations';
 import type { TrustLabel } from '@buildasaas/shared-types';
 
 import { DeploymentService } from './service.js';
 import type { DeploymentServiceDeps } from './service.js';
 import { ENVIRONMENTS } from './types.js';
-import type { DeploymentRecord, DeploymentRequest, Environment, ReleaseIdentity } from './types.js';
+import type {
+  DeploymentRecord,
+  DeploymentRequest,
+  Environment,
+  ReleaseIdentity,
+  ReleaseStrategy,
+} from './types.js';
 
 export interface DeploymentHandlerOptions {
   /**
@@ -18,6 +25,12 @@ export interface DeploymentHandlerOptions {
    * against the configured resolver, so a handler cannot assert its own way past the live-system rule.
    */
   provenanceId?: string;
+  /**
+   * A service the caller has already built over these deps. `DeploymentService` is stateless, so a
+   * single shared instance is equivalent to one per handler; passing it avoids a second construction
+   * for a deployment that also holds the service for its own alert-consumer path.
+   */
+  service?: DeploymentService;
 }
 
 /**
@@ -46,7 +59,7 @@ export function createDeploymentHandler(
   deps: DeploymentServiceDeps,
   options: DeploymentHandlerOptions,
 ): StageHandler {
-  const service = new DeploymentService(deps);
+  const service = options.service ?? new DeploymentService(deps);
   return {
     async run(context: StageContext): Promise<{ detail: string }> {
       const request = buildRequest(context, options);
@@ -85,8 +98,13 @@ export function stageOutcomeFor(record: DeploymentRecord): { detail: string } {
       );
     case 'rejected':
     case 'blocked':
-      // Definite: the environment was never touched. A refusal is not an unknown outcome.
-      throw new Error(`deployment ${record.deploymentId} was ${record.state}: ${record.reason ?? 'no reason recorded'}`);
+      // Definite: the environment was never touched. A plain `Error` would be classified by the
+      // executor from `retrySafe`, and a non-retry-safe stage would be reported `unresolved` — but a
+      // refusal is a definite negative, so it is declared `failed` rather than left to inference.
+      throw new StageOutcome(
+        'failed',
+        `deployment ${record.deploymentId} was ${record.state}: ${record.reason ?? 'no reason recorded'}`,
+      );
     default:
       throw new StageOutcome(
         'unresolved',
@@ -107,6 +125,14 @@ function buildRequest(
     );
   }
   const rollbackOf = readOptionalString(params, 'rollbackOf');
+  // The rollout strategy is forwarded, not interpreted — but validated first, so an unknown value is
+  // a refusal rather than a value the record carries but nothing understands.
+  const strategy = readOptionalString(params, 'strategy');
+  if (strategy !== undefined && !(RELEASE_STRATEGIES as readonly string[]).includes(strategy)) {
+    throw new Error(
+      `deployment stage '${context.stageKey}': unknown strategy '${strategy}'; known strategies are ${RELEASE_STRATEGIES.join(', ')}`,
+    );
+  }
   // The principal claims trust; the service resolves whether the claim holds. A claim with no
   // provenance substantiates to `untrusted`, which makes this a live-system refusal rather than a grant.
   const trustClaim: TrustLabel = 'trusted';
@@ -124,6 +150,7 @@ function buildRequest(
       ? {}
       : { trustLabel: trustClaim, provenanceId: options.provenanceId }),
     ...(rollbackOf === undefined ? {} : { rollbackOf }),
+    ...(strategy === undefined ? {} : { strategy: strategy as ReleaseStrategy }),
   };
 }
 

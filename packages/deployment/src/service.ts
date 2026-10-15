@@ -229,7 +229,7 @@ export class DeploymentService {
 
     let providerDeploymentId: string;
     try {
-      const submitted = await this.submit(request, operation);
+      const submitted = await this.submit(request, operation, record.deploymentId);
       providerDeploymentId = submitted.providerDeploymentId;
       record = await this.transition(request, record, 'deploying', null, {
         providerDeploymentId,
@@ -401,9 +401,13 @@ export class DeploymentService {
   private async submit(
     request: DeploymentRequest,
     operation: 'deploy' | 'rollback',
+    deploymentId: string,
   ): Promise<{ providerDeploymentId: string; mechanism: RollbackMechanism | null }> {
     const providerRequest = {
-      deploymentId: request.runId ?? request.rollbackOf ?? request.target.service,
+      // The record's own id is the provider's deployment id. Deriving it from `runId` (or the rollback
+      // source, or the service name) made two deployments of the same run/rollback share a handle, so a
+      // provider that keys on it could not tell them apart.
+      deploymentId,
       target: request.target,
       release: request.release,
     };

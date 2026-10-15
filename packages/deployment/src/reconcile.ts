@@ -1,4 +1,4 @@
-import type { DeploymentProvider } from './provider.js';
+import type { DeploymentProvider, ProviderObservation } from './provider.js';
 import type { DeploymentRecord, DeploymentState, ReconciledDeploymentState } from './types.js';
 
 /**
@@ -95,7 +95,7 @@ export async function reconcileDeployments(
       continue;
     }
 
-    let observation;
+    let observation: ProviderObservation;
     try {
       observation = await options.provider.observe({
         target: record.target,
@@ -125,18 +125,28 @@ export async function reconcileDeployments(
 
 function interpret(
   record: DeploymentRecord,
-  observation: Awaited<ReturnType<DeploymentProvider['observe']>>,
+  observation: ProviderObservation,
 ): { state: ReconciledDeploymentState; reason: string } {
   switch (observation.kind) {
     case 'running':
-      return observation.release?.digest === record.release.digest
+      if (observation.release?.digest !== record.release.digest) {
+        return {
+          state: 'failed',
+          reason: `the target is running a different release, so this deployment did not take effect: ${observation.detail}`,
+        };
+      }
+      // The expected release is running. For a rollback (`rollbackOf !== null`) that means the
+      // rollback took effect — the same mapping the service uses — so it reconciles to `rolled_back`,
+      // not `succeeded`. A stale `rollback_pending` record that only ever resolved to `succeeded`
+      // would misreport every rollback this sweep recovered.
+      return record.rollbackOf !== null
         ? {
-            state: 'succeeded',
-            reason: `the provider reports ${record.release.releaseId} running (${observation.detail})`,
+            state: 'rolled_back',
+            reason: `the provider reports the rollback target ${record.release.releaseId} running (${observation.detail})`,
           }
         : {
-            state: 'failed',
-            reason: `the target is running a different release, so this deployment did not take effect: ${observation.detail}`,
+            state: 'succeeded',
+            reason: `the provider reports ${record.release.releaseId} running (${observation.detail})`,
           };
     case 'other-release':
       return {

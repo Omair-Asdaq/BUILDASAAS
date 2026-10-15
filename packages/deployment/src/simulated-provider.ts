@@ -8,6 +8,7 @@ import type {
   ProviderHealth,
   ProviderObservation,
 } from './provider.js';
+import type { ReleaseIdentity } from './types.js';
 
 /**
  * How a simulated `deploy`/`rollback` answers.
@@ -51,8 +52,12 @@ export class SimulatedDeploymentProvider implements DeploymentProvider {
   private readonly options: SimulatedProviderOptions;
   private readonly deployCalls: DeployRequest[] = [];
   private readonly rollbackCalls: DeployRequest[] = [];
-  private applied: { providerDeploymentId: string; release: ProviderDeployment['release'] } | null = null;
-  private rollbackApplied: { providerDeploymentId: string; release: ProviderDeployment['release'] } | null = null;
+  /**
+   * The single most-recently applied state. One field, not one per verb: `observe` must answer about
+   * whatever is actually in place now, so a later rollback supersedes an earlier deploy (and vice
+   * versa). Two fields made `deploy` always win regardless of order.
+   */
+  private lastApplied: { providerDeploymentId: string; release: ProviderDeployment['release'] } | null = null;
   private sequence = 0;
 
   constructor(options: SimulatedProviderOptions = {}) {
@@ -75,14 +80,14 @@ export class SimulatedDeploymentProvider implements DeploymentProvider {
   deploy(request: DeployRequest): Promise<ProviderDeployment> {
     this.deployCalls.push(request);
     return this.answer(this.nextDeployOutcome(), request, (applied) => {
-      this.applied = applied;
+      this.lastApplied = applied;
     });
   }
 
   rollback(request: DeployRequest): Promise<ProviderDeployment> {
     this.rollbackCalls.push(request);
     return this.answer(this.options.rollback ?? 'ok', request, (applied) => {
-      this.rollbackApplied = applied;
+      this.lastApplied = applied;
     });
   }
 
@@ -109,35 +114,31 @@ export class SimulatedDeploymentProvider implements DeploymentProvider {
     }
     // A null handle means the handle was lost, not that there is nothing to look at: this provider
     // answers about whatever it applied, which is what makes a lost acknowledgement recoverable.
-    const known = [this.applied, this.rollbackApplied].find(
-      (entry) =>
-        entry !== null &&
-        (input.providerDeploymentId === null || entry.providerDeploymentId === input.providerDeploymentId),
-    );
-    if (mode === 'running' || mode === 'other-release') {
-      const release = known?.release ?? null;
-      if (release === null) {
-        return Promise.resolve({
-          kind: 'absent',
-          providerDeploymentId: null,
-          release: null,
-          detail: 'no such deployment',
-        });
+    const known = this.lastApplied;
+    if (mode === 'running') {
+      if (known === null) {
+        return Promise.resolve(absent());
       }
       return Promise.resolve({
-        kind: mode,
-        providerDeploymentId: known?.providerDeploymentId ?? null,
-        release,
-        detail: mode === 'running' ? 'reported running' : 'reported a different release',
+        kind: 'running',
+        providerDeploymentId: known.providerDeploymentId,
+        release: known.release,
+        detail: 'reported running',
       });
     }
-    if (known === undefined || known === null) {
+    if (mode === 'other-release') {
+      // A genuinely distinct identity, never the release this provider just applied: falling back to
+      // the applied release made `other-release` indistinguishable from `running` (always a success).
+      const base = known?.release ?? input.release;
       return Promise.resolve({
-        kind: 'absent',
-        providerDeploymentId: null,
-        release: null,
-        detail: 'no such deployment',
+        kind: 'other-release',
+        providerDeploymentId: known?.providerDeploymentId ?? null,
+        release: otherIdentity(base),
+        detail: 'reported a different release',
       });
+    }
+    if (known === null) {
+      return Promise.resolve(absent());
     }
     return Promise.resolve({
       kind: 'running',
@@ -154,6 +155,7 @@ export class SimulatedDeploymentProvider implements DeploymentProvider {
     }
     return Promise.resolve({
       healthy: mode === 'healthy',
+      status: mode === 'healthy' ? 'healthy' : 'unhealthy',
       detail: mode === 'healthy' ? `${request.target.service} is healthy` : `${request.target.service} is unhealthy`,
     });
   }
@@ -194,4 +196,27 @@ export class SimulatedDeploymentProvider implements DeploymentProvider {
         return Promise.reject(new Error('the connection was lost before the provider answered'));
     }
   }
+}
+
+function absent(): ProviderObservation {
+  return {
+    kind: 'absent',
+    providerDeploymentId: null,
+    release: null,
+    detail: 'no such deployment',
+  };
+}
+
+/**
+ * A release identity that is genuinely distinct from the one given: a different id, source and digest
+ * (the digest is what identity is compared by), so `other-release` is never mistaken for a success.
+ */
+function otherIdentity(release: ReleaseIdentity): ReleaseIdentity {
+  return {
+    releaseId: `${release.releaseId}-other`,
+    artifactId: `${release.artifactId}-other`,
+    digest: release.digest === 'f'.repeat(64) ? 'e'.repeat(64) : 'f'.repeat(64),
+    source: `${release.source}-other`,
+    verification: release.verification,
+  };
 }

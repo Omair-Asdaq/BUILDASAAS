@@ -19,7 +19,13 @@ export type CommandRunner = (
   env?: Record<string, string>,
 ) => Promise<CommandResult>;
 
-/** Spawns `argv[0]` with the rest as arguments. Never inherits the caller's environment blindly. */
+/**
+ * Spawns `argv[0]` with the rest as arguments.
+ *
+ * It starts from `process.env` (so `PATH`, the Docker socket and proxy settings resolve) and overlays
+ * the caller's explicit `env`; a caller can add or override a variable but cannot unset one — the
+ * process environment is the floor, not the ceiling.
+ */
 export function spawnRunner(timeoutMs = 120_000): CommandRunner {
   return async (argv, env) => {
     const [binary, ...args] = argv;
@@ -38,10 +44,12 @@ export function spawnRunner(timeoutMs = 120_000): CommandRunner {
         reject(new Error(`command '${binary}' timed out after ${String(timeoutMs)}ms`));
       }, timeoutMs);
       child.stdout?.on('data', (chunk: Buffer) => {
-        stdout += chunk.toString('utf8');
+        // Bounded tail: a runaway command must not grow this buffer without limit. Only the last
+        // `MAX_STREAM_CHARS` survive, which is all an error message ever reads (`lastLine`).
+        stdout = keepTail(stdout + chunk.toString('utf8'));
       });
       child.stderr?.on('data', (chunk: Buffer) => {
-        stderr += chunk.toString('utf8');
+        stderr = keepTail(stderr + chunk.toString('utf8'));
       });
       child.on('error', (error) => {
         clearTimeout(timer);
@@ -62,4 +70,12 @@ export function lastLine(text: string): string {
     .map((line) => line.trim())
     .filter((line) => line !== '');
   return lines[lines.length - 1] ?? '';
+}
+
+/** How much of each stream is retained. Enough for a diagnosis; a bound so memory cannot run away. */
+const MAX_STREAM_CHARS = 64 * 1024;
+
+/** Keeps only the last {@link MAX_STREAM_CHARS} characters, so a stream cannot grow without bound. */
+function keepTail(text: string): string {
+  return text.length <= MAX_STREAM_CHARS ? text : text.slice(text.length - MAX_STREAM_CHARS);
 }
