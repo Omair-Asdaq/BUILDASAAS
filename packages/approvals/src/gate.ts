@@ -29,6 +29,31 @@ export const DEFAULT_APPROVAL_TIMEOUT_MS = 300_000;
  */
 const MAX_HISTORY = 10_000;
 
+/**
+ * The one rule for who may decide an approval, shared by the in-memory gate and any durable decision
+ * channel, so the two cannot drift. Returns the role the decision is recorded under (`null` for an
+ * unrestricted gate decided by an actor with no resolvable role); throws when the actor is not
+ * permitted. The role always comes from the resolver, never from the caller.
+ */
+export function authorizeDecision(
+  gate: { gateKey: string; requiredRoles: readonly string[] },
+  actor: string,
+  resolveRoles: RoleResolver | undefined,
+): string | null {
+  const resolved = resolveRoles?.(actor) ?? [];
+  if (gate.requiredRoles.length === 0) {
+    return resolved[0] ?? null;
+  }
+  if (resolveRoles === undefined) {
+    throw new Error('approval gate: a role resolver is required to decide a role-restricted gate');
+  }
+  const matched = gate.requiredRoles.find((role) => resolved.includes(role));
+  if (matched === undefined) {
+    throw new Error(`actor '${actor}' is not permitted to decide gate '${gate.gateKey}'`);
+  }
+  return matched;
+}
+
 interface Pending {
   request: ApprovalRequest;
   resolve: (result: ApprovalResult) => void;
@@ -91,23 +116,8 @@ export class ApprovalGate {
       throw new Error(`no pending approval '${id}'`);
     }
 
-    const { requiredRoles } = pending.request;
-    const resolved = this.options.resolveRoles?.(input.actor) ?? [];
-
-    if (requiredRoles.length > 0) {
-      if (this.options.resolveRoles === undefined) {
-        throw new Error(
-          'approval gate: a role resolver is required to decide a role-restricted gate',
-        );
-      }
-      const matched = requiredRoles.find((role) => resolved.includes(role));
-      if (matched === undefined) {
-        throw new Error(`actor '${input.actor}' is not permitted to decide gate '${pending.request.gateKey}'`);
-      }
-      return this.settle(id, input.outcome, input.actor, matched, input.rationale);
-    }
-
-    return this.settle(id, input.outcome, input.actor, resolved[0] ?? null, input.rationale);
+    const role = authorizeDecision(pending.request, input.actor, this.options.resolveRoles);
+    return this.settle(id, input.outcome, input.actor, role, input.rationale);
   }
 
   pendingRequests(): ApprovalRequest[] {

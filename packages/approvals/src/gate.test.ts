@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ApprovalGate } from './index.js';
+import { ApprovalGate, authorizeDecision } from './index.js';
 import type { ApprovalGateOptions } from './index.js';
 
 function baseInput(): Parameters<ApprovalGate['raise']>[0] {
@@ -89,5 +89,27 @@ describe('approval gate', () => {
     expect(stats.overrides).toBe(1);
     expect(stats.overrideRate).toBeCloseTo(0.5);
     expect(stats.averageLatencyMs).toBeGreaterThan(0);
+  });
+});
+
+describe('authorizeDecision', () => {
+  const gate = { gateKey: 'release', requiredRoles: ['release-manager'] };
+
+  it('returns the matched role for a permitted actor', () => {
+    expect(authorizeDecision(gate, 'alice', roles.resolveRoles)).toBe('release-manager');
+  });
+
+  it('refuses an actor without a required role', () => {
+    expect(() => authorizeDecision(gate, 'bob', roles.resolveRoles)).toThrow(/not permitted/);
+  });
+
+  it('refuses a role-restricted gate with no resolver, rather than allowing it', () => {
+    expect(() => authorizeDecision(gate, 'alice', undefined)).toThrow(/role resolver is required/);
+  });
+
+  it('lets anyone decide an unrestricted gate, recording a resolved role when there is one', () => {
+    const open = { gateKey: 'note', requiredRoles: [] };
+    expect(authorizeDecision(open, 'alice', roles.resolveRoles)).toBe('release-manager');
+    expect(authorizeDecision(open, 'carol', undefined)).toBeNull();
   });
 });
