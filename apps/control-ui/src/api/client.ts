@@ -1,0 +1,158 @@
+import {
+  AlertListSchema,
+  ApprovalListSchema,
+  ApprovalSchema,
+  CreatedRunSchema,
+  ErrorSchema,
+  EventListSchema,
+  KillSwitchListSchema,
+  KillSwitchSchema,
+  RunListSchema,
+  RunSchema,
+} from '@buildasaas/contracts';
+import type {
+  Alert,
+  Approval,
+  CreateRunBody,
+  DecisionBody,
+  Event,
+  KillSwitch,
+  Run,
+  RunStatus,
+  SetKillSwitchBody,
+} from '@buildasaas/contracts';
+import type { z } from 'zod';
+
+/** An HTTP answer that was not a success. `status` 0 means the request never reached the API. */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+/**
+ * Everything the screens can ask of the control plane. Declared here, by the UI; `HttpClient` is the
+ * real implementation and the tests pass a fake, so no screen reaches for `fetch` itself.
+ */
+export interface ControlPlaneClient {
+  health(): Promise<boolean>;
+  listRuns(filter?: { status?: RunStatus }): Promise<Run[]>;
+  getRun(runId: string): Promise<Run>;
+  runEvents(runId: string): Promise<Event[]>;
+  runApprovals(runId: string): Promise<Approval[]>;
+  createRun(body: CreateRunBody): Promise<string>;
+  pendingApprovals(): Promise<Approval[]>;
+  decide(approvalId: string, body: DecisionBody): Promise<Approval>;
+  killSwitches(): Promise<KillSwitch[]>;
+  setKillSwitch(body: SetKillSwitchBody): Promise<KillSwitch>;
+  alerts(filter?: { unacked?: boolean }): Promise<Alert[]>;
+  ackAlert(seq: number): Promise<void>;
+  /** The URL an `EventSource` connects to; it carries the token because EventSource sends no headers. */
+  streamUrl(): string;
+}
+
+export class HttpClient implements ControlPlaneClient {
+  constructor(
+    private readonly token: string,
+    private readonly base = '/api',
+  ) {}
+
+  health(): Promise<boolean> {
+    return fetch(`${this.base}/health`).then(
+      (response) => response.ok,
+      () => false,
+    );
+  }
+
+  async listRuns(filter: { status?: RunStatus } = {}): Promise<Run[]> {
+    const query = filter.status === undefined ? '' : `?status=${encodeURIComponent(filter.status)}`;
+    return (await this.get(`/runs${query}`, RunListSchema)).runs;
+  }
+
+  getRun(runId: string): Promise<Run> {
+    return this.get(`/runs/${encodeURIComponent(runId)}`, RunSchema);
+  }
+
+  async runEvents(runId: string): Promise<Event[]> {
+    return (await this.get(`/runs/${encodeURIComponent(runId)}/events`, EventListSchema)).events;
+  }
+
+  async runApprovals(runId: string): Promise<Approval[]> {
+    return (await this.get(`/runs/${encodeURIComponent(runId)}/approvals`, ApprovalListSchema)).approvals;
+  }
+
+  async createRun(body: CreateRunBody): Promise<string> {
+    return (await this.send('POST', '/runs', body, CreatedRunSchema)).runId;
+  }
+
+  async pendingApprovals(): Promise<Approval[]> {
+    return (await this.get('/approvals', ApprovalListSchema)).approvals;
+  }
+
+  decide(approvalId: string, body: DecisionBody): Promise<Approval> {
+    return this.send('POST', `/approvals/${encodeURIComponent(approvalId)}/decision`, body, ApprovalSchema);
+  }
+
+  async killSwitches(): Promise<KillSwitch[]> {
+    return (await this.get('/kill-switch', KillSwitchListSchema)).switches;
+  }
+
+  setKillSwitch(body: SetKillSwitchBody): Promise<KillSwitch> {
+    return this.send('PUT', '/kill-switch', body, KillSwitchSchema);
+  }
+
+  async alerts(filter: { unacked?: boolean } = {}): Promise<Alert[]> {
+    return (await this.get(`/alerts${filter.unacked === true ? '?unacked=true' : ''}`, AlertListSchema)).alerts;
+  }
+
+  async ackAlert(seq: number): Promise<void> {
+    await this.request('POST', `/alerts/${seq}/ack`);
+  }
+
+  streamUrl(): string {
+    return `${this.base}/stream?token=${encodeURIComponent(this.token)}`;
+  }
+
+  private async get<S extends z.ZodType>(path: string, schema: S): Promise<z.infer<S>> {
+    return this.parse(await this.request('GET', path), schema, path);
+  }
+
+  private async send<S extends z.ZodType>(method: string, path: string, body: unknown, schema: S): Promise<z.infer<S>> {
+    return this.parse(await this.request(method, path, body), schema, path);
+  }
+
+  private parse<S extends z.ZodType>(raw: unknown, schema: S, path: string): z.infer<S> {
+    const parsed = schema.safeParse(raw);
+    if (!parsed.success) {
+      // A response that does not match the contract is a defect, not data to render.
+      throw new ApiError(0, `unexpected response from ${path}`);
+    }
+    return parsed.data;
+  }
+
+  private async request(method: string, path: string, body?: unknown): Promise<unknown> {
+    let response: Response;
+    try {
+      response = await fetch(`${this.base}${path}`, {
+        method,
+        headers: {
+          Authorization: `Bearer ${this.token}`,
+          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    } catch {
+      throw new ApiError(0, 'the control-plane API is unreachable');
+    }
+    const payload: unknown = await response.json().catch(() => null);
+    if (!response.ok) {
+      const error = ErrorSchema.safeParse(payload);
+      throw new ApiError(response.status, error.success ? error.data.error : `HTTP ${response.status}`);
+    }
+    return payload;
+  }
+}

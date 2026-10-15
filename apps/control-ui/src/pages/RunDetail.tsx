@@ -1,0 +1,138 @@
+import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import type { ReactElement } from 'react';
+import { Link, useParams } from 'react-router-dom';
+
+import { ApiError } from '../api/client';
+import { useClient } from '../api/context';
+import { ApprovalCard, ErrorNote, StatusChip, Time } from '../components';
+
+type Tab = 'timeline' | 'approvals';
+
+export function RunDetailPage(): ReactElement {
+  const client = useClient();
+  const runId = useParams().runId ?? '';
+  const [tab, setTab] = useState<Tab>('timeline');
+  const run = useQuery({ queryKey: ['run', runId], queryFn: () => client.getRun(runId) });
+  const events = useQuery({ queryKey: ['run', runId, 'events'], queryFn: () => client.runEvents(runId) });
+  const approvals = useQuery({ queryKey: ['run', runId, 'approvals'], queryFn: () => client.runApprovals(runId) });
+
+  if (run.error instanceof ApiError && run.error.status === 404) {
+    return (
+      <div className="card empty">
+        No run <code>{runId}</code> is recorded. <Link to="/">Back to runs</Link>
+      </div>
+    );
+  }
+  if (run.isError) {
+    return <ErrorNote error={run.error} />;
+  }
+  if (run.data === undefined) {
+    return <p className="muted">Loading…</p>;
+  }
+  const data = run.data;
+  const pending = (approvals.data ?? []).filter((approval) => approval.decidedAt === null).length;
+
+  return (
+    <>
+      <div className="page-head">
+        <div>
+          <p>
+            <Link to="/">Runs</Link> /
+          </p>
+          <h1 className="mono">{data.runId}</h1>
+        </div>
+        <StatusChip status={data.status} />
+      </div>
+      {data.status === 'unresolved' ? (
+        <div className="banner danger">
+          This run's outcome is unknown: an effect may or may not have been applied. Check the timeline
+          before re-running anything.
+        </div>
+      ) : null}
+      <dl className="card meta">
+        <div>
+          <dt>Kind</dt>
+          <dd>{data.kind}</dd>
+        </div>
+        <div>
+          <dt>Actor</dt>
+          <dd>{data.actor}</dd>
+        </div>
+        <div>
+          <dt>Product</dt>
+          <dd>{data.productId ?? '—'}</dd>
+        </div>
+        <div>
+          <dt>Requested</dt>
+          <dd>
+            <Time at={data.requestedAt} />
+          </dd>
+        </div>
+        <div>
+          <dt>Started</dt>
+          <dd>
+            <Time at={data.startedAt} />
+          </dd>
+        </div>
+        <div>
+          <dt>Finished</dt>
+          <dd>
+            <Time at={data.finishedAt} />
+          </dd>
+        </div>
+        <div>
+          <dt>Attempt</dt>
+          <dd>{data.attempt ?? '—'}</dd>
+        </div>
+        <div>
+          <dt>Reason</dt>
+          <dd>{data.reason ?? '—'}</dd>
+        </div>
+      </dl>
+
+      <div className="tabs" role="group" aria-label="run sections" style={{ marginTop: 20 }}>
+        <button type="button" className="tab" aria-pressed={tab === 'timeline'} onClick={() => setTab('timeline')}>
+          timeline ({events.data?.length ?? '…'})
+        </button>
+        <button type="button" className="tab" aria-pressed={tab === 'approvals'} onClick={() => setTab('approvals')}>
+          approvals{pending > 0 ? ` (${pending} pending)` : ''}
+        </button>
+      </div>
+
+      {tab === 'timeline' ? (
+        events.isError ? (
+          <ErrorNote error={events.error} />
+        ) : (events.data ?? []).length === 0 ? (
+          <div className="card empty">{events.isPending ? 'Loading…' : 'No events recorded for this run yet.'}</div>
+        ) : (
+          <ol className="card timeline" style={{ padding: 0 }}>
+            {(events.data ?? []).map((event) => (
+              <li key={event.seq}>
+                <span className="mono muted">#{event.seq}</span>
+                <span>
+                  <strong>{event.type}</strong>
+                  <br />
+                  <small className="muted">
+                    <Time at={event.at} /> · {event.actor}
+                  </small>
+                </span>
+                <pre>{JSON.stringify(event.payload, null, 2)}</pre>
+              </li>
+            ))}
+          </ol>
+        )
+      ) : approvals.isError ? (
+        <ErrorNote error={approvals.error} />
+      ) : (approvals.data ?? []).length === 0 ? (
+        <div className="card empty">No approvals raised for this run.</div>
+      ) : (
+        <div className="stack">
+          {(approvals.data ?? []).map((approval) => (
+            <ApprovalCard key={approval.id} approval={approval} showRun={false} />
+          ))}
+        </div>
+      )}
+    </>
+  );
+}

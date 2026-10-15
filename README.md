@@ -91,7 +91,8 @@ Workspace layout:
 
 - `apps/` — `orchestrator` (control-loop driver), `worker` (BullMQ worker host), `api` (the
   operator's HTTP control plane: runs, approvals, kill switch, alerts, live event stream — `docs/API.md`),
-  `control-ui` (human control plane UI; placeholder — approval logic lives in `@buildasaas/approvals`).
+  `control-ui` (the operator's console over `api`: runs and their timelines, the approvals inbox, the kill
+  switch, alerts, and live updates — `pnpm --filter @buildasaas/control-ui dev`, proxying `/api`).
 - `packages/` — `shared-types`, `contracts` (the zod wire contract shared by `api` and `control-ui`), `workflow`, `model-gateway`, `memory`, `policy`,
   `sandbox`, `observability`, `agent-runtime`, `approvals`, `evaluation`, `runtime`,
   `research`, `concepts`, `spec`, `architecture`, `implementation`, `verification`,
