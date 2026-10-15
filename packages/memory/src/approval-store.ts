@@ -2,6 +2,15 @@ import type { Pool } from 'pg';
 
 import type { ApprovalOutcome, ApprovalRecord } from '@buildasaas/approvals';
 
+export interface DecideApprovalInput {
+  outcome: Exclude<ApprovalOutcome, 'escalated'>;
+  actor: string;
+  role: string | null;
+  rationale: string;
+  /** Epoch ms; defaults to now. */
+  decidedAt?: number;
+}
+
 interface ApprovalRow {
   id: string;
   run_id: string;
@@ -77,6 +86,35 @@ export class PostgresApprovalStore {
       [runId],
     );
     return result.rows.map((row) => toRecord(row));
+  }
+
+  /** Every undecided approval, oldest first — the operator's inbox (index `approval_pending`). */
+  async listPending(limit = 200): Promise<ApprovalRecord[]> {
+    const result = await this.pool.query<ApprovalRow>(
+      `SELECT ${COLUMNS} FROM approval WHERE decided_at IS NULL ORDER BY raised_at ASC LIMIT $1`,
+      [Math.min(Math.max(1, Math.trunc(limit)), 1000)],
+    );
+    return result.rows.map((row) => toRecord(row));
+  }
+
+  /**
+   * Records a decision on a pending approval, atomically: the update applies only while
+   * `decided_at IS NULL`, so of two concurrent decisions exactly one lands and the other gets `null`.
+   * `record` cannot give that guarantee — it upserts, so a second decision would overwrite the first.
+   * Authorization (`authorizeDecision`) is the caller's job and must happen before this call.
+   */
+  async decide(id: string, input: DecideApprovalInput): Promise<ApprovalRecord | null> {
+    const decidedAt = new Date(input.decidedAt ?? Date.now());
+    const result = await this.pool.query<ApprovalRow>(
+      `UPDATE approval
+          SET decided_at = $2, outcome = $3, actor = $4, role = $5, rationale = $6,
+              latency_ms = GREATEST(0, (EXTRACT(EPOCH FROM ($2::timestamptz - raised_at)) * 1000)::integer)
+        WHERE id = $1 AND decided_at IS NULL
+        RETURNING ${COLUMNS}`,
+      [id, decidedAt.toISOString(), input.outcome, input.actor, input.role, input.rationale],
+    );
+    const row = result.rows[0];
+    return row === undefined ? null : toRecord(row);
   }
 
   async get(id: string): Promise<ApprovalRecord | null> {

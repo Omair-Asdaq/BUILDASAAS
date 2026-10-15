@@ -42,6 +42,10 @@ function toChainedEvent(row: EventRow): ChainedEvent {
   };
 }
 
+function clampLimit(limit: number): number {
+  return Math.min(Math.max(1, Math.trunc(limit)), 5000);
+}
+
 export class PostgresEventLog implements EventLog {
   constructor(private readonly pool: Pool) {}
 
@@ -106,6 +110,33 @@ export class PostgresEventLog implements EventLog {
          FROM (SELECT * FROM event_log ORDER BY seq DESC LIMIT $1) AS recent
         ORDER BY seq ASC`,
       [limit],
+    );
+    return result.rows.map((row) => toChainedEvent(row));
+  }
+
+  /** One run's timeline: every event whose payload names `runId`, oldest first (index `event_log_run`). */
+  async readByRun(runId: string, limit = 1000): Promise<ChainedEvent[]> {
+    const result = await this.pool.query<EventRow>(
+      `SELECT seq, actor, type, payload, prev_hash, hash, at FROM event_log
+        WHERE payload->>'runId' = $1
+        ORDER BY seq ASC
+        LIMIT $2`,
+      [runId, clampLimit(limit)],
+    );
+    return result.rows.map((row) => toChainedEvent(row));
+  }
+
+  /**
+   * Events after `seq`, oldest first — a live tail resumes from the last sequence it delivered, so a
+   * reconnect neither replays nor skips anything. `type` narrows to one event type.
+   */
+  async readSince(seq: number, limit = 200, type?: string): Promise<ChainedEvent[]> {
+    const result = await this.pool.query<EventRow>(
+      `SELECT seq, actor, type, payload, prev_hash, hash, at FROM event_log
+        WHERE seq > $1 AND ($3::text IS NULL OR type = $3)
+        ORDER BY seq ASC
+        LIMIT $2`,
+      [Math.max(0, Math.trunc(seq)), clampLimit(limit), type ?? null],
     );
     return result.rows.map((row) => toChainedEvent(row));
   }

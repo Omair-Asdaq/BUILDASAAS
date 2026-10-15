@@ -21,6 +21,7 @@ export * from './adr-store.js';
 export * from './policy-decision-store.js';
 export * from './kill-switch-store.js';
 export * from './approval-store.js';
+export * from './alert-store.js';
 export * from './evaluation-store.js';
 export * from './research-store.js';
 export * from './concept-store.js';

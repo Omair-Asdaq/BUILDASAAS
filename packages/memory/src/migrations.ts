@@ -641,4 +641,24 @@ BEGIN
 END $$;
 `,
   },
+  {
+    id: '0016_control_plane',
+    sql: `
+-- The operator's reads (apps/api). A run's timeline is the event_log rows whose payload names it;
+-- without this index every timeline read scans the whole chain.
+CREATE INDEX IF NOT EXISTS event_log_run ON event_log ((payload->>'runId'), seq);
+CREATE INDEX IF NOT EXISTS event_log_type ON event_log (type, seq);
+
+-- The approvals inbox reads only undecided rows.
+CREATE INDEX IF NOT EXISTS approval_pending ON approval (raised_at) WHERE decided_at IS NULL;
+
+-- Acknowledging an alert is a fact about the operator, not about the alert, so it lives in its own
+-- table: the hash-chained event_log row that raised the alert is never rewritten.
+CREATE TABLE IF NOT EXISTS alert_ack (
+  alert_seq bigint PRIMARY KEY REFERENCES event_log (seq),
+  acked_by  text NOT NULL,
+  acked_at  timestamptz NOT NULL DEFAULT now()
+);
+`,
+  },
 ];
