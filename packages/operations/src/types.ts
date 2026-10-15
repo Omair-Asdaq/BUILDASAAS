@@ -11,6 +11,8 @@ export interface StagingEnv {
 }
 
 export interface SafeMigrationPlan {
+  // A closed set of one: expand-contract is the only migration strategy this repository generates, and
+  // naming it as a literal (not a free string) is what keeps a caller from inventing another.
   strategy: 'expand-contract';
   steps: string[];
   rollbackVerified: boolean;
@@ -20,10 +22,23 @@ export interface ReleaseStep {
   order: number;
   name: string;
   healthGate: string;
+  /**
+   * Whether this step is a health-check step. An explicit flag rather than matching the step's `name`:
+   * a gate that decided "the rollout is health-checked" from a substring of a human-facing name would
+   * flip the moment that name was reworded.
+   */
+  healthChecked: boolean;
 }
 
+/**
+ * The release strategies, as a runtime list so a consumer can validate one without importing the whole
+ * plan type. `ReleasePlan['strategy']` is derived from it, so the list and the type cannot drift.
+ */
+export const RELEASE_STRATEGIES = ['canary', 'blue-green', 'rolling', 'flagged'] as const;
+export type ReleaseStrategy = (typeof RELEASE_STRATEGIES)[number];
+
 export interface ReleasePlan {
-  strategy: 'canary' | 'blue-green' | 'rolling' | 'flagged';
+  strategy: ReleaseStrategy;
   steps: ReleaseStep[];
   /** A documented rollback path is mandatory (ROADMAP 7.3). */
   rollback: string;

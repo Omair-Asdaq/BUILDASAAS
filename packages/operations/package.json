@@ -21,8 +21,7 @@
   "dependencies": {
     "@buildasaas/observability": "workspace:*",
     "@buildasaas/policy": "workspace:*",
-    "@buildasaas/runtime": "workspace:*",
-    "@buildasaas/shared-types": "workspace:*"
+    "@buildasaas/runtime": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.10.0"

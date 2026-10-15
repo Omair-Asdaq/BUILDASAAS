@@ -67,6 +67,17 @@ function applied(detail = 'done', extra: Partial<ActionOutcome> = {}): ActionOut
   return { status: 'applied', detail, ...extra };
 }
 
+/**
+ * A rollback port that declares it re-authorizes as a live-system action — the contract the loop
+ * enforces. Without the declaration the loop refuses the rollback, so every port that expects to run
+ * must carry it.
+ */
+function rollbackPort(
+  fn: (input: ActionInput) => Promise<ActionOutcome>,
+): (input: ActionInput) => Promise<ActionOutcome> {
+  return Object.assign(fn, { liveSystemAuthorized: true as const });
+}
+
 function baseDeps(log: FakeLog): RemediationDeps {
   return { log, policy: ALLOWING_POLICY };
 }
@@ -167,13 +178,30 @@ describe('remediation loop — decide', () => {
         seen.push(input);
         return Promise.resolve({ approved: true, by: 'scripted-approver' });
       },
-      actions: { rollback: () => Promise.resolve(applied('reverted', { reference: 'dep-0' })) },
+      actions: { rollback: rollbackPort(() => Promise.resolve(applied('reverted', { reference: 'dep-0' }))) },
       verify: () => Promise.resolve({ outcome: 'verified', detail: 'running rel-0' }),
     });
 
     expect(report.results[0]?.outcome).toBe('remediated');
     expect(seen[0]?.runId).toBe('run-1');
     expect(seen[0]?.operations[0]).toMatch(/rollback/);
+  });
+});
+
+describe('remediation loop — the rollback port contract', () => {
+  it('refuses a rollback port that does not declare it re-authorizes as a live-system action', async () => {
+    const log = new FakeLog();
+    await log.raise({ rule: 'deployment.outcome', severity: 'critical', message: 'unverified', runId: 'run-1' });
+
+    const report = await runRemediation({
+      ...baseDeps(log),
+      approvals: () => Promise.resolve({ approved: true, by: 'a' }),
+      // A plain function: it does not declare the live-system re-authorization, so it is refused.
+      actions: { rollback: () => Promise.resolve(applied('reverted')) },
+    });
+
+    expect(report.results[0]?.outcome).toBe('blocked');
+    expect(report.results[0]?.detail).toMatch(/live-system action/);
   });
 });
 
@@ -199,7 +227,9 @@ describe('remediation loop — act and verify', () => {
       ...baseDeps(log),
       approvals: () => Promise.resolve({ approved: true, by: 'a' }),
       actions: {
-        rollback: () => Promise.resolve({ status: 'refused', detail: 'no known-good release to return to' }),
+        rollback: rollbackPort(() =>
+          Promise.resolve({ status: 'refused', detail: 'no known-good release to return to' }),
+        ),
       },
     });
 
@@ -215,7 +245,7 @@ describe('remediation loop — the bound and the breaker', () => {
 
     const report = await runRemediation({
       ...baseDeps(log),
-      // A single alert, but the handled marker is cleared so the bound is what stops it.
+      // One alert, one attempt: the first action runs and fails.
       maxAttempts: 2,
       actions: {
         repair: () => {
@@ -223,7 +253,6 @@ describe('remediation loop — the bound and the breaker', () => {
           return Promise.resolve({ status: 'failed', detail: 'still broken' });
         },
       },
-      // Simulate two prior attempts on this alert without a handled marker.
     });
 
     expect(calls).toBe(1);
@@ -267,7 +296,7 @@ describe('remediation loop — the bound and the breaker', () => {
     await log.append({
       actor: 'system',
       type: REMEDIATION_HANDLED,
-      payload: { alertSeq: 901, outcome: 'unresolved' },
+      payload: { alertSeq: 901, outcome: 'failed' },
       at: '2026-01-01T00:00:10.000Z',
     });
     await log.raise({ rule: 'span.error', severity: 'critical', message: 'span.error: code' }, '2026-01-01T00:00:20.000Z');
@@ -320,6 +349,56 @@ describe('remediation loop — the bound and the breaker', () => {
     expect(report.breakerOpen).toBe(false);
     expect(report.results[0]?.outcome).toBe('remediated');
   });
+
+  it('does not trip the breaker on an unresolved (verifier-less) remediation', async () => {
+    const log = new FakeLog();
+    // Two prior `unresolved` outcomes: unknown or unverifiable, not confirmed failures.
+    await log.append({
+      actor: 'system',
+      type: REMEDIATION_HANDLED,
+      payload: { alertSeq: 900, outcome: 'unresolved' },
+      at: '2026-01-01T00:00:00.000Z',
+    });
+    await log.append({
+      actor: 'system',
+      type: REMEDIATION_HANDLED,
+      payload: { alertSeq: 901, outcome: 'unresolved' },
+      at: '2026-01-01T00:00:10.000Z',
+    });
+    await log.raise({ rule: 'span.error', severity: 'critical', message: 'span.error: code' }, '2026-01-01T00:00:20.000Z');
+
+    const report = await runRemediation({
+      ...baseDeps(log),
+      now: () => '2026-01-01T00:01:00.000Z',
+      breakerThreshold: 2,
+      breakerWindowMs: 60 * 60 * 1000,
+      actions: { repair: () => Promise.resolve(applied('repaired')) },
+    });
+
+    expect(report.breakerOpen).toBe(false);
+    expect(report.results[0]?.outcome).toBe('unresolved');
+  });
+
+  it('does not let a throwing action port take down the batch, and records it unresolved', async () => {
+    const log = new FakeLog();
+    await log.raise({ rule: 'span.error', severity: 'critical', message: 'first' });
+    await log.raise({ rule: 'span.error', severity: 'critical', message: 'second' });
+
+    const report = await runRemediation({
+      ...baseDeps(log),
+      actions: {
+        repair: (input) =>
+          input.alert.message === 'first'
+            ? Promise.reject(new Error('port exploded'))
+            : Promise.resolve(applied('repaired')),
+      },
+      verify: () => Promise.resolve({ outcome: 'verified', detail: 'suite green' }),
+    });
+
+    expect(report.results).toHaveLength(2);
+    expect(report.results[0]?.outcome).toBe('unresolved');
+    expect(report.results[1]?.outcome).toBe('remediated');
+  });
 });
 
 describe('remediation loop — the kill switch', () => {
@@ -341,6 +420,54 @@ describe('remediation loop — the kill switch', () => {
 
     expect(report.results[0]?.outcome).toBe('stopped');
     expect(acted).toBe(false);
+  });
+
+  it('emits remediation.stopped and no handled marker, so the alert stays resumable', async () => {
+    const log = new FakeLog();
+    await log.raise({ rule: 'span.error', severity: 'critical', message: 'span.error: code' });
+
+    const stopped = await runRemediation({
+      ...baseDeps(log),
+      killSwitches: { isEnabled: () => Promise.resolve(true) },
+      actions: { repair: () => Promise.resolve(applied()) },
+    });
+
+    expect(stopped.results[0]?.outcome).toBe('stopped');
+    expect(log.types()).toContain(REMEDIATION_STOPPED);
+    // A stop must not consume the alert: no terminal handled marker, and `handled` counts nothing.
+    expect(log.types()).not.toContain(REMEDIATION_HANDLED);
+    expect(stopped.handled).toBe(0);
+
+    // With the switch lifted, the same alert is still pending and is acted on.
+    const resumed = await runRemediation({
+      ...baseDeps(log),
+      killSwitches: { isEnabled: () => Promise.resolve(false) },
+      actions: { repair: () => Promise.resolve(applied('repaired')) },
+      verify: () => Promise.resolve({ outcome: 'verified', detail: 'suite green' }),
+    });
+    expect(resumed.results[0]?.outcome).toBe('remediated');
+  });
+
+  it('honours a product-scoped kill switch when a product is named', async () => {
+    const log = new FakeLog();
+    await log.raise({ rule: 'span.error', severity: 'critical', message: 'span.error: code' });
+    const scopes: string[] = [];
+
+    const report = await runRemediation({
+      ...baseDeps(log),
+      productId: 'proj-1',
+      killSwitches: {
+        isEnabled: (scope, scopeRef) => {
+          scopes.push(`${scope}:${String(scopeRef)}`);
+          // Enabled for this product only.
+          return Promise.resolve(scope === 'product' && scopeRef === 'proj-1');
+        },
+      },
+      actions: { repair: () => Promise.resolve(applied()) },
+    });
+
+    expect(report.results[0]?.outcome).toBe('stopped');
+    expect(scopes).toContain('product:proj-1');
   });
 
   it('stops when the kill-switch store cannot answer (fail closed)', async () => {
@@ -370,7 +497,9 @@ describe('remediation loop — the outcome as knowledge', () => {
       knowledge,
       approvals: () => Promise.resolve({ approved: true, by: 'a' }),
       actions: {
-        rollback: () => Promise.resolve({ status: 'failed', detail: 'provider refused', projectId: 'proj-1' }),
+        rollback: rollbackPort(() =>
+          Promise.resolve({ status: 'failed', detail: 'provider refused', projectId: 'proj-1' }),
+        ),
       },
     });
 

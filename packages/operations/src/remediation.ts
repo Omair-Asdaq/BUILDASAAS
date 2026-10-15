@@ -42,8 +42,11 @@ export const REMEDIATION_STOPPED = 'remediation.stopped';
  * would either be refused by construction or would have to claim a trust it cannot substantiate.
  * The live-system rules are not bypassed, they are applied where they belong: the rollback itself
  * goes back through `DeploymentService.rollback`, which authorizes it as `rollback` with the
- * deployment's own substantiated provenance and requires the same approval. This action only answers
- * "may the loop attempt a remediation at all", and with the default (empty) allowlist it may not.
+ * deployment's own substantiated provenance and requires the same approval. That is a **contract on
+ * the rollback port**, and it is enforced rather than assumed: a rollback port must declare
+ * `liveSystemAuthorized` (see `RollbackAction`) or the loop refuses the rollback. This action only
+ * answers "may the loop attempt a remediation at all", and with the default (empty) allowlist it may
+ * not.
  */
 export const REMEDIATION_ACTION = 'remediate';
 
@@ -60,6 +63,11 @@ export const DEFAULT_SCAN_WINDOW = 1_000;
 export interface RaisedAlert {
   seq: number;
   rule: string;
+  /**
+   * Carried for audit and read back from the log, but deliberately **not** used to gate action: the
+   * loop treats every severity alike, because "is this alert worth remediating" is a diagnosis
+   * question (answered by `rule`), not a severity one.
+   */
   severity: AlertSeverity;
   message: string;
   /** Present when the alert could be tied to a run; absent otherwise. */
@@ -90,7 +98,6 @@ export interface Diagnosis {
 
 /** A deterministic rule: the whole diagnosis, in order. First match wins. */
 export interface DiagnosisRule {
-  name: string;
   when(alert: RaisedAlert): boolean;
   action: RemediationAction;
   cause: string;
@@ -104,7 +111,6 @@ export interface DiagnosisRule {
  */
 export const DIAGNOSIS_RULES: readonly DiagnosisRule[] = [
   {
-    name: 'deployment-outcome',
     when: (alert) => alert.rule === 'deployment.outcome',
     action: 'rollback',
     cause: 'a release did not verify, failed, or left an unknown outcome',
@@ -112,7 +118,6 @@ export const DIAGNOSIS_RULES: readonly DiagnosisRule[] = [
       'the deployment subsystem raises this only for a release that is not confirmed running, and the last known-good release is the state to return to',
   },
   {
-    name: 'span-error',
     when: (alert) => alert.rule === 'span.error',
     action: 'repair-task',
     cause: 'a stage span finished in error',
@@ -153,6 +158,22 @@ export interface ActionInput {
 }
 
 /**
+ * **The rollback port contract.** A rollback is a live-system action, so the trust guard that refuses
+ * a live-system action derived from unsubstantiated input must apply to it. The loop cannot apply that
+ * guard itself — its own authorization is `remediate` (a `write` action), and it holds no provenance to
+ * substantiate a `rollback` — so the responsibility belongs to the port, and the loop enforces that the
+ * port accepts it: a port must set `liveSystemAuthorized: true` to declare that it re-authorizes the
+ * rollback as a live-system action (the wired port goes back through `DeploymentService.rollback`,
+ * which authorizes `rollback` with the deployment's own substantiated provenance and its approval
+ * rule). A port that does not set the flag is refused, so an unguarded live-system action cannot be
+ * performed through this loop.
+ */
+export type RollbackAction = ((input: ActionInput) => Promise<ActionOutcome>) & {
+  /** Set only by a port that re-authorizes the rollback as a live-system action before performing it. */
+  readonly liveSystemAuthorized?: boolean;
+};
+
+/**
  * The actions the loop may perform. Each is a port: absent means the loop recommends and stops, so a
  * deployment that wires no rollback cannot have one performed on its behalf.
  *
@@ -161,7 +182,7 @@ export interface ActionInput {
  * lint rule rejects.
  */
 export interface RemediationActions {
-  rollback?: (input: ActionInput) => Promise<ActionOutcome>;
+  rollback?: RollbackAction;
   /** A Phase 3 repair task: a new agent-path run, bounded and sandboxed. */
   repair?: (input: ActionInput) => Promise<ActionOutcome>;
 }
@@ -249,6 +270,8 @@ export interface RemediationDeps {
   verify?: RemediationVerifier;
   /** A kill switch stops the loop, before any diagnosis is acted on. */
   killSwitches?: KillSwitchReader;
+  /** The product this pass concerns, so a product-scoped kill switch is honoured. */
+  productId?: string;
   /** Where the outcome is recorded. Absent, the outcome is only in the event log. */
   knowledge?: RemediationKnowledgeSink;
   maxAttempts?: number;
@@ -365,7 +388,12 @@ function consecutiveFailures(
     }
     if (outcome === 'remediated') {
       failures = 0;
-    } else if (outcome === 'failed' || outcome === 'unresolved') {
+    } else if (outcome === 'failed') {
+      // Only a confirmed negative counts. `unresolved` is *not* counted: it is either "the outcome
+      // could not be established" or "no verifier is wired", and neither is evidence that remediation
+      // is failing — treating it as a failure would let a verifier-less deployment trip the breaker
+      // (unknown != failed). The consequence is deliberate: a loop that only ever produces `unresolved`
+      // never trips its breaker, because it has not actually failed at anything.
       failures += 1;
     }
   }
@@ -406,7 +434,14 @@ export async function runRemediation(deps: RemediationDeps): Promise<Remediation
   const maxAttempts = deps.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
   const threshold = deps.breakerThreshold ?? DEFAULT_BREAKER_THRESHOLD;
   const windowMs = deps.breakerWindowMs ?? DEFAULT_BREAKER_WINDOW_MS;
-  const nowMs = Date.parse(deps.now?.() ?? new Date().toISOString());
+  const scanWindow = deps.scanWindow ?? DEFAULT_SCAN_WINDOW;
+  const nowRaw = deps.now?.() ?? new Date().toISOString();
+  const nowMs = Date.parse(nowRaw);
+  if (Number.isNaN(nowMs)) {
+    // An unparseable `now()` would make every downstream `new Date(nowMs)` throw a RangeError and take
+    // the whole batch down with a stack trace that names none of this. Fail with a message that does.
+    throw new Error(`remediation: now() returned an unparseable timestamp '${nowRaw}'`);
+  }
   const at = new Date(nowMs).toISOString();
 
   if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
@@ -415,8 +450,15 @@ export async function runRemediation(deps: RemediationDeps): Promise<Remediation
   if (!Number.isInteger(threshold) || threshold < 1) {
     throw new Error(`remediation: breakerThreshold must be a positive integer (got ${String(threshold)})`);
   }
+  if (!Number.isInteger(windowMs) || windowMs < 1) {
+    throw new Error(`remediation: breakerWindowMs must be a positive integer (got ${String(windowMs)})`);
+  }
+  if (!Number.isInteger(scanWindow) || scanWindow < 1) {
+    // A 0 (or negative) scanWindow would read nothing and silently no-op the whole loop.
+    throw new Error(`remediation: scanWindow must be a positive integer (got ${String(scanWindow)})`);
+  }
 
-  const entries = await deps.log.read(deps.scanWindow ?? DEFAULT_SCAN_WINDOW);
+  const entries = await deps.log.read(scanWindow);
 
   const detected = entries.map(toRaisedAlert).filter((alert): alert is RaisedAlert => alert !== null);
   const handled = new Set(
@@ -458,18 +500,35 @@ export async function runRemediation(deps: RemediationDeps): Promise<Remediation
 
   const results: RemediationResult[] = [];
   for (const alert of pending) {
-    const result = await remediateOne({
-      deps,
-      actor,
-      alert,
-      at,
-      attempts: attempted.get(alert.seq) ?? 0,
-      maxAttempts,
-    });
-    results.push(result);
+    try {
+      // One alert failing must not take down the batch: `remediateOne` already guards its ports, and
+      // this outer guard turns any remaining throw into an `unresolved` verdict for that alert alone.
+      results.push(
+        await remediateOne({
+          deps,
+          actor,
+          alert,
+          at,
+          attempts: attempted.get(alert.seq) ?? 0,
+          maxAttempts,
+        }),
+      );
+    } catch (error) {
+      results.push({
+        alertSeq: alert.seq,
+        rule: alert.rule,
+        action: diagnose(alert).action,
+        outcome: 'unresolved',
+        detail: `the remediation loop could not complete for this alert: ${describe(error)}`,
+        attempts: attempted.get(alert.seq) ?? 0,
+      });
+    }
   }
 
-  return { detected: detected.length, handled: results.length, results, breakerOpen: false };
+  // `stopped` results are not durably handled (they leave no handled marker, by design), so they are
+  // not counted here: `handled` counts alerts the loop *finished with*, not alerts it merely saw.
+  const durablyHandled = results.filter((result) => result.outcome !== 'stopped').length;
+  return { detected: detected.length, handled: durablyHandled, results, breakerOpen: false };
 }
 
 interface OneInput {
@@ -505,16 +564,21 @@ async function remediateOne(input: OneInput): Promise<RemediationResult> {
       },
       at,
     });
-    await recordKnowledge(deps, {
-      alert,
-      diagnosis,
-      outcome,
-      detail,
-      at,
-      attempts: extra.attempts ?? attempts,
-      ...(reference === undefined ? {} : { reference }),
-      ...(extra.projectId === undefined ? {} : { projectId: extra.projectId }),
-    });
+    try {
+      await recordKnowledge(deps, {
+        alert,
+        diagnosis,
+        outcome,
+        detail,
+        at,
+        attempts: extra.attempts ?? attempts,
+        ...(reference === undefined ? {} : { reference }),
+        ...(extra.projectId === undefined ? {} : { projectId: extra.projectId }),
+      });
+    } catch {
+      // A knowledge sink that fails must not change the verdict already written to the event log, nor
+      // abort the batch: the outcome is durable in the log, and the knowledge is a secondary record.
+    }
     return {
       alertSeq: alert.seq,
       rule: alert.rule,
@@ -526,10 +590,38 @@ async function remediateOne(input: OneInput): Promise<RemediationResult> {
     };
   };
 
+  // A stop is **not** a handling. Writing `REMEDIATION_HANDLED` here would mark the alert finished and
+  // permanently consume it — a kill switch would swallow every pending alert instead of letting the
+  // loop resume them when the switch is lifted. So a stop emits `REMEDIATION_STOPPED` (the event the
+  // kill switch is documented to produce) and nothing else, mirroring the breaker path, which also
+  // leaves pending alerts resumable.
+  const stop = async (detail: string): Promise<RemediationResult> => {
+    await deps.log.append({
+      actor,
+      type: REMEDIATION_STOPPED,
+      payload: {
+        [ALERT_SEQUENCE_KEY]: alert.seq,
+        rule: alert.rule,
+        action: diagnosis.action,
+        reason: 'kill switch',
+        detail,
+      },
+      at,
+    });
+    return {
+      alertSeq: alert.seq,
+      rule: alert.rule,
+      action: diagnosis.action,
+      outcome: 'stopped',
+      detail,
+      attempts,
+    };
+  };
+
   // 1. Kill switch. It stops the loop before the diagnosis is acted on — a switch that only stopped
   //    *some* actions would be a switch nobody could rely on.
   if (await killSwitchOn(deps, actor)) {
-    return finish('stopped', 'a kill switch is enabled, so the loop acted on nothing');
+    return stop('a kill switch is enabled, so the loop acted on nothing');
   }
 
   // 2. Diagnose (rules first, and only rules — see the module comment).
@@ -576,6 +668,16 @@ async function remediateOne(input: OneInput): Promise<RemediationResult> {
     }
   }
 
+  // 5b. A rollback is a live-system action, so the port must re-authorize it as one. The loop enforces
+  //     the port contract here: a rollback port that does not declare `liveSystemAuthorized` is refused,
+  //     so no unguarded live-system action is performed through this loop (see `RollbackAction`).
+  if (diagnosis.action === 'rollback' && deps.actions?.rollback?.liveSystemAuthorized !== true) {
+    return finish(
+      'blocked',
+      'the rollback port does not declare it re-authorizes the rollback as a live-system action, so the rollback was not performed',
+    );
+  }
+
   // 6. Act, through the port the deployment wired. No port, no action.
   const action = diagnosis.action === 'rollback' ? deps.actions?.rollback : deps.actions?.repair;
   if (action === undefined) {
@@ -590,13 +692,25 @@ async function remediateOne(input: OneInput): Promise<RemediationResult> {
     at,
   });
 
-  const outcome = await action({ alert, actor, attempt: attemptNumber });
+  let outcome: ActionOutcome;
+  try {
+    outcome = await action({ alert, actor, attempt: attemptNumber });
+  } catch (error) {
+    // The port threw. Whether it applied anything is unknown, so the honest verdict is `unresolved`,
+    // never `failed`: a throwing port is not evidence that the effect did not happen.
+    outcome = { status: 'unresolved', detail: `the '${diagnosis.action}' port threw: ${describe(error)}` };
+  }
 
-  // 7. Verify. An applied action that nobody can confirm is `unresolved`, never `remediated`.
-  const verification =
-    outcome.status === 'applied' && deps.verify !== undefined
-      ? await deps.verify({ alert, outcome, action: diagnosis.action })
-      : null;
+  // 7. Verify. An applied action that nobody can confirm is `unresolved`, never `remediated`; a
+  //    verifier that throws leaves the same `unresolved`, not a pass and not a failure.
+  let verification: Verification | null = null;
+  if (outcome.status === 'applied' && deps.verify !== undefined) {
+    try {
+      verification = await deps.verify({ alert, outcome, action: diagnosis.action });
+    } catch (error) {
+      verification = { outcome: 'unknown', detail: `the verifier threw: ${describe(error)}` };
+    }
+  }
   const verdict = classify(outcome, verification);
   const detail = summarize(outcome, verification);
   return finish(verdict, detail, {
@@ -615,11 +729,20 @@ async function killSwitchOn(deps: RemediationDeps, actor: string): Promise<boole
     if (await switches.isEnabled('global', null)) {
       return true;
     }
+    // A product-scoped switch applies when this pass names a product; without one there is nothing to
+    // match it against, so it is simply not consulted.
+    if (deps.productId !== undefined && (await switches.isEnabled('product', deps.productId))) {
+      return true;
+    }
     return await switches.isEnabled('agent', actor);
   } catch {
     // A kill-switch store that cannot answer has not said "go": the safe direction is to stop.
     return true;
   }
+}
+
+function describe(error: unknown): string {
+  return error instanceof Error ? error.message : 'unknown error';
 }
 
 /** Rule 8: a failed remediation is recorded so it is never retried blindly. */

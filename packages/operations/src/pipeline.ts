@@ -18,10 +18,10 @@ export class OperationsPipeline {
       release: {
         strategy: 'canary',
         steps: [
-          { order: 1, name: 'deploy canary', healthGate: 'canary error-rate < 1%' },
-          { order: 2, name: 'canary health check', healthGate: 'canary p95 < 500ms' },
-          { order: 3, name: 'progressive rollout', healthGate: 'error-rate stable' },
-          { order: 4, name: 'post-deploy health', healthGate: 'all health checks green' },
+          { order: 1, name: 'deploy canary', healthGate: 'canary error-rate < 1%', healthChecked: false },
+          { order: 2, name: 'canary health check', healthGate: 'canary p95 < 500ms', healthChecked: true },
+          { order: 3, name: 'progressive rollout', healthGate: 'error-rate stable', healthChecked: false },
+          { order: 4, name: 'post-deploy health', healthGate: 'all health checks green', healthChecked: true },
         ],
         rollback: 'kubectl rollout undo to previous revision',
       },
@@ -69,7 +69,7 @@ export class OperationsPipeline {
       stagingMirrorsProd: plan.staging.mirrorsProd && plan.staging.smokeChecks.length > 0,
       rollbackProven:
         plan.release.rollback.length > 0 &&
-        plan.release.steps.some((step) => step.name.includes('health check')) &&
+        plan.release.steps.some((step) => step.healthChecked) &&
         plan.migrations.rollbackVerified,
       healthGreen: kinds.has('readiness') && kinds.has('liveness') && kinds.has('synthetic'),
       monitoringActive: plan.monitoring.alerts.length >= 3 && plan.monitoring.dashboards.length > 0,
