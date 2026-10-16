@@ -119,6 +119,21 @@ These always require a human decision (irreversible, sensitive, or costly):
   routed through an allowlisting proxy with TLS SNI inspection, and DNS resolution
   for unlisted names is blocked. Denylists are insufficient (exfiltration has
   traversed trusted domains); the control is an allowlist.
+- **What is implemented (sandboxes).** A sandbox granted egress runs on `buildasaas-egress`, an
+  *internal* Docker network with no route out; its only way out is the `egress-proxy` service
+  (`packages/sandbox/src/egress-proxy.ts`), which tunnels HTTPS (`CONNECT`) to allowlisted hosts on
+  port 443 and refuses everything else without opening an upstream connection. Every decision is
+  logged (`docker compose logs egress-proxy`). Measured locally: external DNS does not resolve on
+  that network, so a name cannot be used as a side channel. The runner refuses a request for a host
+  the proxy does not grant (`DockerRunnerConfig.egressHosts`). The agent runtime's own calls are not
+  yet routed through it.
+- **Dependencies are installed, never written.** The coder declares packages in `package.json`; a
+  fixed install command (`AGENT_PATH_INSTALL`, e.g. `npm install --ignore-scripts`) fetches them over
+  the registry-only egress, each host authorised as the deny-by-default `egress` action; the checks
+  then run offline. A candidate that writes under `node_modules/` or `.git/` is written not at all and
+  counts as a failed attempt (`PROTECTED_PATH_SEGMENTS`). Residual risk: a package the model chose
+  (including a typosquat) runs its code during the offline checks — it cannot reach the network, but it
+  could falsify a result; the reviewer sees the `package.json` diff.
 
 ## 8. Audit & compliance
 

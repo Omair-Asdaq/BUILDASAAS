@@ -21,11 +21,13 @@ import type {
   RouteKey,
   Transport,
 } from '@buildasaas/model-gateway';
-import type { SandboxRunner } from '@buildasaas/sandbox';
+import { isEgressAllowed } from '@buildasaas/sandbox';
+import type { DockerRunnerConfig, SandboxRunner } from '@buildasaas/sandbox';
 import { FileWorkspace, buildAgentPath, checkFailureReason } from '@buildasaas/runtime';
 import type {
   AcceptancePort,
   AgentPathCheck,
+  AgentPathInstall,
   ApprovalHandoff,
   Authorizer,
   CheckResult,
@@ -65,6 +67,10 @@ export interface AgentPathWorkerConfig {
   /** The generated product's acceptance suite. Empty means the leg reports a skip, never a pass. */
   acceptance: readonly AgentPathCheck[];
   egressAllowlist: readonly string[];
+  /** How the candidate's declared dependencies are installed (`AGENT_PATH_INSTALL`); absent = never. */
+  install?: AgentPathInstall;
+  /** The sandbox's egress proxy (`SANDBOX_EGRESS_*`); required by anything granted network access. */
+  egress?: SandboxEgressConfig;
   maxRevisions: number;
   /** The `max_tokens` of every completion; defaults to {@link DEFAULT_AGENT_PATH_MAX_TOKENS}. */
   maxTokens?: number;
@@ -121,6 +127,34 @@ function required(env: NodeJS.ProcessEnv, name: string): string {
   return value;
 }
 
+/**
+ * The egress proxy a sandbox reaches the network through (the `egress-proxy` service in
+ * `docker-compose.yml`): the internal network it fronts, its URL from inside that network, and the
+ * hosts it grants — which must match the proxy's own `EGRESS_ALLOWLIST`.
+ */
+export interface SandboxEgressConfig {
+  network: string;
+  proxyUrl: string;
+  hosts: readonly string[];
+}
+
+/** The environment every install gets: a home and a package cache on the only writable path, `/tmp`. */
+export const INSTALL_ENV: Readonly<Record<string, string>> = {
+  HOME: '/tmp',
+  npm_config_cache: '/tmp/.npm',
+  npm_config_update_notifier: 'false',
+};
+
+/** A package manager's cache does not fit the sandbox's default 64 MB `/tmp`. */
+export const INSTALL_TMP_MB = 256;
+
+/** The runner settings that send a granted request through the egress proxy. */
+export function egressRunnerConfig(egress: SandboxEgressConfig | undefined): DockerRunnerConfig {
+  return egress === undefined
+    ? {}
+    : { egressNetwork: egress.network, egressProxyUrl: egress.proxyUrl, egressHosts: egress.hosts };
+}
+
 /** Splits a comma-separated env value into trimmed, non-empty entries. Shared by every loader here. */
 export function readList(value: string | undefined): string[] {
   return (value ?? '')
@@ -168,6 +202,69 @@ function parseChecks(raw: string | undefined, name: string): AgentPathCheck[] {
   });
 }
 
+/** A JSON array of strings (one command), or `undefined` when unset. Refused, not guessed, otherwise. */
+function parseCommand(raw: string | undefined, name: string): string[] | undefined {
+  const text = (raw ?? '').trim();
+  if (text === '') {
+    return undefined;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error(
+      `${name} must be a JSON array of strings, e.g. ["npm","install"] (got '${text}')`,
+    );
+  }
+  if (
+    !Array.isArray(parsed) ||
+    parsed.length === 0 ||
+    !parsed.every((part) => typeof part === 'string')
+  ) {
+    throw new Error(`${name} must be a non-empty JSON array of strings`);
+  }
+  return parsed;
+}
+
+/**
+ * `SANDBOX_EGRESS_NETWORK`, `SANDBOX_EGRESS_PROXY` and `SANDBOX_EGRESS_HOSTS` as a group: all three or
+ * none. A half-configured proxy is refused at boot rather than discovered by the first install.
+ */
+export function loadSandboxEgress(env: NodeJS.ProcessEnv): SandboxEgressConfig | undefined {
+  const network = (env.SANDBOX_EGRESS_NETWORK ?? '').trim();
+  const proxyUrl = (env.SANDBOX_EGRESS_PROXY ?? '').trim();
+  const hosts = readList(env.SANDBOX_EGRESS_HOSTS);
+  if (network === '' && proxyUrl === '' && hosts.length === 0) {
+    return undefined;
+  }
+  if (network === '' || proxyUrl === '' || hosts.length === 0) {
+    throw new Error(
+      'SANDBOX_EGRESS_NETWORK, SANDBOX_EGRESS_PROXY and SANDBOX_EGRESS_HOSTS must be configured together',
+    );
+  }
+  return { network, proxyUrl, hosts };
+}
+
+/** Every host a granted step asks for must be one the proxy grants — checked at boot, not mid-run. */
+function assertGranted(
+  hosts: readonly string[],
+  egress: SandboxEgressConfig | undefined,
+  name: string,
+): void {
+  if (hosts.length === 0) {
+    return;
+  }
+  if (egress === undefined) {
+    throw new Error(
+      `${name} needs network access, so SANDBOX_EGRESS_NETWORK/PROXY/HOSTS must be configured`,
+    );
+  }
+  const refused = hosts.filter((host) => !isEgressAllowed(host, egress.hosts));
+  if (refused.length > 0) {
+    throw new Error(`${name} names host(s) the egress proxy does not grant: ${refused.join(', ')}`);
+  }
+}
+
 /**
  * The agent path's boot configuration, or `undefined` when it is not configured. Mirrors
  * `loadDeploymentConfigIfConfigured`: an unset `AGENT_PATH_ROOT` means the worker registers no
@@ -187,12 +284,32 @@ export function loadAgentPathWorkerConfig(
       'AGENT_PATH_CHECKS must name at least one check: a path whose only checks are skipped can never pass',
     );
   }
+  const egress = loadSandboxEgress(env);
+  const egressAllowlist = readList(env.AGENT_PATH_EGRESS);
+  assertGranted(egressAllowlist, egress, 'AGENT_PATH_EGRESS');
+  const installCommand = parseCommand(env.AGENT_PATH_INSTALL, 'AGENT_PATH_INSTALL');
+  const installEgress = readList(env.AGENT_PATH_INSTALL_EGRESS);
+  if (installCommand === undefined && installEgress.length > 0) {
+    throw new Error('AGENT_PATH_INSTALL_EGRESS is set but AGENT_PATH_INSTALL (the command) is not');
+  }
+  assertGranted(installEgress, egress, 'AGENT_PATH_INSTALL_EGRESS');
   return {
     root: resolve(root),
     image,
     checks,
     acceptance: parseChecks(env.AGENT_PATH_ACCEPTANCE, 'AGENT_PATH_ACCEPTANCE'),
-    egressAllowlist: readList(env.AGENT_PATH_EGRESS),
+    egressAllowlist,
+    ...(installCommand === undefined
+      ? {}
+      : {
+          install: {
+            command: installCommand,
+            egressAllowlist: installEgress,
+            env: INSTALL_ENV,
+            tmpMb: INSTALL_TMP_MB,
+          },
+        }),
+    ...(egress === undefined ? {} : { egress }),
     maxRevisions: readInt(env, 'AGENT_PATH_MAX_REVISIONS', DEFAULT_AGENT_PATH_MAX_REVISIONS, 1),
     maxTokens: readInt(env, 'AGENT_PATH_MAX_TOKENS', DEFAULT_AGENT_PATH_MAX_TOKENS, 1),
     // Declared configuration, never inferred from the provider, the base URL or the model name.
@@ -262,6 +379,7 @@ export function createAgentPathHandlers(
         // The tester's checks must run in this run's own tree, not in the image's directory.
         workspacePath: workspaceDir,
         ...(config.egressAllowlist.length === 0 ? {} : { egressAllowlist: config.egressAllowlist }),
+        ...(config.install === undefined ? {} : { install: config.install }),
         maxRevisions: config.maxRevisions,
       },
       runId,
@@ -595,13 +713,19 @@ export function defaultAgentPathPorts(
     policy: deps.policy,
     // The guard root, so a check's workspace (under `<root>/runs/<runId>/workspace`) can be mounted;
     // without it every request that carries a workspace is refused before a container starts.
-    runner: new WorkspaceOwnedRunner({ workspaceRoot: config.root }),
+    runner: new WorkspaceOwnedRunner({
+      workspaceRoot: config.root,
+      ...egressRunnerConfig(config.egress),
+    }),
     // One leg per run, each in that run's own tree. A single shared instance was the residual defect:
     // it ran every case with no workspace *and* its runner had no guard root, so a workspace could not
     // even have been mounted on it.
     acceptance: (workspaceDir: string) =>
       new SandboxAcceptance(
-        new WorkspaceOwnedRunner({ workspaceRoot: config.root }),
+        new WorkspaceOwnedRunner({
+          workspaceRoot: config.root,
+          ...egressRunnerConfig(config.egress),
+        }),
         config.image,
         config.acceptance,
         workspaceDir,

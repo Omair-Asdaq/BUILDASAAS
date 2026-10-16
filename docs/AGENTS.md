@@ -162,6 +162,14 @@ three are.
 - **Rejected revisions are reverted and recorded.** The workspace is snapshotted once and restored
   before each later attempt, and every rejection is written to memory as a `failure` observation
   (Rule 8).
+- **A failed attempt says what failed.** Each failing check's own output (bounded) goes back to the
+  coder as a finding and, at exhaustion, to the operator as approval evidence — never only the count.
+- **Dependencies are declared, then installed — never written.** A candidate touching `node_modules/`
+  or `.git/` is written not at all and scored as a failed `protected-paths` check. When
+  `AGENT_PATH_INSTALL` is configured and the candidate has a `package.json`, that fixed command runs
+  before the checks with registry-only egress (each host authorised as `egress`); its result is an
+  `install` check, so a package that does not exist comes back to the coder as the registry's 404. See
+  `docs/POLICY-AND-GOVERNANCE.md` §7.
 
 The four ports are injected — model, workspace, sandbox runner, acceptance — so the path is testable
 without a container or a provider. `apps/worker/src/agent-path.ts` wires them into the worker's

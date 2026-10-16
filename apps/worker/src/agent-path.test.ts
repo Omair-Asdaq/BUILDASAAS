@@ -26,6 +26,7 @@ import {
   createAgentPathHandlers,
   createPathGateways,
   defaultAgentPathPorts,
+  egressRunnerConfig,
   loadAgentPathWorkerConfig,
   loadReviewModelConfig,
   runWorkspaceSegment,
@@ -192,6 +193,78 @@ describe('agent-path worker configuration', () => {
     });
     expect(parsed?.maxRevisions).toBe(3);
     expect(parsed?.checks).toEqual([{ name: 'build', command: ['pnpm', 'build'] }]);
+  });
+
+  describe('installs and the egress proxy', () => {
+    const minimal = {
+      AGENT_PATH_ROOT: '.',
+      AGENT_PATH_IMAGE: 'node:22',
+      AGENT_PATH_CHECKS: '[{"name":"build","command":["node","--test"]}]',
+      AGENT_PATH_CODER_FAMILY: 'a',
+      AGENT_PATH_REVIEWER_FAMILY: 'b',
+    };
+    const proxy = {
+      SANDBOX_EGRESS_NETWORK: 'buildasaas-egress',
+      SANDBOX_EGRESS_PROXY: 'http://egress-proxy:3128',
+      SANDBOX_EGRESS_HOSTS: 'registry.npmjs.org',
+    };
+
+    it('installs nothing and needs no proxy when no install is configured', () => {
+      const parsed = loadAgentPathWorkerConfig(minimal);
+      expect(parsed?.install).toBeUndefined();
+      expect(parsed?.egress).toBeUndefined();
+      expect(egressRunnerConfig(parsed?.egress)).toEqual({});
+    });
+
+    it('parses an install that reaches only what the proxy grants', () => {
+      const parsed = loadAgentPathWorkerConfig({
+        ...minimal,
+        ...proxy,
+        AGENT_PATH_INSTALL: '["npm","install","--ignore-scripts"]',
+        AGENT_PATH_INSTALL_EGRESS: 'registry.npmjs.org',
+      });
+      expect(parsed?.install).toMatchObject({
+        command: ['npm', 'install', '--ignore-scripts'],
+        egressAllowlist: ['registry.npmjs.org'],
+        env: { npm_config_cache: '/tmp/.npm' },
+      });
+      expect(egressRunnerConfig(parsed?.egress)).toEqual({
+        egressNetwork: 'buildasaas-egress',
+        egressProxyUrl: 'http://egress-proxy:3128',
+        egressHosts: ['registry.npmjs.org'],
+      });
+    });
+
+    it('refuses at boot an install that needs a network nobody configured, or more than it grants', () => {
+      const install = {
+        AGENT_PATH_INSTALL: '["npm","install"]',
+        AGENT_PATH_INSTALL_EGRESS: 'registry.npmjs.org',
+      };
+      expect(() => loadAgentPathWorkerConfig({ ...minimal, ...install })).toThrow(
+        /SANDBOX_EGRESS_NETWORK/,
+      );
+      expect(() =>
+        loadAgentPathWorkerConfig({
+          ...minimal,
+          ...proxy,
+          ...install,
+          AGENT_PATH_INSTALL_EGRESS: 'evil.example',
+        }),
+      ).toThrow(/does not grant: evil\.example/);
+      expect(() =>
+        loadAgentPathWorkerConfig({ ...minimal, ...proxy, SANDBOX_EGRESS_HOSTS: '' }),
+      ).toThrow(/must be configured together/);
+      expect(() =>
+        loadAgentPathWorkerConfig({ ...minimal, AGENT_PATH_INSTALL: 'npm install' }),
+      ).toThrow(/AGENT_PATH_INSTALL must be a JSON array/);
+      expect(() =>
+        loadAgentPathWorkerConfig({
+          ...minimal,
+          ...proxy,
+          AGENT_PATH_INSTALL_EGRESS: 'registry.npmjs.org',
+        }),
+      ).toThrow(/AGENT_PATH_INSTALL \(the command\) is not/);
+    });
   });
 
   it('refuses a revision bound below 1', () => {

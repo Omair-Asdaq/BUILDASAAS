@@ -145,8 +145,43 @@ export interface AgentPathConfig {
   workspacePath?: string;
   /** Hosts the checks may reach. Empty means no network, which is the sandbox's own default. */
   egressAllowlist?: readonly string[];
+  /**
+   * How the candidate's declared dependencies are fetched, when they may be. The coder only *declares*
+   * packages (in `package.json`); this fixed command — never one the model wrote — installs them, in
+   * the sandbox, with egress to `egressAllowlist` only. The checks that follow still run offline.
+   */
+  install?: AgentPathInstall;
   /** The bounded revision loop's limit — a validated integer, never a literal in the loop. */
   maxRevisions: number;
+}
+
+export interface AgentPathInstall {
+  /** e.g. `npm install --ignore-scripts`: no package code runs while the network is reachable. */
+  command: readonly string[];
+  /** Hosts the install may reach through the egress proxy (e.g. `registry.npmjs.org`). */
+  egressAllowlist: readonly string[];
+  /** Extra environment for the install (a cache under the writable `/tmp`, for one). */
+  env?: Readonly<Record<string, string>>;
+  timeoutMs?: number;
+  /** The writable `/tmp` the install gets; a package manager's cache needs more than the default. */
+  tmpMb?: number;
+}
+
+/** How long an install may take before it is a failed check rather than a hung stage. */
+export const DEFAULT_INSTALL_TIMEOUT_MS = 180_000;
+
+/**
+ * Path segments the coder may never write. `node_modules` holds installed packages: a model that
+ * writes one there has fabricated a dependency (measured live — a vendored `left-pad` written from
+ * memory, accepted by the reviewer). `.git` would let a candidate rewrite history or hooks. Matched
+ * case-insensitively, because on a case-insensitive filesystem `Node_Modules` is the same directory.
+ */
+export const PROTECTED_PATH_SEGMENTS: readonly string[] = ['node_modules', '.git'];
+
+export function isProtectedPath(path: string): boolean {
+  return path
+    .split(/[\\/]+/)
+    .some((segment) => PROTECTED_PATH_SEGMENTS.includes(segment.toLowerCase()));
 }
 
 export interface AgentPathDeps {
@@ -177,7 +212,7 @@ export interface AgentPathRun {
   specs: readonly StageSpec[];
 }
 
-const CODE_PROMPT_VERSION = 'agent-path/code@1';
+const CODE_PROMPT_VERSION = 'agent-path/code@2';
 const REVIEW_PROMPT_VERSION = 'agent-path/review@1';
 const PLAN_PROMPT_VERSION = 'agent-path/plan@1';
 
@@ -186,7 +221,16 @@ const CODE_INSTRUCTIONS = [
   'You are the implementation agent. Return ONLY a JSON object of the shape',
   '{"summary": string, "files": [{"path": string, "content": string}]}.',
   'Every path is relative to the repository root. No prose outside the JSON.',
+  'Never write anything under node_modules/ or .git/: such a candidate is rejected unwritten.',
 ].join('\n');
+
+/** What the coder is told about third-party packages: true to how this path is configured. */
+function dependencyInstructions(install: AgentPathInstall | undefined): string {
+  return install === undefined
+    ? 'There is no network and nothing is installed: use only the language standard library.'
+    : 'Declare any third-party package in package.json "dependencies"; it is installed from the ' +
+        'package registry before the tests run. The tests themselves run with no network.';
+}
 
 const REVIEW_INSTRUCTIONS = [
   'You are the reviewer. You see the specification, the diff and the test evidence — and nothing else.',
@@ -442,6 +486,11 @@ export class FileWorkspace implements WorkspacePort {
   private walk(dir: string, found: string[]): void {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const child = join(dir, entry.name);
+      if (entry.isDirectory() && entry.name === 'node_modules') {
+        // Installed packages, not the candidate's work: kept out of the reviewer's diff and the
+        // baseline. The coder cannot write here (`isProtectedPath`), so nothing of its own is hidden.
+        continue;
+      }
       if (entry.isDirectory()) {
         this.walk(child, found);
       } else if (entry.isFile()) {
@@ -545,8 +594,76 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     }
   };
 
+  /**
+   * Installs the candidate's declared dependencies, when this path may and the candidate declared any
+   * (`package.json` exists). Every host is authorised as `egress` first — a deny-by-default action, so
+   * network access is an operator's explicit grant. `null` means there was nothing to install.
+   */
+  const runInstall = async (): Promise<CheckResult | null> => {
+    const install = deps.config.install;
+    if (install === undefined || (await deps.workspace.read('package.json')) === null) {
+      return null;
+    }
+    authorize('sandbox_exec', 'sandbox:install');
+    for (const host of install.egressAllowlist) {
+      authorize('egress', `egress:${host}`);
+    }
+    const result = await deps.runner.run({
+      image: deps.config.image,
+      command: [...install.command],
+      ...(deps.config.workspacePath === undefined ? {} : { workspace: deps.config.workspacePath }),
+      ...(install.egressAllowlist.length === 0
+        ? {}
+        : { egressAllowlist: [...install.egressAllowlist] }),
+      ...(install.env === undefined ? {} : { env: { ...install.env } }),
+      ...(install.tmpMb === undefined ? {} : { limits: { tmpMb: install.tmpMb } }),
+      timeoutMs: install.timeoutMs ?? DEFAULT_INSTALL_TIMEOUT_MS,
+    });
+    if (result.exitCode === 0) {
+      // The package manager's own summary ("added 1 package in 2s"), so the evidence says what landed.
+      const summary = result.stdout
+        .trim()
+        .split('\n')
+        .filter((line) => line.trim() !== '')
+        .at(-1);
+      return { name: 'install', status: 'passed', detail: (summary ?? 'installed').slice(0, 300) };
+    }
+    return {
+      name: 'install',
+      status: 'failed',
+      detail: result.timedOut ? 'install timed out' : checkFailureReason(result),
+    };
+  };
+
+  const summarize = (checks: CheckResult[]): TestEvidence => {
+    const notPassed = checks.filter((check) => check.status !== 'passed');
+    const skipped = notPassed.filter((check) => check.status === 'skipped');
+    const installed = checks.find((check) => check.name === 'install' && check.status === 'passed');
+    const detail =
+      checks.length === 0
+        ? // Nothing was even configured, so nothing passed: `0 check(s) passed` would read as a pass
+          // while `passed` is false. Name the absence instead.
+          'no checks were configured, so nothing passed'
+        : notPassed.length === 0
+          ? // What was installed is part of what passed: the timeline and the reviewer both see it.
+            `${checks.length} check(s) passed` +
+            (installed === undefined ? '' : `; install: ${installed.detail}`)
+          : `${notPassed.length} of ${checks.length} check(s) did not pass` +
+            (skipped.length > 0 ? ` (${skipped.length} skipped — a skip is not a pass)` : '');
+    return { checks, passed: notPassed.length === 0 && checks.length > 0, detail };
+  };
+
   const runChecks = async (): Promise<TestEvidence> => {
     const checks: CheckResult[] = [];
+    const installed = await runInstall();
+    if (installed !== null) {
+      checks.push(installed);
+      if (installed.status !== 'passed') {
+        // Every later check would fail on the missing packages and bury the cause; the install's own
+        // output (a 404 for a package that does not exist, say) is the finding.
+        return summarize(checks);
+      }
+    }
     for (const check of deps.config.checks) {
       authorize('sandbox_exec', `sandbox:${check.name}`);
       const result = await deps.runner.run({
@@ -574,18 +691,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     for (const result of await deps.acceptance.results()) {
       checks.push(result);
     }
-    const notPassed = checks.filter((check) => check.status !== 'passed');
-    const skipped = notPassed.filter((check) => check.status === 'skipped');
-    const detail =
-      checks.length === 0
-        ? // Nothing was even configured, so nothing passed: `0 check(s) passed` would read as a pass
-          // while `passed` is false. Name the absence instead.
-          'no checks were configured, so nothing passed'
-        : notPassed.length === 0
-          ? `${checks.length} check(s) passed`
-          : `${notPassed.length} of ${checks.length} check(s) did not pass` +
-            (skipped.length > 0 ? ` (${skipped.length} skipped — a skip is not a pass)` : '');
-    return { checks, passed: notPassed.length === 0 && checks.length > 0, detail };
+    return summarize(checks);
   };
 
   const readCurrent = async (): Promise<Map<string, string>> => {
@@ -701,7 +807,15 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     }
   };
 
-  const codeOnce = async (session: Session, findings: readonly string[]): Promise<Candidate> => {
+  /**
+   * One attempt. A candidate that touches a protected path is written **not at all** — not even its
+   * other files — and comes back with `blocked` set, so the loop scores it as a failed attempt and
+   * tells the coder why, instead of half-applying it or silently dropping the offending files.
+   */
+  const codeOnce = async (
+    session: Session,
+    findings: readonly string[],
+  ): Promise<Candidate & { blocked: readonly string[] }> => {
     const completion = await deps.coder.model.complete({
       tier: deps.coder.tier,
       temperature: 0,
@@ -711,6 +825,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       responseFormat: { type: 'json_object' },
       prompt: [
         CODE_INSTRUCTIONS,
+        dependencyInstructions(deps.config.install),
         '',
         'Specification:',
         deps.spec,
@@ -721,12 +836,16 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       ].join('\n'),
     });
     const candidate = parseCandidate(completion);
+    const blocked = candidate.files.map((change) => change.path).filter(isProtectedPath);
+    if (blocked.length > 0) {
+      return { ...candidate, blocked };
+    }
     for (const change of candidate.files) {
       // Authorised before the write, not recorded beside it.
       authorize('write', `workspace:${change.path}`);
       await deps.workspace.write(change.path, change.content);
     }
-    return candidate;
+    return { ...candidate, blocked };
   };
 
   const planHandler: StageHandler = {
@@ -797,7 +916,19 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
           await deps.workspace.restore();
         }
         const candidate = await codeOnce(session, findings);
-        const evidence = await runChecks();
+        const evidence =
+          candidate.blocked.length === 0
+            ? await runChecks()
+            : summarize([
+                {
+                  name: 'protected-paths',
+                  status: 'failed',
+                  detail:
+                    `nothing was written: ${candidate.blocked.join(', ')} is under a protected ` +
+                    'directory (node_modules/ or .git/), and installed packages are never written ' +
+                    `by hand. ${dependencyInstructions(deps.config.install)}`,
+                },
+              ]);
         session.evidence = evidence;
         const verdict = evidence.passed ? await review(session, evidence) : null;
         session.verdict = verdict;

@@ -1,10 +1,21 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 import { InMemoryKnowledgeStore, MemoryGovernor } from '@buildasaas/memory';
 import { PolicyEngine } from '@buildasaas/policy';
 import type { SandboxRunRequest, SandboxRunResult, SandboxRunner } from '@buildasaas/sandbox';
 import { Tracer } from '@buildasaas/observability';
 
-import { buildAgentPath, checkFailureReason, diffAgainst } from './agent-path.js';
+import {
+  DEFAULT_INSTALL_TIMEOUT_MS,
+  FileWorkspace,
+  buildAgentPath,
+  checkFailureReason,
+  diffAgainst,
+  isProtectedPath,
+} from './agent-path.js';
 import type {
   AcceptancePort,
   AgentPathDeps,
@@ -735,5 +746,244 @@ describe('an empty, a truncated and a malformed coder reply are three different 
     expect(error).toBeInstanceOf(StageOutcome);
     expect((error as StageOutcome).outcome).toBe('failed');
     expect((error as StageOutcome).message).toMatch(/without a path or content/);
+  });
+});
+
+describe('declared dependencies are installed, never written (registry-only egress)', () => {
+  const INSTALL = {
+    command: ['npm', 'install', '--ignore-scripts'],
+    egressAllowlist: ['registry.npmjs.org'],
+    env: { npm_config_cache: '/tmp/.npm' },
+    tmpMb: 256,
+  };
+  const withDeps = (label: string): string =>
+    JSON.stringify({
+      summary: label,
+      files: [
+        { path: 'package.json', content: '{"type":"module","dependencies":{"left-pad":"^1.3.0"}}' },
+        { path: 'pad.js', content: label },
+      ],
+    });
+
+  /** A runner whose install step answers with `install`, and every other command passes. */
+  function scriptedRunner(
+    install: (call: number) => { exitCode: number; stdout: string; stderr: string },
+  ) {
+    const requests: SandboxRunRequest[] = [];
+    let installs = 0;
+    const runner: SandboxRunner = {
+      run: (request) => {
+        requests.push(request);
+        const isInstall = request.command[0] === 'npm';
+        const result = isInstall
+          ? install((installs += 1))
+          : { exitCode: 0, stdout: 'ok', stderr: '' };
+        return Promise.resolve({ ...result, timedOut: false, durationMs: 1 });
+      },
+    };
+    return { runner, requests };
+  }
+
+  async function code(deps: AgentPathDeps): Promise<{ detail: string }> {
+    const { handlers } = buildAgentPath(deps);
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+    return handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() });
+  }
+
+  it('installs before the checks, through the egress allowlist, and records what landed', async () => {
+    const { runner, requests } = scriptedRunner(() => ({
+      exitCode: 0,
+      stdout: '\nadded 1 package in 1s\n',
+      stderr: '',
+    }));
+    const result = await code(
+      base({
+        runner,
+        coder: { family: 'family-a', tier: 'L', model: new FakeModel(() => withDeps('first')) },
+        policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'egress'] }),
+        config: {
+          image: 'node:22',
+          checks: [{ name: 'build', command: ['node', '--test'] }],
+          maxRevisions: 2,
+          install: INSTALL,
+        },
+      }),
+    );
+
+    expect(requests.map((request) => request.command[0])).toEqual(['npm', 'node']);
+    expect(requests[0]).toMatchObject({
+      egressAllowlist: ['registry.npmjs.org'],
+      env: { npm_config_cache: '/tmp/.npm' },
+      limits: { tmpMb: 256 },
+      timeoutMs: DEFAULT_INSTALL_TIMEOUT_MS,
+    });
+    // The checks themselves stay offline.
+    expect(requests[1]?.egressAllowlist).toBeUndefined();
+    expect(result.detail).toContain('3 check(s) passed; install: added 1 package in 1s');
+  });
+
+  it('installs nothing when the candidate declares no package.json', async () => {
+    const { runner, requests } = scriptedRunner(() => ({ exitCode: 0, stdout: '', stderr: '' }));
+    await code(
+      base({
+        runner,
+        policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'egress'] }),
+        config: {
+          image: 'node:22',
+          checks: [{ name: 'build', command: ['node', '--test'] }],
+          maxRevisions: 2,
+          install: INSTALL,
+        },
+      }),
+    );
+    expect(requests.map((request) => request.command[0])).toEqual(['node']);
+  });
+
+  it('refuses the network unless the operator allowed the egress action', async () => {
+    const { runner, requests } = scriptedRunner(() => ({ exitCode: 0, stdout: '', stderr: '' }));
+    const error = await code(
+      base({
+        runner,
+        coder: { family: 'family-a', tier: 'L', model: new FakeModel(() => withDeps('first')) },
+        config: {
+          image: 'node:22',
+          checks: [{ name: 'build', command: ['node', '--test'] }],
+          maxRevisions: 2,
+          install: INSTALL,
+        },
+      }),
+    ).catch((caught: unknown) => caught);
+
+    expect((error as StageOutcome).outcome).toBe('failed');
+    expect((error as StageOutcome).message).toMatch(
+      /policy deny for egress on egress:registry\.npmjs\.org/,
+    );
+    expect(requests).toHaveLength(0);
+  });
+
+  it('hands a failed install back to the coder and skips the checks it would only bury', async () => {
+    const { runner, requests } = scriptedRunner((call) =>
+      call === 1
+        ? {
+            exitCode: 1,
+            stdout: '',
+            stderr: 'npm error 404 Not Found - GET https://registry.npmjs.org/left-padd',
+          }
+        : { exitCode: 0, stdout: 'added 1 package', stderr: '' },
+    );
+    const coder = new FakeModel((prompt) =>
+      withDeps(prompt.includes('Findings to address') ? 'fixed' : 'typo'),
+    );
+    const result = await code(
+      base({
+        runner,
+        coder: { family: 'family-a', tier: 'L', model: coder },
+        policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'egress'] }),
+        config: {
+          image: 'node:22',
+          checks: [{ name: 'build', command: ['node', '--test'] }],
+          maxRevisions: 2,
+          install: INSTALL,
+        },
+      }),
+    );
+
+    // Attempt 1: install only. Attempt 2: install, then the check.
+    expect(requests.map((request) => request.command[0])).toEqual(['npm', 'npm', 'node']);
+    expect(coder.prompts.find((prompt) => prompt.includes('Findings to address'))).toContain(
+      'install failed: npm error 404 Not Found',
+    );
+    expect(result.detail).toContain('review accepted');
+  });
+
+  it('tells the coder how dependencies work here, true to the configuration', async () => {
+    const offline = new FakeModel(() => patch('first'));
+    await code(base({ coder: { family: 'family-a', tier: 'L', model: offline } }));
+    expect(offline.prompts[1]).toContain('use only the language standard library');
+
+    const online = new FakeModel(() => patch('first'));
+    await code(
+      base({
+        coder: { family: 'family-a', tier: 'L', model: online },
+        config: {
+          image: 'node:22',
+          checks: [{ name: 'build', command: ['node', '--test'] }],
+          maxRevisions: 2,
+          install: INSTALL,
+        },
+      }),
+    );
+    expect(online.prompts[1]).toContain('Declare any third-party package in package.json');
+  });
+});
+
+describe('the coder can never write a package or the repository metadata', () => {
+  it('writes nothing of a candidate that touches node_modules, and tells the coder why', async () => {
+    const workspace = new FakeWorkspace();
+    const vendored = JSON.stringify({
+      summary: 'vendored',
+      files: [
+        { path: 'pad.js', content: 'import leftPad from "left-pad";' },
+        { path: 'node_modules/left-pad/index.js', content: 'module.exports = () => "from memory"' },
+      ],
+    });
+    const coder = new FakeModel((prompt) =>
+      prompt.includes('Findings to address') ? patch('clean') : vendored,
+    );
+    const { handlers } = buildAgentPath(
+      base({ workspace, coder: { family: 'family-a', tier: 'L', model: coder } }),
+    );
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+    const result = await handlers.code.run({
+      runId: 'run-path',
+      stageKey: 'code',
+      params: {},
+      span: span(),
+    });
+
+    // Not even pad.js of the blocked candidate was written: the next attempt's file is the only write.
+    expect(workspace.writes).toEqual(['src/a.ts']);
+    expect(workspace.content('node_modules/left-pad/index.js')).toBeUndefined();
+    expect(coder.prompts.find((prompt) => prompt.includes('Findings to address'))).toContain(
+      'protected-paths failed: nothing was written: node_modules/left-pad/index.js',
+    );
+    expect(result.detail).toContain('review accepted');
+  });
+
+  it('matches a protected directory anywhere in the path, in any case, and nothing that merely resembles it', () => {
+    for (const path of [
+      'node_modules/x.js',
+      'a/node_modules/b.js',
+      'Node_Modules\\x.js',
+      '.git/hooks/pre-commit',
+    ]) {
+      expect(isProtectedPath(path)).toBe(true);
+    }
+    for (const path of [
+      'src/node_modules_helper.js',
+      'src/a.ts',
+      'git/notes.md',
+      '.github/workflows/ci.yml',
+    ]) {
+      expect(isProtectedPath(path)).toBe(false);
+    }
+  });
+});
+
+describe('the file workspace', () => {
+  it('lists the candidate’s files and never the installed packages', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'buildasaas-ws-'));
+    try {
+      const dir = join(root, 'workspace');
+      mkdirSync(join(dir, 'node_modules', 'left-pad'), { recursive: true });
+      writeFileSync(join(dir, 'node_modules', 'left-pad', 'index.js'), 'x');
+      const workspace = new FileWorkspace(dir, join(root, 'snapshot'), { root });
+      await workspace.write('pad.js', 'y');
+      await workspace.write('src/util.js', 'z');
+
+      expect(await workspace.list()).toEqual(['pad.js', 'src/util.js']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
