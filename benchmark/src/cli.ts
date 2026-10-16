@@ -3,6 +3,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { checksumManifest, checksumManifestHash, verifyChecksums } from './checksums.js';
+import { comparePaired } from './compare.js';
 import { renderCapstone, runCapstone } from './capstone.js';
 import type { CapstoneDeterministicExecution, CapstoneLiveExecution } from './capstone.js';
 import { loadCalibrationTasks, renderCalibration, runCalibration } from './calibration.js';
@@ -122,6 +123,7 @@ function usage(): string {
     '  clean [--keep]           housekeep benchmark/.out; --keep reports and removes nothing',
     '  train                    the dev-only training pipeline, over dev traces',
     '  learn --traces <a,b> --confirm-live   draft a lesson per failed dev task, keep it only if the task passes re-run with it',
+    '  compare --left <a.json> --right <c.json> [--criterion 0.40] [--out <file>]   paired per-task difference, bootstrap 95% interval, sign test',
     '  self-test                run the harness self-test; exit 1 on any failure',
     '  verify-live              report what a live run would do here, and prove the wiring with a fake model',
     '',
@@ -801,6 +803,63 @@ async function commandDiscriminate(root: string, flags: Map<string, string>): Pr
   return 0;
 }
 
+/**
+ * `compare`: the paired, per-task comparison of two configurations' results — the difference in
+ * success rate, a bootstrap 95% interval over tasks, the ratio, and a sign test. With `--criterion` it
+ * states whether a pre-registered minimum difference was met, and says so either way.
+ */
+function commandCompare(flags: Map<string, string>): number {
+  const leftFlag = flags.get('left');
+  const rightFlag = flags.get('right');
+  if (leftFlag === undefined || rightFlag === undefined) {
+    console.error('compare refused — pass --left <results.json>[,...] and --right <results.json>[,...]');
+    return 1;
+  }
+  const load = (paths: string): TaskRunRecord[] =>
+    paths
+      .split(',')
+      .filter((path) => path.trim() !== '')
+      .flatMap((path) => readJsonFile<TaskRunRecord[]>(resolve(path.trim())));
+  const criterion = flags.has('criterion') ? Number(flags.get('criterion')) : null;
+  if (criterion !== null && !Number.isFinite(criterion)) {
+    console.error('compare refused — --criterion must be a number (0.40 is forty percentage points)');
+    return 1;
+  }
+  const seed = flags.get('seed');
+  const result = comparePaired(load(leftFlag), load(rightFlag), seed === undefined ? {} : { seed });
+  const points = (value: number): string => `${value >= 0 ? '+' : ''}${(value * 100).toFixed(1)} pp`;
+  console.log(`paired comparison over ${String(result.tasks.length)} task(s): ${result.left} vs ${result.right}`);
+  for (const task of result.tasks) {
+    console.log(
+      `  ${task.taskId.padEnd(44)} ${result.left} ${task.left.toFixed(2)} (n=${String(task.leftRuns)})  ` +
+        `${result.right} ${task.right.toFixed(2)} (n=${String(task.rightRuns)})  ${points(task.right - task.left)}`,
+    );
+  }
+  console.log(`${result.left} taskSuccess ${result.leftRate.toFixed(3)}; ${result.right} ${result.rightRate.toFixed(3)}`);
+  console.log(
+    `difference ${points(result.difference)}; bootstrap 95% interval [${points(result.bootstrap.low)}, ` +
+      `${points(result.bootstrap.high)}] over ${String(result.bootstrap.resamples)} task resamples (seed ${result.bootstrap.seed})`,
+  );
+  console.log(`ratio ${result.ratio === null ? 'undefined (left rate is 0)' : result.ratio.toFixed(2)}`);
+  console.log(
+    `sign test: ${result.right} better on ${String(result.signTest.rightBetter)}, ${result.left} better on ` +
+      `${String(result.signTest.leftBetter)}, ${String(result.signTest.ties)} tie(s); two-sided p = ${result.signTest.pValue.toFixed(4)}`,
+  );
+  if (criterion !== null) {
+    console.log(
+      `pre-registered criterion ${result.right} - ${result.left} >= ${points(criterion)}: ` +
+        `${result.difference >= criterion - 1e-12 ? 'MET' : 'NOT MET'} (measured ${points(result.difference)})`,
+    );
+  }
+  const out = flags.get('out');
+  if (out !== undefined) {
+    mkdirSync(dirname(resolve(out)), { recursive: true });
+    writeFileSync(resolve(out), `${JSON.stringify({ ...result, criterion }, null, 2)}\n`, 'utf8');
+    console.log(`written: ${resolve(out)}`);
+  }
+  return 0;
+}
+
 function commandLint(root: string): number {
   const report = lintCorpus(root);
   console.log(renderLint(report));
@@ -841,6 +900,8 @@ async function main(): Promise<number> {
       return await commandCalibrate(root, flags);
     case 'learn':
       return commandLearn(root, flags);
+    case 'compare':
+      return commandCompare(flags);
     case 'train':
       return commandTrain(root, flags);
     case 'self-test':

@@ -788,6 +788,39 @@ configuration.** Comparisons start again from the first pass after the fix.
 and score — before the snapshot is copied in. A regression test plants an invented file and a stale baseline
 in the directory, runs, and asserts both are gone and that no prompt carried the leftover.
 
+## Pre-registered: the criterion for the final run (written 2026-10-17, before any clean result)
+
+Written and committed **before** the first pass on clean workspaces had reported, and before the test split
+is frozen. Nothing below is changed after the final run starts; a change before then is a new commit that
+says what changed and why.
+
+**The primary criterion.** On the frozen test split (30 tasks), with 3 repeats per task for each of A, B and
+C: **C's `taskSuccess` minus A's is at least +40 percentage points**, computed as the mean over tasks of the
+per-task success rate (`node benchmark/dist/cli.js compare --left <A> --right <C> --criterion 0.40`). The
+owner chose this bar; it is very high, and likely to be missed if A improves too. **It is reported as MET or
+NOT MET, whichever it is.**
+
+**Reported beside it, never instead of it:** the bootstrap 95% interval of the C − A difference (10,000
+resamples of the tasks, seed `buildasaas-compare`), the ratio C/A, the two-sided sign test over tasks, and the
+same three for C − B; per configuration, the cost per success, wall clock, route-cap stops, and correct changes
+wrongly blocked.
+
+**Fixed for the final run:**
+
+- **Same for A, B and C:** the coder route (`deepseek/deepseek-v4.1-flash` via Command Code), the per-route
+  cap, `LIVE_AGENT_MAX_TOKENS=16384`, the shared prompt builders, the task set and the repeats. B and C's
+  revision bound is `LIVE_AGENT_MAX_REVISIONS=2`. C's reviewer and QA route is `z-ai/glm-5.3-flash`.
+- **The per-route cap is set by a rule, not by a result:** the larger of $0.06 and 1.5 × the 95th
+  percentile of C's per-run cost on the last clean dev pass, rounded up to the cent. The value is written
+  here at freeze time.
+- **C's lessons are the frozen file** produced by `learn` from dev traces only; its hash is recorded at
+  freeze time. A test-split trace never reaches it — `assertNoTestFeedback` refuses one.
+- **Every recorded run counts.** A route-cap stop, a truncation or an `unresolved` hand-off is a failure for
+  that configuration. A run is repeated only if the harness recorded nothing for it (a crash before a
+  record), and that is reported.
+- **No tuning after the freeze.** The test split's checksums and the freeze marker are verified before each
+  invocation, as today.
+
 ## The corpus at 42 tasks (2026-10-17)
 
 The six sets now hold their planned sizes (see the table under "Sets, seeds and honesty about size"):
