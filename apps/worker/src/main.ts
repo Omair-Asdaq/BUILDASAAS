@@ -25,17 +25,22 @@ import {
 } from '@buildasaas/memory';
 import { Tracer, describeError } from '@buildasaas/observability';
 import { loadPolicyEngine } from '@buildasaas/policy';
+import { HttpSourceFetcher, PoliteFetcher } from '@buildasaas/research';
 import { RunExecutor } from '@buildasaas/runtime';
 import type { RunRequest, StageHandler } from '@buildasaas/runtime';
 import { BullMqEngine, WORKFLOW_QUEUE, createWorker, loadRedisUrl } from '@buildasaas/workflow';
 
 import {
   createAgentPathHandlers,
+  createWorkerModelGateways,
   defaultAgentPathPorts,
   loadAgentPathWorkerConfig,
   readList,
   validateAgentPathModelEnv,
 } from './agent-path.js';
+import type { WorkerModelGateways } from './agent-path.js';
+import { createResearchHandlers, loadResearchConfig } from './research-path.js';
+import type { ResearchWorkerConfig } from './research-path.js';
 import { coveringApproval } from './approval-covers.js';
 import { DEFAULT_APPROVAL_TIMEOUT_MS, DurableApprovalHandoff } from './approval-handoff.js';
 import { buildProcessor, eventLogAlertSink } from './index.js';
@@ -106,9 +111,10 @@ export async function bootstrapWorker(
   const policy = loadPolicyEngine(env, { liveKillSwitches: () => liveSwitches.current() });
   const deploymentConfig = loadDeploymentConfigIfConfigured(env);
   const agentPathConfig = loadAgentPathWorkerConfig(env);
-  if (agentPathConfig !== undefined) {
-    // The agent path's MODEL_*/REVIEW_MODEL_* group is validated here too, so a malformed group does
-    // not surface only after the pool is open.
+  const researchConfig = loadResearchConfig(env);
+  if (agentPathConfig !== undefined || researchConfig !== undefined) {
+    // The MODEL_*/REVIEW_MODEL_* group both paths call through is validated here too, so a malformed
+    // group does not surface only after the pool is open.
     validateAgentPathModelEnv(env);
   }
 
@@ -175,8 +181,15 @@ export async function bootstrapWorker(
     // The agent path is a subsystem like deployment: it contributes plan/code/test/review to the same
     // registry the worker loads through WORKER_HANDLERS, so the path is reachable from a running worker.
     // A duplicate key is a coin toss about which handler ran, so it is refused the same way.
-    const agentPath = buildAgentPathWiring(agentPathConfig, env, pool, policy, handoff);
-    for (const [stage, handler] of Object.entries(agentPath ?? {})) {
+    // One set of model gateways for every subsystem that calls a model, so MODEL_COST_CAP_USD is one
+    // ceiling per route for the whole worker rather than one per subsystem.
+    const gateways =
+      agentPathConfig !== undefined || researchConfig !== undefined
+        ? createWorkerModelGateways(env, agentPathConfig?.maxTokens)
+        : undefined;
+    const agentPath = buildAgentPathWiring(agentPathConfig, env, pool, policy, handoff, gateways);
+    const research = buildResearchWiring(researchConfig, policy, gateways);
+    for (const [stage, handler] of [...Object.entries(agentPath ?? {}), ...Object.entries(research ?? {})]) {
       if (Object.hasOwn(handlers, stage)) {
         throw new Error(
           `worker: stage '${stage}' is registered by more than one subsystem or handler module`,
@@ -333,13 +346,35 @@ function buildAgentPathWiring(
   pool: ReturnType<typeof createPool>,
   policy: ReturnType<typeof loadPolicyEngine>,
   handoff: DurableApprovalHandoff,
+  gateways: WorkerModelGateways | undefined,
 ): Record<string, StageHandler> | undefined {
   if (config === undefined) {
     return undefined;
   }
   return createAgentPathHandlers(config, {
-    ...defaultAgentPathPorts(env, { pool, policy }, config),
+    ...defaultAgentPathPorts(env, { pool, policy }, config, gateways),
     approvals: handoff,
+  });
+}
+
+/**
+ * The research path's four stages (scope/collect/normalize/score), when `RESEARCH_PATH=1`. It reads
+ * the web through the polite, guarded fetcher and extracts through the worker's coder gateway — the same
+ * route, and the same cost ceiling, as the agent path.
+ */
+function buildResearchWiring(
+  config: ResearchWorkerConfig | undefined,
+  policy: ReturnType<typeof loadPolicyEngine>,
+  gateways: WorkerModelGateways | undefined,
+): Record<string, StageHandler> | undefined {
+  if (config === undefined || gateways === undefined) {
+    return undefined;
+  }
+  return createResearchHandlers(config, {
+    fetcher: new PoliteFetcher(new HttpSourceFetcher()),
+    // The gateway routes the tier it was built for; extraction asks for its own, so it is pinned here.
+    model: { complete: (request) => gateways.coder.complete({ ...request, tier: gateways.tier }) },
+    policy,
   });
 }
 

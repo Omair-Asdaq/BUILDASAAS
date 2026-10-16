@@ -46,7 +46,7 @@ const IPV4_PRIVATE = [
  * and `::` stays `::`, so bracket-stripped string matching alone misses the SSRF holes; IPv4-mapped
  * IPv6 (`::ffff:…`) is blocked wholesale because legitimate public hosts are not addressed that way.
  */
-function isPrivateHost(rawHostname: string): boolean {
+export function isPrivateHost(rawHostname: string): boolean {
   const host = rawHostname.replace(/^\[|\]$/g, '').toLowerCase();
   if (host === '') {
     return true;

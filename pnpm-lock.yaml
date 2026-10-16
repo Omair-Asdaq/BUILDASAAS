@@ -329,6 +329,9 @@ importers:
       '@buildasaas/policy':
         specifier: workspace:*
         version: link:../../packages/policy
+      '@buildasaas/research':
+        specifier: workspace:*
+        version: link:../../packages/research
       '@buildasaas/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime

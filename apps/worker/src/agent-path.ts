@@ -678,23 +678,34 @@ export function validateAgentPathModelEnv(env: NodeJS.ProcessEnv): void {
  * would otherwise let a coder model pass the path's independence check and review itself; forcing the
  * family makes the path report "not independent", so the degraded case cannot pass.
  */
-export function defaultAgentPathPorts(
+/** The worker's model gateways: one per role, built once and shared by every subsystem that calls a model. */
+export interface WorkerModelGateways {
+  coder: ModelGateway;
+  reviewer: ModelGateway;
+  /** False when `REVIEW_MODEL_*` is absent and the reviewer gateway is the coder's model. */
+  reviewerConfigured: boolean;
+  tier: ModelTier;
+}
+
+/**
+ * Builds the coder and reviewer gateways **once** for the whole worker. Every subsystem that calls a
+ * model (the agent path, the research path) takes these, so `MODEL_COST_CAP_USD` is one ceiling per
+ * route for the process: a second subsystem building its own `ProviderCostCaps` would get a second,
+ * independent ceiling on the same route, and the operator's cap would silently double.
+ */
+export function createWorkerModelGateways(
   env: NodeJS.ProcessEnv,
-  deps: AgentPathRuntimeDeps,
-  config: AgentPathWorkerConfig,
-): AgentPathPorts {
+  maxTokens?: number,
+): WorkerModelGateways {
   const tier: ModelTier = 'L';
   const coder = readModelGroup(env, 'MODEL_');
   if (coder === undefined) {
     throw new Error(
-      'MODEL_API_KEY, MODEL_BASE_URL and MODEL_NAME are required when the agent path is configured',
+      'MODEL_API_KEY, MODEL_BASE_URL and MODEL_NAME are required when the agent path or the research path is configured',
     );
   }
   const reviewerModel = loadReviewModelConfig(env);
   const reviewer = reviewerModel ?? coder;
-  // No `REVIEW_MODEL_*` means the reviewer *is* the coder: the family must say so, or the path's
-  // independence check is satisfied by configuration the run does not follow.
-  const reviewerFamily = reviewerModel === undefined ? config.coderFamily : config.reviewerFamily;
   const caps = readCostCaps(env, [
     routeKey(coder.provider, coder.model),
     routeKey(reviewer.provider, reviewer.model),
@@ -704,8 +715,21 @@ export function defaultAgentPathPorts(
     reviewer,
     tier,
     ...(caps === undefined ? {} : { providerCaps: new ProviderCostCaps(caps) }),
-    ...(config.maxTokens === undefined ? {} : { maxTokens: config.maxTokens }),
+    ...(maxTokens === undefined ? {} : { maxTokens }),
   });
+  return { ...gateways, reviewerConfigured: reviewerModel !== undefined, tier };
+}
+
+export function defaultAgentPathPorts(
+  env: NodeJS.ProcessEnv,
+  deps: AgentPathRuntimeDeps,
+  config: AgentPathWorkerConfig,
+  gateways: WorkerModelGateways = createWorkerModelGateways(env, config.maxTokens),
+): AgentPathPorts {
+  const tier = gateways.tier;
+  // No `REVIEW_MODEL_*` means the reviewer *is* the coder: the family must say so, or the path's
+  // independence check is satisfied by configuration the run does not follow.
+  const reviewerFamily = gateways.reviewerConfigured ? config.reviewerFamily : config.coderFamily;
 
   return {
     coder: { family: config.coderFamily, tier, model: gateways.coder },

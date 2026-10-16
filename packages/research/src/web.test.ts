@@ -1,0 +1,180 @@
+import { describe, expect, it } from 'vitest';
+
+import { HttpSourceFetcher, PoliteFetcher, htmlToText, robotsAllows } from './web.js';
+import type { WebFetcher } from './ports.js';
+import type { WebFetchResult } from './types.js';
+
+/** A scripted `fetch`: answers by URL and records every URL it was asked for. */
+function scripted(pages: Record<string, () => Response>): {
+  fetchImpl: typeof fetch;
+  asked: string[];
+} {
+  const asked: string[] = [];
+  const fetchImpl = ((input: string | URL) => {
+    const url = input.toString();
+    asked.push(url);
+    const page = pages[url];
+    return Promise.resolve(page === undefined ? new Response('missing', { status: 404 }) : page());
+  }) as typeof fetch;
+  return { fetchImpl, asked };
+}
+
+const publicDns = (): Promise<string[]> => Promise.resolve(['93.184.216.34']);
+
+describe('the research web fetcher', () => {
+  it('re-validates every redirect hop, so a public page cannot bounce it to the metadata service', async () => {
+    const { fetchImpl, asked } = scripted({
+      'https://example.com/a': () =>
+        new Response(null, {
+          status: 302,
+          headers: { location: 'http://169.254.169.254/latest/meta-data' },
+        }),
+    });
+    const result = await new HttpSourceFetcher({ fetchImpl, resolve: publicDns }).fetch(
+      'https://example.com/a',
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.body).toMatch(/outbound request blocked/);
+    expect(asked).toEqual(['https://example.com/a']);
+  });
+
+  it('follows a redirect to another public page', async () => {
+    const { fetchImpl } = scripted({
+      'https://example.com/a': () =>
+        new Response(null, { status: 301, headers: { location: '/b' } }),
+      'https://example.com/b': () =>
+        new Response('hello', { headers: { 'content-type': 'text/plain' } }),
+    });
+    const result = await new HttpSourceFetcher({ fetchImpl, resolve: publicDns }).fetch(
+      'https://example.com/a',
+    );
+    expect(result).toMatchObject({ ok: true, body: 'hello' });
+  });
+
+  it('refuses a name that resolves to a private address, before any request', async () => {
+    const { fetchImpl, asked } = scripted({});
+    const result = await new HttpSourceFetcher({
+      fetchImpl,
+      resolve: () => Promise.resolve(['93.184.216.34', '10.0.0.5']),
+    }).fetch('https://innocent.example/');
+
+    expect(result.body).toMatch(/resolves to a private address \(10\.0\.0\.5\)/);
+    expect(asked).toHaveLength(0);
+  });
+
+  it('reads only text, and only up to the byte bound', async () => {
+    const { fetchImpl } = scripted({
+      'https://example.com/bin': () =>
+        new Response('x', { headers: { 'content-type': 'application/octet-stream' } }),
+      'https://example.com/big': () =>
+        new Response('a'.repeat(5_000), { headers: { 'content-type': 'text/html' } }),
+    });
+    const fetcher = new HttpSourceFetcher({ fetchImpl, resolve: publicDns, maxBytes: 1_000 });
+
+    expect((await fetcher.fetch('https://example.com/bin')).body).toMatch(/is not text/);
+    const big = await fetcher.fetch('https://example.com/big');
+    expect(big.body.startsWith('a'.repeat(1_000))).toBe(true);
+    expect(big.body).toContain('[truncated at 1000 bytes]');
+  });
+});
+
+describe('robots.txt', () => {
+  const robots = [
+    'User-agent: *',
+    'Disallow: /private',
+    'Allow: /private/ok',
+    '',
+    'User-agent: other',
+    'Disallow: /',
+  ].join('\n');
+
+  it('honours the * group, longest match first, with Allow winning a tie', () => {
+    expect(robotsAllows(robots, '/public')).toBe(true);
+    expect(robotsAllows(robots, '/private/secret')).toBe(false);
+    expect(robotsAllows(robots, '/private/ok/page')).toBe(true);
+  });
+
+  it('prefers a group that names this agent', () => {
+    expect(
+      robotsAllows('User-agent: buildasaas-research\nDisallow: /\n\nUser-agent: *\nAllow: /', '/x'),
+    ).toBe(false);
+  });
+
+  it('allows everything when there are no rules', () => {
+    expect(robotsAllows('', '/anything')).toBe(true);
+  });
+});
+
+describe('the polite fetcher', () => {
+  function inner(pages: Record<string, WebFetchResult>): WebFetcher & { asked: string[] } {
+    const asked: string[] = [];
+    return {
+      asked,
+      fetch: (url) => {
+        asked.push(url);
+        return Promise.resolve(pages[url] ?? { ok: false, status: 404, contentType: '', body: '' });
+      },
+    };
+  }
+  const page = (body: string, contentType = 'text/html'): WebFetchResult => ({
+    ok: true,
+    status: 200,
+    contentType,
+    body,
+  });
+
+  it('never fetches a path robots.txt disallows, and turns HTML into text', async () => {
+    const web = inner({
+      'https://site.example/robots.txt': page('User-agent: *\nDisallow: /admin', 'text/plain'),
+      'https://site.example/blog': page(
+        '<h1>Pain</h1><p>Invoicing is slow &amp; manual</p><script>x()</script>',
+      ),
+    });
+    const polite = new PoliteFetcher(web, { sleep: () => Promise.resolve() });
+
+    expect((await polite.fetch('https://site.example/admin/users')).body).toMatch(/disallows/);
+    const blog = await polite.fetch('https://site.example/blog');
+
+    expect(blog.body).toBe('Pain\nInvoicing is slow & manual');
+    expect(web.asked).toEqual(['https://site.example/robots.txt', 'https://site.example/blog']);
+  });
+
+  it('reads nothing from a host whose robots.txt answers 403', async () => {
+    const web = inner({
+      'https://closed.example/robots.txt': { ok: false, status: 403, contentType: '', body: '' },
+    });
+    const result = await new PoliteFetcher(web, { sleep: () => Promise.resolve() }).fetch(
+      'https://closed.example/x',
+    );
+    expect(result.ok).toBe(false);
+    expect(web.asked).toEqual(['https://closed.example/robots.txt']);
+  });
+
+  it('waits between two requests to one host', async () => {
+    const waits: number[] = [];
+    let clock = 0;
+    const web = inner({ 'https://site.example/robots.txt': page('', 'text/plain') });
+    const polite = new PoliteFetcher(web, {
+      delayMs: 1_000,
+      now: () => clock,
+      sleep: (ms) => {
+        waits.push(ms);
+        clock += ms;
+        return Promise.resolve();
+      },
+    });
+    await polite.fetch('https://site.example/a');
+    expect(waits).toEqual([1_000]); // robots.txt, then the page one second later
+  });
+});
+
+describe('html to text', () => {
+  it('drops scripts, styles and comments, keeps block breaks and decodes entities', () => {
+    expect(
+      htmlToText(
+        '<style>p{}</style><p>A&nbsp;&lt;b&gt; &#39;q&#39; &#x41;</p><!-- c --><div>B</div><br>C',
+      ),
+    ).toBe("A <b> 'q' A\nB\nC");
+  });
+});

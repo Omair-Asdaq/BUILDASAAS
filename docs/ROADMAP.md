@@ -177,8 +177,20 @@ both sides kept. `GuardedSourceFetcher` is the only fetcher the package offers, 
 outbound guard as the model gateway (`assertSafeOutboundUrl`) **before** the delegate, so a blocked
 url never becomes a request. Proof: `packages/research/src/engineering.test.ts` — 17 tests over
 fixtures, no live network. **Not done:** nothing yet calls `admitFinding`, so the pipeline's own
-evidence path is still the `gate()` check it always was, and no source is fetched in production
-because the real fetcher is injected by an application that does not exist.
+evidence path is still the `gate()` check it always was.
+
+**Status (2026-10-16): a research run executes.** `RESEARCH_PATH=1` registers `scope → collect →
+normalize → score` in the worker (`apps/worker/src/research-path.ts`), and the console's **Research**
+mode starts one from a goal, a market and a list of pages. The real fetcher exists
+(`packages/research/src/web.ts`): robots.txt is honoured, a host is paced, every redirect hop is
+re-validated by the outbound guard, a name that resolves to a private address is refused, and the body is
+bounded and must be text. Each host is authorised as the deny-by-default `web_fetch` action. Extraction is
+model-backed (`extractWithModel`) and **cites or drops**: a record is kept only when its quote is found
+verbatim in the page, and the dropped count is reported. The score stage names the URLs behind every ranked
+problem and reports the 1.8 gate. **Still not done:** no source discovery (no search API — the operator
+names the pages), no human approval of the scope before collection, results live in the run's event log
+rather than the research tables (whose fixed ids would collide across runs), and problem clustering is
+still the bag-of-words embedder.
 
 **Gate 1:** ranked, evidence-backed opportunity list approved by a human.
 

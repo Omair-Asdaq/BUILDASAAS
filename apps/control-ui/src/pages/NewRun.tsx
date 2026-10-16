@@ -7,7 +7,10 @@ import {
   AgentTaskSchema,
   CreateRunBodySchema,
   RUN_KINDS,
+  ResearchRequestSchema,
+  SOURCE_CATEGORIES,
   agentPathStages,
+  researchStages,
 } from '@buildasaas/contracts';
 
 import { useClient } from '../api/context';
@@ -20,13 +23,48 @@ const EXAMPLE_TASK =
   'turns runs of spaces/punctuation into single hyphens and trims hyphens from both ends. ' +
   'Add slugify.test.js using node:test with at least 4 cases, and a package.json with "type":"module".';
 
-type Mode = 'task' | 'stages';
+const EXAMPLE_SOURCES = [
+  'community https://news.ycombinator.com/item?id=…',
+  'review https://…',
+  'https://… (no category = market)',
+].join('\n');
+
+type Mode = 'task' | 'research' | 'stages';
 
 /**
- * Two ways to start a run. **Describe a task** is the agent path: the task becomes the plan → code →
- * test → review stages, each carrying it as the spec. **Advanced** is a run as the engine takes it — a
- * kind and an explicit list of stages. Both validate with the schemas the API enforces, so a mistake is
- * named here before anything is sent.
+ * One source per line: an optional category, then an https url. Returns the parsed sources, or the
+ * first line it could not read, so a typo is named rather than dropped.
+ */
+export function parseSourceLines(
+  text: string,
+):
+  { sources: { url: string; category: (typeof SOURCE_CATEGORIES)[number] }[] } | { error: string } {
+  const sources: { url: string; category: (typeof SOURCE_CATEGORIES)[number] }[] = [];
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (line === '') {
+      continue;
+    }
+    const parts = line.split(/\s+/);
+    const first = parts[0] ?? '';
+    const category = SOURCE_CATEGORIES.find((known) => known === first.toLowerCase());
+    const url = category === undefined ? first : (parts[1] ?? '');
+    if (!/^https:\/\/\S+$/.test(url) || parts.length > (category === undefined ? 1 : 2)) {
+      return {
+        error: `Not a source line: “${line}” — write an https url, optionally after a category.`,
+      };
+    }
+    sources.push({ url, category: category ?? 'market' });
+  }
+  return { sources };
+}
+
+/**
+ * Three ways to start a run. **Describe a task** is the agent path: the task becomes the plan → code →
+ * test → review stages. **Research** is Phase 1: a goal, a market and the pages to read become the
+ * scope → collect → normalize → score stages. **Advanced** is a run as the engine takes it — a kind and
+ * an explicit list of stages. All validate with the schemas the API enforces, so a mistake is named here
+ * before anything is sent.
  */
 export function NewRunPage(): ReactElement {
   const client = useClient();
@@ -34,6 +72,10 @@ export function NewRunPage(): ReactElement {
   const navigate = useNavigate();
   const [mode, setMode] = useState<Mode>('task');
   const [task, setTask] = useState('');
+  const [goal, setGoal] = useState('');
+  const [market, setMarket] = useState('');
+  const [geography, setGeography] = useState('');
+  const [sourceLines, setSourceLines] = useState('');
   const [kind, setKind] = useState<string>('build');
   const [productId, setProductId] = useState('');
   const [stages, setStages] = useState(EXAMPLE_STAGES);
@@ -56,6 +98,35 @@ export function NewRunPage(): ReactElement {
       }
       return agentPathStages(checked.data);
     }
+    if (mode === 'research') {
+      const parsed = parseSourceLines(sourceLines);
+      if ('error' in parsed) {
+        setProblem(parsed.error);
+        return undefined;
+      }
+      const request = ResearchRequestSchema.safeParse({
+        goal,
+        market,
+        sources: parsed.sources,
+        ...(geography.trim() === ''
+          ? {}
+          : {
+              geography: geography
+                .split(',')
+                .map((entry) => entry.trim())
+                .filter((entry) => entry !== ''),
+            }),
+      });
+      if (!request.success) {
+        setProblem(
+          request.error.issues
+            .map((issue) => `${issue.path.join('.') || 'request'}: ${issue.message}`)
+            .join('; '),
+        );
+        return undefined;
+      }
+      return researchStages(request.data);
+    }
     try {
       return JSON.parse(stages) as unknown;
     } catch {
@@ -71,7 +142,7 @@ export function NewRunPage(): ReactElement {
       return;
     }
     const body = CreateRunBodySchema.safeParse({
-      kind: mode === 'task' ? 'build' : kind,
+      kind: mode === 'task' ? 'build' : mode === 'research' ? 'research' : kind,
       stages: parsedStages,
       ...(productId.trim() === '' ? {} : { productId: productId.trim() }),
     });
@@ -92,6 +163,17 @@ export function NewRunPage(): ReactElement {
     setProblem(null);
   };
 
+  const modeButton = (value: Mode, label: string): ReactElement => (
+    <button
+      type="button"
+      className={mode === value ? 'btn primary' : 'btn'}
+      aria-pressed={mode === value}
+      onClick={() => switchTo(value)}
+    >
+      {label}
+    </button>
+  );
+
   return (
     <>
       <div className="page-head">
@@ -102,22 +184,9 @@ export function NewRunPage(): ReactElement {
       </div>
       <form className="card stack" onSubmit={submit}>
         <div className="row" role="group" aria-label="How to start the run">
-          <button
-            type="button"
-            className={mode === 'task' ? 'btn primary' : 'btn'}
-            aria-pressed={mode === 'task'}
-            onClick={() => switchTo('task')}
-          >
-            Describe a task
-          </button>
-          <button
-            type="button"
-            className={mode === 'stages' ? 'btn primary' : 'btn'}
-            aria-pressed={mode === 'stages'}
-            onClick={() => switchTo('stages')}
-          >
-            Advanced: stages
-          </button>
+          {modeButton('task', 'Describe a task')}
+          {modeButton('research', 'Research')}
+          {modeButton('stages', 'Advanced: stages')}
         </div>
         {mode === 'task' ? (
           <>
@@ -139,6 +208,46 @@ export function NewRunPage(): ReactElement {
               Product id (optional)
               <input value={productId} onChange={(event) => setProductId(event.target.value)} />
             </label>
+          </>
+        ) : mode === 'research' ? (
+          <>
+            <label>
+              Goal
+              <input
+                value={goal}
+                onChange={(event) => setGoal(event.target.value)}
+                placeholder="Find the biggest pains in small-business invoicing"
+              />
+            </label>
+            <div className="grid-2">
+              <label>
+                Market
+                <input
+                  value={market}
+                  onChange={(event) => setMarket(event.target.value)}
+                  placeholder="invoicing software"
+                />
+              </label>
+              <label>
+                Geography (optional, comma-separated)
+                <input value={geography} onChange={(event) => setGeography(event.target.value)} />
+              </label>
+            </div>
+            <label>
+              Sources (one per line)
+              <textarea
+                value={sourceLines}
+                onChange={(event) => setSourceLines(event.target.value)}
+                rows={6}
+                spellCheck={false}
+                placeholder={EXAMPLE_SOURCES}
+              />
+            </label>
+            <p className="muted">
+              Each page is read only if its robots.txt allows it, and the extractor keeps a piece of
+              evidence only when it can quote the page word for word. Categories:{' '}
+              {SOURCE_CATEGORIES.join(', ')}.
+            </p>
           </>
         ) : (
           <>

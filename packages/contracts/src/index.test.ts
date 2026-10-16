@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CreateRunBodySchema,
   agentPathStages,
+  researchStages,
   DecisionBodySchema,
   RUN_KINDS,
   RUN_STATUSES,
@@ -24,6 +25,33 @@ describe('contracts', () => {
       stages.every((entry) => entry.params?.spec === 'Build a slugify function with tests.'),
     ).toBe(true);
     expect(CreateRunBodySchema.safeParse({ kind: 'build', stages }).success).toBe(true);
+  });
+
+  it('builds the four research stages, each carrying the request, with collect as web_fetch', () => {
+    const request = {
+      goal: 'Find invoicing pains',
+      market: 'invoicing',
+      sources: [{ url: 'https://forum.example/a', category: 'community' as const }],
+    };
+    const stages = researchStages(request);
+    expect(stages.map((entry) => [entry.key, entry.action])).toEqual([
+      ['scope', 'read'],
+      ['collect', 'web_fetch'],
+      ['normalize', 'read'],
+      ['score', 'read'],
+    ]);
+    expect(stages.every((entry) => entry.params?.goal === 'Find invoicing pains')).toBe(true);
+    expect(CreateRunBodySchema.safeParse({ kind: 'research', stages }).success).toBe(true);
+  });
+
+  it('refuses a research source that is not https', () => {
+    expect(() =>
+      researchStages({
+        goal: 'goal!',
+        market: 'mk',
+        sources: [{ url: 'http://x.example', category: 'review' }],
+      }),
+    ).toThrow();
   });
 
   it('refuses a task too short to build from', () => {

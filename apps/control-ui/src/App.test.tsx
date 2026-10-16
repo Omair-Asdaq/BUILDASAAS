@@ -272,6 +272,49 @@ describe('control UI', () => {
     expect(fake.created).toHaveLength(0);
   });
 
+  it('turns a research request into the four research stages', async () => {
+    const fake = new FakeClient(TOKEN);
+    mount(fake, { path: '/runs/new' });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Research' }));
+    fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'Find invoicing pains' } });
+    fireEvent.change(screen.getByLabelText('Market'), { target: { value: 'invoicing' } });
+    fireEvent.change(screen.getByLabelText('Sources (one per line)'), {
+      target: { value: 'community https://forum.example/a\n\nhttps://site.example/b' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Start run' }));
+
+    await waitFor(() => expect(fake.created).toHaveLength(1));
+    const body = fake.created[0]!;
+    expect(body.kind).toBe('research');
+    expect(body.stages.map((entry) => entry.key)).toEqual([
+      'scope',
+      'collect',
+      'normalize',
+      'score',
+    ]);
+    expect(body.stages[0]?.params?.sources).toEqual([
+      { url: 'https://forum.example/a', category: 'community' },
+      { url: 'https://site.example/b', category: 'market' },
+    ]);
+  });
+
+  it('names a source line it cannot read instead of dropping it', async () => {
+    const fake = new FakeClient(TOKEN);
+    mount(fake, { path: '/runs/new' });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Research' }));
+    fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'Find invoicing pains' } });
+    fireEvent.change(screen.getByLabelText('Market'), { target: { value: 'invoicing' } });
+    fireEvent.change(screen.getByLabelText('Sources (one per line)'), {
+      target: { value: 'http://insecure.example/a' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Start run' }));
+
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Not a source line/);
+    expect(fake.created).toHaveLength(0);
+  });
+
   it('still takes explicit stages under Advanced', async () => {
     const fake = new FakeClient(TOKEN);
     mount(fake, { path: '/runs/new' });

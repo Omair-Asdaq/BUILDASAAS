@@ -99,6 +99,55 @@ export function agentPathStages(task: string): z.infer<typeof StageSpecSchema>[]
   ];
 }
 
+/** The kinds of source the research path covers; the coverage gate asks for all of them. */
+export const SOURCE_CATEGORIES = [
+  'market',
+  'industry',
+  'competitor',
+  'regulation',
+  'community',
+  'review',
+  'trend',
+  'job',
+] as const;
+
+/** A research request: what to find out, about which market, from which pages. */
+export const ResearchRequestSchema = z.strictObject({
+  goal: z.string().trim().min(5).max(500),
+  market: z.string().trim().min(2).max(200),
+  geography: z.array(z.string().trim().min(1).max(100)).max(20).optional(),
+  sources: z
+    .array(
+      z.strictObject({
+        url: z
+          .string()
+          .trim()
+          .max(2_000)
+          .regex(/^https:\/\/\S+$/, 'an https url'),
+        category: z.enum(SOURCE_CATEGORIES),
+      }),
+    )
+    .min(1)
+    .max(25),
+});
+export type ResearchRequest = z.infer<typeof ResearchRequestSchema>;
+
+/**
+ * The four research stages (scope → collect → normalize → score) for one request, as a worker with
+ * `RESEARCH_PATH=1` executes them. Every stage carries the whole request, so any stage can rebuild what
+ * it needs on a redelivered job. `collect` is authorised as `web_fetch`, the deny-by-default action an
+ * operator grants to let the system read the web.
+ */
+export function researchStages(request: ResearchRequest): z.infer<typeof StageSpecSchema>[] {
+  const params = ResearchRequestSchema.parse(request);
+  return [
+    { key: 'scope', action: 'read', resource: 'research:scope', retrySafe: true, params },
+    { key: 'collect', action: 'web_fetch', resource: 'research:sources', retrySafe: true, params },
+    { key: 'normalize', action: 'read', resource: 'model:extractor', retrySafe: true, params },
+    { key: 'score', action: 'read', resource: 'research:score', retrySafe: true, params },
+  ];
+}
+
 export const RunSchema = z.object({
   runId: z.string(),
   kind: z.string(),

@@ -66,6 +66,8 @@ export interface ResearchRecord {
   type: RecordType;
   text: string;
   confidence: number;
+  /** The verbatim passage of the document this record rests on, when the extractor cites one. */
+  quote?: string;
 }
 
 export interface Problem {

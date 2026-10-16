@@ -5,3 +5,5 @@ export * from './extractor.js';
 export * from './rubric.js';
 export * from './engineering.js';
 export * from './pipeline.js';
+export * from './web.js';
+export * from './model-extractor.js';
