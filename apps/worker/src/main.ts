@@ -36,6 +36,7 @@ import {
   readList,
   validateAgentPathModelEnv,
 } from './agent-path.js';
+import { coveringApproval } from './approval-covers.js';
 import { buildProcessor, eventLogAlertSink } from './index.js';
 import { loadStageHandlers } from './handlers.js';
 import { MAINTENANCE_JOB, runScheduledMaintenance, scheduleMaintenance } from './maintenance.js';
@@ -137,7 +138,7 @@ export async function bootstrapWorker(
     // would be a coin toss, and the loser's absence would be invisible.
     const handlers = { ...(options.handlers ?? {}) };
     for (const [stage, handler] of Object.entries(deployment?.handlers ?? {})) {
-      if (handlers[stage] !== undefined) {
+      if (Object.hasOwn(handlers, stage)) {
         throw new Error(
           `worker: stage '${stage}' is registered both by WORKER_HANDLERS and by the deployment subsystem`,
         );
@@ -150,8 +151,10 @@ export async function bootstrapWorker(
     // A duplicate key is a coin toss about which handler ran, so it is refused the same way.
     const agentPath = buildAgentPathWiring(agentPathConfig, env, pool, policy);
     for (const [stage, handler] of Object.entries(agentPath ?? {})) {
-      if (handlers[stage] !== undefined) {
-        throw new Error(`worker: stage '${stage}' is registered by more than one subsystem or handler module`);
+      if (Object.hasOwn(handlers, stage)) {
+        throw new Error(
+          `worker: stage '${stage}' is registered by more than one subsystem or handler module`,
+        );
       }
       handlers[stage] = handler;
     }
@@ -193,7 +196,9 @@ export async function bootstrapWorker(
             rollback: {
               service: deployment.service,
               store: deployment.deployments,
-              ...(deployment.provenanceId === undefined ? {} : { provenanceId: deployment.provenanceId }),
+              ...(deployment.provenanceId === undefined
+                ? {}
+                : { provenanceId: deployment.provenanceId }),
             },
           }),
       ...(agentPath === undefined ? {} : { repair: repairQueue }),
@@ -222,7 +227,9 @@ export async function bootstrapWorker(
 
     // Retry attempts and backoff are applied by the producer when it adds the job; the consumer does
     // not need the queue retry policy, so it is not read here.
-    const worker = createWorker<RunRequest>(redisUrl, buildProcessor(executor, namedJobs), { queueName });
+    const worker = createWorker<RunRequest>(redisUrl, buildProcessor(executor, namedJobs), {
+      queueName,
+    });
     cleanups.push(() => worker.close());
 
     // Register the sweeps, then let them run on the queue like any other job: a reconciler that nothing
@@ -244,9 +251,19 @@ export async function bootstrapWorker(
       worker,
       handlers,
       close: async () => {
-        await worker.close();
-        await remediationEngine.close();
-        await pool.end();
+        // Newest first, each isolated: one failing close must not leave the later connections (Redis,
+        // Postgres) open to hold the event loop. The first failure is still reported.
+        let first: unknown;
+        for (const cleanup of [...cleanups].reverse()) {
+          try {
+            await cleanup();
+          } catch (error) {
+            first ??= error;
+          }
+        }
+        if (first !== undefined) {
+          throw first instanceof Error ? first : new Error(describeError(first));
+        }
       },
     };
   } catch (error) {
@@ -324,18 +341,8 @@ function buildDeployment(
     environments: () => Promise.resolve(allowed),
     // An approval is read from the records kept for the run, and it must name the operation — so
     // "approved something" is not "approved this".
-    approvals: async ({ runId, operations }) => {
-      const records = await approvalStore.listByRun(runId);
-      const approved = records.find(
-        (record) =>
-          record.outcome === 'approved' &&
-          record.actor !== null &&
-          operations.every((operation) => record.operations.includes(operation)),
-      );
-      return approved === undefined
-        ? { approved: false, by: null }
-        : { approved: true, by: approved.actor };
-    },
+    approvals: async ({ runId, operations }) =>
+      coveringApproval(await approvalStore.listByRun(runId), operations),
   };
 
   // One service instance for the whole process: `DeploymentService` is stateless (every fact it reads
@@ -381,48 +388,51 @@ async function main(): Promise<void> {
   // Refuses when the registry is empty: a deployed worker must be able to execute the stages it is
   // given, and a silent empty registry turns every run into a failed stage (audit F8).
   const handlers = await loadStageHandlers(process.env.WORKER_HANDLERS);
-  const runtime = await bootstrapWorker(process.env, { handlers });
 
-  let closed = false;
-  const close = async (): Promise<void> => {
-    if (closed) {
-      return;
+  // Installed before the bootstrap (migrations, scheduling), which can take long enough for a signal
+  // to land mid-way — and can hang outright on an unreachable Postgres or Redis.
+  //   - During boot a signal exits at once: nothing has started consuming jobs, a half-open
+  //     connection dies with the process, and waiting for a boot that may never finish is the hang
+  //     this must avoid. A requested stop exits 0, so a supervisor does not read it as a crash.
+  //   - After boot the first signal closes gracefully; a second forces the exit, as an operator
+  //     pressing Ctrl+C twice expects.
+  // Held in a box so the signal handler (installed first) sees the runtime once boot assigns it.
+  const booted: { runtime?: WorkerRuntime } = {};
+  let stopping = false;
+  const onSignal = (signal: string): void => {
+    if (stopping) {
+      console.error(`worker: ${signal} again — forcing exit`);
+      process.exit(1);
     }
-    closed = true;
-    await runtime.close();
-  };
-
-  try {
-    // The merged registry, not just WORKER_HANDLERS: the running worker also runs the deployment and
-    // agent-path stages, so the count that matters is what the executor will actually dispatch.
-    console.log(
-      `worker ready — queue '${runtime.queueName}' with ${Object.keys(runtime.handlers).length} stage handler(s)`,
+    stopping = true;
+    const runtime = booted.runtime;
+    if (runtime === undefined) {
+      console.log(`worker: ${signal} during boot — exiting`);
+      process.exit(0);
+    }
+    console.log(`worker: ${signal} — shutting down`);
+    runtime.close().then(
+      () => process.exit(0),
+      (error: unknown) => {
+        console.error(`worker: shutdown failed: ${describeError(error)}`);
+        process.exit(1);
+      },
     );
+  };
+  process.on('SIGINT', () => {
+    onSignal('SIGINT');
+  });
+  process.on('SIGTERM', () => {
+    onSignal('SIGTERM');
+  });
 
-    // The BullMQ worker holds the event loop open; these make the shutdown explicit so a restart is
-    // clean rather than a killed process.
-    const shutdown = (signal: string): void => {
-      console.log(`worker: ${signal} — shutting down`);
-      close().then(
-        () => process.exit(0),
-        (error: unknown) => {
-          console.error(`worker: shutdown failed: ${describeError(error)}`);
-          process.exit(1);
-        },
-      );
-    };
-    process.once('SIGINT', () => {
-      shutdown('SIGINT');
-    });
-    process.once('SIGTERM', () => {
-      shutdown('SIGTERM');
-    });
-  } catch (error) {
-    // An error after the runtime was built must close it: ioredis keeps the event loop alive, so
-    // failing without closing leaves a process that never exits.
-    await close();
-    throw error;
-  }
+  const runtime = await bootstrapWorker(process.env, { handlers });
+  booted.runtime = runtime;
+  // The merged registry, not just WORKER_HANDLERS: the running worker also runs the deployment and
+  // agent-path stages, so the count that matters is what the executor will actually dispatch.
+  console.log(
+    `worker ready — queue '${runtime.queueName}' with ${Object.keys(runtime.handlers).length} stage handler(s)`,
+  );
 }
 
 if (isInvokedDirectly()) {

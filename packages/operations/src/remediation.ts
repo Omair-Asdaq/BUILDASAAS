@@ -56,6 +56,13 @@ export const DEFAULT_MAX_ATTEMPTS = 3;
 export const DEFAULT_BREAKER_THRESHOLD = 3;
 /** How far back those failures are counted; a quiet window re-closes the breaker by itself. */
 export const DEFAULT_BREAKER_WINDOW_MS = 60 * 60 * 1000;
+/**
+ * Actions applied but never verified (`unresolved`) within the breaker window that also open the
+ * breaker. `unresolved` is not a failure, so it does not count toward the consecutive-failure
+ * threshold — but a loop that only ever produces `unresolved` (a repair path with no verifier) must
+ * still be bounded in total, or every new alert starts another build forever.
+ */
+export const DEFAULT_MAX_UNVERIFIED_PER_WINDOW = 5;
 /** How many recent log events the loop scans. Bounds a job's cost on a long-lived log. */
 export const DEFAULT_SCAN_WINDOW = 1_000;
 
@@ -216,13 +223,7 @@ export interface KillSwitchReader {
 }
 
 export type RemediationOutcome =
-  | 'remediated'
-  | 'recommended'
-  | 'blocked'
-  | 'failed'
-  | 'unresolved'
-  | 'exhausted'
-  | 'stopped';
+  'remediated' | 'recommended' | 'blocked' | 'failed' | 'unresolved' | 'exhausted' | 'stopped';
 
 /** What the loop records as knowledge. The worker adapts it onto `MemoryGovernor.observe`. */
 export interface RemediationKnowledgeEntry {
@@ -277,6 +278,8 @@ export interface RemediationDeps {
   maxAttempts?: number;
   breakerThreshold?: number;
   breakerWindowMs?: number;
+  /** See {@link DEFAULT_MAX_UNVERIFIED_PER_WINDOW}. */
+  maxUnverifiedPerWindow?: number;
   /** How many recent log events to scan. */
   scanWindow?: number;
   now?: () => string;
@@ -400,6 +403,22 @@ function consecutiveFailures(
   return failures;
 }
 
+/** How many remediations in the window ended `unresolved` — applied (or attempted) but unverified. */
+function unverifiedInWindow(
+  entries: readonly RemediationLogEntry[],
+  nowMs: number,
+  windowMs: number,
+): number {
+  let count = 0;
+  for (const entry of entries) {
+    const at = Date.parse(entry.at);
+    if (!Number.isNaN(at) && nowMs - at <= windowMs && handledOutcome(entry) === 'unresolved') {
+      count += 1;
+    }
+  }
+  return count;
+}
+
 /** The verdict of an attempt: `applied` is not success until the environment confirms it. */
 function classify(outcome: ActionOutcome, verification: Verification | null): RemediationOutcome {
   if (outcome.status === 'refused') {
@@ -420,7 +439,8 @@ function classify(outcome: ActionOutcome, verification: Verification | null): Re
 }
 
 function summarize(outcome: ActionOutcome, verification: Verification | null): string {
-  const verified = verification === null ? 'not verified' : `${verification.outcome}: ${verification.detail}`;
+  const verified =
+    verification === null ? 'not verified' : `${verification.outcome}: ${verification.detail}`;
   return `${outcome.status} (${outcome.detail}); ${verified}`;
 }
 
@@ -435,6 +455,7 @@ export async function runRemediation(deps: RemediationDeps): Promise<Remediation
   const threshold = deps.breakerThreshold ?? DEFAULT_BREAKER_THRESHOLD;
   const windowMs = deps.breakerWindowMs ?? DEFAULT_BREAKER_WINDOW_MS;
   const scanWindow = deps.scanWindow ?? DEFAULT_SCAN_WINDOW;
+  const maxUnverified = deps.maxUnverifiedPerWindow ?? DEFAULT_MAX_UNVERIFIED_PER_WINDOW;
   const nowRaw = deps.now?.() ?? new Date().toISOString();
   const nowMs = Date.parse(nowRaw);
   if (Number.isNaN(nowMs)) {
@@ -445,24 +466,42 @@ export async function runRemediation(deps: RemediationDeps): Promise<Remediation
   const at = new Date(nowMs).toISOString();
 
   if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
-    throw new Error(`remediation: maxAttempts must be a positive integer (got ${String(maxAttempts)})`);
+    throw new Error(
+      `remediation: maxAttempts must be a positive integer (got ${String(maxAttempts)})`,
+    );
   }
   if (!Number.isInteger(threshold) || threshold < 1) {
-    throw new Error(`remediation: breakerThreshold must be a positive integer (got ${String(threshold)})`);
+    throw new Error(
+      `remediation: breakerThreshold must be a positive integer (got ${String(threshold)})`,
+    );
   }
   if (!Number.isInteger(windowMs) || windowMs < 1) {
-    throw new Error(`remediation: breakerWindowMs must be a positive integer (got ${String(windowMs)})`);
+    throw new Error(
+      `remediation: breakerWindowMs must be a positive integer (got ${String(windowMs)})`,
+    );
+  }
+  if (!Number.isInteger(maxUnverified) || maxUnverified < 1) {
+    throw new Error(
+      `remediation: maxUnverifiedPerWindow must be a positive integer (got ${String(maxUnverified)})`,
+    );
   }
   if (!Number.isInteger(scanWindow) || scanWindow < 1) {
     // A 0 (or negative) scanWindow would read nothing and silently no-op the whole loop.
-    throw new Error(`remediation: scanWindow must be a positive integer (got ${String(scanWindow)})`);
+    throw new Error(
+      `remediation: scanWindow must be a positive integer (got ${String(scanWindow)})`,
+    );
   }
 
   const entries = await deps.log.read(scanWindow);
 
-  const detected = entries.map(toRaisedAlert).filter((alert): alert is RaisedAlert => alert !== null);
+  const detected = entries
+    .map(toRaisedAlert)
+    .filter((alert): alert is RaisedAlert => alert !== null);
   const handled = new Set(
-    entries.filter((entry) => entry.type === REMEDIATION_HANDLED).map(alertSeqOf).filter(isNumber),
+    entries
+      .filter((entry) => entry.type === REMEDIATION_HANDLED)
+      .map(alertSeqOf)
+      .filter(isNumber),
   );
   const attempted = new Map<number, number>();
   for (const entry of entries) {
@@ -477,9 +516,31 @@ export async function runRemediation(deps: RemediationDeps): Promise<Remediation
 
   const pending = detected.filter((alert) => !handled.has(alert.seq));
 
+  // Alerts whose latest remediation record is already a kill-switch stop. While the switch stays on,
+  // re-recording the stop every tick would grow the append-only log without bound and push the
+  // pending alerts out of the scan window — so a stop is recorded once per alert per switch period.
+  const lastRecord = new Map<number, RemediationLogEntry>();
+  for (const entry of entries) {
+    if (
+      entry.type === REMEDIATION_STOPPED ||
+      entry.type === REMEDIATION_ATTEMPTED ||
+      entry.type === REMEDIATION_HANDLED
+    ) {
+      const seq = alertSeqOf(entry);
+      if (seq !== null) {
+        lastRecord.set(seq, entry);
+      }
+    }
+  }
+  const stopRecorded = new Set(
+    [...lastRecord].filter(([, entry]) => entry.type === REMEDIATION_STOPPED).map(([seq]) => seq),
+  );
+
   // The breaker is checked before anything else is attempted, and it is the whole loop's breaker:
   // once it is open the loop acts on nothing, so a broken remediation cannot be re-run every tick.
-  const breakerOpen = consecutiveFailures(entries, nowMs, windowMs) >= threshold;
+  const failedRun = consecutiveFailures(entries, nowMs, windowMs) >= threshold;
+  const unverified = unverifiedInWindow(entries, nowMs, windowMs);
+  const breakerOpen = failedRun || unverified >= maxUnverified;
   if (breakerOpen) {
     if (pending.length > 0) {
       await deps.log.append({
@@ -490,7 +551,9 @@ export async function runRemediation(deps: RemediationDeps): Promise<Remediation
           threshold,
           windowMs,
           pending: pending.length,
-          detail: `${String(threshold)} consecutive remediations failed within ${String(windowMs)}ms`,
+          detail: failedRun
+            ? `${String(threshold)} consecutive remediations failed within ${String(windowMs)}ms`
+            : `${String(unverified)} remediations were applied without verification within ${String(windowMs)}ms (bound ${String(maxUnverified)})`,
         },
         at,
       });
@@ -511,6 +574,7 @@ export async function runRemediation(deps: RemediationDeps): Promise<Remediation
           at,
           attempts: attempted.get(alert.seq) ?? 0,
           maxAttempts,
+          stopAlreadyRecorded: stopRecorded.has(alert.seq),
         }),
       );
     } catch (error) {
@@ -538,10 +602,12 @@ interface OneInput {
   at: string;
   attempts: number;
   maxAttempts: number;
+  /** The latest record for this alert is already a kill-switch stop, so it is not written again. */
+  stopAlreadyRecorded: boolean;
 }
 
 async function remediateOne(input: OneInput): Promise<RemediationResult> {
-  const { deps, actor, alert, at, attempts, maxAttempts } = input;
+  const { deps, actor, alert, at, attempts, maxAttempts, stopAlreadyRecorded } = input;
   const diagnosis = diagnose(alert);
 
   const finish = async (
@@ -596,6 +662,16 @@ async function remediateOne(input: OneInput): Promise<RemediationResult> {
   // kill switch is documented to produce) and nothing else, mirroring the breaker path, which also
   // leaves pending alerts resumable.
   const stop = async (detail: string): Promise<RemediationResult> => {
+    if (stopAlreadyRecorded) {
+      return {
+        alertSeq: alert.seq,
+        rule: alert.rule,
+        action: diagnosis.action,
+        outcome: 'stopped',
+        detail,
+        attempts,
+      };
+    }
     await deps.log.append({
       actor,
       type: REMEDIATION_STOPPED,
@@ -631,7 +707,10 @@ async function remediateOne(input: OneInput): Promise<RemediationResult> {
 
   // 3. Bounded attempts: one alert is not retried forever.
   if (attempts >= maxAttempts) {
-    return finish('exhausted', `already attempted ${String(attempts)} time(s), the bound is ${String(maxAttempts)}`);
+    return finish(
+      'exhausted',
+      `already attempted ${String(attempts)} time(s), the bound is ${String(maxAttempts)}`,
+    );
   }
 
   // 4. Decide: may the loop attempt a remediation at all? Deny-by-default, so an unset allowlist
@@ -646,6 +725,16 @@ async function remediateOne(input: OneInput): Promise<RemediationResult> {
   const decision = deps.policy.authorize(request);
   if (decision.result !== 'allow') {
     return finish('recommended', `policy ${decision.result}: ${decision.reason}`);
+  }
+
+  // 5a. No port, no action — decided before the approval and the port contract, so a deployment that
+  //     wires no rollback gets a recommendation, not a misleading 'blocked'.
+  const action = diagnosis.action === 'rollback' ? deps.actions?.rollback : deps.actions?.repair;
+  if (action === undefined) {
+    return finish(
+      'recommended',
+      `no '${diagnosis.action}' action is wired, so nothing was attempted`,
+    );
   }
 
   // 5. A rollback needs an approval, read from the approval system's records. A repair task does
@@ -664,7 +753,10 @@ async function remediateOne(input: OneInput): Promise<RemediationResult> {
       operations: [`rollback ${resource} for alert ${alert.rule}`],
     });
     if (!approval.approved) {
-      return finish('blocked', 'a rollback requires an approval and none is recorded for this alert');
+      return finish(
+        'blocked',
+        'a rollback requires an approval and none is recorded for this alert',
+      );
     }
   }
 
@@ -678,17 +770,18 @@ async function remediateOne(input: OneInput): Promise<RemediationResult> {
     );
   }
 
-  // 6. Act, through the port the deployment wired. No port, no action.
-  const action = diagnosis.action === 'rollback' ? deps.actions?.rollback : deps.actions?.repair;
-  if (action === undefined) {
-    return finish('recommended', `no '${diagnosis.action}' action is wired, so nothing was attempted`);
-  }
+  // 6. Act, through the port the deployment wired.
 
   const attemptNumber = attempts + 1;
   await deps.log.append({
     actor,
     type: REMEDIATION_ATTEMPTED,
-    payload: { [ALERT_SEQUENCE_KEY]: alert.seq, rule: alert.rule, action: diagnosis.action, attempt: attemptNumber },
+    payload: {
+      [ALERT_SEQUENCE_KEY]: alert.seq,
+      rule: alert.rule,
+      action: diagnosis.action,
+      attempt: attemptNumber,
+    },
     at,
   });
 
@@ -698,7 +791,10 @@ async function remediateOne(input: OneInput): Promise<RemediationResult> {
   } catch (error) {
     // The port threw. Whether it applied anything is unknown, so the honest verdict is `unresolved`,
     // never `failed`: a throwing port is not evidence that the effect did not happen.
-    outcome = { status: 'unresolved', detail: `the '${diagnosis.action}' port threw: ${describe(error)}` };
+    outcome = {
+      status: 'unresolved',
+      detail: `the '${diagnosis.action}' port threw: ${describe(error)}`,
+    };
   }
 
   // 7. Verify. An applied action that nobody can confirm is `unresolved`, never `remediated`; a
@@ -746,16 +842,19 @@ function describe(error: unknown): string {
 }
 
 /** Rule 8: a failed remediation is recorded so it is never retried blindly. */
-async function recordKnowledge(deps: RemediationDeps, input: {
-  alert: RaisedAlert;
-  diagnosis: Diagnosis;
-  outcome: RemediationOutcome;
-  detail: string;
-  at: string;
-  attempts: number;
-  reference?: string;
-  projectId?: string;
-}): Promise<void> {
+async function recordKnowledge(
+  deps: RemediationDeps,
+  input: {
+    alert: RaisedAlert;
+    diagnosis: Diagnosis;
+    outcome: RemediationOutcome;
+    detail: string;
+    at: string;
+    attempts: number;
+    reference?: string;
+    projectId?: string;
+  },
+): Promise<void> {
   const sink = deps.knowledge;
   if (sink === undefined) {
     return;
@@ -764,7 +863,8 @@ async function recordKnowledge(deps: RemediationDeps, input: {
   const source = `remediation:${alert.rule}#${String(alert.seq)}`;
   const action = diagnosis.action;
   // With no project the item is scoped to the environment, which is the honest narrower claim.
-  const scope: 'project' | 'environment' = input.projectId === undefined ? 'environment' : 'project';
+  const scope: 'project' | 'environment' =
+    input.projectId === undefined ? 'environment' : 'project';
   const base = {
     topic: 'operations.remediation',
     scope,

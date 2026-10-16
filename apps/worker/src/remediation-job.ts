@@ -26,6 +26,8 @@ import type { Authorizer, RunRequest, StageSpec } from '@buildasaas/runtime';
 import type { RunKind } from '@buildasaas/shared-types';
 import { BullMqEngine } from '@buildasaas/workflow';
 
+import { coveringApproval } from './approval-covers.js';
+
 export const REMEDIATION_JOB = 'alerts.remediate';
 /** How often the consumer looks for alerts nobody has acted on. */
 export const REMEDIATION_EVERY_MS = 5 * 60 * 1000;
@@ -41,7 +43,9 @@ export const REMEDIATION_ACTOR = 'system:remediation';
  */
 // Derived from the agent path's own specs rather than copied: a repair run must be authorized to do
 // exactly what the path registers, and a hand-maintained duplicate silently drifts from that.
-export const REMEDIATION_STAGES: readonly StageSpec[] = AGENT_PATH_STAGE_SPECS.map((spec) => ({ ...spec }));
+export const REMEDIATION_STAGES: readonly StageSpec[] = AGENT_PATH_STAGE_SPECS.map((spec) => ({
+  ...spec,
+}));
 
 /** The producer steps a repair run needs: the intent row first (R55), then the immutable request. */
 export interface RepairQueue {
@@ -112,7 +116,11 @@ export async function scheduleRemediation(
 ): Promise<void> {
   const engine = new BullMqEngine(redisUrl, queueName);
   try {
-    await engine.schedule(REMEDIATION_JOB, { runId: 'alerts-remediate', name: REMEDIATION_JOB }, everyMs);
+    await engine.schedule(
+      REMEDIATION_JOB,
+      { runId: 'alerts-remediate', name: REMEDIATION_JOB },
+      everyMs,
+    );
   } finally {
     await engine.close();
   }
@@ -152,16 +160,7 @@ function approvalChecker(deps: RemediationJobDeps): RemediationApprovalChecker {
     if (store === undefined) {
       return { approved: false, by: null };
     }
-    const records = await store.listByRun(input.runId);
-    const approved = records.find(
-      (record) =>
-        record.outcome === 'approved' &&
-        record.actor !== null &&
-        input.operations.every((operation) => record.operations.includes(operation)),
-    );
-    return approved === undefined
-      ? { approved: false, by: null }
-      : { approved: true, by: approved.actor };
+    return coveringApproval(await store.listByRun(input.runId), input.operations);
   };
 }
 
@@ -179,10 +178,15 @@ function rollbackAction(
   const action = async (input: ActionInput): Promise<ActionOutcome> => {
     const runId = input.alert.runId;
     if (runId === undefined) {
-      return { status: 'refused', detail: 'the alert names no run, so no deployment can be identified' };
+      return {
+        status: 'refused',
+        detail: 'the alert names no run, so no deployment can be identified',
+      };
     }
     const forRun = await rollback.store.listByRun(runId);
-    const broken = forRun.find((record) => record.state === 'failed' || record.state === 'unresolved');
+    const broken = forRun.find(
+      (record) => record.state === 'failed' || record.state === 'unresolved',
+    );
     if (broken === undefined) {
       return {
         status: 'refused',
@@ -217,12 +221,27 @@ function rollbackAction(
     const detail = record.reason ?? record.state;
     switch (record.state) {
       case 'rolled_back':
-        return { status: 'applied', detail, reference: record.deploymentId, projectId: record.target.projectId };
+        return {
+          status: 'applied',
+          detail,
+          reference: record.deploymentId,
+          projectId: record.target.projectId,
+        };
       case 'rejected':
       case 'blocked':
-        return { status: 'refused', detail, reference: record.deploymentId, projectId: record.target.projectId };
+        return {
+          status: 'refused',
+          detail,
+          reference: record.deploymentId,
+          projectId: record.target.projectId,
+        };
       case 'failed':
-        return { status: 'failed', detail, reference: record.deploymentId, projectId: record.target.projectId };
+        return {
+          status: 'failed',
+          detail,
+          reference: record.deploymentId,
+          projectId: record.target.projectId,
+        };
       default:
         return {
           status: 'unresolved',
@@ -277,7 +296,10 @@ function rollbackVerifier(
 ): (input: { outcome: ActionOutcome; action: RemediationAction }) => Promise<Verification> {
   return async (input) => {
     if (input.action !== 'rollback') {
-      return { outcome: 'unknown', detail: 'only the rollback path can be verified from the deployment record' };
+      return {
+        outcome: 'unknown',
+        detail: 'only the rollback path can be verified from the deployment record',
+      };
     }
     const reference = input.outcome.reference;
     if (reference === undefined) {
@@ -288,12 +310,18 @@ function rollbackVerifier(
       return { outcome: 'unknown', detail: `no deployment record '${reference}'` };
     }
     if (record.state === 'rolled_back') {
-      return { outcome: 'verified', detail: `deployment ${reference} is rolled_back (${record.mechanism ?? 'unknown mechanism'})` };
+      return {
+        outcome: 'verified',
+        detail: `deployment ${reference} is rolled_back (${record.mechanism ?? 'unknown mechanism'})`,
+      };
     }
     if (record.state === 'failed' || record.state === 'rejected') {
       return { outcome: 'failed', detail: `deployment ${reference} is ${record.state}` };
     }
-    return { outcome: 'unknown', detail: `deployment ${reference} is ${record.state}, not settled` };
+    return {
+      outcome: 'unknown',
+      detail: `deployment ${reference} is ${record.state}, not settled`,
+    };
   };
 }
 

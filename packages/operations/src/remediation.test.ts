@@ -24,7 +24,12 @@ class FakeLog implements RemediationLogPort {
   readonly entries: RemediationLogEntry[] = [];
   private nextSeq = 1;
 
-  append(input: { actor: string; type: string; payload: unknown; at?: string }): Promise<{ seq: number; hash: string }> {
+  append(input: {
+    actor: string;
+    type: string;
+    payload: unknown;
+    at?: string;
+  }): Promise<{ seq: number; hash: string }> {
     const seq = this.nextSeq;
     this.nextSeq += 1;
     this.entries.push({
@@ -41,7 +46,10 @@ class FakeLog implements RemediationLogPort {
   }
 
   /** Records a fired alert the way `apps/worker`'s `eventLogAlertSink` does. */
-  raise(alert: Omit<RaisedAlert, 'seq' | 'at'>, at = '2026-01-01T00:00:00.000Z'): Promise<{ seq: number; hash: string }> {
+  raise(
+    alert: Omit<RaisedAlert, 'seq' | 'at'>,
+    at = '2026-01-01T00:00:00.000Z',
+  ): Promise<{ seq: number; hash: string }> {
     return this.append({ actor: 'system', type: ALERT_RAISED, payload: alert, at });
   }
 
@@ -98,7 +106,11 @@ describe('remediation loop — detect', () => {
 
   it('does not act on an alert that was already handled (redelivery is idempotent)', async () => {
     const log = new FakeLog();
-    const raised = await log.raise({ rule: 'span.error', severity: 'critical', message: 'span.error: code' });
+    const raised = await log.raise({
+      rule: 'span.error',
+      severity: 'critical',
+      message: 'span.error: code',
+    });
     const acted: number[] = [];
     const deps: RemediationDeps = {
       ...baseDeps(log),
@@ -123,14 +135,16 @@ describe('remediation loop — detect', () => {
 describe('remediation loop — diagnose (rules first)', () => {
   it('maps a deployment outcome alert to a rollback and a span error to a repair task', () => {
     expect(
-      diagnose({ seq: 1, rule: 'deployment.outcome', severity: 'critical', message: 'x', at: '' }).action,
+      diagnose({ seq: 1, rule: 'deployment.outcome', severity: 'critical', message: 'x', at: '' })
+        .action,
     ).toBe('rollback');
-    expect(diagnose({ seq: 2, rule: 'span.error', severity: 'critical', message: 'x', at: '' }).action).toBe(
-      'repair-task',
-    );
-    expect(diagnose({ seq: 3, rule: 'cache.hit_rate', severity: 'warning', message: 'x', at: '' }).action).toBe(
-      'recommend',
-    );
+    expect(
+      diagnose({ seq: 2, rule: 'span.error', severity: 'critical', message: 'x', at: '' }).action,
+    ).toBe('repair-task');
+    expect(
+      diagnose({ seq: 3, rule: 'cache.hit_rate', severity: 'warning', message: 'x', at: '' })
+        .action,
+    ).toBe('recommend');
   });
 });
 
@@ -155,7 +169,12 @@ describe('remediation loop — decide', () => {
 
   it('blocks a rollback that has no recorded approval', async () => {
     const log = new FakeLog();
-    await log.raise({ rule: 'deployment.outcome', severity: 'critical', message: 'unverified', runId: 'run-1' });
+    await log.raise({
+      rule: 'deployment.outcome',
+      severity: 'critical',
+      message: 'unverified',
+      runId: 'run-1',
+    });
 
     const report = await runRemediation({
       ...baseDeps(log),
@@ -169,7 +188,12 @@ describe('remediation loop — decide', () => {
 
   it('acts on a rollback once a scripted approver approves it', async () => {
     const log = new FakeLog();
-    await log.raise({ rule: 'deployment.outcome', severity: 'critical', message: 'unverified', runId: 'run-1' });
+    await log.raise({
+      rule: 'deployment.outcome',
+      severity: 'critical',
+      message: 'unverified',
+      runId: 'run-1',
+    });
     const seen: { runId: string; operations: readonly string[] }[] = [];
 
     const report = await runRemediation({
@@ -178,7 +202,9 @@ describe('remediation loop — decide', () => {
         seen.push(input);
         return Promise.resolve({ approved: true, by: 'scripted-approver' });
       },
-      actions: { rollback: rollbackPort(() => Promise.resolve(applied('reverted', { reference: 'dep-0' }))) },
+      actions: {
+        rollback: rollbackPort(() => Promise.resolve(applied('reverted', { reference: 'dep-0' }))),
+      },
       verify: () => Promise.resolve({ outcome: 'verified', detail: 'running rel-0' }),
     });
 
@@ -191,7 +217,12 @@ describe('remediation loop — decide', () => {
 describe('remediation loop — the rollback port contract', () => {
   it('refuses a rollback port that does not declare it re-authorizes as a live-system action', async () => {
     const log = new FakeLog();
-    await log.raise({ rule: 'deployment.outcome', severity: 'critical', message: 'unverified', runId: 'run-1' });
+    await log.raise({
+      rule: 'deployment.outcome',
+      severity: 'critical',
+      message: 'unverified',
+      runId: 'run-1',
+    });
 
     const report = await runRemediation({
       ...baseDeps(log),
@@ -212,7 +243,9 @@ describe('remediation loop — act and verify', () => {
 
     const report = await runRemediation({
       ...baseDeps(log),
-      actions: { repair: () => Promise.resolve(applied('job queued', { reference: 'run-repair-1' })) },
+      actions: {
+        repair: () => Promise.resolve(applied('job queued', { reference: 'run-repair-1' })),
+      },
     });
 
     expect(report.results[0]?.outcome).toBe('unresolved');
@@ -221,7 +254,12 @@ describe('remediation loop — act and verify', () => {
 
   it('treats an action the port refused as a recommendation', async () => {
     const log = new FakeLog();
-    await log.raise({ rule: 'deployment.outcome', severity: 'critical', message: 'unverified', runId: 'run-1' });
+    await log.raise({
+      rule: 'deployment.outcome',
+      severity: 'critical',
+      message: 'unverified',
+      runId: 'run-1',
+    });
 
     const report = await runRemediation({
       ...baseDeps(log),
@@ -260,7 +298,11 @@ describe('remediation loop — the bound and the breaker', () => {
 
     // Re-run with a fresh log that already carries two attempts: the bound refuses a third.
     const boundLog = new FakeLog();
-    const alert = await boundLog.raise({ rule: 'span.error', severity: 'critical', message: 'span.error: code' });
+    const alert = await boundLog.raise({
+      rule: 'span.error',
+      severity: 'critical',
+      message: 'span.error: code',
+    });
     for (let index = 0; index < 2; index += 1) {
       await boundLog.append({
         actor: 'system',
@@ -299,7 +341,10 @@ describe('remediation loop — the bound and the breaker', () => {
       payload: { alertSeq: 901, outcome: 'failed' },
       at: '2026-01-01T00:00:10.000Z',
     });
-    await log.raise({ rule: 'span.error', severity: 'critical', message: 'span.error: code' }, '2026-01-01T00:00:20.000Z');
+    await log.raise(
+      { rule: 'span.error', severity: 'critical', message: 'span.error: code' },
+      '2026-01-01T00:00:20.000Z',
+    );
     let acted = false;
 
     const report = await runRemediation({
@@ -335,7 +380,10 @@ describe('remediation loop — the bound and the breaker', () => {
       payload: { alertSeq: 901, outcome: 'failed' },
       at: '2026-01-01T00:00:10.000Z',
     });
-    await log.raise({ rule: 'span.error', severity: 'critical', message: 'span.error: code' }, '2026-01-01T03:00:00.000Z');
+    await log.raise(
+      { rule: 'span.error', severity: 'critical', message: 'span.error: code' },
+      '2026-01-01T03:00:00.000Z',
+    );
 
     const report = await runRemediation({
       ...baseDeps(log),
@@ -365,7 +413,10 @@ describe('remediation loop — the bound and the breaker', () => {
       payload: { alertSeq: 901, outcome: 'unresolved' },
       at: '2026-01-01T00:00:10.000Z',
     });
-    await log.raise({ rule: 'span.error', severity: 'critical', message: 'span.error: code' }, '2026-01-01T00:00:20.000Z');
+    await log.raise(
+      { rule: 'span.error', severity: 'critical', message: 'span.error: code' },
+      '2026-01-01T00:00:20.000Z',
+    );
 
     const report = await runRemediation({
       ...baseDeps(log),
@@ -486,10 +537,66 @@ describe('remediation loop — the kill switch', () => {
   });
 });
 
+describe('remediation loop — bounded log and bounded unverified actions', () => {
+  it('records a kill-switch stop once per alert, not on every pass', async () => {
+    const log = new FakeLog();
+    await log.raise({ rule: 'span.error', severity: 'critical', message: 'span.error: code' });
+    const deps = {
+      ...baseDeps(log),
+      killSwitches: { isEnabled: () => Promise.resolve(true) },
+      actions: { repair: () => Promise.resolve(applied()) },
+    };
+
+    for (let pass = 0; pass < 5; pass += 1) {
+      const report = await runRemediation(deps);
+      expect(report.results[0]?.outcome).toBe('stopped');
+    }
+
+    expect(log.types().filter((type) => type === REMEDIATION_STOPPED)).toHaveLength(1);
+  });
+
+  it('opens the breaker once too many actions were applied without verification', async () => {
+    const log = new FakeLog();
+    for (let i = 0; i < 5; i += 1) {
+      await log.raise({
+        rule: 'span.error',
+        severity: 'critical',
+        message: `span.error: ${String(i)}`,
+      });
+    }
+    let repairs = 0;
+    const deps = {
+      ...baseDeps(log),
+      now: () => '2026-01-01T00:10:00.000Z',
+      actions: {
+        repair: () => {
+          repairs += 1;
+          return Promise.resolve(applied());
+        },
+      },
+    };
+
+    const first = await runRemediation(deps);
+    expect(first.results.every((result) => result.outcome === 'unresolved')).toBe(true);
+    expect(repairs).toBe(5);
+
+    await log.raise({ rule: 'span.error', severity: 'critical', message: 'span.error: next' });
+    const second = await runRemediation(deps);
+
+    expect(second.breakerOpen).toBe(true);
+    expect(repairs).toBe(5);
+  });
+});
+
 describe('remediation loop — the outcome as knowledge', () => {
   it('records a failed remediation as negative knowledge with its root cause', async () => {
     const log = new FakeLog();
-    await log.raise({ rule: 'deployment.outcome', severity: 'critical', message: 'did not verify', runId: 'run-9' });
+    await log.raise({
+      rule: 'deployment.outcome',
+      severity: 'critical',
+      message: 'did not verify',
+      runId: 'run-9',
+    });
     const knowledge = new FakeKnowledge();
 
     await runRemediation({
