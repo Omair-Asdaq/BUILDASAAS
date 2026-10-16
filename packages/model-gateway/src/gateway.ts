@@ -13,6 +13,7 @@ import type { BudgetCheck, ProviderCostBudget } from './budget.js';
 import type { SemanticCache } from './semantic-cache.js';
 import { routeKey } from './types.js';
 import type {
+  ProviderCompletionResponse,
   CompletionRequest,
   CompletionResult,
   ProviderAdapter,
@@ -104,7 +105,9 @@ export const DEFAULT_RETRY_POLICY: RetryPolicy = { maxAttempts: 3, baseDelayMs: 
  */
 function isRetryable(error: unknown): boolean {
   return (
-    error instanceof ProviderError && !error.malformed && (error.status === 429 || error.status >= 500)
+    error instanceof ProviderError &&
+    !error.malformed &&
+    (error.status === 429 || error.status >= 500)
   );
 }
 
@@ -166,6 +169,8 @@ export class DefaultModelGateway implements ModelGateway {
   private readonly span: CacheSpan | undefined;
   private embeddingSavedTokens = 0;
   private embeddingHits = 0;
+  /** Ledger/cache writes that failed after a paid completion (the result was still returned). */
+  private bookkeepingFailures = 0;
   private embeddingMisses = 0;
 
   constructor(config: ModelGatewayConfig) {
@@ -180,19 +185,26 @@ export class DefaultModelGateway implements ModelGateway {
     this.pricing = config.pricing ?? DEFAULT_PRICING;
     const defaultMaxTokens = config.defaultMaxTokens ?? 1024;
     if (!Number.isInteger(defaultMaxTokens) || defaultMaxTokens < 1) {
-      throw new GatewayError(`defaultMaxTokens must be an integer >= 1 (got ${String(defaultMaxTokens)})`);
+      throw new GatewayError(
+        `defaultMaxTokens must be an integer >= 1 (got ${String(defaultMaxTokens)})`,
+      );
     }
     this.defaultMaxTokens = defaultMaxTokens;
     this.embedOrder = config.embedOrder ?? (Object.keys(config.providers) as ProviderId[]);
     const retry = config.retry ?? DEFAULT_RETRY_POLICY;
     if (!Number.isInteger(retry.maxAttempts) || retry.maxAttempts < 1) {
-      throw new GatewayError(`retry.maxAttempts must be an integer >= 1 (got ${String(retry.maxAttempts)})`);
+      throw new GatewayError(
+        `retry.maxAttempts must be an integer >= 1 (got ${String(retry.maxAttempts)})`,
+      );
     }
     if (!Number.isFinite(retry.baseDelayMs) || retry.baseDelayMs < 0) {
-      throw new GatewayError(`retry.baseDelayMs must be non-negative (got ${String(retry.baseDelayMs)})`);
+      throw new GatewayError(
+        `retry.baseDelayMs must be non-negative (got ${String(retry.baseDelayMs)})`,
+      );
     }
     this.retry = retry;
-    this.sleep = config.sleep ?? ((ms): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms)));
+    this.sleep =
+      config.sleep ?? ((ms): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms)));
     this.now = config.now ?? ((): number => Date.now());
     this.span = config.span;
   }
@@ -232,7 +244,13 @@ export class DefaultModelGateway implements ModelGateway {
             // the result must agree rather than carry the original call's latency.
             latencyMs: 0,
           };
-          this.recordHit(request, result, match.result.costUsd, match.result.tokensIn, match.result.tokensOut);
+          this.recordHit(
+            request,
+            result,
+            match.result.costUsd,
+            match.result.tokensIn,
+            match.result.tokensOut,
+          );
           return result;
         }
       }
@@ -252,9 +270,13 @@ export class DefaultModelGateway implements ModelGateway {
       // A prior fallback may have stored this exact request under *its* target's key. The read is per
       // target — symmetric with the write — so a fallback's completion is reused on the next call that
       // falls through to the same target, instead of being stored where nothing ever looks.
-      const targetHit = this.exactCacheHit(request, target);
-      if (targetHit !== undefined) {
-        return targetHit;
+      // The primary was already checked before the loop, so it is looked up again only when the call
+      // awaited an embedding since then: a concurrent identical request may have stored it meanwhile.
+      if (target !== primary || embedding !== undefined) {
+        const targetHit = this.exactCacheHit(request, target);
+        if (targetHit !== undefined) {
+          return targetHit;
+        }
       }
 
       // The reservation is taken per *attempt* inside `callTarget` (not once per target), so a
@@ -296,65 +318,18 @@ export class DefaultModelGateway implements ModelGateway {
       // through to the next provider.
       this.budget?.reserve(estimate);
       let reservation: number | undefined;
+      let response: ProviderCompletionResponse;
+      let latencyMs: number;
       try {
         // The reservation is an upper bound taken before the call, so this route's cap can only be
         // crossed by rounding. A route whose cost cannot be bounded at all is refused rather than
         // called unpriced — an unbounded call is the runaway the cap exists to stop (Phase 3b).
         const effective = this.withDefaultMaxTokens(request);
         reservation = this.reserveProviderCost(effective, target);
-        const response = await adapter.complete(this.toProviderRequest(effective, target.model));
-        const latencyMs = this.now() - started;
-        const costUsd = computeCost(
-          this.pricing,
-          target.provider,
-          target.model,
-          response.tokensIn,
-          response.tokensOut,
-        );
-
-        this.budget?.reconcile(estimate, response.tokensIn + response.tokensOut);
-        this.reconcileProviderCost(target, reservation, costUsd);
-        this.ledger.record({
-          provider: target.provider,
-          model: target.model,
-          tokensIn: response.tokensIn,
-          tokensOut: response.tokensOut,
-          reasoningTokens: response.reasoningTokens,
-          cached: cachedFromKind('none'),
-          cacheKind: 'none',
-          outcome: 'succeeded',
-          savedUsd: 0,
-          savedTokensIn: 0,
-          savedTokensOut: 0,
-          latencyMs,
-          costUsd,
-          promptVersion: request.promptVersion ?? null,
-        });
-
-        const result: CompletionResult = {
-          text: response.text,
-          provider: target.provider,
-          model: target.model,
-          tokensIn: response.tokensIn,
-          tokensOut: response.tokensOut,
-          reasoningTokens: response.reasoningTokens,
-          cached: cachedFromKind('none'),
-          cacheKind: 'none',
-          similarity: null,
-          costUsd,
-          latencyMs,
-          finishReason: response.finishReason,
-        };
-        // Stored under the key of the target that answered, so a fallback's completion is never
-        // served to a request whose primary route is a different model.
-        this.cache.set(completionCacheKey(request, target), result);
-        if (embedding !== undefined) {
-          this.semanticCache?.insert(request, embedding, target, result);
-        }
-        this.annotate('none', false, 0, null);
-        return { ok: true, result };
+        response = await adapter.complete(this.toProviderRequest(effective, target.model));
+        latencyMs = this.now() - started;
       } catch (error) {
-        const latencyMs = this.now() - started;
+        const failedLatencyMs = this.now() - started;
         const reported = error instanceof ProviderError ? error.usage : null;
         if (reported !== null) {
           // The provider answered, so it charged for those tokens even though the call failed.
@@ -380,7 +355,7 @@ export class DefaultModelGateway implements ModelGateway {
             savedUsd: 0,
             savedTokensIn: 0,
             savedTokensOut: 0,
-            latencyMs,
+            latencyMs: failedLatencyMs,
             costUsd,
             promptVersion: request.promptVersion ?? null,
           });
@@ -397,9 +372,105 @@ export class DefaultModelGateway implements ModelGateway {
           break;
         }
         await this.sleep(this.retry.baseDelayMs * 2 ** (attempt - 1));
+        continue;
       }
+      // Settlement runs outside the `try`: the tokens are already spent, so a failing ledger or
+      // cache write must not be handled as a failed provider call (which would release the budget
+      // a second time, discard the result, or pay again on a fallback).
+      return this.settleSuccess(
+        request,
+        target,
+        estimate,
+        reservation,
+        embedding,
+        response,
+        latencyMs,
+      );
     }
     return { ok: false, reason };
+  }
+
+  /** Settles a successful provider response: budget, ledger, caches. Never treated as a provider failure. */
+  private settleSuccess(
+    request: CompletionRequest,
+    target: RouteTarget,
+    estimate: number,
+    reservation: number | undefined,
+    embedding: number[] | undefined,
+    response: ProviderCompletionResponse,
+    latencyMs: number,
+  ): { ok: true; result: CompletionResult } {
+    const costUsd = computeCost(
+      this.pricing,
+      target.provider,
+      target.model,
+      response.tokensIn,
+      response.tokensOut,
+    );
+
+    // In-memory accounting first: it cannot fail on I/O, and it must settle exactly once.
+    this.budget?.reconcile(estimate, response.tokensIn + response.tokensOut);
+    this.reconcileProviderCost(target, reservation, costUsd);
+
+    const result: CompletionResult = {
+      text: response.text,
+      provider: target.provider,
+      model: target.model,
+      tokensIn: response.tokensIn,
+      tokensOut: response.tokensOut,
+      reasoningTokens: response.reasoningTokens,
+      cached: cachedFromKind('none'),
+      cacheKind: 'none',
+      similarity: null,
+      costUsd,
+      latencyMs,
+      finishReason: response.finishReason,
+    };
+
+    // The completion is paid for, so a failing ledger or cache write must never cost the caller the
+    // result (a retry would pay again). Each write is isolated and its failure reported, not thrown.
+    this.bestEffort('ledger.record', () => {
+      this.ledger.record({
+        provider: target.provider,
+        model: target.model,
+        tokensIn: response.tokensIn,
+        tokensOut: response.tokensOut,
+        reasoningTokens: response.reasoningTokens,
+        cached: cachedFromKind('none'),
+        cacheKind: 'none',
+        outcome: 'succeeded',
+        savedUsd: 0,
+        savedTokensIn: 0,
+        savedTokensOut: 0,
+        latencyMs,
+        costUsd,
+        promptVersion: request.promptVersion ?? null,
+      });
+    });
+    // Stored under the key of the target that answered, so a fallback's completion is never
+    // served to a request whose primary route is a different model.
+    this.bestEffort('cache.set', () => {
+      this.cache.set(completionCacheKey(request, target), result);
+    });
+    if (embedding !== undefined) {
+      this.bestEffort('semanticCache.insert', () => {
+        this.semanticCache?.insert(request, embedding, target, result);
+      });
+    }
+    this.annotate('none', false, 0, null);
+    return { ok: true, result };
+  }
+
+  /** Runs a bookkeeping write whose failure must not discard a completion that is already paid for. */
+  private bestEffort(what: string, write: () => void): void {
+    try {
+      write();
+    } catch (error) {
+      this.bookkeepingFailures += 1;
+      console.warn(
+        `model-gateway: ${what} failed after a paid completion: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
 
   /**
@@ -467,6 +538,11 @@ export class DefaultModelGateway implements ModelGateway {
     yield result.text;
   }
 
+  /** How many ledger/cache writes failed after a paid completion; the completions were still returned. */
+  bookkeepingFailureCount(): number {
+    return this.bookkeepingFailures;
+  }
+
   cacheStats(): GatewayCacheStats {
     return {
       hits: this.ledger.hits(),
@@ -516,7 +592,11 @@ export class DefaultModelGateway implements ModelGateway {
    * upper bound instead. The ledger still records the computed cost, so "unmeasured" stays distinct
    * from "measured zero".
    */
-  private reconcileProviderCost(target: RouteTarget, reservation: number | undefined, costUsd: number): void {
+  private reconcileProviderCost(
+    target: RouteTarget,
+    reservation: number | undefined,
+    costUsd: number,
+  ): void {
     if (reservation === undefined) {
       return;
     }
@@ -533,7 +613,10 @@ export class DefaultModelGateway implements ModelGateway {
    * target is part of the key, so the lookup must name the target (the primary first, then each
    * fallback), not a fixed one — otherwise a fallback's stored completion is never looked up.
    */
-  private exactCacheHit(request: CompletionRequest, target: RouteTarget): CompletionResult | undefined {
+  private exactCacheHit(
+    request: CompletionRequest,
+    target: RouteTarget,
+  ): CompletionResult | undefined {
     const stored = this.cache.get(completionCacheKey(request, target));
     if (stored === undefined) {
       return undefined;
