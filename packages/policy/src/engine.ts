@@ -109,7 +109,10 @@ export class PolicyEngine {
     const killSwitch = this.matchKillSwitch(request);
     if (killSwitch !== undefined) {
       const ref = killSwitch.scopeRef === null ? '' : `:${killSwitch.scopeRef}`;
-      return { result: 'deny', reason: `kill switch (${killSwitch.scope}${ref}) enabled: ${killSwitch.reason}` };
+      return {
+        result: 'deny',
+        reason: `kill switch (${killSwitch.scope}${ref}) enabled: ${killSwitch.reason}`,
+      };
     }
 
     // R18-R20: a live-system action requires trust that was **substantiated**, so anything other than
@@ -117,7 +120,10 @@ export class PolicyEngine {
     // explicit `untrusted`, which made an absent label a grant and the control only as good as
     // remembering to set it. Deliberately *before* the breakers: a `humanOnly` breaker would otherwise
     // downgrade this refusal into an approval.
-    if (this.classify(request.action) === 'live-system' && request.context?.trustLabel !== 'trusted') {
+    if (
+      this.classify(request.action) === 'live-system' &&
+      request.context?.trustLabel !== 'trusted'
+    ) {
       return {
         result: 'deny',
         reason: `live-system action '${request.action}' refused: the input it derives from is untrusted (no substantiated trust)`,
@@ -130,12 +136,23 @@ export class PolicyEngine {
     }
 
     if (!this.allowed.has(request.action)) {
-      return { result: 'deny', reason: `deny-by-default: action '${request.action}' is not allowed` };
+      return {
+        result: 'deny',
+        reason: `deny-by-default: action '${request.action}' is not allowed`,
+      };
     }
 
     const budget = this.budgetDecision(request);
     if (budget !== undefined) {
       return budget;
+    }
+
+    // Human-only mode only ever tightens: it is applied after every deny (kill switch, trust, the
+    // open/pause breakers, the allowlist, the budget), so it can turn an otherwise-allowed action into
+    // an approval but never downgrade a refusal into something one approval would unlock.
+    if (this.breakers?.humanOnly === true && !this.readOnly.has(request.action)) {
+      const suffix = this.breakers.reason === undefined ? '' : `: ${this.breakers.reason}`;
+      return { result: 'require_approval', reason: `human-only mode${suffix}` };
     }
 
     if (this.irreversible.has(request.action) && request.context?.irreversibleConfirmed !== true) {
@@ -146,7 +163,10 @@ export class PolicyEngine {
     }
 
     if (this.sensitive.has(request.action)) {
-      return { result: 'require_approval', reason: `sensitive action '${request.action}' requires approval` };
+      return {
+        result: 'require_approval',
+        reason: `sensitive action '${request.action}' requires approval`,
+      };
     }
 
     return { result: 'allow', reason: `action '${request.action}' allowed` };
@@ -181,9 +201,6 @@ export class PolicyEngine {
     if (breakers.open === true) {
       return { result: 'deny', reason: `circuit breaker open${suffix}` };
     }
-    if (breakers.humanOnly === true && !this.readOnly.has(request.action)) {
-      return { result: 'require_approval', reason: `human-only mode${suffix}` };
-    }
     if (breakers.pauseSpend === true && this.spend.has(request.action)) {
       return { result: 'deny', reason: `spend paused${suffix}` };
     }
@@ -204,12 +221,7 @@ export class PolicyEngine {
     const tokens = request.context?.estimatedTokens ?? 0;
     // A non-finite or negative number would make the comparison silently false and let an
     // over-budget action through — treat malformed budget context as a denial.
-    if (
-      !Number.isFinite(spendUsd) ||
-      spendUsd < 0 ||
-      !Number.isFinite(tokens) ||
-      tokens < 0
-    ) {
+    if (!Number.isFinite(spendUsd) || spendUsd < 0 || !Number.isFinite(tokens) || tokens < 0) {
       return { result: 'deny', reason: 'invalid budget context (non-finite or negative)' };
     }
     if (spendUsd > budget.remainingUsd || tokens > budget.remainingTokens) {

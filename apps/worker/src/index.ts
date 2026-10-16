@@ -40,11 +40,17 @@ export type ProcessorJobs = Record<string, () => Promise<void>>;
 export function buildProcessor(
   executor: RunExecutor,
   jobs: ProcessorJobs = {},
-): (data: WorkflowJobData<RunRequest>, jobName?: string, attempt?: number) => Promise<void> {
-  return async (data, jobName, attempt) => {
+): (
+  data: WorkflowJobData<RunRequest>,
+  jobName?: string,
+  attempt?: number,
+  maxAttempts?: number,
+) => Promise<void> {
+  return async (data, jobName, attempt, maxAttempts) => {
     // Own-property lookup only: `jobs['constructor']` (or 'toString') reads through the prototype
     // chain and would resolve a truthy non-job, so a job name that names nothing must not.
-    const named = jobName === undefined || !Object.hasOwn(jobs, jobName) ? undefined : jobs[jobName];
+    const named =
+      jobName === undefined || !Object.hasOwn(jobs, jobName) ? undefined : jobs[jobName];
     if (named !== undefined) {
       await named();
       return;
@@ -54,6 +60,13 @@ export function buildProcessor(
     if (request === undefined) {
       throw new Error(`workflow job '${data.runId}' carries no run request (ADR 0010)`);
     }
-    await executor.execute(request, attempt === undefined ? {} : { attempt });
+    // A throw on a non-final delivery is retried by the queue, so the executor must not close the
+    // run with `unresolved` (the retry's verdict would then be ignored).
+    const finalAttempt =
+      attempt === undefined || maxAttempts === undefined ? true : attempt + 1 >= maxAttempts;
+    await executor.execute(request, {
+      ...(attempt === undefined ? {} : { attempt }),
+      finalAttempt,
+    });
   };
 }

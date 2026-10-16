@@ -23,7 +23,11 @@ export class InMemoryEventSink implements EventSink {
   readonly events: { type: string; payload: unknown }[] = [];
   private seq = 0;
 
-  append(input: { actor: string; type: string; payload: unknown }): Promise<{ seq: number; hash: string }> {
+  append(input: {
+    actor: string;
+    type: string;
+    payload: unknown;
+  }): Promise<{ seq: number; hash: string }> {
     this.seq += 1;
     this.events.push({ type: input.type, payload: input.payload });
     return Promise.resolve({ seq: this.seq, hash: `hash-${this.seq}` });
@@ -55,6 +59,11 @@ export class RunExecutor {
       // `eventLog.append` would otherwise escape with the run left `running` forever and the root span
       // open. Fail closed: record an `unresolved` verdict before rethrowing, so a run cannot be
       // stranded. The store's guarded `finish` means a verdict already recorded on the happy path wins.
+      // Only on the final delivery: when a retry is coming, it records the verdict, and a terminal
+      // `unresolved` written now would be the first verdict and win over the retry's real one.
+      if (options.finalAttempt === false) {
+        throw error;
+      }
       const reason = error instanceof Error ? error.message : 'unknown error';
       try {
         await this.deps.runs.finish(request.runId, 'unresolved', reason);
@@ -133,7 +142,13 @@ export class RunExecutor {
           type: `stage.${status}`,
           payload: { runId: request.runId, key: spec.key, reason: decision.reason },
         });
-        stages.push({ key: spec.key, action: spec.action, status, decision, detail: decision.reason });
+        stages.push({
+          key: spec.key,
+          action: spec.action,
+          status,
+          decision,
+          detail: decision.reason,
+        });
         ok = false;
         break;
       }
@@ -189,7 +204,8 @@ export class RunExecutor {
         // "no" is not the same as one that never answered. Without a declaration the previous rule
         // applies unchanged, so every existing stage behaves exactly as before.
         const declared = error instanceof StageOutcome ? error.outcome : undefined;
-        const outcome: 'failed' | 'unresolved' = declared ?? (spec.retrySafe === true ? 'failed' : 'unresolved');
+        const outcome: 'failed' | 'unresolved' =
+          declared ?? (spec.retrySafe === true ? 'failed' : 'unresolved');
         stageSpan.setError(reason);
         stageSpan.end();
         if (outcome === 'failed') {
@@ -209,7 +225,13 @@ export class RunExecutor {
             type: 'stage.failed',
             payload: { runId: request.runId, key: spec.key, detail: reason },
           });
-          stages.push({ key: spec.key, action: spec.action, status: 'failed', decision, detail: reason });
+          stages.push({
+            key: spec.key,
+            action: spec.action,
+            status: 'failed',
+            decision,
+            detail: reason,
+          });
         } else {
           // The body may have applied an effect before throwing, so the claim stays and nothing retries
           // it blindly. Calling this `failed` would assert that no effect was applied, which the
@@ -217,7 +239,9 @@ export class RunExecutor {
           // without a declaration takes the `failed` branch above), so only a declaration of
           // `unresolved` reads the reason bare.
           const detail =
-            declared !== undefined ? reason : `body failed and the stage is not declared retrySafe: ${reason}`;
+            declared !== undefined
+              ? reason
+              : `body failed and the stage is not declared retrySafe: ${reason}`;
           await this.deps.eventLog.append({
             actor: request.actor,
             type: 'stage.unresolved',
@@ -228,7 +252,13 @@ export class RunExecutor {
               note: 'the body failed; whether it applied an effect is unknown, so no retry is attempted',
             },
           });
-          stages.push({ key: spec.key, action: spec.action, status: 'unresolved', decision, detail });
+          stages.push({
+            key: spec.key,
+            action: spec.action,
+            status: 'unresolved',
+            decision,
+            detail,
+          });
         }
         ok = false;
         break;
@@ -380,7 +410,9 @@ export class RunExecutor {
     if (spec.provenanceId === undefined) {
       return 'untrusted';
     }
-    return (await this.deps.resolveProvenance(spec.provenanceId)) === 'trusted' ? 'trusted' : 'untrusted';
+    return (await this.deps.resolveProvenance(spec.provenanceId)) === 'trusted'
+      ? 'trusted'
+      : 'untrusted';
   }
 
   private async runStageBody(request: RunRequest, spec: StageSpec, span: Span): Promise<string> {
@@ -398,14 +430,18 @@ export class RunExecutor {
       span.setAttribute('mesh.reviewer', outcome.reviewerId);
       span.setAttribute('mesh.review.score', outcome.score);
       if (!outcome.accepted) {
-        throw new Error(`adversarial review rejected '${spec.key}' (score ${outcome.score.toFixed(3)})`);
+        throw new Error(
+          `adversarial review rejected '${spec.key}' (score ${outcome.score.toFixed(3)})`,
+        );
       }
       return `${outcome.producerId} -> ${outcome.reviewerId} (score ${outcome.score.toFixed(3)})`;
     }
 
     // Own-property lookup only: a stage keyed 'constructor' or 'toString' would otherwise resolve
     // through the prototype chain to a truthy non-handler and run it as if it were wired.
-    const handler = Object.hasOwn(this.deps.handlers, spec.key) ? this.deps.handlers[spec.key] : undefined;
+    const handler = Object.hasOwn(this.deps.handlers, spec.key)
+      ? this.deps.handlers[spec.key]
+      : undefined;
     if (handler === undefined) {
       throw new Error(`no handler for stage '${spec.key}'`);
     }

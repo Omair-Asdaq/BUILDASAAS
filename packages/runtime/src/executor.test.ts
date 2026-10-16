@@ -5,7 +5,13 @@ import { Tracer } from '@buildasaas/observability';
 import type { Trace } from '@buildasaas/observability';
 import type { TrustLabel } from '@buildasaas/shared-types';
 
-import { InMemoryEffectLedger, InMemoryEventSink, InMemoryRunStore, NO_PROVENANCE, RunExecutor } from './index.js';
+import {
+  InMemoryEffectLedger,
+  InMemoryEventSink,
+  InMemoryRunStore,
+  NO_PROVENANCE,
+  RunExecutor,
+} from './index.js';
 import { StageOutcome } from './stage-outcome.js';
 import type { EffectLedger, MeshOrchestrator, RunRequest, StageHandler } from './index.js';
 
@@ -54,7 +60,11 @@ describe('run executor', () => {
 
     const result = await exec.execute(request);
     expect(result.status).toBe('succeeded');
-    expect(result.stages[0]).toMatchObject({ key: 'scaffold', status: 'succeeded', detail: 'scaffolded' });
+    expect(result.stages[0]).toMatchObject({
+      key: 'scaffold',
+      status: 'succeeded',
+      detail: 'scaffolded',
+    });
     expect(sink.types()).toEqual(['run.started', 'stage.succeeded', 'run.finished']);
   });
 
@@ -130,7 +140,10 @@ describe('run executor', () => {
 });
 
 describe('run executor memory wiring (G1)', () => {
-  function memoryExecutor(memory: MemoryGovernor): { executor: RunExecutor; sink: InMemoryEventSink } {
+  function memoryExecutor(memory: MemoryGovernor): {
+    executor: RunExecutor;
+    sink: InMemoryEventSink;
+  } {
     const sink = new InMemoryEventSink();
     return {
       sink,
@@ -154,11 +167,18 @@ describe('run executor memory wiring (G1)', () => {
 
     const result = await exec.execute(request);
     expect(result.status).toBe('succeeded');
-    expect(sink.types()).toEqual(['run.started', 'memory.retrieved', 'stage.succeeded', 'run.finished']);
+    expect(sink.types()).toEqual([
+      'run.started',
+      'memory.retrieved',
+      'stage.succeeded',
+      'run.finished',
+    ]);
   });
 
   it('continues the run when retrieval fails (advisory)', async () => {
-    const broken = { retrieve: () => Promise.reject(new Error('memory down')) } as unknown as MemoryGovernor;
+    const broken = {
+      retrieve: () => Promise.reject(new Error('memory down')),
+    } as unknown as MemoryGovernor;
     const { executor: exec, sink } = memoryExecutor(broken);
 
     const result = await exec.execute(request);
@@ -345,5 +365,34 @@ describe('executor infrastructure failures', () => {
     const rootSpan = tracer.trace?.spans().find((record) => record.name === 'workflow');
     expect(rootSpan?.end).not.toBeNull();
     expect(rootSpan?.durationMs).not.toBeNull();
+  });
+
+  it('leaves the run open when a redelivery will follow, so the retry records the verdict', async () => {
+    const runs = new InMemoryRunStore();
+    let failClaim = true;
+    const ledger: EffectLedger = {
+      claim: () =>
+        failClaim ? Promise.reject(new Error('ledger blip')) : Promise.resolve('claimed' as const),
+      complete: () => Promise.resolve(),
+      release: () => Promise.resolve(),
+    };
+    const exec = new RunExecutor({
+      tracer: new CapturingTracer(),
+      policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }),
+      eventLog: new InMemoryEventSink(),
+      effects: ledger,
+      runs,
+      handlers: { scaffold: handler('scaffolded') },
+      resolveProvenance: NO_PROVENANCE,
+    });
+
+    await expect(exec.execute(request, { attempt: 0, finalAttempt: false })).rejects.toThrow(
+      'ledger blip',
+    );
+    expect(runs.runs.get('run-1')?.status).not.toBe('unresolved');
+
+    failClaim = false;
+    await exec.execute(request, { attempt: 1, finalAttempt: true });
+    expect(runs.runs.get('run-1')?.status).toBe('succeeded');
   });
 });

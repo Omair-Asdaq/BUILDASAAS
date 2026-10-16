@@ -284,7 +284,12 @@ export interface WorkerOptions {
 
 export function createWorker<TRequest = unknown>(
   redisUrl: string,
-  processor: (data: WorkflowJobData<TRequest>, jobName: string, attempt: number) => Promise<void>,
+  processor: (
+    data: WorkflowJobData<TRequest>,
+    jobName: string,
+    attempt: number,
+    maxAttempts: number,
+  ) => Promise<void>,
   options: WorkerOptions = {},
 ): Worker<WorkflowJobData<TRequest>> {
   let breakerRedis: Redis;
@@ -316,7 +321,7 @@ export function createWorker<TRequest = unknown>(
       try {
         // The delivery number is passed through so the executor can record it: without it a
         // redelivery is indistinguishable from a second run in the audit trail (R57).
-        await processor(job.data, job.name, job.attemptsMade);
+        await processor(job.data, job.name, job.attemptsMade, job.opts.attempts ?? 1);
         await breaker.succeeded(job.name);
       } catch (error) {
         // Counted once per job, on its last delivery: every run shares the job name, so counting

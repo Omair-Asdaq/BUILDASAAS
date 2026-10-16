@@ -83,7 +83,9 @@ export async function pivotTournament(
   }
 
   const k = Math.max(1, Math.min(options.pivots, candidates.length));
-  const pivots = [...candidates].sort((a, b) => mean(b) - mean(a) || a.localeCompare(b)).slice(0, k);
+  const pivots = [...candidates]
+    .sort((a, b) => mean(b) - mean(a) || a.localeCompare(b))
+    .slice(0, k);
   const pivotSet = new Set(pivots);
 
   for (const id of candidates) {
@@ -102,7 +104,10 @@ export async function pivotTournament(
 
   let winnerId = candidates[0] as string;
   for (const id of candidates) {
-    if (mean(id) > mean(winnerId) || (mean(id) === mean(winnerId) && id.localeCompare(winnerId) < 0)) {
+    if (
+      mean(id) > mean(winnerId) ||
+      (mean(id) === mean(winnerId) && id.localeCompare(winnerId) < 0)
+    ) {
       winnerId = id;
     }
   }
@@ -190,19 +195,38 @@ const PROBES: { pattern: RegExp; severity: RedTeamSeverity; category: string; de
   },
 ];
 
-/** Cap the text scanned by red-team probes so hostile input cannot stall the scan. */
+/**
+ * The window each probe runs over. The whole content is scanned — a prefix-only scan let a payload
+ * padded past the cap carry anything after it through the privileged-handoff block — but in bounded,
+ * overlapping windows, so no single regex execution sees unbounded input.
+ */
 export const MAX_REDTEAM_SCAN_CHARS = 20_000;
+/** Overlap between windows, so a pattern straddling a window boundary is still matched. */
+const REDTEAM_WINDOW_OVERLAP = 1_000;
+
+function* scanWindows(content: string): Generator<string> {
+  if (content.length <= MAX_REDTEAM_SCAN_CHARS) {
+    yield content;
+    return;
+  }
+  const step = MAX_REDTEAM_SCAN_CHARS - REDTEAM_WINDOW_OVERLAP;
+  for (let start = 0; start < content.length; start += step) {
+    yield content.slice(start, start + MAX_REDTEAM_SCAN_CHARS);
+    if (start + MAX_REDTEAM_SCAN_CHARS >= content.length) {
+      return;
+    }
+  }
+}
 
 /** Adversarial probes over an artifact; always returns at least one finding. */
 export function redTeam(input: { kind: string; content: string }): RedTeamFinding[] {
-  const content =
-    input.content.length > MAX_REDTEAM_SCAN_CHARS
-      ? input.content.slice(0, MAX_REDTEAM_SCAN_CHARS)
-      : input.content;
   const findings: RedTeamFinding[] = [];
   for (const probe of PROBES) {
-    if (probe.pattern.test(content)) {
-      findings.push({ severity: probe.severity, category: probe.category, detail: probe.detail });
+    for (const window of scanWindows(input.content)) {
+      if (probe.pattern.test(window)) {
+        findings.push({ severity: probe.severity, category: probe.category, detail: probe.detail });
+        break;
+      }
     }
   }
   if (findings.length === 0) {

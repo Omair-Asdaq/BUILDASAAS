@@ -96,14 +96,20 @@ export function stageOutcomeFor(record: DeploymentRecord): { detail: string } {
         'failed',
         `deployment ${record.deploymentId} failed: ${record.reason ?? 'no reason recorded'}`,
       );
-    case 'rejected':
     case 'blocked':
+      // Waiting on a human approval: not a failure (DeploymentState says so), and the run must stay
+      // resumable once the approval lands. `unresolved` is the executor's reading of a blocked stage.
+      throw new StageOutcome(
+        'unresolved',
+        `deployment ${record.deploymentId} is blocked awaiting approval: ${record.reason ?? 'no reason recorded'}`,
+      );
+    case 'rejected':
       // Definite: the environment was never touched. A plain `Error` would be classified by the
       // executor from `retrySafe`, and a non-retry-safe stage would be reported `unresolved` — but a
       // refusal is a definite negative, so it is declared `failed` rather than left to inference.
       throw new StageOutcome(
         'failed',
-        `deployment ${record.deploymentId} was ${record.state}: ${record.reason ?? 'no reason recorded'}`,
+        `deployment ${record.deploymentId} was rejected: ${record.reason ?? 'no reason recorded'}`,
       );
     default:
       throw new StageOutcome(
@@ -113,10 +119,7 @@ export function stageOutcomeFor(record: DeploymentRecord): { detail: string } {
   }
 }
 
-function buildRequest(
-  context: StageContext,
-  options: DeploymentHandlerOptions,
-): DeploymentRequest {
+function buildRequest(context: StageContext, options: DeploymentHandlerOptions): DeploymentRequest {
   const params = context.params;
   const environment = requireString(params, 'environment', context.stageKey);
   if (!(ENVIRONMENTS as readonly string[]).includes(environment)) {

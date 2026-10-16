@@ -57,9 +57,9 @@ describe('policy engine', () => {
       allowedActions: ['model_call'],
       budget: { remainingUsd: 1, remainingTokens: 100 },
     });
-    expect(engine.authorize({ ...base, action: 'model_call', context: { spendUsd: 2 } }).result).toBe(
-      'deny',
-    );
+    expect(
+      engine.authorize({ ...base, action: 'model_call', context: { spendUsd: 2 } }).result,
+    ).toBe('deny');
     expect(
       engine.authorize({
         ...base,
@@ -87,9 +87,29 @@ describe('policy engine', () => {
     });
     expect(spend.authorize({ ...base, action: 'model_call' }).result).toBe('deny');
 
-    const deploy = new PolicyEngine({ allowedActions: ['deploy'], breakers: { pauseDeploy: true } });
+    const deploy = new PolicyEngine({
+      allowedActions: ['deploy'],
+      breakers: { pauseDeploy: true },
+    });
     expect(
       deploy.authorize({ ...base, action: 'deploy', context: { trustLabel: 'trusted' } }).result,
+    ).toBe('deny');
+
+    // Human-only mode only tightens: a pause, the allowlist or the budget still refuses outright,
+    // rather than becoming an approval that one recorded decision would unlock.
+    const pausedHumanOnly = new PolicyEngine({
+      allowedActions: ['deploy'],
+      breakers: { humanOnly: true, pauseDeploy: true },
+    });
+    expect(
+      pausedHumanOnly.authorize({ ...base, action: 'deploy', context: { trustLabel: 'trusted' } })
+        .result,
+    ).toBe('deny');
+    expect(
+      new PolicyEngine({ allowedActions: ['read'], breakers: { humanOnly: true } }).authorize({
+        ...base,
+        action: 'write_file',
+      }).result,
     ).toBe('deny');
 
     const open = new PolicyEngine({ allowedActions: ['read'], breakers: { open: true } });

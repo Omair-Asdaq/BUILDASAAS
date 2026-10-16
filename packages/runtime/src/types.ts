@@ -111,6 +111,12 @@ export interface ExecuteOptions {
    * distinguishable from a second run in the audit trail (R57).
    */
   attempt?: number;
+  /**
+   * False when the caller will redeliver this run if it throws. The executor then leaves the run open
+   * on a throw instead of recording `unresolved`: the run store keeps the first verdict, so closing
+   * it here would make a successful retry unable to record its real outcome. Defaults to true.
+   */
+  finalAttempt?: boolean;
 }
 
 /** Minimal append-only sink; `PostgresEventLog` satisfies this structurally. */
