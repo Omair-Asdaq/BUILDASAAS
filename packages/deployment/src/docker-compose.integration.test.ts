@@ -32,6 +32,9 @@ let workdir = '';
 
 /** The image's content digest (its id, without `sha256:`): the provider verifies identity by it. */
 function imageDigest(image: string): string {
+  // Pulled first: the digest is read before compose would pull the image itself, and a runner that
+  // has not provisioned it yet has nothing to inspect.
+  spawnSync('docker', ['pull', '--quiet', image], { stdio: 'ignore' });
   const inspected = spawnSync('docker', ['image', 'inspect', '--format', '{{.Id}}', image], {
     encoding: 'utf8',
   });
@@ -93,7 +96,7 @@ describe.skipIf(!enabled)('docker compose provider <-> docker', () => {
       project,
       behaviouralCheck: ['sh', '-c', 'echo ok'],
     });
-  }, 60_000);
+  }, 180_000);
 
   afterAll(() => {
     docker([

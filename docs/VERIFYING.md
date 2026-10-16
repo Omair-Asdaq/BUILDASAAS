@@ -111,7 +111,7 @@ over a global count.
 `LIVE_ACCEPTANCE_DOCKER` is in `turbo.json`'s `globalEnv` for the same reason `DEPLOYMENT_DOCKER` is: a
 cached test result must not be replayed as if the gate had run.
 
-What remains unproven is the **runner**, not the commands: the GitHub-hosted environment, its Node 20
+What remains unproven is the **runner**, not the commands: the GitHub-hosted environment, its Node 24
 toolchain (a local machine is likely to be newer), the `services:` container provisioning, and the
 `actions/*` steps themselves. The commands are verified; the machinery that executes them is not.
 
