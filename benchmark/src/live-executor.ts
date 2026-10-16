@@ -2,6 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { InMemoryKnowledgeStore, MemoryGovernor, lessonItem } from '@buildasaas/memory';
+import type { Lesson } from '@buildasaas/memory';
+
 import {
   AnthropicAdapter,
   DefaultModelGateway,
@@ -193,6 +196,12 @@ export interface LiveExecutorOptions {
   runner?: SandboxRunner;
   /** Wired only when supplied; the record states whether memory actually ran. */
   memory?: AgentPathDeps['memory'];
+  /**
+   * The frozen, validated lessons a configuration with memory starts every run from (`LIVE_LESSONS`).
+   * Each run gets a **fresh** store seeded with them, so nothing one run writes reaches another: the
+   * repeats stay independent, and no test-split outcome can feed back into memory.
+   */
+  lessons?: readonly Lesson[];
   /**
    * Wired only when supplied: an exhausted revision loop hands the decision to a human here instead of
    * deciding for one. Absent — which is how every benchmark run runs — the loop declares `unresolved`.
@@ -840,6 +849,56 @@ export interface LiveRunParts {
   acceptanceCommand: string[];
   acceptanceImage?: string;
   acceptanceTimeoutMs: number;
+  lessons: Lesson[];
+}
+
+/** A memory over a fresh in-memory store holding exactly these lessons. */
+async function seededMemory(lessons: readonly Lesson[], now: () => number): Promise<MemoryGovernor> {
+  const store = new InMemoryKnowledgeStore();
+  for (const lesson of lessons) {
+    await store.saveItem(lessonItem(lesson));
+  }
+  return new MemoryGovernor({ store, now });
+}
+
+/**
+ * The frozen lesson file `LIVE_LESSONS` names: a JSON array of validated lessons (written by `train`
+ * from **dev** traces only). Unset means no lessons — memory still runs, it just knows nothing yet. A
+ * file that does not parse, or a lesson missing a field, is refused rather than partly loaded.
+ */
+export function loadLessons(env: NodeJS.ProcessEnv): Lesson[] {
+  const path = (env.LIVE_LESSONS ?? '').trim();
+  if (path === '') {
+    return [];
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(path, 'utf8'));
+  } catch (error) {
+    throw new Error(`LIVE_LESSONS: ${path} is not a readable JSON file (${error instanceof Error ? error.message : String(error)})`);
+  }
+  if (!Array.isArray(parsed)) {
+    throw new Error('LIVE_LESSONS must hold a JSON array of lessons');
+  }
+  return parsed.map((entry, index) => {
+    const lesson = (entry ?? {}) as Partial<Record<keyof Lesson, unknown>>;
+    for (const field of ['id', 'statement', 'topic', 'source', 'validatedAt'] as const) {
+      if (typeof lesson[field] !== 'string' || (lesson[field]).trim() === '') {
+        throw new Error(`LIVE_LESSONS: lesson ${String(index + 1)} has no ${field}`);
+      }
+    }
+    return {
+      id: lesson.id as string,
+      statement: lesson.statement as string,
+      topic: lesson.topic as string,
+      source: lesson.source as string,
+      validatedAt: lesson.validatedAt as string,
+      ...(Array.isArray(lesson.tags) ? { tags: lesson.tags.filter((tag): tag is string => typeof tag === 'string') } : {}),
+      ...(Array.isArray(lesson.evidence)
+        ? { evidence: lesson.evidence.filter((item): item is string => typeof item === 'string') }
+        : {}),
+    };
+  });
 }
 
 export function liveRunParts(env: NodeJS.ProcessEnv, options: { needsReviewerRoute: boolean }): LiveRunParts {
@@ -863,6 +922,7 @@ export function liveRunParts(env: NodeJS.ProcessEnv, options: { needsReviewerRou
     acceptanceCommand: parseCommand(env, 'LIVE_ACCEPTANCE_COMMAND'),
     acceptanceTimeoutMs: positiveInteger(env, 'LIVE_ACCEPTANCE_TIMEOUT_MS', ACCEPTANCE_TIMEOUT_MS),
     ...(acceptanceImage === '' ? {} : { acceptanceImage }),
+    lessons: loadLessons(env),
   };
 }
 
@@ -965,7 +1025,9 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
     const coderSlot: PathModelSlot = { family: options.coder.family, tier: 'L', model: coder };
     const reviewerSlot: PathModelSlot = { family: reviewerRoute.family, tier: 'L', model: reviewer };
 
-    const memory = configuration.memory ? options.memory : undefined;
+    const memory = configuration.memory
+      ? (options.memory ?? (await seededMemory(options.lessons ?? [], now)))
+      : undefined;
     const runId = runKey(task.manifest.id, configuration.id, repeat);
     const workspace = new FileWorkspace(workspaceDir, join(runRoot, 'snapshot'), { root: options.root });
     const configuredPolicy = configuration.governanceGate ? createGatedAuthorizer() : AUTHORISE_ALL;

@@ -300,6 +300,31 @@ describe('the hidden acceptance suite is unreachable to the agent', () => {
     }
   });
 
+  it('gives a configuration with memory the frozen lessons, and A none of them', async () => {
+    const lessons = [
+      {
+        id: 'lesson-1',
+        statement: 'Follow the fixture brief exactly; keep its existing exports.',
+        topic: 'module',
+        source: 'benchmark-training:dev',
+        validatedAt: '2026-10-17T00:00:00.000Z',
+      },
+    ];
+    for (const id of ['A', 'C'] as const) {
+      const { task } = corpus();
+      const seen: Seen[] = [];
+      const record = await run(options({ transport: fakeModel(seen), lessons }), task, configuration(id));
+      const coder = seen.find((request) => request.body.includes('implementation agent'));
+      if (id === 'C') {
+        expect(coder?.body).toContain('Follow the fixture brief exactly');
+        expect(record.memoryEnabled).toBe(true);
+      } else {
+        expect(coder?.body).not.toContain('Follow the fixture brief exactly');
+        expect(record.memoryEnabled).toBe(false);
+      }
+    }
+  });
+
   it('applies the acceptance suite only when the scorer runs, after the executor returned', async () => {
     const { root, task } = corpus();
     const settings = options({ root });

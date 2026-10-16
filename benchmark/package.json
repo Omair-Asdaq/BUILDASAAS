@@ -25,6 +25,7 @@
   },
   "dependencies": {
     "@buildasaas/approvals": "workspace:*",
+    "@buildasaas/memory": "workspace:*",
     "@buildasaas/model-gateway": "workspace:*",
     "@buildasaas/runtime": "workspace:*",
     "@buildasaas/sandbox": "workspace:*"

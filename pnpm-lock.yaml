@@ -350,6 +350,9 @@ importers:
       '@buildasaas/approvals':
         specifier: workspace:*
         version: link:../packages/approvals
+      '@buildasaas/memory':
+        specifier: workspace:*
+        version: link:../packages/memory
       '@buildasaas/model-gateway':
         specifier: workspace:*
         version: link:../packages/model-gateway
