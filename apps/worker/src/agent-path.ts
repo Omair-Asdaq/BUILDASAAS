@@ -22,7 +22,7 @@ import type {
   Transport,
 } from '@buildasaas/model-gateway';
 import type { SandboxRunner } from '@buildasaas/sandbox';
-import { FileWorkspace, buildAgentPath } from '@buildasaas/runtime';
+import { FileWorkspace, buildAgentPath, checkFailureReason } from '@buildasaas/runtime';
 import type {
   AcceptancePort,
   AgentPathCheck,
@@ -359,7 +359,8 @@ export class SandboxAcceptance implements AcceptancePort {
               status: 'failed',
               detail: result.timedOut
                 ? `${check.name} timed out`
-                : result.stderr.trim() || `exited ${result.exitCode}`,
+                : // stdout too: a test runner reports its failures there, not on stderr.
+                  checkFailureReason(result),
             },
       );
     }

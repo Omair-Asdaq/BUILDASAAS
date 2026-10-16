@@ -112,7 +112,7 @@ class FakeAcceptance implements AcceptancePort {
 }
 
 class FakeApprovals implements ApprovalHandoff {
-  readonly raised: { operations: string[]; gateKey: string }[] = [];
+  readonly raised: { operations: string[]; gateKey: string; evidence: string[] }[] = [];
   constructor(
     private readonly outcome: 'approved' | 'denied' | 'edited' | 'escalated' = 'denied',
   ) {}
@@ -122,8 +122,13 @@ class FakeApprovals implements ApprovalHandoff {
     stageId: string;
     gateKey: string;
     operations: string[];
+    evidence?: string[];
   }): Promise<{ record: { outcome: 'approved' | 'denied' | 'edited' | 'escalated' } }> {
-    this.raised.push({ operations: input.operations, gateKey: input.gateKey });
+    this.raised.push({
+      operations: input.operations,
+      gateKey: input.gateKey,
+      evidence: input.evidence ?? [],
+    });
     return Promise.resolve({ record: { outcome: this.outcome } });
   }
 }
@@ -332,6 +337,8 @@ describe('the revision loop', () => {
     const revisionPrompt = coder.prompts.find((prompt) => prompt.includes('Findings to address'));
     expect(revisionPrompt).toBeDefined();
     expect(revisionPrompt).toContain('did not pass');
+    // ...and *which* check failed, with its own output: the summary alone gives nothing to fix.
+    expect(revisionPrompt).toContain('acceptance:export failed: expected 2, got 3');
   });
 
   it('records each rejected attempt as negative knowledge, then hands off unresolved', async () => {
@@ -372,6 +379,8 @@ describe('the revision loop', () => {
     expect(approvals.raised[0]?.operations[0]).toMatch(
       /accept the last candidate of run run-path despite failing/,
     );
+    // The operator is shown what did not pass, not only that something did not.
+    expect(approvals.raised[0]?.evidence).toContain('acceptance:export failed: expected 2, got 3');
   });
 
   it('returns the candidate when a human accepts the handoff', async () => {

@@ -643,4 +643,24 @@ describe('the acceptance leg', () => {
     );
     expect((await acceptance.results())[0]?.status).toBe('failed');
   });
+
+  it('names the cause a test runner printed on stdout, not only the exit code', async () => {
+    const runner: SandboxRunner = {
+      run: () =>
+        Promise.resolve({
+          exitCode: 1,
+          stdout: 'not ok 1 - add\n  4 !== 5',
+          stderr: '',
+          timedOut: false,
+          durationMs: 1,
+        }),
+    };
+    const acceptance = new SandboxAcceptance(
+      runner,
+      'node:20',
+      [{ name: 'export', command: ['node', '--test'] }],
+      workspace,
+    );
+    expect((await acceptance.results())[0]?.detail).toContain('4 !== 5');
+  });
 });

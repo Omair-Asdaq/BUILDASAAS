@@ -200,6 +200,30 @@ interface Candidate {
   files: WorkspaceChange[];
 }
 
+/** How much of one failing check's output is carried into a finding (the coder's next prompt). */
+const FINDING_DETAIL_MAX_CHARS = 2_000;
+/** How much of one failing check's output is shown to the operator deciding an exhausted run. */
+const APPROVAL_DETAIL_MAX_CHARS = 400;
+
+/**
+ * What did not pass, check by check: the summary, then each failing or skipped check with its own
+ * output. The summary alone ("2 of 2 check(s) did not pass") tells a reviser nothing to fix and an
+ * operator nothing to decide on. The output is the candidate's own (untrusted) and is bounded.
+ */
+function failingChecks(evidence: TestEvidence, maxChars: number): string[] {
+  return [
+    evidence.detail,
+    ...evidence.checks
+      .filter((check) => check.status !== 'passed')
+      .map((check) => {
+        const detail = check.detail.trim();
+        const bounded =
+          detail.length > maxChars ? `${detail.slice(0, maxChars)}… (truncated)` : detail;
+        return `${check.name} ${check.status}: ${bounded}`;
+      }),
+  ];
+}
+
 /** The state one run's path carries between stages: the plan, the baseline, the evidence. */
 interface Session {
   plan: string;
@@ -786,7 +810,8 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
           };
         }
 
-        findings = verdict === null ? [evidence.detail] : verdict.findings;
+        findings =
+          verdict === null ? failingChecks(evidence, FINDING_DETAIL_MAX_CHARS) : verdict.findings;
         await recordFailure(candidate, evidence, verdict);
       }
 
@@ -802,7 +827,13 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
           stageId: 'code',
           gateKey: 'agent_path.revision_exhausted',
           operations,
-          evidence: [session.evidence?.detail ?? 'no test evidence'],
+          evidence:
+            session.evidence === null
+              ? ['no test evidence']
+              : [
+                  ...failingChecks(session.evidence, APPROVAL_DETAIL_MAX_CHARS),
+                  ...(session.verdict === null ? [] : [`review ${session.verdict.detail}`]),
+                ],
         });
         if (raised.record.outcome === 'approved') {
           // Record the acceptance on the session so the later stages short-circuit: the candidate
