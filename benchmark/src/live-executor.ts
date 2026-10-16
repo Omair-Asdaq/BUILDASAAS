@@ -42,6 +42,7 @@ import {
 import type {
   AcceptancePort,
   AgentPathCheck,
+  AgentPathQa,
   AgentPathDeps,
   Authorizer,
   CheckResult,
@@ -196,6 +197,8 @@ export interface LiveExecutorOptions {
   runner?: SandboxRunner;
   /** Wired only when supplied; the record states whether memory actually ran. */
   memory?: AgentPathDeps['memory'];
+  /** The QA specialist a configuration with QA uses (`QA_DEFAULTS` unless `LIVE_QA_COMMAND` says otherwise). */
+  qa?: AgentPathQa;
   /**
    * The frozen, validated lessons a configuration with memory starts every run from (`LIVE_LESSONS`).
    * Each run gets a **fresh** store seeded with them, so nothing one run writes reaches another: the
@@ -850,7 +853,20 @@ export interface LiveRunParts {
   acceptanceImage?: string;
   acceptanceTimeoutMs: number;
   lessons: Lesson[];
+  qa: AgentPathQa;
 }
+
+/**
+ * The QA specialist in the acceptance image: a vitest file the image's runner picks up (it includes
+ * `*.acceptance.ts` only), which the build check skips (`check.mjs` does not typecheck test files).
+ */
+export const QA_DEFAULTS: AgentPathQa = {
+  path: 'qa/spec.acceptance.ts',
+  command: ['node', '/opt/acceptance/run.mjs', 'qa/spec.acceptance.ts'],
+  guidance:
+    "Write TypeScript for vitest: import { describe, it, expect } from 'vitest'. Import the code under test " +
+    "with a relative path ending in .js (for src/total.ts write '../src/total.js'). Use only the vitest API.",
+};
 
 /** A memory over a fresh in-memory store holding exactly these lessons. */
 async function seededMemory(lessons: readonly Lesson[], now: () => number): Promise<MemoryGovernor> {
@@ -923,6 +939,7 @@ export function liveRunParts(env: NodeJS.ProcessEnv, options: { needsReviewerRou
     acceptanceTimeoutMs: positiveInteger(env, 'LIVE_ACCEPTANCE_TIMEOUT_MS', ACCEPTANCE_TIMEOUT_MS),
     ...(acceptanceImage === '' ? {} : { acceptanceImage }),
     lessons: loadLessons(env),
+    qa: (env.LIVE_QA_COMMAND ?? '').trim() === '' ? QA_DEFAULTS : { ...QA_DEFAULTS, command: parseCommand(env, 'LIVE_QA_COMMAND') },
   };
 }
 
@@ -1084,6 +1101,7 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
             // The tester's checks run inside the run's own tree: the agent path mounts this at
             // `/workspace` rather than leaving a check to scan the image's directory.
             workspacePath: workspaceDir,
+            ...(configuration.qa ? { qa: options.qa ?? QA_DEFAULTS } : {}),
           },
           runId,
           actor: `benchmark:${configuration.id}`,

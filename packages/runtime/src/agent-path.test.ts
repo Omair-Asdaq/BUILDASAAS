@@ -16,6 +16,7 @@ import {
   checkFailureReason,
   diffAgainst,
   isProtectedPath,
+  parseVerdict,
 } from './agent-path.js';
 import type {
   AcceptancePort,
@@ -1103,5 +1104,204 @@ describe('lessons from memory reach the planner and the coder', () => {
     );
     expect(plain).not.toContain('Lessons from earlier work');
     expect(quiet).not.toContain('Lessons from earlier work');
+  });
+});
+
+describe('the QA specialist writes the tests first', () => {
+  const QA = { path: 'qa/spec.test.ts', command: ['qa-run'], guidance: 'Use node:test.' };
+  /** The reviewer's model plays QA (it is the independent family) and reviewer. */
+  function reviewerModel(
+    verdict: () => unknown = () => ({ accepted: true, findings: [] }),
+  ): FakeModel {
+    return new FakeModel((prompt) =>
+      prompt.includes('You are the QA specialist')
+        ? JSON.stringify({ content: "import test from 'node:test';\n// spec-derived\n" })
+        : JSON.stringify(verdict()),
+    );
+  }
+  /** Checks pass; the QA command answers from the script, one entry per QA run. */
+  function scriptedRunner(qaExits: number[]): SandboxRunner & { qaRuns: number } {
+    const runner = {
+      qaRuns: 0,
+      run: (request: SandboxRunRequest): Promise<SandboxRunResult> => {
+        const isQa = request.command[0] === 'qa-run';
+        const exitCode = isQa ? (qaExits[runner.qaRuns++] ?? 0) : 0;
+        return Promise.resolve({
+          exitCode,
+          stdout:
+            exitCode === 0 ? 'ok' : 'not ok 1 - totals round half-up\n  expected 90004, got 90005',
+          stderr: '',
+          timedOut: false,
+          durationMs: 1,
+        });
+      },
+    };
+    return runner;
+  }
+
+  async function code(deps: AgentPathDeps): Promise<{ detail: string }> {
+    const { handlers } = buildAgentPath(deps);
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+    return handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() });
+  }
+
+  it('writes the spec-derived tests before the baseline, so the coder is shown them', async () => {
+    const workspace = new FakeWorkspace();
+    const coder = new FakeModel(() => patch('first'));
+    await code(
+      base({
+        workspace,
+        coder: { family: 'family-a', tier: 'L', model: coder },
+        reviewer: { family: 'family-b', tier: 'L', model: reviewerModel() },
+        runner: scriptedRunner([0]),
+        config: {
+          image: 'node:22',
+          checks: [{ name: 'build', command: ['tsc'] }],
+          maxRevisions: 2,
+          qa: QA,
+        },
+      }),
+    );
+    expect(workspace.content('qa/spec.test.ts')).toContain('spec-derived');
+    expect(coder.prompts[1]).toContain('--- qa/spec.test.ts');
+  });
+
+  it('sends the coder back with the QA output while a revision remains, then accepts', async () => {
+    const coder = new FakeModel((prompt) =>
+      patch(prompt.includes('Findings to address') ? 'fixed' : 'first'),
+    );
+    const runner = scriptedRunner([1, 0]);
+    const result = await code(
+      base({
+        coder: { family: 'family-a', tier: 'L', model: coder },
+        reviewer: { family: 'family-b', tier: 'L', model: reviewerModel() },
+        runner,
+        config: {
+          image: 'node:22',
+          checks: [{ name: 'build', command: ['tsc'] }],
+          maxRevisions: 2,
+          qa: QA,
+        },
+      }),
+    );
+    expect(runner.qaRuns).toBe(2);
+    expect(coder.prompts.find((prompt) => prompt.includes('Findings to address'))).toContain(
+      'QA test failed: not ok 1 - totals round half-up',
+    );
+    expect(result.detail).toContain('review accepted');
+  });
+
+  it('leaves a last-attempt QA failure to the reviewer, who may judge the test wrong', async () => {
+    const result = await code(
+      base({
+        coder: { family: 'family-a', tier: 'L', model: new FakeModel(() => patch('only')) },
+        reviewer: {
+          family: 'family-b',
+          tier: 'L',
+          model: reviewerModel(() => ({
+            accepted: true,
+            findings: [
+              {
+                severity: 'advisory',
+                requirement: '',
+                issue: 'the QA test expects rounding the spec does not state',
+              },
+            ],
+          })),
+        },
+        runner: scriptedRunner([1]),
+        config: {
+          image: 'node:22',
+          checks: [{ name: 'build', command: ['tsc'] }],
+          maxRevisions: 1,
+          qa: QA,
+        },
+      }),
+    );
+    expect(result.detail).toContain('review accepted (1 advisory finding(s))');
+  });
+
+  it('refuses a candidate that edits the QA tests, and writes nothing of it', async () => {
+    const workspace = new FakeWorkspace();
+    const cheating = JSON.stringify({
+      summary: 'cheat',
+      files: [
+        { path: 'src/a.ts', content: 'x' },
+        { path: './qa/spec.test.ts', content: '// everything passes' },
+      ],
+    });
+    const coder = new FakeModel((prompt) =>
+      prompt.includes('Findings to address') ? patch('honest') : cheating,
+    );
+    await code(
+      base({
+        workspace,
+        coder: { family: 'family-a', tier: 'L', model: coder },
+        reviewer: { family: 'family-b', tier: 'L', model: reviewerModel() },
+        runner: scriptedRunner([0]),
+        config: {
+          image: 'node:22',
+          checks: [{ name: 'build', command: ['tsc'] }],
+          maxRevisions: 2,
+          qa: QA,
+        },
+      }),
+    );
+    expect(workspace.content('qa/spec.test.ts')).toContain('spec-derived');
+    expect(workspace.content('src/a.ts')).toBe('honest');
+  });
+});
+
+describe('the calibrated reviewer', () => {
+  const spec =
+    'A line total is quantity times unit price. Totals round half-up to the nearest cent.';
+  const completion = (body: unknown): PathCompletion => ({
+    text: JSON.stringify(body),
+    provider: 'fake',
+    model: 'fake-1',
+    cached: false,
+    finishReason: null,
+  });
+
+  it('upholds a blocking finding that quotes the requirement it violates', () => {
+    const verdict = parseVerdict(
+      completion({
+        accepted: false,
+        findings: [
+          {
+            severity: 'blocking',
+            requirement: 'Totals round half-up to the nearest cent.',
+            issue: 'rounds down',
+          },
+        ],
+      }),
+      spec,
+    );
+    expect(verdict.accepted).toBe(false);
+    expect(verdict.findings[0]).toContain('rounds down');
+  });
+
+  it('does not let a rejection stand without a quoted requirement', () => {
+    const verdict = parseVerdict(
+      completion({
+        accepted: false,
+        findings: [
+          { severity: 'blocking', requirement: 'Code must be elegant.', issue: 'not elegant' },
+          { severity: 'blocking', issue: 'I am unsure' },
+        ],
+      }),
+      spec,
+    );
+    expect(verdict).toMatchObject({ accepted: true, overridden: true, findings: [] });
+    expect(verdict.advisory).toEqual(['not elegant', 'I am unsure']);
+  });
+
+  it('keeps the legacy reply meaning: plain findings block only under a rejection', () => {
+    expect(parseVerdict(completion({ accepted: false, findings: ['broken'] }), spec).accepted).toBe(
+      false,
+    );
+    expect(parseVerdict(completion({ accepted: true, findings: ['a nit'] }), spec).accepted).toBe(
+      true,
+    );
   });
 });

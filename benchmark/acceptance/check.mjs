@@ -23,7 +23,13 @@ function walk(dir) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
       out.push(...walk(full));
-    } else if (entry.name.endsWith('.ts') && !entry.name.endsWith('.d.ts')) {
+    } else if (
+      entry.name.endsWith('.ts') &&
+      !entry.name.endsWith('.d.ts') &&
+      // A spec-derived test (the QA specialist's) is run by vitest, which strips its types; it is not
+      // product code, and a coder that may not edit it must not be blocked by its typing.
+      !entry.name.endsWith('.acceptance.ts')
+    ) {
       out.push(full);
     }
   }

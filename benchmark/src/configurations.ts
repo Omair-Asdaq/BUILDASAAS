@@ -26,6 +26,7 @@ const BASELINES: Readonly<Record<ConfigurationId, Omit<ResolvedConfiguration, 'a
     memory: false,
     independentReviewer: false,
     governanceGate: false,
+    qa: false,
   },
   B: {
     id: 'B',
@@ -35,6 +36,7 @@ const BASELINES: Readonly<Record<ConfigurationId, Omit<ResolvedConfiguration, 'a
     memory: false,
     independentReviewer: false,
     governanceGate: false,
+    qa: false,
   },
   C: {
     id: 'C',
@@ -44,6 +46,7 @@ const BASELINES: Readonly<Record<ConfigurationId, Omit<ResolvedConfiguration, 'a
     memory: true,
     independentReviewer: true,
     governanceGate: true,
+    qa: true,
   },
 };
 
@@ -60,7 +63,7 @@ function describe(config: Omit<ResolvedConfiguration, 'ablations' | 'log'>): str
   return (
     `configuration ${config.id}: ${config.agents} agents, verification ${config.verification}, ` +
     `memory ${config.memory ? 'on' : 'off'}, independent reviewer ${config.independentReviewer ? 'on' : 'off'}, ` +
-    `governance gate ${config.governanceGate ? 'on' : 'off'}`
+    `governance gate ${config.governanceGate ? 'on' : 'off'}, QA ${config.qa ? 'on' : 'off'}`
   );
 }
 
@@ -104,6 +107,10 @@ export function resolveConfiguration(request: ResolveRequest): ResolvedConfigura
     if (ablation === 'no-independent-reviewer') {
       resolved.independentReviewer = false;
       log.push('ablation applied: no-independent-reviewer (the reviewer runs same-family, not independent)');
+    }
+    if (ablation === 'no-qa') {
+      resolved.qa = false;
+      log.push('ablation applied: no-qa (no spec-derived tests are written before coding)');
     }
     if (ablation === 'no-governance-gate') {
       resolved.governanceGate = false;

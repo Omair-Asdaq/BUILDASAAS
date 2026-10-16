@@ -96,6 +96,12 @@ export interface TestEvidence {
   checks: CheckResult[];
   passed: boolean;
   detail: string;
+  /**
+   * The QA specialist's spec-derived tests, when the path has one. Kept apart from `checks`: a failing
+   * QA test sends the coder back while revisions remain, but at the last attempt it is evidence for the
+   * reviewer to weigh — a QA test can itself misread the specification.
+   */
+  qa?: CheckResult;
 }
 
 /**
@@ -151,8 +157,25 @@ export interface AgentPathConfig {
    * the sandbox, with egress to `egressAllowlist` only. The checks that follow still run offline.
    */
   install?: AgentPathInstall;
+  /** The QA specialist (test-first), when the path has one. */
+  qa?: AgentPathQa;
   /** The bounded revision loop's limit — a validated integer, never a literal in the loop. */
   maxRevisions: number;
+}
+
+/**
+ * The QA specialist: before any code is written, it derives one test file from the specification. The
+ * file is part of the baseline, so the coder sees it and every revision keeps it, and the coder may not
+ * change it. It is written by the **reviewer's** model — a different family from the coder's — so the
+ * tests are independent of the implementation they judge.
+ */
+export interface AgentPathQa {
+  /** Where the test file is written, relative to the repository root. */
+  path: string;
+  /** Runs that file in the sandbox; exit 0 means every QA test passed. */
+  command: readonly string[];
+  /** How to write it: the framework and import style the repository's own tests use. */
+  guidance: string;
 }
 
 export interface AgentPathInstall {
@@ -219,7 +242,8 @@ export interface AgentPathRun {
 export const AGENT_PATH_PROMPT_VERSIONS = {
   plan: 'agent-path/plan@3',
   code: 'agent-path/code@4',
-  review: 'agent-path/review@1',
+  review: 'agent-path/review@2',
+  qa: 'agent-path/qa@1',
 } as const;
 const CODE_PROMPT_VERSION = AGENT_PATH_PROMPT_VERSIONS.code;
 const REVIEW_PROMPT_VERSION = AGENT_PATH_PROMPT_VERSIONS.review;
@@ -425,14 +449,59 @@ export function agentPathCodePrompt(input: {
 
 const REVIEW_INSTRUCTIONS = [
   'You are the reviewer. You see the specification, the diff and the test evidence — and nothing else.',
-  'Return ONLY a JSON object of the shape {"accepted": boolean, "findings": string[]}.',
-  'A finding is a concrete reason to reject. Accept only work the evidence supports.',
+  'Return ONLY a JSON object of the shape',
+  '{"accepted": boolean, "findings": [{"severity": "blocking" | "advisory", "requirement": string, "issue": string}]}.',
+  'A finding is "blocking" only when the change violates the specification: "requirement" must then quote,',
+  'word for word, the sentence of the specification it violates. Anything else — style, a possible',
+  'improvement, a doubt you cannot tie to a quoted requirement — is "advisory" and does not block.',
+  'A failing QA test is evidence, not proof: if the test itself contradicts the specification, say so as an',
+  'advisory finding. Accept work the evidence supports; reject only for a blocking finding.',
 ].join('\n');
+
+/** The QA specialist's instruction. */
+function qaInstructions(qa: AgentPathQa): string {
+  return [
+    `You are the QA specialist. Write ONE test file, saved at ${qa.path}, that checks the requirements the`,
+    'specification states explicitly, against the code the implementation will produce. Test only what',
+    'the specification states: never invent behaviour it does not specify, never test private details,',
+    'and import the code under test by its path relative to your test file.',
+    qa.guidance,
+    'Return ONLY a JSON object of the shape {"content": string}: the complete file. No prose outside the JSON.',
+  ].join('\n');
+}
+
+/** The QA specialist's prompt — the run's shared prefix, then its instruction (so it caches too). */
+export function agentPathQaPrompt(input: {
+  spec: string;
+  files: ReadonlyMap<string, string>;
+  qa: AgentPathQa;
+  fenceId?: string;
+  lessons?: string;
+}): string {
+  return [
+    ...sharedPreamble(input.spec, input.files, input.fenceId ?? randomUUID(), input.lessons),
+    '',
+    qaInstructions(input.qa),
+  ].join('\n');
+}
 
 /** One revision's proposal, as the coder returned it. */
 interface Candidate {
   summary: string;
   files: WorkspaceChange[];
+}
+
+/** How much of a failing QA run's output the reviewer is shown. */
+const QA_DETAIL_MAX_CHARS = 1_500;
+
+function clipText(text: string, max: number): string {
+  const trimmed = text.trim();
+  return trimmed.length > max ? `${trimmed.slice(0, max)}… (truncated)` : trimmed;
+}
+
+/** A repository path compared as written by a model: forward slashes, no leading `./`, lower case. */
+function normalisePath(path: string): string {
+  return path.replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase();
 }
 
 /** How much of one failing check's output is carried into a finding (the coder's next prompt). */
@@ -474,6 +543,8 @@ interface Session {
   accepted: boolean;
   /** The lessons memory served this run (rendered), `null` when none; absent until retrieved. */
   lessons?: string | null;
+  /** What the QA specialist did this run; absent until it ran. */
+  qaNote?: string;
 }
 
 function assertRevisions(value: number): number {
@@ -558,15 +629,59 @@ function parseCandidate(completion: PathCompletion): Candidate {
   return { summary, files };
 }
 
-function parseVerdict(completion: PathCompletion): { accepted: boolean; findings: string[] } {
+const normaliseText = (text: string): string => text.replace(/\s+/g, ' ').trim().toLowerCase();
+
+/** A blocking finding's quoted requirement must be found in the specification, and be a real sentence. */
+function citesSpec(requirement: unknown, spec: string): boolean {
+  if (typeof requirement !== 'string') {
+    return false;
+  }
+  const quoted = normaliseText(requirement).replace(/^["'“”]+|["'“”.]+$/g, '');
+  return quoted.length >= 8 && normaliseText(spec).includes(quoted);
+}
+
+export interface CalibratedVerdict {
+  accepted: boolean;
+  /** The blocking findings: each cites the specification (or is a legacy string under a rejection). */
+  findings: string[];
+  advisory: string[];
+  /** The reviewer rejected, but named no blocking finding that cites the specification. */
+  overridden: boolean;
+}
+
+/**
+ * The reviewer's verdict, calibrated. Only a **blocking** finding that quotes the requirement it says
+ * is violated can reject; an uncited one is advisory. Measured before this rule: the reviewer rejected
+ * both revisions of a change whose code passed the hidden acceptance suite, a correct change wrongly
+ * blocked. A legacy reply of plain-string findings keeps its old meaning — they block only when the
+ * reviewer also said `accepted: false`.
+ */
+export function parseVerdict(completion: PathCompletion, spec: string): CalibratedVerdict {
   const parsed = parseJsonObject(completion.text, completion.finishReason, 'the reviewer');
   if (typeof parsed.accepted !== 'boolean') {
     throw new StageOutcome('failed', 'the reviewer returned no verdict');
   }
-  const findings = Array.isArray(parsed.findings)
-    ? parsed.findings.filter((entry): entry is string => typeof entry === 'string')
-    : [];
-  return { accepted: parsed.accepted, findings };
+  const blocking: string[] = [];
+  const advisory: string[] = [];
+  for (const entry of Array.isArray(parsed.findings) ? parsed.findings : []) {
+    if (typeof entry === 'string') {
+      (parsed.accepted ? advisory : blocking).push(entry);
+      continue;
+    }
+    const finding = (entry ?? {}) as { severity?: unknown; requirement?: unknown; issue?: unknown };
+    const issue = typeof finding.issue === 'string' ? finding.issue : '';
+    if (finding.severity === 'blocking' && citesSpec(finding.requirement, spec)) {
+      blocking.push(`${issue} (violates: "${String(finding.requirement)}")`);
+    } else if (issue !== '') {
+      advisory.push(issue);
+    }
+  }
+  return {
+    accepted: blocking.length === 0,
+    findings: blocking,
+    advisory,
+    overridden: !parsed.accepted && blocking.length === 0,
+  };
 }
 
 /** Lines of unchanged context kept around a file's changed region. */
@@ -886,7 +1001,67 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     for (const result of await deps.acceptance.results()) {
       checks.push(result);
     }
-    return summarize(checks);
+    const evidence = summarize(checks);
+    const qa = deps.config.qa;
+    if (qa === undefined || !evidence.passed || (await deps.workspace.read(qa.path)) === null) {
+      return evidence;
+    }
+    authorize('sandbox_exec', 'sandbox:qa');
+    const result = await deps.runner.run({
+      image: deps.config.image,
+      command: [...qa.command],
+      ...(deps.config.workspacePath === undefined ? {} : { workspace: deps.config.workspacePath }),
+    });
+    return {
+      ...evidence,
+      qa:
+        result.exitCode === 0
+          ? { name: 'qa', status: 'passed', detail: 'every QA test passed' }
+          : {
+              name: 'qa',
+              status: 'failed',
+              detail: result.timedOut ? 'the QA tests timed out' : checkFailureReason(result),
+            },
+    };
+  };
+
+  /**
+   * The QA specialist writes its spec-derived test file once per run, before the baseline is taken, so
+   * the coder is shown it and every revision keeps it. Advisory in one direction only: a QA specialist
+   * that cannot produce a file leaves the run as it would be without one, never fails it.
+   */
+  const writeQaTests = async (session: Session): Promise<void> => {
+    const qa = deps.config.qa;
+    if (qa === undefined || session.qaNote !== undefined) {
+      return;
+    }
+    try {
+      const completion = await deps.reviewer.model.complete({
+        tier: deps.reviewer.tier,
+        temperature: 0,
+        promptVersion: AGENT_PATH_PROMPT_VERSIONS.qa,
+        responseFormat: { type: 'json_object' },
+        prompt: agentPathQaPrompt({
+          spec: deps.spec,
+          files: await readCurrent(),
+          qa,
+          fenceId: repositoryFence,
+        }),
+      });
+      const parsed = parseJsonObject(completion.text, completion.finishReason, 'the QA specialist');
+      if (typeof parsed.content !== 'string' || parsed.content.trim() === '') {
+        session.qaNote = 'the QA specialist returned no test file';
+        return;
+      }
+      authorize('write', `workspace:${qa.path}`);
+      await deps.workspace.write(qa.path, parsed.content);
+      session.qaNote = `QA tests written to ${qa.path}`;
+    } catch (error) {
+      if (error instanceof StageOutcome && /policy/.test(error.message)) {
+        throw error;
+      }
+      session.qaNote = `no QA tests: ${error instanceof Error ? error.message : String(error)}`;
+    }
   };
 
   const readCurrent = (): Promise<Map<string, string>> => readWorkspace(deps.workspace);
@@ -970,16 +1145,30 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         'Test evidence:',
         evidence.detail,
         ...evidence.checks.map((check) => `- ${check.name}: ${check.status}`),
+        ...(evidence.qa === undefined
+          ? []
+          : [
+              `- QA specialist's spec-derived tests (${deps.config.qa?.path ?? 'qa'}): ${evidence.qa.status}`,
+              ...(evidence.qa.status === 'passed'
+                ? []
+                : [`  ${clipText(evidence.qa.detail, QA_DETAIL_MAX_CHARS)}`]),
+            ]),
       ].join('\n'),
     });
-    const parsed = parseVerdict(completion);
+    const parsed = parseVerdict(completion, deps.spec);
+    const notes = [
+      ...(parsed.advisory.length === 0
+        ? []
+        : [`${String(parsed.advisory.length)} advisory finding(s)`]),
+      ...(parsed.overridden ? ['a rejection that cited no requirement was not upheld'] : []),
+    ];
     return {
       independent: true,
       accepted: parsed.accepted,
       family: deps.reviewer.family,
       detail: parsed.accepted
-        ? 'accepted'
-        : `rejected: ${parsed.findings.join('; ') || 'no findings'}`,
+        ? `accepted${notes.length === 0 ? '' : ` (${notes.join('; ')})`}`
+        : `rejected: ${parsed.findings.join('; ')}`,
       findings: parsed.findings,
     };
   };
@@ -1063,7 +1252,14 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       }),
     });
     const candidate = parseCandidate(completion);
-    const blocked = candidate.files.map((change) => change.path).filter(isProtectedPath);
+    const qaPath = deps.config.qa === undefined ? undefined : normalisePath(deps.config.qa.path);
+    // The QA specialist's tests are not the coder's to change: a coder that edits the test it is judged
+    // by has graded itself.
+    const blocked = candidate.files
+      .map((change) => change.path)
+      .filter(
+        (path) => isProtectedPath(path) || (qaPath !== undefined && normalisePath(path) === qaPath),
+      );
     if (blocked.length > 0) {
       return { ...candidate, blocked };
     }
@@ -1123,6 +1319,9 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       };
       sessions.set(deps.runId, session);
 
+      // Test-first: the QA specialist's file goes in before the baseline, so the coder sees the tests it
+      // must pass and a restored revision keeps them.
+      await writeQaTests(session);
       // The baseline is what the reviewer's diff is measured from, and what a rejected revision is
       // reverted to — so a revision starts from the specification's state, not the last attempt's.
       session.baseline = await readCurrent();
@@ -1158,6 +1357,13 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
                 },
               ]);
         session.evidence = evidence;
+        if (evidence.passed && evidence.qa?.status === 'failed' && attempt < maxRevisions) {
+          // The spec-derived tests failed and a revision remains: the coder fixes the code against their
+          // output before anyone spends a review on it.
+          findings = [`QA test failed: ${clipText(evidence.qa.detail, FINDING_DETAIL_MAX_CHARS)}`];
+          await recordFailure(candidate, evidence, null);
+          continue;
+        }
         const verdict = evidence.passed ? await review(session, evidence) : null;
         session.verdict = verdict;
 

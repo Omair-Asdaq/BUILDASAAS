@@ -106,7 +106,7 @@ export interface FreezeMarker {
 export const CONFIGURATION_IDS = ['A', 'B', 'C'] as const;
 export type ConfigurationId = (typeof CONFIGURATION_IDS)[number];
 
-export const ABLATION_IDS = ['no-memory', 'no-independent-reviewer', 'no-governance-gate'] as const;
+export const ABLATION_IDS = ['no-memory', 'no-independent-reviewer', 'no-governance-gate', 'no-qa'] as const;
 export type AblationId = (typeof ABLATION_IDS)[number];
 
 /** A configuration after its ablations have been resolved, with every switch explicit. */
@@ -118,6 +118,8 @@ export interface ResolvedConfiguration {
   memory: boolean;
   independentReviewer: boolean;
   governanceGate: boolean;
+  /** The QA specialist writes spec-derived tests before the coder starts (C only). */
+  qa: boolean;
   ablations: readonly AblationId[];
   /** One line per applied ablation, in order; an ablation is never applied silently. */
   log: readonly string[];

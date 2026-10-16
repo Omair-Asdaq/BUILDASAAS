@@ -128,6 +128,7 @@ export const CONFIGURATION_C: ResolvedConfiguration = {
   memory: true,
   independentReviewer: true,
   governanceGate: true,
+  qa: true,
   ablations: [],
   log: ['fixture'],
 };

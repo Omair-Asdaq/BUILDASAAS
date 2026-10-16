@@ -167,6 +167,16 @@ three are.
   never saw the file it must change guesses a new one instead (measured: the benchmark's soft-delete
   pair). The prompts are built by `agentPathPlanPrompt`/`agentPathCodePrompt`, which the benchmark's
   reduced path (A and B) uses too, so a comparison never measures a prompt difference.
+- **QA writes the tests first.** When configured (`AgentPathConfig.qa`), the QA specialist — on the
+  reviewer's model, so independent of the coder — derives one test file from the spec before any code is
+  written. It is part of the baseline (the coder sees it; a restored revision keeps it) and the coder may
+  not edit it. A failing QA test sends the coder back while revisions remain; at the last attempt it is
+  evidence for the reviewer, because a QA test can itself misread the spec.
+- **The reviewer is calibrated.** Only a `blocking` finding that quotes, word for word, the requirement
+  it says is violated can reject; anything else is advisory (`parseVerdict`). Measured before: the
+  reviewer rejected a change whose code passed the hidden suite.
+- **Memory is read, not only written.** Before plan and code the path retrieves validated lessons and
+  failed approaches relevant to the spec and shows them as fenced, advisory data with their source.
 - **A failed attempt says what failed.** Each failing check's own output (bounded) goes back to the
   coder as a finding and, at exhaustion, to the operator as approval evidence — never only the count.
 - **Dependencies are declared, then installed — never written.** A candidate touching `node_modules/`
