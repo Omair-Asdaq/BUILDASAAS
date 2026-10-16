@@ -1,5 +1,8 @@
 import type { Pool } from 'pg';
 
+import { appendChained } from './event-log.js';
+import type { AppendEventInput } from './event-log.js';
+
 import type { ApprovalOutcome, ApprovalRecord } from '@buildasaas/approvals';
 
 export interface DecideApprovalInput {
@@ -103,24 +106,45 @@ export class PostgresApprovalStore {
    * `record` cannot give that guarantee — it upserts, so a second decision would overwrite the first.
    * Authorization (`authorizeDecision`) is the caller's job and must happen before this call.
    */
-  async decide(id: string, input: DecideApprovalInput): Promise<ApprovalRecord | null> {
+  async decide(
+    id: string,
+    input: DecideApprovalInput,
+    audit?: (decided: ApprovalRecord) => AppendEventInput,
+  ): Promise<ApprovalRecord | null> {
     const decidedAt = new Date(input.decidedAt ?? Date.now());
-    const result = await this.pool.query<ApprovalRow>(
-      `UPDATE approval
-          SET decided_at = $2, outcome = $3, actor = $4, role = $5, rationale = $6,
-              latency_ms = GREATEST(0, (EXTRACT(EPOCH FROM ($2::timestamptz - raised_at)) * 1000)::integer)
-        WHERE id = $1 AND decided_at IS NULL
-        RETURNING ${COLUMNS}`,
-      [id, decidedAt.toISOString(), input.outcome, input.actor, input.role, input.rationale],
-    );
-    const row = result.rows[0];
-    return row === undefined ? null : toRecord(row);
+    // One transaction for the decision and its audit record (`audit`), so a decision can never stand
+    // without its entry in the hash-chained log, nor the entry without the decision.
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await client.query<ApprovalRow>(
+        `UPDATE approval
+            SET decided_at = $2, outcome = $3, actor = $4, role = $5, rationale = $6,
+                latency_ms = GREATEST(0, (EXTRACT(EPOCH FROM ($2::timestamptz - raised_at)) * 1000)::integer)
+          WHERE id = $1 AND decided_at IS NULL
+          RETURNING ${COLUMNS}`,
+        [id, decidedAt.toISOString(), input.outcome, input.actor, input.role, input.rationale],
+      );
+      const row = result.rows[0];
+      const decided = row === undefined ? null : toRecord(row);
+      if (decided !== null && audit !== undefined) {
+        await appendChained(client, audit(decided));
+      }
+      await client.query('COMMIT');
+      return decided;
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   async get(id: string): Promise<ApprovalRecord | null> {
-    const result = await this.pool.query<ApprovalRow>(`SELECT ${COLUMNS} FROM approval WHERE id = $1`, [
-      id,
-    ]);
+    const result = await this.pool.query<ApprovalRow>(
+      `SELECT ${COLUMNS} FROM approval WHERE id = $1`,
+      [id],
+    );
     const row = result.rows[0];
     return row === undefined ? null : toRecord(row);
   }

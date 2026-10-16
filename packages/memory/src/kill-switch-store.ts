@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 
+import { appendChained } from './event-log.js';
+import type { AppendEventInput } from './event-log.js';
+
 export type KillSwitchScope = 'global' | 'product' | 'agent';
 
 export interface KillSwitchRecord {
@@ -45,7 +48,10 @@ export class PostgresKillSwitchStore {
   constructor(private readonly pool: Pool) {}
 
   /** Creates or replaces the switch for a given scope/ref. */
-  async set(input: SetKillSwitchInput): Promise<KillSwitchRecord> {
+  async set(
+    input: SetKillSwitchInput,
+    audit?: (record: KillSwitchRecord) => AppendEventInput,
+  ): Promise<KillSwitchRecord> {
     // Replace is DELETE-then-INSERT. Both must commit together: run them on one client inside a
     // transaction so a failed INSERT cannot leave the old, *enabled* switch silently deleted (which
     // would read as "no switch" and fail open — the exact state this table exists to prevent).
@@ -62,12 +68,17 @@ export class PostgresKillSwitchStore {
          RETURNING id, scope, scope_ref, enabled, reason, at`,
         [randomUUID(), input.scope, input.scopeRef, input.enabled, input.reason],
       );
-      await client.query('COMMIT');
       const row = result.rows[0];
       if (row === undefined) {
         throw new Error('kill switch insert returned no row');
       }
-      return toRecord(row);
+      const record = toRecord(row);
+      // Audited in the same transaction: a switch is never engaged or released without its record.
+      if (audit !== undefined) {
+        await appendChained(client, audit(record));
+      }
+      await client.query('COMMIT');
+      return record;
     } catch (error) {
       await client.query('ROLLBACK').catch(() => {});
       throw error;

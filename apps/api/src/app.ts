@@ -223,12 +223,21 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
     } catch (error) {
       return c.json({ error: describeError(error) }, 403);
     }
-    const decided = await deps.approvals.decide(id, {
-      outcome: body.value.outcome,
-      actor: config.operator,
-      role,
-      rationale: body.value.rationale,
-    });
+    // The decision and its audit record commit together, so neither can stand without the other.
+    const decided = await deps.approvals.decide(
+      id,
+      {
+        outcome: body.value.outcome,
+        actor: config.operator,
+        role,
+        rationale: body.value.rationale,
+      },
+      (record) => ({
+        actor: config.operator,
+        type: 'approval.decided',
+        payload: { runId: record.runId, approvalId: id, outcome: record.outcome, role },
+      }),
+    );
     if (decided === null) {
       // Lost the race to a concurrent decision: the stored one stands.
       return c.json(
@@ -236,11 +245,6 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
         409,
       );
     }
-    await deps.audit.append({
-      actor: config.operator,
-      type: 'approval.decided',
-      payload: { runId: decided.runId, approvalId: id, outcome: decided.outcome, role },
-    });
     return c.json(decided);
   });
 
@@ -251,17 +255,17 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
     if (!body.ok) {
       return body.response;
     }
-    const record = await deps.killSwitch.set(body.value);
-    await deps.audit.append({
+    // Audited in the same transaction as the change: a switch never moves without its record.
+    const record = await deps.killSwitch.set(body.value, (changed) => ({
       actor: config.operator,
       type: 'kill_switch.set',
       payload: {
-        scope: record.scope,
-        scopeRef: record.scopeRef,
-        enabled: record.enabled,
-        reason: record.reason,
+        scope: changed.scope,
+        scopeRef: changed.scopeRef,
+        enabled: changed.enabled,
+        reason: changed.reason,
       },
-    });
+    }));
     return c.json(record);
   });
 
@@ -275,16 +279,16 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
     if (seq === null || seq === 0) {
       return c.json({ error: 'seq must be a positive integer' }, 400);
     }
-    const outcome = await deps.alerts.ack(seq, config.operator);
+    // Every operator mutation is appended to the audit chain (docs/API.md), the ack included — in
+    // the same transaction as the ack itself.
+    const outcome = await deps.alerts.ack(seq, config.operator, (acked) => ({
+      actor: config.operator,
+      type: 'alert.acked',
+      payload: { alertSeq: seq, outcome: acked },
+    }));
     if (outcome === 'not-found') {
       return c.json({ error: 'alert not found' }, 404);
     }
-    // Every operator mutation is appended to the audit chain (docs/API.md), the ack included.
-    await deps.audit.append({
-      actor: config.operator,
-      type: 'alert.acked',
-      payload: { alertSeq: seq, outcome },
-    });
     return c.json({ seq, outcome });
   });
 

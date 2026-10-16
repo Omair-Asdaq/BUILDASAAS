@@ -12,7 +12,7 @@ import type {
 } from '@buildasaas/memory';
 import type { RunRequest } from '@buildasaas/runtime';
 
-import type { ApiDeps, AuditSink, EventReader, RunReader } from './ports.js';
+import type { ApiDeps, AuditEntry, AuditSink, EventReader, RunReader } from './ports.js';
 
 /**
  * In-memory counterparts of the Postgres stores, with the same observable rules (newest-first runs,
@@ -75,7 +75,9 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink {
 
   readSince(seq: number, limit = 200, type?: string): Promise<ChainedEvent[]> {
     return Promise.resolve(
-      this.eventRows.filter((event) => event.seq > seq && (type === undefined || event.type === type)).slice(0, limit),
+      this.eventRows
+        .filter((event) => event.seq > seq && (type === undefined || event.type === type))
+        .slice(0, limit),
     );
   }
 
@@ -95,18 +97,26 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink {
 
   // ApprovalInbox
   listPending(): Promise<ApprovalRecord[]> {
-    return Promise.resolve([...this.approvalRecords.values()].filter((record) => record.decidedAt === null));
+    return Promise.resolve(
+      [...this.approvalRecords.values()].filter((record) => record.decidedAt === null),
+    );
   }
 
   listByRun(runId: string): Promise<ApprovalRecord[]> {
-    return Promise.resolve([...this.approvalRecords.values()].filter((record) => record.runId === runId));
+    return Promise.resolve(
+      [...this.approvalRecords.values()].filter((record) => record.runId === runId),
+    );
   }
 
   getApproval(id: string): ApprovalRecord | null {
     return this.approvalRecords.get(id) ?? null;
   }
 
-  decide(id: string, input: DecideApprovalInput): Promise<ApprovalRecord | null> {
+  async decide(
+    id: string,
+    input: DecideApprovalInput,
+    audit?: (decided: ApprovalRecord) => AuditEntry,
+  ): Promise<ApprovalRecord | null> {
     const record = this.approvalRecords.get(id);
     if (record === undefined || record.decidedAt !== null) {
       return Promise.resolve(null);
@@ -122,18 +132,33 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink {
       latencyMs: Math.max(0, decidedAt - record.raisedAt),
     };
     this.approvalRecords.set(id, decided);
-    return Promise.resolve(decided);
+    if (audit !== undefined) {
+      await this.append(audit(decided));
+    }
+    return decided;
   }
 
   // KillSwitchControl
-  set(input: SetKillSwitchInput): Promise<KillSwitchRecord> {
-    const index = this.switches.findIndex((s) => s.scope === input.scope && s.scopeRef === input.scopeRef);
+  async set(
+    input: SetKillSwitchInput,
+    audit?: (record: KillSwitchRecord) => AuditEntry,
+  ): Promise<KillSwitchRecord> {
+    const index = this.switches.findIndex(
+      (s) => s.scope === input.scope && s.scopeRef === input.scopeRef,
+    );
     if (index >= 0) {
       this.switches.splice(index, 1);
     }
-    const record: KillSwitchRecord = { id: `ks-${this.switches.length + 1}`, ...input, at: new Date().toISOString() };
+    const record: KillSwitchRecord = {
+      id: `ks-${this.switches.length + 1}`,
+      ...input,
+      at: new Date().toISOString(),
+    };
     this.switches.unshift(record);
-    return Promise.resolve(record);
+    if (audit !== undefined) {
+      await this.append(audit(record));
+    }
+    return record;
   }
 
   // AlertInbox
@@ -143,21 +168,34 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink {
       .filter((event) => filter.unackedOnly !== true || !this.acks.has(event.seq))
       .map((event) => {
         const ack = this.acks.get(event.seq);
-        return { seq: event.seq, at: event.at, alert: event.payload, ackedBy: ack?.by ?? null, ackedAt: ack?.at ?? null };
+        return {
+          seq: event.seq,
+          at: event.at,
+          alert: event.payload,
+          ackedBy: ack?.by ?? null,
+          ackedAt: ack?.at ?? null,
+        };
       })
       .reverse();
     return Promise.resolve(alerts.slice(0, filter.limit ?? 100));
   }
 
-  ack(seq: number, actor: string): Promise<AckOutcome> {
+  async ack(
+    seq: number,
+    actor: string,
+    audit?: (outcome: AckOutcome) => AuditEntry,
+  ): Promise<AckOutcome> {
     if (!this.eventRows.some((event) => event.seq === seq && event.type === 'alert.raised')) {
-      return Promise.resolve('not-found');
+      return 'not-found';
     }
     if (this.acks.has(seq)) {
-      return Promise.resolve('already-acked');
+      return 'already-acked';
     }
     this.acks.set(seq, { by: actor, at: new Date().toISOString() });
-    return Promise.resolve('acked');
+    if (audit !== undefined) {
+      await this.append(audit('acked'));
+    }
+    return 'acked';
   }
 
   /** The `ApiDeps` view of this fake. Methods whose names collide across ports are adapted here. */
@@ -171,10 +209,16 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink {
         listPending: () => this.listPending(),
         listByRun: (runId) => this.listByRun(runId),
         get: (id) => Promise.resolve(this.getApproval(id)),
-        decide: (id, input) => this.decide(id, input),
+        decide: (id, input, audit) => this.decide(id, input, audit),
       },
-      killSwitch: { list: () => Promise.resolve([...this.switches]), set: (input) => this.set(input) },
-      alerts: { list: (filter) => this.listAlerts(filter), ack: (seq, actor) => this.ack(seq, actor) },
+      killSwitch: {
+        list: () => Promise.resolve([...this.switches]),
+        set: (input, audit) => this.set(input, audit),
+      },
+      alerts: {
+        list: (filter) => this.listAlerts(filter),
+        ack: (seq, actor, audit) => this.ack(seq, actor, audit),
+      },
     };
   }
 }

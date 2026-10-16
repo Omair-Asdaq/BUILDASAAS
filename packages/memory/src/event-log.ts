@@ -1,4 +1,4 @@
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 
 import { GENESIS_HASH, computeEventHash, sanitizePayload, verifyChain } from './chain.js';
 import type { ChainVerification, ChainedEvent } from './chain.js';
@@ -46,60 +46,59 @@ function clampLimit(limit: number): number {
   return Math.min(Math.max(1, Math.trunc(limit)), 5000);
 }
 
+/**
+ * Appends one event to the chain on `client`, which must already be inside a transaction. A store
+ * whose mutation must be audited (an approval decision, a kill switch) calls this on its own client,
+ * so the mutation and its audit record commit or roll back together — never one without the other.
+ */
+export async function appendChained(
+  client: PoolClient,
+  input: AppendEventInput,
+): Promise<ChainedEvent> {
+  // Normalize `at` at the boundary: the caller may pass any ISO-8601 shape (or none), but the value
+  // that is hashed must equal the value that is persisted *and* read back. Postgres stores a
+  // `timestamptz` and `row.at.toISOString()` returns millisecond-precision UTC, so a raw caller
+  // string like `2026-01-01T00:00:00Z` would be hashed but read back as `…000Z` — a hash mismatch on
+  // every read. Round-tripping through `Date` makes hash-input and storage identical.
+  const at = new Date(input.at ?? Date.now()).toISOString();
+  // Store the sanitized payload, so what is hashed (dangerous keys dropped by the hasher) is exactly
+  // what is persisted and later re-hashed.
+  const payload =
+    input.payload === null || input.payload === undefined ? null : sanitizePayload(input.payload);
+  await client.query('SELECT pg_advisory_xact_lock($1)', [CHAIN_LOCK_KEY]);
+
+  const previous = await client.query<{ hash: string }>(
+    'SELECT hash FROM event_log ORDER BY seq DESC LIMIT 1',
+  );
+  const prevHash = previous.rows[0]?.hash ?? GENESIS_HASH;
+  const hash = computeEventHash(prevHash, { actor: input.actor, type: input.type, payload, at });
+
+  const inserted = await client.query<{ seq: string }>(
+    `INSERT INTO event_log (actor, type, payload, prev_hash, hash, at)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     RETURNING seq`,
+    [input.actor, input.type, JSON.stringify(payload), prevHash, hash, at],
+  );
+  const seq = Number(inserted.rows[0]?.seq ?? 0);
+  // The tip moves with the append, in the same transaction, so it always names the real head.
+  await client.query(
+    `INSERT INTO event_log_tip (id, seq, hash) VALUES (1, $1, $2)
+     ON CONFLICT (id) DO UPDATE SET seq = EXCLUDED.seq, hash = EXCLUDED.hash`,
+    [seq, hash],
+  );
+  return { seq, actor: input.actor, type: input.type, payload, prevHash, hash, at };
+}
+
 export class PostgresEventLog implements EventLog {
   constructor(private readonly pool: Pool) {}
 
   async append(input: AppendEventInput): Promise<ChainedEvent> {
-    // Normalize `at` at the boundary: the caller may pass any ISO-8601 shape (or none), but the value
-    // that is hashed must equal the value that is persisted *and* read back. Postgres stores a
-    // `timestamptz` and `row.at.toISOString()` returns millisecond-precision UTC, so a raw caller
-    // string like `2026-01-01T00:00:00Z` would be hashed but read back as `…000Z` — a hash mismatch on
-    // every read. Round-tripping through `Date` makes hash-input and storage identical.
-    const at = new Date(input.at ?? Date.now()).toISOString();
-    // Store the sanitized payload, so what is hashed (dangerous keys dropped by the hasher) is exactly
-    // what is persisted and later re-hashed.
-    const payload =
-      input.payload === null || input.payload === undefined ? null : sanitizePayload(input.payload);
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
-      await client.query('SELECT pg_advisory_xact_lock($1)', [CHAIN_LOCK_KEY]);
-
-      const previous = await client.query<{ hash: string }>(
-        'SELECT hash FROM event_log ORDER BY seq DESC LIMIT 1',
-      );
-      const prevHash = previous.rows[0]?.hash ?? GENESIS_HASH;
-      const hash = computeEventHash(prevHash, {
-        actor: input.actor,
-        type: input.type,
-        payload,
-        at,
-      });
-
-      const inserted = await client.query<{ seq: string }>(
-        `INSERT INTO event_log (actor, type, payload, prev_hash, hash, at)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         RETURNING seq`,
-        [input.actor, input.type, JSON.stringify(payload), prevHash, hash, at],
-      );
-      const seq = Number(inserted.rows[0]?.seq ?? 0);
-      // The tip moves with the append, in the same transaction, so it always names the real head.
-      await client.query(
-        `INSERT INTO event_log_tip (id, seq, hash) VALUES (1, $1, $2)
-         ON CONFLICT (id) DO UPDATE SET seq = EXCLUDED.seq, hash = EXCLUDED.hash`,
-        [seq, hash],
-      );
-
+      const event = await appendChained(client, input);
       await client.query('COMMIT');
-      return {
-        seq,
-        actor: input.actor,
-        type: input.type,
-        payload,
-        prevHash,
-        hash,
-        at,
-      };
+      return event;
     } catch (error) {
       // Don't let a failed rollback mask the original error: `.catch(() => {})` keeps the thrown cause.
       await client.query('ROLLBACK').catch(() => {});

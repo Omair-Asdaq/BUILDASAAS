@@ -37,7 +37,10 @@ someone else. The operator's roles come from `API_OPERATOR_ROLES` and are checke
 `authorizeDecision` (`packages/approvals/src/gate.ts`), the same rule the in-memory gate uses.
 
 Every mutation is appended to the hash-chained `event_log` as the operator (`approval.decided`,
-`kill_switch.set`), so the audit trail of a human decision is the same chain that records the engine.
+`kill_switch.set`, `alert.acked`), so the audit trail of a human decision is the same chain that records
+the engine. The record is written **in the same transaction** as the mutation (`appendChained` in
+`packages/memory/src/event-log.ts`): a decision, a switch change or an ack never stands without its
+audit record, and a failed audit append rolls the mutation back.
 
 ## Routes
 

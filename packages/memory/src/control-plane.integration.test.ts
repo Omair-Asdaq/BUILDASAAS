@@ -80,6 +80,45 @@ describeDb('control-plane reads <-> postgres integration', () => {
     expect(tail.some((event) => event.seq === first.seq)).toBe(false);
   });
 
+  it('commits a decision and its audit record together, or neither', async () => {
+    const store = new PostgresApprovalStore(pool);
+    const events = new PostgresEventLog(pool);
+    const runId = `${TAG}-audited`;
+
+    // An audit record that cannot be written rolls the decision back.
+    const failing = randomUUID();
+    await store.record(pending(failing, runId));
+    await expect(
+      store.decide(
+        failing,
+        { outcome: 'approved', actor: 'operator', role: null, rationale: 'x' },
+        () => {
+          throw new Error('audit unavailable');
+        },
+      ),
+    ).rejects.toThrow('audit unavailable');
+    expect((await store.get(failing))?.decidedAt).toBeNull();
+
+    // A decision that lands carries exactly one audit record, in the chain.
+    const landing = randomUUID();
+    await store.record(pending(landing, runId));
+    const decided = await store.decide(
+      landing,
+      { outcome: 'approved', actor: 'operator', role: null, rationale: 'ok' },
+      (record) => ({
+        actor: 'operator',
+        type: 'approval.decided',
+        payload: { runId: record.runId, approvalId: landing, outcome: record.outcome },
+      }),
+    );
+    expect(decided?.outcome).toBe('approved');
+    const audited = (await events.readByRun(runId)).filter(
+      (event) => event.type === 'approval.decided',
+    );
+    expect(audited).toHaveLength(1);
+    expect((await events.verify()).valid).toBe(true);
+  });
+
   it('lets exactly one of two concurrent decisions land', async () => {
     const store = new PostgresApprovalStore(pool);
     const id = randomUUID();
@@ -101,10 +140,20 @@ describeDb('control-plane reads <-> postgres integration', () => {
   it('acknowledges an alert once, and refuses to acknowledge something that is not an alert', async () => {
     const log = new PostgresEventLog(pool);
     const alerts = new PostgresAlertStore(pool);
-    const raised = await log.append({ actor: 'system', type: ALERT_EVENT_TYPE, payload: { rule: TAG } });
-    const other = await log.append({ actor: 'system', type: 'run.started', payload: { runId: TAG } });
+    const raised = await log.append({
+      actor: 'system',
+      type: ALERT_EVENT_TYPE,
+      payload: { rule: TAG },
+    });
+    const other = await log.append({
+      actor: 'system',
+      type: 'run.started',
+      payload: { runId: TAG },
+    });
 
-    expect((await alerts.list({ unackedOnly: true, limit: 1000 })).some((a) => a.seq === raised.seq)).toBe(true);
+    expect(
+      (await alerts.list({ unackedOnly: true, limit: 1000 })).some((a) => a.seq === raised.seq),
+    ).toBe(true);
     expect(await alerts.ack(raised.seq, 'operator')).toBe('acked');
     expect(await alerts.ack(raised.seq, 'operator')).toBe('already-acked');
     expect(await alerts.ack(other.seq, 'operator')).toBe('not-found');
@@ -112,7 +161,9 @@ describeDb('control-plane reads <-> postgres integration', () => {
     const after = await alerts.list({ limit: 1000 });
     const acked = after.find((a) => a.seq === raised.seq);
     expect(acked?.ackedBy).toBe('operator');
-    expect((await alerts.list({ unackedOnly: true, limit: 1000 })).some((a) => a.seq === raised.seq)).toBe(false);
+    expect(
+      (await alerts.list({ unackedOnly: true, limit: 1000 })).some((a) => a.seq === raised.seq),
+    ).toBe(false);
 
     expect((await log.verify()).valid).toBe(true);
   });

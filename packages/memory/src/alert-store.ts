@@ -1,4 +1,7 @@
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
+
+import { appendChained } from './event-log.js';
+import type { AppendEventInput } from './event-log.js';
 
 /** The event type the worker's alert sink appends (`apps/worker/src/index.ts`). */
 export const ALERT_EVENT_TYPE = 'alert.raised';
@@ -58,8 +61,31 @@ export class PostgresAlertStore {
     }));
   }
 
-  async ack(seq: number, actor: string): Promise<AckOutcome> {
-    const result = await this.pool.query<{ outcome: AckOutcome }>(
+  async ack(
+    seq: number,
+    actor: string,
+    audit?: (outcome: AckOutcome) => AppendEventInput,
+  ): Promise<AckOutcome> {
+    // The ack and its audit record (written only when this call acked it) commit together.
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const outcome = await this.ackOn(client, seq, actor);
+      if (outcome === 'acked' && audit !== undefined) {
+        await appendChained(client, audit(outcome));
+      }
+      await client.query('COMMIT');
+      return outcome;
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  private async ackOn(client: PoolClient, seq: number, actor: string): Promise<AckOutcome> {
+    const result = await client.query<{ outcome: AckOutcome }>(
       `WITH target AS (
          SELECT seq FROM event_log WHERE seq = $1 AND type = $2
        ), inserted AS (

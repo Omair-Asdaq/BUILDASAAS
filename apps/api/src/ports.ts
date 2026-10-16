@@ -33,24 +33,41 @@ export interface EventReader {
 
 /** Operator actions are appended to the same hash-chained log the engine writes. */
 export interface AuditSink {
-  append(input: { actor: string; type: string; payload: unknown }): Promise<unknown>;
+  append(input: AuditEntry): Promise<unknown>;
+}
+
+/** One audit record. A mutating port takes a builder for it and writes it in the same transaction. */
+export interface AuditEntry {
+  actor: string;
+  type: string;
+  payload: unknown;
 }
 
 export interface ApprovalInbox {
   listPending(limit?: number): Promise<ApprovalRecord[]>;
   listByRun(runId: string): Promise<ApprovalRecord[]>;
   get(id: string): Promise<ApprovalRecord | null>;
-  decide(id: string, input: DecideApprovalInput): Promise<ApprovalRecord | null>;
+  /** `audit` is written with the decision, atomically; it is not written when nothing was decided. */
+  decide(
+    id: string,
+    input: DecideApprovalInput,
+    audit: (decided: ApprovalRecord) => AuditEntry,
+  ): Promise<ApprovalRecord | null>;
 }
 
 export interface KillSwitchControl {
   list(): Promise<KillSwitchRecord[]>;
-  set(input: SetKillSwitchInput): Promise<KillSwitchRecord>;
+  /** `audit` is written with the switch change, atomically. */
+  set(
+    input: SetKillSwitchInput,
+    audit: (record: KillSwitchRecord) => AuditEntry,
+  ): Promise<KillSwitchRecord>;
 }
 
 export interface AlertInbox {
   list(filter?: ListAlertsFilter): Promise<AlertRecord[]>;
-  ack(seq: number, actor: string): Promise<AckOutcome>;
+  /** `audit` is written with the ack, atomically, only when this call acked the alert. */
+  ack(seq: number, actor: string, audit: (outcome: AckOutcome) => AuditEntry): Promise<AckOutcome>;
 }
 
 export interface ApiDeps {
