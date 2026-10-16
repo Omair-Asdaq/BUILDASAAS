@@ -7,7 +7,7 @@ on:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: pgvector/pgvector:pg16
@@ -63,7 +63,7 @@ jobs:
   # `test:pkg` goes through Turbo, so a workspace dependency is built before it is used; a bare
   # `pnpm --filter <pkg> test` resolves the dependency's dist and can test stale code (M17).
   sandbox:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       SANDBOX_DOCKER: '1'
     steps:
@@ -79,7 +79,7 @@ jobs:
       - run: pnpm test:pkg @buildasaas/runtime
 
   deployment:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       DEPLOYMENT_DOCKER: '1'
     steps:
@@ -99,7 +99,7 @@ jobs:
   # runner and image — would never run anywhere. The image is built first, because the suite scores
   # against it rather than assuming it.
   acceptance:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       LIVE_ACCEPTANCE_DOCKER: '1'
     steps:
