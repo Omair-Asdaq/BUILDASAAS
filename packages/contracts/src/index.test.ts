@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   CreateRunBodySchema,
+  agentPathStages,
   DecisionBodySchema,
   RUN_KINDS,
   RUN_STATUSES,
@@ -11,6 +12,24 @@ import {
 const stage = { key: 'build', action: 'sandbox_exec', resource: 'repo' };
 
 describe('contracts', () => {
+  it('builds the four agent-path stages for a task, each carrying it, and only code not retry-safe', () => {
+    const stages = agentPathStages('  Build a slugify function with tests.  ');
+    expect(stages.map((entry) => [entry.key, entry.action, entry.retrySafe])).toEqual([
+      ['plan', 'read', true],
+      ['code', 'write', false],
+      ['test', 'sandbox_exec', true],
+      ['review', 'read', true],
+    ]);
+    expect(
+      stages.every((entry) => entry.params?.spec === 'Build a slugify function with tests.'),
+    ).toBe(true);
+    expect(CreateRunBodySchema.safeParse({ kind: 'build', stages }).success).toBe(true);
+  });
+
+  it('refuses a task too short to build from', () => {
+    expect(() => agentPathStages('   do it ')).toThrow();
+  });
+
   it('keeps every persisted run state distinct', () => {
     expect(RUN_STATUSES).toEqual(['pending', 'running', 'succeeded', 'failed', 'unresolved']);
   });

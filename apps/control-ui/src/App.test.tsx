@@ -1,7 +1,16 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import type { Alert, Approval, DecisionBody, KillSwitch, Run, SetKillSwitchBody } from '@buildasaas/contracts';
+import type {
+  Alert,
+  Approval,
+  CreateRunBody,
+  DecisionBody,
+  Event,
+  KillSwitch,
+  Run,
+  SetKillSwitchBody,
+} from '@buildasaas/contracts';
 
 import { App } from './App';
 import { ApiError } from './api/client';
@@ -50,6 +59,8 @@ class FakeClient implements ControlPlaneClient {
   alertList: Alert[] = [];
   decisions: { id: string; body: DecisionBody }[] = [];
   switchCalls: SetKillSwitchBody[] = [];
+  created: CreateRunBody[] = [];
+  events: Event[] = [];
 
   constructor(private readonly token: string) {}
 
@@ -64,19 +75,24 @@ class FakeClient implements ControlPlaneClient {
   }
   listRuns(filter: { status?: Run['status'] } = {}): Promise<Run[]> {
     this.guard();
-    return Promise.resolve(this.runs.filter((r) => filter.status === undefined || r.status === filter.status));
+    return Promise.resolve(
+      this.runs.filter((r) => filter.status === undefined || r.status === filter.status),
+    );
   }
   getRun(runId: string): Promise<Run> {
     const found = this.runs.find((r) => r.runId === runId);
-    return found === undefined ? Promise.reject(new ApiError(404, 'run not found')) : Promise.resolve(found);
+    return found === undefined
+      ? Promise.reject(new ApiError(404, 'run not found'))
+      : Promise.resolve(found);
   }
-  runEvents(): Promise<[]> {
-    return Promise.resolve([]);
+  runEvents(): Promise<Event[]> {
+    return Promise.resolve(this.events);
   }
   runApprovals(runId: string): Promise<Approval[]> {
     return Promise.resolve(this.approvals.filter((a) => a.runId === runId));
   }
-  createRun(): Promise<string> {
+  createRun(body: CreateRunBody): Promise<string> {
+    this.created.push(body);
     return Promise.resolve('run-new');
   }
   pendingApprovals(): Promise<Approval[]> {
@@ -100,7 +116,11 @@ class FakeClient implements ControlPlaneClient {
   }
   setKillSwitch(body: SetKillSwitchBody): Promise<KillSwitch> {
     this.switchCalls.push(body);
-    const record: KillSwitch = { id: `ks-${this.switchCalls.length}`, ...body, at: new Date().toISOString() };
+    const record: KillSwitch = {
+      id: `ks-${this.switchCalls.length}`,
+      ...body,
+      at: new Date().toISOString(),
+    };
     this.switches = [record];
     return Promise.resolve(record);
   }
@@ -146,8 +166,8 @@ describe('control UI', () => {
 
   it('shows every run state as its own chip, with no merged "done"', async () => {
     const fake = new FakeClient(TOKEN);
-    fake.runs = (['pending', 'running', 'succeeded', 'failed', 'unresolved'] as const).map((status) =>
-      run(`run-${status}`, status),
+    fake.runs = (['pending', 'running', 'succeeded', 'failed', 'unresolved'] as const).map(
+      (status) => run(`run-${status}`, status),
     );
     mount(fake);
     const table = await screen.findByRole('table');
@@ -169,11 +189,16 @@ describe('control UI', () => {
     expect((deny as HTMLButtonElement).disabled).toBe(true);
     expect(within(first).getByText('docker compose up -d app@sha256:abc')).toBeTruthy();
 
-    fireEvent.change(within(first).getByLabelText(/Rationale/), { target: { value: 'wrong image' } });
+    fireEvent.change(within(first).getByLabelText(/Rationale/), {
+      target: { value: 'wrong image' },
+    });
     expect((deny as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(deny);
     await waitFor(() => expect(fake.decisions).toHaveLength(1));
-    expect(fake.decisions[0]).toEqual({ id: 'ap-1', body: { outcome: 'denied', rationale: 'wrong image' } });
+    expect(fake.decisions[0]).toEqual({
+      id: 'ap-1',
+      body: { outcome: 'denied', rationale: 'wrong image' },
+    });
 
     fireEvent.click(within(cards[1]!).getByRole('button', { name: 'Approve' }));
     await waitFor(() => expect(fake.decisions).toHaveLength(2));
@@ -184,14 +209,21 @@ describe('control UI', () => {
     const fake = new FakeClient(TOKEN);
     mount(fake, { path: '/kill-switch' });
 
-    fireEvent.change(await screen.findByLabelText('Reason'), { target: { value: 'runaway spend' } });
+    fireEvent.change(await screen.findByLabelText('Reason'), {
+      target: { value: 'runaway spend' },
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Engage…' }));
     expect(fake.switchCalls).toHaveLength(0);
     expect(screen.getByText('Engage the global kill switch?')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
     await waitFor(() => expect(fake.switchCalls).toHaveLength(1));
-    expect(fake.switchCalls[0]).toEqual({ scope: 'global', scopeRef: null, enabled: true, reason: 'runaway spend' });
+    expect(fake.switchCalls[0]).toEqual({
+      scope: 'global',
+      scopeRef: null,
+      enabled: true,
+      reason: 'runaway spend',
+    });
     expect(await screen.findByText(/Global kill switch engaged — runaway spend/)).toBeTruthy();
   });
 
@@ -209,6 +241,68 @@ describe('control UI', () => {
     mount(new FakeClient(TOKEN), { path: '/runs/ghost' });
     expect(await screen.findByText(/is recorded/)).toBeTruthy();
     expect(screen.queryByText('pending', { selector: '.chip' })).toBeNull();
+  });
+
+  it('turns a described task into the four agent-path stages, each carrying it', async () => {
+    const fake = new FakeClient(TOKEN);
+    mount(fake, { path: '/runs/new' });
+
+    fireEvent.change(await screen.findByLabelText('Task'), {
+      target: { value: 'Build a slugify function with tests.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Start run' }));
+
+    await waitFor(() => expect(fake.created).toHaveLength(1));
+    const body = fake.created[0]!;
+    expect(body.kind).toBe('build');
+    expect(body.stages.map((entry) => entry.key)).toEqual(['plan', 'code', 'test', 'review']);
+    expect(
+      body.stages.every((entry) => entry.params?.spec === 'Build a slugify function with tests.'),
+    ).toBe(true);
+  });
+
+  it('refuses a task too short to build from, before anything is sent', async () => {
+    const fake = new FakeClient(TOKEN);
+    mount(fake, { path: '/runs/new' });
+
+    fireEvent.change(await screen.findByLabelText('Task'), { target: { value: 'do it' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Start run' }));
+
+    expect((await screen.findByRole('alert')).textContent).toMatch(/at least 10 characters/);
+    expect(fake.created).toHaveLength(0);
+  });
+
+  it('still takes explicit stages under Advanced', async () => {
+    const fake = new FakeClient(TOKEN);
+    mount(fake, { path: '/runs/new' });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Advanced: stages' }));
+    fireEvent.change(screen.getByLabelText('Stages (JSON)'), {
+      target: { value: '[{"key":"build","action":"write","resource":"repo"}]' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Start run' }));
+
+    await waitFor(() => expect(fake.created).toHaveLength(1));
+    expect(fake.created[0]?.stages).toEqual([{ key: 'build', action: 'write', resource: 'repo' }]);
+  });
+
+  it('shows a stage detail as text, with its line breaks, apart from the rest of the payload', async () => {
+    const fake = new FakeClient(TOKEN);
+    fake.runs = [run('run-p', 'succeeded')];
+    fake.events = [
+      {
+        seq: 1,
+        actor: 'operator',
+        type: 'stage.succeeded',
+        payload: { key: 'plan', detail: '1. Write it\n2. Test it' },
+        at: '2026-10-16T10:00:00.000Z',
+      },
+    ];
+    mount(fake, { path: '/runs/run-p' });
+
+    const detail = await screen.findByText(/1\. Write it/, { selector: 'pre.detail' });
+    expect(detail.textContent).toBe('1. Write it\n2. Test it');
+    expect(screen.getByText(/"key": "plan"/).textContent).not.toContain('detail');
   });
 
   it('warns that an unresolved run has an unknown outcome', async () => {

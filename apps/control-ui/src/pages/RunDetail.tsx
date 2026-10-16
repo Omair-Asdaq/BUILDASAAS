@@ -9,13 +9,40 @@ import { ApprovalCard, ErrorNote, StatusChip, Time } from '../components';
 
 type Tab = 'timeline' | 'approvals';
 
+/**
+ * A stage's `detail` is prose (a plan, a summary, a failure reason) and is shown as text; the rest of
+ * the payload stays JSON. Escaped in a JSON string, a multi-line plan reads as one unbroken line.
+ */
+function EventPayload({ payload }: { payload: unknown }): ReactElement {
+  if (
+    typeof payload === 'object' &&
+    payload !== null &&
+    typeof (payload as { detail?: unknown }).detail === 'string'
+  ) {
+    const { detail, ...rest } = payload as { detail: string } & Record<string, unknown>;
+    return (
+      <div>
+        <pre>{JSON.stringify(rest, null, 2)}</pre>
+        <pre className="detail">{detail}</pre>
+      </div>
+    );
+  }
+  return <pre>{JSON.stringify(payload, null, 2)}</pre>;
+}
+
 export function RunDetailPage(): ReactElement {
   const client = useClient();
   const runId = useParams().runId ?? '';
   const [tab, setTab] = useState<Tab>('timeline');
   const run = useQuery({ queryKey: ['run', runId], queryFn: () => client.getRun(runId) });
-  const events = useQuery({ queryKey: ['run', runId, 'events'], queryFn: () => client.runEvents(runId) });
-  const approvals = useQuery({ queryKey: ['run', runId, 'approvals'], queryFn: () => client.runApprovals(runId) });
+  const events = useQuery({
+    queryKey: ['run', runId, 'events'],
+    queryFn: () => client.runEvents(runId),
+  });
+  const approvals = useQuery({
+    queryKey: ['run', runId, 'approvals'],
+    queryFn: () => client.runApprovals(runId),
+  });
 
   if (run.error instanceof ApiError && run.error.status === 404) {
     return (
@@ -46,8 +73,8 @@ export function RunDetailPage(): ReactElement {
       </div>
       {data.status === 'unresolved' ? (
         <div className="banner danger">
-          This run's outcome is unknown: an effect may or may not have been applied. Check the timeline
-          before re-running anything.
+          This run's outcome is unknown: an effect may or may not have been applied. Check the
+          timeline before re-running anything.
         </div>
       ) : null}
       <dl className="card meta">
@@ -92,10 +119,20 @@ export function RunDetailPage(): ReactElement {
       </dl>
 
       <div className="tabs" role="group" aria-label="run sections" style={{ marginTop: 20 }}>
-        <button type="button" className="tab" aria-pressed={tab === 'timeline'} onClick={() => setTab('timeline')}>
+        <button
+          type="button"
+          className="tab"
+          aria-pressed={tab === 'timeline'}
+          onClick={() => setTab('timeline')}
+        >
           timeline ({events.data?.length ?? '…'})
         </button>
-        <button type="button" className="tab" aria-pressed={tab === 'approvals'} onClick={() => setTab('approvals')}>
+        <button
+          type="button"
+          className="tab"
+          aria-pressed={tab === 'approvals'}
+          onClick={() => setTab('approvals')}
+        >
           approvals{pending > 0 ? ` (${pending} pending)` : ''}
         </button>
       </div>
@@ -104,7 +141,9 @@ export function RunDetailPage(): ReactElement {
         events.isError ? (
           <ErrorNote error={events.error} />
         ) : (events.data ?? []).length === 0 ? (
-          <div className="card empty">{events.isPending ? 'Loading…' : 'No events recorded for this run yet.'}</div>
+          <div className="card empty">
+            {events.isPending ? 'Loading…' : 'No events recorded for this run yet.'}
+          </div>
         ) : (
           <ol className="card timeline" style={{ padding: 0 }}>
             {(events.data ?? []).map((event) => (
@@ -117,7 +156,7 @@ export function RunDetailPage(): ReactElement {
                     <Time at={event.at} /> · {event.actor}
                   </small>
                 </span>
-                <pre>{JSON.stringify(event.payload, null, 2)}</pre>
+                <EventPayload payload={event.payload} />
               </li>
             ))}
           </ol>

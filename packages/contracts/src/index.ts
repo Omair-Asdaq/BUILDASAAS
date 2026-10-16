@@ -67,6 +67,38 @@ export const CreateRunBodySchema = z.strictObject({
 });
 export type CreateRunBody = z.infer<typeof CreateRunBodySchema>;
 
+/** A task description for the agent path: what the coder builds and the reviewer judges against. */
+export const AgentTaskSchema = z.string().trim().min(10).max(20_000);
+
+/**
+ * The four agent-path stages for one task, as a worker with the agent path configured executes them.
+ * Each stage carries the task as `params.spec` (every stage reads it, because a stage may be the first
+ * to run on a redelivered job). Keys, actions, resources and `retrySafe` mirror the runtime's
+ * `AGENT_PATH_STAGE_SPECS`: `code` may already have written files, so it is the one stage that is not
+ * retry-safe.
+ */
+export function agentPathStages(task: string): z.infer<typeof StageSpecSchema>[] {
+  const spec = AgentTaskSchema.parse(task);
+  return [
+    { key: 'plan', action: 'read', resource: 'model:planner', retrySafe: true, params: { spec } },
+    { key: 'code', action: 'write', resource: 'workspace', retrySafe: false, params: { spec } },
+    {
+      key: 'test',
+      action: 'sandbox_exec',
+      resource: 'sandbox:tests',
+      retrySafe: true,
+      params: { spec },
+    },
+    {
+      key: 'review',
+      action: 'read',
+      resource: 'model:reviewer',
+      retrySafe: true,
+      params: { spec },
+    },
+  ];
+}
+
 export const RunSchema = z.object({
   runId: z.string(),
   kind: z.string(),
