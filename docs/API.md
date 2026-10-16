@@ -36,6 +36,14 @@ request body — `POST /api/runs` refuses a body that names one — so a caller 
 someone else. The operator's roles come from `API_OPERATOR_ROLES` and are checked with
 `authorizeDecision` (`packages/approvals/src/gate.ts`), the same rule the in-memory gate uses.
 
+**Where pending approvals come from.** The worker raises them through `DurableApprovalHandoff`
+(`apps/worker/src/approval-handoff.ts`): a deployment stage blocked on an approval, or an agent-path
+revision loop that ran out of revisions, writes a pending `approval` row naming the exact operation
+(`approval.raised` is appended so the console's live stream refreshes), then waits for the decision this
+API records. An approved deployment resumes the same blocked record; a denial fails the stage; no decision
+within `APPROVAL_TIMEOUT_MS` (default 15 minutes) closes the row as a system denial and leaves the stage
+`unresolved` — silence is never consent.
+
 Every mutation is appended to the hash-chained `event_log` as the operator (`approval.decided`,
 `kill_switch.set`, `alert.acked`), so the audit trail of a human decision is the same chain that records
 the engine. The record is written **in the same transaction** as the mutation (`appendChained` in

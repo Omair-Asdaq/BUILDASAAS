@@ -37,6 +37,7 @@ import {
   validateAgentPathModelEnv,
 } from './agent-path.js';
 import { coveringApproval } from './approval-covers.js';
+import { DEFAULT_APPROVAL_TIMEOUT_MS, DurableApprovalHandoff } from './approval-handoff.js';
 import { buildProcessor, eventLogAlertSink } from './index.js';
 import { KILL_SWITCH_REFRESH_MS, KillSwitchSnapshot } from './kill-switches.js';
 import { loadStageHandlers } from './handlers.js';
@@ -140,6 +141,14 @@ export async function bootstrapWorker(
     // One governor for both the remediation knowledge sink and the maintenance sweep.
     const knowledge = new MemoryGovernor({ store: new PostgresKnowledgeStore(pool) });
 
+    // Human decisions go through the durable inbox the operator console reads: a gate writes a
+    // pending approval row, announces it on the event log and waits for the decision.
+    const handoff = new DurableApprovalHandoff({
+      records: approvalStore,
+      announce: eventLog,
+      timeoutMs: readApprovalTimeoutMs(env),
+    });
+
     const deployment = buildDeployment(
       deploymentConfig,
       env,
@@ -148,6 +157,7 @@ export async function bootstrapWorker(
       eventLog,
       provenance,
       approvalStore,
+      handoff,
     );
 
     // A deployment stage's key must not silently shadow a handler from WORKER_HANDLERS: which one ran
@@ -165,7 +175,7 @@ export async function bootstrapWorker(
     // The agent path is a subsystem like deployment: it contributes plan/code/test/review to the same
     // registry the worker loads through WORKER_HANDLERS, so the path is reachable from a running worker.
     // A duplicate key is a coin toss about which handler ran, so it is refused the same way.
-    const agentPath = buildAgentPathWiring(agentPathConfig, env, pool, policy);
+    const agentPath = buildAgentPathWiring(agentPathConfig, env, pool, policy, handoff);
     for (const [stage, handler] of Object.entries(agentPath ?? {})) {
       if (Object.hasOwn(handlers, stage)) {
         throw new Error(
@@ -316,11 +326,15 @@ function buildAgentPathWiring(
   env: NodeJS.ProcessEnv,
   pool: ReturnType<typeof createPool>,
   policy: ReturnType<typeof loadPolicyEngine>,
+  handoff: DurableApprovalHandoff,
 ): Record<string, StageHandler> | undefined {
   if (config === undefined) {
     return undefined;
   }
-  return createAgentPathHandlers(config, defaultAgentPathPorts(env, { pool, policy }, config));
+  return createAgentPathHandlers(config, {
+    ...defaultAgentPathPorts(env, { pool, policy }, config),
+    approvals: handoff,
+  });
 }
 
 /**
@@ -338,6 +352,7 @@ function buildDeployment(
   eventLog: PostgresEventLog,
   provenance: PostgresProvenanceStore,
   approvalStore: PostgresApprovalStore,
+  handoff: DurableApprovalHandoff,
 ): DeploymentWiring | undefined {
   if (config === undefined) {
     return undefined;
@@ -380,6 +395,7 @@ function buildDeployment(
       actor: config.actor,
       ...(config.provenanceId === undefined ? {} : { provenanceId: config.provenanceId }),
       service,
+      approvals: handoff,
     }),
   };
 }
@@ -397,6 +413,19 @@ function readEnvironments(value: string | undefined): Environment[] {
     );
   }
   return entries as Environment[];
+}
+
+/** `APPROVAL_TIMEOUT_MS`: how long a raised approval waits for an operator before it escalates. */
+function readApprovalTimeoutMs(env: NodeJS.ProcessEnv): number {
+  const raw = env.APPROVAL_TIMEOUT_MS?.trim();
+  if (raw === undefined || raw === '') {
+    return DEFAULT_APPROVAL_TIMEOUT_MS;
+  }
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1) {
+    throw new Error(`APPROVAL_TIMEOUT_MS must be a positive integer (got '${raw}')`);
+  }
+  return value;
 }
 
 function isInvokedDirectly(): boolean {

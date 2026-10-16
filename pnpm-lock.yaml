@@ -308,6 +308,9 @@ importers:
 
   apps/worker:
     dependencies:
+      '@buildasaas/approvals':
+        specifier: workspace:*
+        version: link:../../packages/approvals
       '@buildasaas/deployment':
         specifier: workspace:*
         version: link:../../packages/deployment

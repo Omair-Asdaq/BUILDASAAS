@@ -25,6 +25,7 @@ import { FileWorkspace, buildAgentPath } from '@buildasaas/runtime';
 import type {
   AcceptancePort,
   AgentPathCheck,
+  ApprovalHandoff,
   Authorizer,
   CheckResult,
   PathModelSlot,
@@ -83,6 +84,8 @@ export interface AgentPathPorts {
   acceptance: (workspaceDir: string) => AcceptancePort;
   /** When present, rejected revisions are recorded as negative knowledge (Rule 8). */
   memory?: MemoryGovernor;
+  /** When present, an exhausted revision loop asks an operator through the durable inbox. */
+  approvals?: ApprovalHandoff;
 }
 
 export const DEFAULT_AGENT_PATH_MAX_REVISIONS = 3;
@@ -254,6 +257,7 @@ export function createAgentPathHandlers(
       spec,
       ...(projectId === undefined ? {} : { projectId }),
       ...(ports.memory === undefined ? {} : { memory: ports.memory }),
+      ...(ports.approvals === undefined ? {} : { approvals: ports.approvals }),
     });
     // A worker serves an unbounded number of runs, so the per-run cache is bounded rather than
     // growing for the life of the process. The oldest entry is evicted once the cap is reached; a run

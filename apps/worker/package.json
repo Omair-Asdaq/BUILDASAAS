@@ -13,6 +13,7 @@
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\""
   },
   "dependencies": {
+    "@buildasaas/approvals": "workspace:*",
     "@buildasaas/deployment": "workspace:*",
     "@buildasaas/memory": "workspace:*",
     "@buildasaas/model-gateway": "workspace:*",

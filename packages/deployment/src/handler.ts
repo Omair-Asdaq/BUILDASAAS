@@ -3,7 +3,7 @@ import type { StageContext, StageHandler } from '@buildasaas/runtime';
 import { RELEASE_STRATEGIES } from '@buildasaas/operations';
 import type { TrustLabel } from '@buildasaas/shared-types';
 
-import { DeploymentService } from './service.js';
+import { DeploymentService, approvalOperation } from './service.js';
 import type { DeploymentServiceDeps } from './service.js';
 import { ENVIRONMENTS } from './types.js';
 import type {
@@ -31,6 +31,23 @@ export interface DeploymentHandlerOptions {
    * for a deployment that also holds the service for its own alert-consumer path.
    */
   service?: DeploymentService;
+  /**
+   * Raises a durable approval when a deployment is blocked on one, and waits for the decision. With
+   * it, a blocked deployment is shown to an operator and resumed once approved; without it, the stage
+   * reports `unresolved` and nobody is asked.
+   */
+  approvals?: DeploymentApprovalHandoff;
+}
+
+/** The slice of the worker's approval handoff the deployment stage uses. */
+export interface DeploymentApprovalHandoff {
+  raise(input: {
+    runId: string;
+    stageId: string;
+    gateKey: string;
+    operations: string[];
+    evidence?: string[];
+  }): Promise<{ record: { outcome: 'approved' | 'denied' | 'edited' | 'escalated' } }>;
 }
 
 /**
@@ -63,11 +80,38 @@ export function createDeploymentHandler(
   return {
     async run(context: StageContext): Promise<{ detail: string }> {
       const request = buildRequest(context, options);
-      const outcome =
+      const attempt = () =>
         request.rollbackOf === undefined
-          ? await service.deploy(request)
-          : await service.rollback({ ...request, rollbackOf: request.rollbackOf });
-      return stageOutcomeFor(outcome.record);
+          ? service.deploy(request)
+          : service.rollback({ ...request, rollbackOf: request.rollbackOf });
+      const outcome = await attempt();
+      if (outcome.record.state !== 'blocked' || options.approvals === undefined) {
+        return stageOutcomeFor(outcome.record);
+      }
+
+      // Blocked on a human: ask one, through the durable inbox, with the exact operation the service
+      // will look for. An approval resumes the same blocked record; anything else ends the stage.
+      const raised = await options.approvals.raise({
+        runId: context.runId,
+        stageId: context.stageKey,
+        gateKey: 'deployment',
+        operations: [approvalOperation(outcome.requestedOperation, request.target)],
+        evidence: [outcome.record.reason ?? 'the policy requires an approval for this deployment'],
+      });
+      switch (raised.record.outcome) {
+        case 'approved':
+          return stageOutcomeFor((await attempt()).record);
+        case 'denied':
+          throw new StageOutcome(
+            'failed',
+            `deployment ${outcome.record.deploymentId} was denied by an operator`,
+          );
+        default:
+          throw new StageOutcome(
+            'unresolved',
+            `deployment ${outcome.record.deploymentId} was not approved (${raised.record.outcome})`,
+          );
+      }
     },
   };
 }

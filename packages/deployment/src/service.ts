@@ -96,6 +96,17 @@ function isInFlight(state: DeploymentState): boolean {
 }
 
 /**
+ * The exact operation an approval for this deployment must name. One definition, shared by the check
+ * that reads approvals and the handoff that raises them, so the two cannot drift apart.
+ */
+export function approvalOperation(
+  operation: 'deploy' | 'rollback',
+  target: { service: string; environment: string },
+): string {
+  return `${operation} ${target.service} to ${target.environment}`;
+}
+
+/**
  * The deployment subsystem: authorize, prepare, deploy, verify, record — or refuse, or leave the
  * outcome explicitly unknown.
  *
@@ -128,7 +139,12 @@ export class DeploymentService {
     //    there is no provider guarantee to lean on, and a redelivered job must not deploy twice.
     const existing = await this.deps.store.findByKey(keyOf(request));
     if (existing !== null && this.repeats(request, existing)) {
-      await this.event(request, 'deployment.repeated', existing, `already recorded as '${existing.state}'`);
+      await this.event(
+        request,
+        'deployment.repeated',
+        existing,
+        `already recorded as '${existing.state}'`,
+      );
       return { record: existing, requestedOperation: operation };
     }
 
@@ -195,7 +211,12 @@ export class DeploymentService {
       return { record, requestedOperation: operation };
     }
     if (approval.approved) {
-      await this.event(request, 'deployment.approved', record, `approved by ${approval.by ?? 'unknown'}`);
+      await this.event(
+        request,
+        'deployment.approved',
+        record,
+        `approved by ${approval.by ?? 'unknown'}`,
+      );
     }
 
     // 4. Preflight. Consumes the release's verification; never re-runs it.
@@ -209,10 +230,18 @@ export class DeploymentService {
     });
     await this.deps.store.update(record.deploymentId, { findings: report.findings });
     if (!report.ok) {
-      const failed = report.findings.filter((finding) => !finding.ok).map((finding) => finding.detail);
-      record = await this.transition(request, record, 'rejected', `preflight refused: ${failed.join('; ')}`, {
-        findings: report.findings,
-      });
+      const failed = report.findings
+        .filter((finding) => !finding.ok)
+        .map((finding) => finding.detail);
+      record = await this.transition(
+        request,
+        record,
+        'rejected',
+        `preflight refused: ${failed.join('; ')}`,
+        {
+          findings: report.findings,
+        },
+      );
       return { record, requestedOperation: operation };
     }
 
@@ -239,7 +268,12 @@ export class DeploymentService {
       const reason = describe(error);
       if (error instanceof ProviderRejection) {
         // The provider answered. That is evidence, and it says the deployment did not happen.
-        record = await this.transition(request, record, 'failed', `the provider refused: ${reason}`);
+        record = await this.transition(
+          request,
+          record,
+          'failed',
+          `the provider refused: ${reason}`,
+        );
         await this.alert(`deployment failed: ${describeTarget(request)}`, record);
         return { record, requestedOperation: operation };
       }
@@ -265,9 +299,15 @@ export class DeploymentService {
 
     if (verification.outcome === 'verified') {
       const final: DeploymentState = operation === 'rollback' ? 'rolled_back' : 'succeeded';
-      record = await this.transition(request, record, final, `verified: ${summarize(verification)}`, {
-        verification,
-      });
+      record = await this.transition(
+        request,
+        record,
+        final,
+        `verified: ${summarize(verification)}`,
+        {
+          verification,
+        },
+      );
       await this.event(request, 'deployment.verified', record, record.reason ?? 'verified', {
         verification,
         // The monitoring handoff (R26). Naming the signal and the KPI is the smallest honest form of
@@ -335,7 +375,11 @@ export class DeploymentService {
     // 'succeeded' and 'unresolved' must never be re-deployed — one because it is done, the other
     // because the environment may already have changed and re-running could duplicate it. 'failed' and
     // 'rejected' never touched the environment, so a new attempt is legitimate.
-    return record.state === 'succeeded' || record.state === 'unresolved' || record.state === 'rolled_back';
+    return (
+      record.state === 'succeeded' ||
+      record.state === 'unresolved' ||
+      record.state === 'rolled_back'
+    );
   }
 
   /** Continue the blocked record when one exists; otherwise write the intent before any provider call. */
@@ -427,7 +471,10 @@ export class DeploymentService {
       return { providerDeploymentId: switched.providerDeploymentId, mechanism: 'traffic-switch' };
     }
     const redeployed = await this.deps.provider.deploy(providerRequest);
-    return { providerDeploymentId: redeployed.providerDeploymentId, mechanism: 'redeploy-artifact' };
+    return {
+      providerDeploymentId: redeployed.providerDeploymentId,
+      mechanism: 'redeploy-artifact',
+    };
   }
 
   /** Resolved, never declared: an authority that is absent, or that fails, authorises nothing. */
@@ -475,7 +522,7 @@ export class DeploymentService {
     try {
       return await checker({
         runId: request.runId,
-        operations: [`${operation} ${request.target.service} to ${request.target.environment}`],
+        operations: [approvalOperation(operation, request.target)],
       });
     } catch {
       // An approval system that cannot answer has not approved anything.
