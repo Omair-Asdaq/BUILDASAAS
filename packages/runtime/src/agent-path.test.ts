@@ -600,6 +600,21 @@ describe('the plan stage', () => {
     expect((error as StageOutcome).message).toMatch(/empty plan/);
   });
 
+  it('names a truncated plan as truncated, not empty, and never plans from it', async () => {
+    const planner = new FakeModel(() => '1. half a st');
+    planner.finishReason = 'length';
+    const { handlers } = buildAgentPath(
+      base({ coder: { family: 'family-a', tier: 'L', model: planner } }),
+    );
+
+    const error = await handlers.plan
+      .run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() })
+      .catch((caught: unknown) => caught);
+
+    expect((error as StageOutcome).outcome).toBe('failed');
+    expect((error as StageOutcome).message).toMatch(/truncated \(finish_reason: length\)/);
+  });
+
   it('fails when the coder returns no parseable patch', async () => {
     const { handlers } = buildAgentPath(
       base({

@@ -66,6 +66,8 @@ export interface AgentPathWorkerConfig {
   acceptance: readonly AgentPathCheck[];
   egressAllowlist: readonly string[];
   maxRevisions: number;
+  /** The `max_tokens` of every completion; defaults to {@link DEFAULT_AGENT_PATH_MAX_TOKENS}. */
+  maxTokens?: number;
   coderFamily: string;
   reviewerFamily: string;
 }
@@ -90,6 +92,14 @@ export interface AgentPathPorts {
 }
 
 export const DEFAULT_AGENT_PATH_MAX_REVISIONS = 3;
+
+/**
+ * The `max_tokens` every agent-path completion gets unless `AGENT_PATH_MAX_TOKENS` says otherwise.
+ * A reasoning model charges its reasoning against the same ceiling as its answer, and the gateway's
+ * own default (1024) is spent on reasoning alone — the reply comes back empty with `finish_reason:
+ * length`. The same figure as the benchmark's live default.
+ */
+export const DEFAULT_AGENT_PATH_MAX_TOKENS = 32_768;
 
 function readInt(env: NodeJS.ProcessEnv, name: string, fallback: number, min: number): number {
   const raw = (env[name] ?? '').trim();
@@ -184,6 +194,7 @@ export function loadAgentPathWorkerConfig(
     acceptance: parseChecks(env.AGENT_PATH_ACCEPTANCE, 'AGENT_PATH_ACCEPTANCE'),
     egressAllowlist: readList(env.AGENT_PATH_EGRESS),
     maxRevisions: readInt(env, 'AGENT_PATH_MAX_REVISIONS', DEFAULT_AGENT_PATH_MAX_REVISIONS, 1),
+    maxTokens: readInt(env, 'AGENT_PATH_MAX_TOKENS', DEFAULT_AGENT_PATH_MAX_TOKENS, 1),
     // Declared configuration, never inferred from the provider, the base URL or the model name.
     coderFamily: required(env, 'AGENT_PATH_CODER_FAMILY'),
     reviewerFamily: required(env, 'AGENT_PATH_REVIEWER_FAMILY'),
@@ -473,10 +484,12 @@ function gatewayFor(
   tier: ModelTier,
   providerCaps: ProviderCostBudget | undefined,
   transport: Transport,
+  maxTokens: number,
 ): ModelGateway {
   return new DefaultModelGateway({
     providers: { [model.provider]: adapterFor(model.provider, model, transport) },
     routes: { [tier]: [{ provider: model.provider, model: model.model }] },
+    defaultMaxTokens: maxTokens,
     // The configured rate goes first, so it wins over a built-in entry for the same model.
     ...(model.price === undefined
       ? {}
@@ -502,11 +515,13 @@ export function createPathGateways(input: {
   tier: ModelTier;
   providerCaps?: ProviderCostBudget;
   transport?: Transport;
+  maxTokens?: number;
 }): { coder: ModelGateway; reviewer: ModelGateway } {
   const transport = input.transport ?? defaultTransport;
+  const maxTokens = input.maxTokens ?? DEFAULT_AGENT_PATH_MAX_TOKENS;
   return {
-    coder: gatewayFor(input.coder, input.tier, input.providerCaps, transport),
-    reviewer: gatewayFor(input.reviewer, input.tier, input.providerCaps, transport),
+    coder: gatewayFor(input.coder, input.tier, input.providerCaps, transport, maxTokens),
+    reviewer: gatewayFor(input.reviewer, input.tier, input.providerCaps, transport, maxTokens),
   };
 }
 
@@ -570,6 +585,7 @@ export function defaultAgentPathPorts(
     reviewer,
     tier,
     ...(caps === undefined ? {} : { providerCaps: new ProviderCostCaps(caps) }),
+    ...(config.maxTokens === undefined ? {} : { maxTokens: config.maxTokens }),
   });
 
   return {

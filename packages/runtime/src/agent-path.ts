@@ -718,6 +718,14 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         ].join('\n'),
       });
       const plan = completion.text.trim();
+      if (truncatedReply(completion.finishReason)) {
+        // A reasoning model can spend the whole ceiling before it writes a word: that is an
+        // unfinished answer (fixed with a bigger ceiling), not an empty one, and is never planned from.
+        throw new StageOutcome(
+          'failed',
+          `the planner's reply was truncated (finish_reason: ${String(completion.finishReason)}) — the plan is incomplete, not empty`,
+        );
+      }
       if (plan === '') {
         throw new StageOutcome('failed', 'the planner returned an empty plan');
       }

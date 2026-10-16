@@ -21,6 +21,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 
 import {
   AGENT_PATH_STAGES,
+  DEFAULT_AGENT_PATH_MAX_TOKENS,
   SandboxAcceptance,
   createAgentPathHandlers,
   createPathGateways,
@@ -467,6 +468,38 @@ describe('the reviewer route is wired to the reviewer’s model (Phase L1)', () 
     expect(urls).toEqual([
       'https://api.commandcode.ai/v1/chat/completions',
       'https://api.anthropic.com/v1/messages',
+    ]);
+  });
+
+  it('gives every call a ceiling a reasoning model can answer within', async () => {
+    const bodies: unknown[] = [];
+    const transport: Transport = (_url, init) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve({ choices: [{ message: { content: 'ok' } }], usage: {} }),
+        text: () => Promise.resolve(''),
+      });
+    };
+    await createPathGateways({ coder, reviewer: coder, tier: 'L', transport }).coder.complete({
+      tier: 'L',
+      prompt: 'p',
+    });
+    await createPathGateways({
+      coder,
+      reviewer: coder,
+      tier: 'L',
+      transport,
+      maxTokens: 500,
+    }).coder.complete({
+      tier: 'L',
+      prompt: 'p',
+    });
+
+    expect(bodies).toMatchObject([
+      { max_tokens: DEFAULT_AGENT_PATH_MAX_TOKENS },
+      { max_tokens: 500 },
     ]);
   });
 
