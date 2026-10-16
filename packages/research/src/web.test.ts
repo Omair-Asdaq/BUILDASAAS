@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { HttpSourceFetcher, PoliteFetcher, htmlToText, robotsAllows } from './web.js';
+import {
+  HttpSourceFetcher,
+  PoliteFetcher,
+  htmlToText,
+  robotsAllows,
+  robotsCrawlDelay,
+} from './web.js';
 import type { WebFetcher } from './ports.js';
 import type { WebFetchResult } from './types.js';
 
@@ -101,6 +107,11 @@ describe('robots.txt', () => {
     ).toBe(false);
   });
 
+  it('reads the Crawl-delay of the group that applies', () => {
+    expect(robotsCrawlDelay('User-agent: *\nDisallow: /x?\nCrawl-delay: 30')).toBe(30);
+    expect(robotsCrawlDelay('User-agent: *\nDisallow: /')).toBeUndefined();
+  });
+
   it('allows everything when there are no rules', () => {
     expect(robotsAllows('', '/anything')).toBe(true);
   });
@@ -166,6 +177,25 @@ describe('the polite fetcher', () => {
     });
     await polite.fetch('https://site.example/a');
     expect(waits).toEqual([1_000]); // robots.txt, then the page one second later
+  });
+
+  it('keeps the pace a site asks for in Crawl-delay', async () => {
+    const waits: number[] = [];
+    let clock = 0;
+    const web = inner({
+      'https://slow.example/robots.txt': page('User-agent: *\nCrawl-delay: 30', 'text/plain'),
+    });
+    const polite = new PoliteFetcher(web, {
+      now: () => clock,
+      sleep: (ms) => {
+        waits.push(ms);
+        clock += ms;
+        return Promise.resolve();
+      },
+    });
+    await polite.fetch('https://slow.example/a');
+    await polite.fetch('https://slow.example/b');
+    expect(waits).toEqual([30_000, 30_000]);
   });
 });
 

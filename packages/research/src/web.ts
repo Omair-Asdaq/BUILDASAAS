@@ -207,13 +207,16 @@ export function htmlToText(html: string): string {
  * beats `Disallow` on a tie. An unreadable robots.txt (404, error) allows; a 401/403 on it disallows the
  * whole host, the conservative reading of "the site does not want to be read".
  */
-export function robotsAllows(
-  robotsTxt: string,
-  path: string,
-  agentToken = 'buildasaas-research',
-): boolean {
-  const groups: { agents: string[]; rules: { allow: boolean; prefix: string }[] }[] = [];
-  let current: { agents: string[]; rules: { allow: boolean; prefix: string }[] } | null = null;
+interface RobotsGroup {
+  agents: string[];
+  rules: { allow: boolean; prefix: string }[];
+  crawlDelaySeconds?: number;
+}
+
+/** The groups that apply to this agent: its own, if any name it, otherwise `*`. */
+function applicableRobotsGroups(robotsTxt: string, agentToken: string): RobotsGroup[] {
+  const groups: RobotsGroup[] = [];
+  let current: RobotsGroup | null = null;
   let lastWasAgent = false;
   for (const raw of robotsTxt.split(/\r?\n/)) {
     const line = raw.replace(/#.*$/, '').trim();
@@ -235,6 +238,12 @@ export function robotsAllows(
       if (value !== '') {
         current.rules.push({ allow: field === 'allow', prefix: value });
       }
+    } else if (field === 'crawl-delay' && current !== null) {
+      lastWasAgent = false;
+      const seconds = Number(value);
+      if (Number.isFinite(seconds) && seconds > 0) {
+        current.crawlDelaySeconds = seconds;
+      }
     } else {
       lastWasAgent = false;
     }
@@ -242,7 +251,15 @@ export function robotsAllows(
   const own = groups.filter((group) =>
     group.agents.some((agent) => agentToken.toLowerCase().includes(agent) && agent !== '*'),
   );
-  const applicable = own.length > 0 ? own : groups.filter((group) => group.agents.includes('*'));
+  return own.length > 0 ? own : groups.filter((group) => group.agents.includes('*'));
+}
+
+export function robotsAllows(
+  robotsTxt: string,
+  path: string,
+  agentToken = 'buildasaas-research',
+): boolean {
+  const applicable = applicableRobotsGroups(robotsTxt, agentToken);
   let best: { allow: boolean; length: number } | null = null;
   for (const rule of applicable.flatMap((group) => group.rules)) {
     const pattern = rule.prefix.replace(/\*$/, '');
@@ -263,6 +280,20 @@ export function robotsAllows(
   return best === null || best.allow;
 }
 
+/** The `Crawl-delay` this agent is asked to keep, in seconds, or `undefined` when none is set. */
+export function robotsCrawlDelay(
+  robotsTxt: string,
+  agentToken = 'buildasaas-research',
+): number | undefined {
+  const delays = applicableRobotsGroups(robotsTxt, agentToken)
+    .map((group) => group.crawlDelaySeconds)
+    .filter((delay): delay is number => delay !== undefined);
+  return delays.length === 0 ? undefined : Math.max(...delays);
+}
+
+/** The longest Crawl-delay honoured; a site asking for more is read at this pace, and the cap is stated. */
+export const MAX_CRAWL_DELAY_MS = 60_000;
+
 /**
  * A fetcher that asks robots.txt first, waits between requests to one host, and converts HTML to text.
  * Wraps the real fetcher; robots.txt is fetched through the same guarded path and cached per origin.
@@ -270,6 +301,8 @@ export function robotsAllows(
 export class PoliteFetcher implements WebFetcher {
   private readonly robots = new Map<string, Promise<string | null>>();
   private readonly lastRequest = new Map<string, number>();
+  /** Per host, the site's own Crawl-delay when it asks for more than the default pace. */
+  private readonly crawlDelayMs = new Map<string, number>();
 
   constructor(
     private readonly inner: WebFetcher,
@@ -315,7 +348,12 @@ export class PoliteFetcher implements WebFetcher {
       if (result.status === 401 || result.status === 403) {
         return null;
       }
-      return result.ok ? result.body : '';
+      const text = result.ok ? result.body : '';
+      const delay = robotsCrawlDelay(text);
+      if (delay !== undefined) {
+        this.crawlDelayMs.set(new URL(origin).host, Math.min(delay * 1_000, MAX_CRAWL_DELAY_MS));
+      }
+      return text;
     })();
     this.robots.set(origin, loading);
     return loading;
@@ -325,7 +363,7 @@ export class PoliteFetcher implements WebFetcher {
     const now = this.options.now ?? ((): number => Date.now());
     const sleep =
       this.options.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
-    const delay = this.options.delayMs ?? 1_000;
+    const delay = Math.max(this.options.delayMs ?? 1_000, this.crawlDelayMs.get(host) ?? 0);
     const last = this.lastRequest.get(host);
     if (last !== undefined && now() - last < delay) {
       await sleep(delay - (now() - last));
