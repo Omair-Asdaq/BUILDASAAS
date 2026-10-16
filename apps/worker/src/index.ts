@@ -40,6 +40,7 @@ export type ProcessorJobs = Record<string, () => Promise<void>>;
 export function buildProcessor(
   executor: RunExecutor,
   jobs: ProcessorJobs = {},
+  hooks: { beforeRun?: () => Promise<void> } = {},
 ): (
   data: WorkflowJobData<RunRequest>,
   jobName?: string,
@@ -60,6 +61,9 @@ export function buildProcessor(
     if (request === undefined) {
       throw new Error(`workflow job '${data.runId}' carries no run request (ADR 0010)`);
     }
+    // E.g. refresh the operator's kill switches, so a switch engaged since the last tick applies to
+    // this run's very first stage.
+    await hooks.beforeRun?.();
     // A throw on a non-final delivery is retried by the queue, so the executor must not close the
     // run with `unresolved` (the retry's verdict would then be ignored).
     const finalAttempt =

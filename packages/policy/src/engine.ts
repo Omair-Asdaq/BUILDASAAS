@@ -37,6 +37,12 @@ const DEFAULTS = {
 export interface PolicyEngineOptions extends PolicyConfig {
   sink?: DecisionSink;
   now?: () => string;
+  /**
+   * Switches set at runtime (the operator console writes them to the `kill_switch` table), consulted
+   * on **every** decision alongside the static `killSwitches`. Without it a switch engaged from the
+   * console never reached the run path: the engine held only the snapshot it was built with.
+   */
+  liveKillSwitches?: () => readonly KillSwitch[];
 }
 
 /**
@@ -52,6 +58,7 @@ export class PolicyEngine {
   private readonly spend: Set<string>;
   private readonly deploy: Set<string>;
   private readonly killSwitches: readonly KillSwitch[];
+  private readonly liveKillSwitches: (() => readonly KillSwitch[]) | undefined;
   private readonly breakers: CircuitBreakers | undefined;
   private readonly budget: BudgetPolicy | undefined;
   private readonly sink: DecisionSink | undefined;
@@ -71,6 +78,7 @@ export class PolicyEngine {
     this.breakers = options.breakers === undefined ? undefined : { ...options.breakers };
     this.budget = options.budget === undefined ? undefined : { ...options.budget };
     this.sink = options.sink;
+    this.liveKillSwitches = options.liveKillSwitches;
     this.now = options.now ?? ((): string => new Date().toISOString());
   }
 
@@ -173,7 +181,7 @@ export class PolicyEngine {
   }
 
   private matchKillSwitch(request: AuthorizeRequest): KillSwitch | undefined {
-    const switches = this.killSwitches;
+    const switches = [...this.killSwitches, ...(this.liveKillSwitches?.() ?? [])];
     const productId = request.context?.productId;
     const agent = request.context?.agent ?? request.actor;
     return switches.find((entry) => {

@@ -38,6 +38,7 @@ import {
 } from './agent-path.js';
 import { coveringApproval } from './approval-covers.js';
 import { buildProcessor, eventLogAlertSink } from './index.js';
+import { KILL_SWITCH_REFRESH_MS, KillSwitchSnapshot } from './kill-switches.js';
 import { loadStageHandlers } from './handlers.js';
 import { MAINTENANCE_JOB, runScheduledMaintenance, scheduleMaintenance } from './maintenance.js';
 import { RECONCILE_JOB, runReconciliation, scheduleReconciliation } from './reconcile-job.js';
@@ -97,7 +98,11 @@ export async function bootstrapWorker(
   // Configuration that can throw is validated **before** any connection is opened: a boot that opens
   // a pool and then throws on a later loader leaks the connection and leaves a process that cannot
   // exit (audit C4). These loaders are pure — they read the environment and refuse a bad value.
-  const policy = loadPolicyEngine(env);
+  // The policy consults the operator's kill switches (the `kill_switch` table) on every decision.
+  // The snapshot is attached to the store once the pool exists and refreshed before every run and on
+  // a short timer, so an engaged switch stops new stages within seconds.
+  const liveSwitches = new KillSwitchSnapshot();
+  const policy = loadPolicyEngine(env, { liveKillSwitches: () => liveSwitches.current() });
   const deploymentConfig = loadDeploymentConfigIfConfigured(env);
   const agentPathConfig = loadAgentPathWorkerConfig(env);
   if (agentPathConfig !== undefined) {
@@ -113,6 +118,17 @@ export async function bootstrapWorker(
   const cleanups: Array<() => Promise<void>> = [() => pool.end()];
   try {
     await runMigrations(pool);
+
+    liveSwitches.attach(new PostgresKillSwitchStore(pool));
+    await liveSwitches.refresh();
+    const refreshTimer = setInterval(() => {
+      void liveSwitches.refresh();
+    }, KILL_SWITCH_REFRESH_MS);
+    refreshTimer.unref();
+    cleanups.push(() => {
+      clearInterval(refreshTimer);
+      return Promise.resolve();
+    });
 
     const eventLog = new PostgresEventLog(pool);
     const effects = new PostgresEffectLedger(pool);
@@ -227,9 +243,13 @@ export async function bootstrapWorker(
 
     // Retry attempts and backoff are applied by the producer when it adds the job; the consumer does
     // not need the queue retry policy, so it is not read here.
-    const worker = createWorker<RunRequest>(redisUrl, buildProcessor(executor, namedJobs), {
-      queueName,
-    });
+    const worker = createWorker<RunRequest>(
+      redisUrl,
+      buildProcessor(executor, namedJobs, { beforeRun: () => liveSwitches.refresh() }),
+      {
+        queueName,
+      },
+    );
     cleanups.push(() => worker.close());
 
     // Register the sweeps, then let them run on the queue like any other job: a reconciler that nothing
