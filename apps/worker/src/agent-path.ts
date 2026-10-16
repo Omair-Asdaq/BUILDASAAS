@@ -11,6 +11,7 @@ import {
   OpenAiAdapter,
   ProviderCostCaps,
   defaultTransport,
+  guardedTransport,
   routeKey,
 } from '@buildasaas/model-gateway';
 import type {
@@ -693,11 +694,20 @@ export interface WorkerModelGateways {
  * route for the process: a second subsystem building its own `ProviderCostCaps` would get a second,
  * independent ceiling on the same route, and the operator's cap would silently double.
  */
+/**
+ * How long one model request may take (`MODEL_REQUEST_TIMEOUT_MS`). The transport's own default is
+ * 30 s, and a reasoning model spends longer than that thinking over a large prompt — measured: every
+ * research extraction of a 24k-character page was aborted at 30 s. The same figure as the benchmark's
+ * measured live timeout.
+ */
+export const DEFAULT_MODEL_REQUEST_TIMEOUT_MS = 180_000;
+
 export function createWorkerModelGateways(
   env: NodeJS.ProcessEnv,
   maxTokens?: number,
 ): WorkerModelGateways {
   const tier: ModelTier = 'L';
+  const timeoutMs = readInt(env, 'MODEL_REQUEST_TIMEOUT_MS', DEFAULT_MODEL_REQUEST_TIMEOUT_MS, 1);
   const coder = readModelGroup(env, 'MODEL_');
   if (coder === undefined) {
     throw new Error(
@@ -716,6 +726,7 @@ export function createWorkerModelGateways(
     tier,
     ...(caps === undefined ? {} : { providerCaps: new ProviderCostCaps(caps) }),
     ...(maxTokens === undefined ? {} : { maxTokens }),
+    transport: guardedTransport({ timeoutMs }),
   });
   return { ...gateways, reviewerConfigured: reviewerModel !== undefined, tier };
 }

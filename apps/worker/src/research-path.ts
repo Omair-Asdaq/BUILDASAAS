@@ -242,6 +242,14 @@ export function createResearchHandlers(
         );
       }
     }
+    if (docs.length > 0 && session.extraction.failed.length === docs.length) {
+      // Nothing was learned from any page: that is a failed stage, not an empty market. Reporting it as
+      // "no complaints found" would blame the sources for the extractor's failure.
+      throw new StageOutcome(
+        'failed',
+        `research: extraction failed for every source — ${session.extraction.failed.join('; ')}`,
+      );
+    }
     session.records = records;
     return records;
   };

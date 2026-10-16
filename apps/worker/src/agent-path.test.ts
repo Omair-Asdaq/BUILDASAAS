@@ -26,6 +26,7 @@ import {
   createAgentPathHandlers,
   createPathGateways,
   defaultAgentPathPorts,
+  createWorkerModelGateways,
   egressRunnerConfig,
   loadAgentPathWorkerConfig,
   loadReviewModelConfig,
@@ -265,6 +266,18 @@ describe('agent-path worker configuration', () => {
         }),
       ).toThrow(/AGENT_PATH_INSTALL \(the command\) is not/);
     });
+  });
+
+  it('gives a model request the configured timeout, refusing a nonsense one', () => {
+    const modelEnv = {
+      MODEL_API_KEY: 'k',
+      MODEL_BASE_URL: 'https://api.commandcode.ai',
+      MODEL_NAME: 'm',
+    };
+    expect(createWorkerModelGateways(modelEnv).tier).toBe('L');
+    expect(() => createWorkerModelGateways({ ...modelEnv, MODEL_REQUEST_TIMEOUT_MS: '0' })).toThrow(
+      /MODEL_REQUEST_TIMEOUT_MS must be an integer >= 1/,
+    );
   });
 
   it('refuses a revision bound below 1', () => {

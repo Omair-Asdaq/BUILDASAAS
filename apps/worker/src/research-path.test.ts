@@ -141,6 +141,27 @@ describe('the research path', () => {
     expect(detail).not.toContain('mobile app');
   });
 
+  it('fails, naming the cause, when extraction failed for every page — not "no complaints found"', async () => {
+    const broken: ExtractionModel = {
+      complete: () =>
+        Promise.reject(
+          new Error('all providers failed: openai (The operation was aborted due to timeout)'),
+        ),
+    };
+    const handlers = createResearchHandlers(
+      { maxSources: 12 },
+      { fetcher: fetcher(), model: broken, policy: allowWeb },
+    );
+    const error = await handlers.normalize
+      .run(context('run-x', 'normalize'))
+      .catch((caught: unknown) => caught);
+
+    expect((error as StageOutcome).outcome).toBe('failed');
+    expect((error as StageOutcome).message).toMatch(
+      /extraction failed for every source — .*aborted due to timeout/,
+    );
+  });
+
   it('fetches nothing unless the operator allowed web_fetch', async () => {
     const web = fetcher();
     const handlers = createResearchHandlers(
