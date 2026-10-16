@@ -52,7 +52,13 @@ class FakeModel implements PathModel {
 
   complete(request: PathCompletionRequest): Promise<PathCompletion> {
     this.prompts.push(request.prompt);
-    return Promise.resolve({ text: this.reply(request.prompt), provider: 'fake', model: 'fake-1', cached: false, finishReason: null });
+    return Promise.resolve({
+      text: this.reply(request.prompt),
+      provider: 'fake',
+      model: 'fake-1',
+      cached: false,
+      finishReason: null,
+    });
   }
 }
 
@@ -107,7 +113,9 @@ function ports(overrides: Partial<AgentPathPorts> = {}): AgentPathPorts {
     coder: {
       family: 'family-a',
       tier: 'L',
-      model: new FakeModel((prompt) => (prompt.includes('Decompose') ? '1. do the thing' : patch('first'))),
+      model: new FakeModel((prompt) =>
+        prompt.includes('Decompose') ? '1. do the thing' : patch('first'),
+      ),
     },
     reviewer: {
       family: 'family-b',
@@ -227,7 +235,14 @@ describe('a run through the wired stages', () => {
     expect(reviewed.detail).toContain('accepted');
 
     // The coder wrote into the run's own directory, which is what keeps two runs apart.
-    const written = join(settings.root, 'runs', runWorkspaceSegment('run-1'), 'workspace', 'src', 'a.ts');
+    const written = join(
+      settings.root,
+      'runs',
+      runWorkspaceSegment('run-1'),
+      'workspace',
+      'src',
+      'a.ts',
+    );
     expect(existsSync(written)).toBe(true);
     expect(readFileSync(written, 'utf8')).toBe('first');
   });
@@ -242,10 +257,14 @@ describe('a run through the wired stages', () => {
     await handlers.code.run(context('run-b'));
 
     expect(
-      existsSync(join(settings.root, 'runs', runWorkspaceSegment('run-a'), 'workspace', 'src', 'a.ts')),
+      existsSync(
+        join(settings.root, 'runs', runWorkspaceSegment('run-a'), 'workspace', 'src', 'a.ts'),
+      ),
     ).toBe(true);
     expect(
-      existsSync(join(settings.root, 'runs', runWorkspaceSegment('run-b'), 'workspace', 'src', 'a.ts')),
+      existsSync(
+        join(settings.root, 'runs', runWorkspaceSegment('run-b'), 'workspace', 'src', 'a.ts'),
+      ),
     ).toBe(true);
   });
 
@@ -259,7 +278,9 @@ describe('a run through the wired stages', () => {
     const handlers = createAgentPathHandlers(config(), ports());
     // The handler is async, so a synchronous failure inside it is a rejected promise — not an
     // exception that escapes `.catch` callers.
-    await expect(handlers.plan.run(context('run-1', ''))).rejects.toThrow(/must carry a non-empty 'spec'/);
+    await expect(handlers.plan.run(context('run-1', ''))).rejects.toThrow(
+      /must carry a non-empty 'spec'/,
+    );
   });
 });
 
@@ -341,11 +362,15 @@ describe('the reviewer model group (Phase 3b)', () => {
       baseUrl: 'https://api.anthropic.com',
       model: 'claude-sonnet-4-5',
     });
-    expect(loadReviewModelConfig({ ...group, REVIEW_MODEL_PROVIDER: 'anthropic' })?.provider).toBe('anthropic');
+    expect(loadReviewModelConfig({ ...group, REVIEW_MODEL_PROVIDER: 'anthropic' })?.provider).toBe(
+      'anthropic',
+    );
   });
 
   it('refuses a partial group rather than ignoring it', () => {
-    expect(() => loadReviewModelConfig({ REVIEW_MODEL_API_KEY: 'k' })).toThrow(/must be configured as a group/);
+    expect(() => loadReviewModelConfig({ REVIEW_MODEL_API_KEY: 'k' })).toThrow(
+      /must be configured as a group/,
+    );
     expect(() =>
       loadReviewModelConfig({ REVIEW_MODEL_BASE_URL: 'https://x', REVIEW_MODEL_NAME: 'm' }),
     ).toThrow(/must be configured as a group/);
@@ -375,6 +400,22 @@ describe('the reviewer model group (Phase 3b)', () => {
     expect(() => loadReviewModelConfig({ ...group, REVIEW_MODEL_PROVIDER: 'gemini' })).toThrow(
       /unsupported REVIEW_MODEL_PROVIDER/,
     );
+  });
+
+  it('reads the published rate as a pair', () => {
+    expect(
+      loadReviewModelConfig({
+        ...group,
+        REVIEW_MODEL_PRICE_IN: '0.15',
+        REVIEW_MODEL_PRICE_OUT: '0.5',
+      })?.price,
+    ).toEqual({ inputPerMillion: 0.15, outputPerMillion: 0.5 });
+    expect(() => loadReviewModelConfig({ ...group, REVIEW_MODEL_PRICE_IN: '0.15' })).toThrow(
+      /REVIEW_MODEL_PRICE_OUT must be a positive USD rate/,
+    );
+    expect(() =>
+      loadReviewModelConfig({ ...group, REVIEW_MODEL_PRICE_IN: '0', REVIEW_MODEL_PRICE_OUT: '1' }),
+    ).toThrow(/REVIEW_MODEL_PRICE_IN must be a positive USD rate/);
   });
 });
 
@@ -429,9 +470,26 @@ describe('the reviewer route is wired to the reviewer’s model (Phase L1)', () 
     ]);
   });
 
+  it('charges a call at the model’s configured rate', async () => {
+    const { transport } = routedTransport();
+    const priced: ModelEnv = {
+      ...coder,
+      price: { inputPerMillion: 1_000_000, outputPerMillion: 2_000_000 },
+    };
+    const gateways = createPathGateways({ coder: priced, reviewer, tier: 'L', transport });
+
+    // One token in at $1 and one token out at $2: an unpriced model would have cost 0.
+    expect((await gateways.coder.complete({ tier: 'L', prompt: 'code it' })).costUsd).toBe(3);
+  });
+
   it('accounts both roles against one shared per-route budget, not one budget each', async () => {
     const { transport } = routedTransport();
-    const same: ModelEnv = { provider: 'openai', apiKey: 'k', baseUrl: 'https://api.commandcode.ai', model: 'shared-model' };
+    const same: ModelEnv = {
+      provider: 'openai',
+      apiKey: 'k',
+      baseUrl: 'https://api.commandcode.ai',
+      model: 'shared-model',
+    };
     const seen: string[] = [];
     const caps: ProviderCostBudget = {
       reserve: (route) => {
@@ -444,7 +502,13 @@ describe('the reviewer route is wired to the reviewer’s model (Phase L1)', () 
         seen.push(`reconcile:${route}`);
       },
     };
-    const gateways = createPathGateways({ coder: same, reviewer: same, tier: 'L', providerCaps: caps, transport });
+    const gateways = createPathGateways({
+      coder: same,
+      reviewer: same,
+      tier: 'L',
+      providerCaps: caps,
+      transport,
+    });
 
     await gateways.coder.complete({ tier: 'L', prompt: 'a' });
     await gateways.reviewer.complete({ tier: 'L', prompt: 'b' });
@@ -515,7 +579,11 @@ describe('the acceptance leg', () => {
     const acceptance = new SandboxAcceptance(new FakeRunner(), 'node:20', [], workspace);
     const results = await acceptance.results();
     expect(results).toEqual([
-      { name: 'acceptance', status: 'skipped', detail: 'no acceptance suite configured — a skip is not a pass' },
+      {
+        name: 'acceptance',
+        status: 'skipped',
+        detail: 'no acceptance suite configured — a skip is not a pass',
+      },
     ]);
   });
 

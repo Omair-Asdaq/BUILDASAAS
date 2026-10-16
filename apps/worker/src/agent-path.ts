@@ -6,6 +6,7 @@ import { MemoryGovernor, PostgresKnowledgeStore } from '@buildasaas/memory';
 import type { createPool } from '@buildasaas/memory';
 import {
   AnthropicAdapter,
+  DEFAULT_PRICING,
   DefaultModelGateway,
   OpenAiAdapter,
   ProviderCostCaps,
@@ -361,9 +362,35 @@ export interface ModelEnv {
   apiKey: string;
   baseUrl: string;
   model: string;
+  /**
+   * The model's published rate, USD per million tokens (`<prefix>PRICE_IN`/`<prefix>PRICE_OUT`).
+   * Without it a model outside the built-in table is recorded at a cost of 0 and its cost cap is
+   * bounded by the provider's most expensive known rate, not by its own.
+   */
+  price?: { inputPerMillion: number; outputPerMillion: number };
 }
 
 const REQUIRED_PROVIDER_VARS = ['API_KEY', 'BASE_URL', 'NAME'] as const;
+
+/** `<prefix>PRICE_IN` and `<prefix>PRICE_OUT` as a pair: both or neither, each a positive number. */
+function readPrice(env: NodeJS.ProcessEnv, prefix: string): ModelEnv['price'] {
+  const names = [`${prefix}PRICE_IN`, `${prefix}PRICE_OUT`] as const;
+  const raw = names.map((name) => (env[name] ?? '').trim());
+  if (raw.every((value) => value === '')) {
+    return undefined;
+  }
+  const values = raw.map((value, index) => {
+    const parsed = Number(value);
+    if (value === '' || !Number.isFinite(parsed) || parsed <= 0) {
+      throw new Error(
+        `${names[index] ?? ''} must be a positive USD rate per million tokens, set together with ` +
+          `${names.join(' and ')} (got '${value}')`,
+      );
+    }
+    return parsed;
+  });
+  return { inputPerMillion: values[0] ?? 0, outputPerMillion: values[1] ?? 0 };
+}
 
 function readModelGroup(env: NodeJS.ProcessEnv, prefix: string): ModelEnv | undefined {
   const providerVar = `${prefix}PROVIDER`;
@@ -392,7 +419,8 @@ function readModelGroup(env: NodeJS.ProcessEnv, prefix: string): ModelEnv | unde
       `unsupported ${prefix}PROVIDER '${provider}': only 'openai' and 'anthropic' are wired`,
     );
   }
-  return { provider, apiKey, baseUrl, model };
+  const price = readPrice(env, prefix);
+  return { provider, apiKey, baseUrl, model, ...(price === undefined ? {} : { price }) };
 }
 
 /**
@@ -449,6 +477,15 @@ function gatewayFor(
   return new DefaultModelGateway({
     providers: { [model.provider]: adapterFor(model.provider, model, transport) },
     routes: { [tier]: [{ provider: model.provider, model: model.model }] },
+    // The configured rate goes first, so it wins over a built-in entry for the same model.
+    ...(model.price === undefined
+      ? {}
+      : {
+          pricing: [
+            { provider: model.provider, model: model.model, ...model.price },
+            ...DEFAULT_PRICING,
+          ],
+        }),
     ...(providerCaps === undefined ? {} : { providerCaps }),
   });
 }
