@@ -64,7 +64,9 @@ inside a release field or a service name changes nothing.
 running (digest compared), the provider's **health** answer, and an optional injected **smoke check**.
 A check that cannot be performed is `unknown`, never `failed` — not being able to ask is not evidence
 that the answer is no. A smoke check that is not configured is recorded `not-run` and is **not** counted
-as passing (R51: a skip is not a pass).
+as passing (R51: a skip is not a pass). In **production** a missing smoke check is recorded `unknown`
+instead, so the deployment reads `unresolved` rather than `succeeded`: behaviour that was never checked is
+not verified there. Lower environments record the gap without blocking on it.
 
 ## 5. Uncertain outcomes
 

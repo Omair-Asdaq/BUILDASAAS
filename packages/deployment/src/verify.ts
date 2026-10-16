@@ -1,4 +1,9 @@
-import type { DeploymentTarget, ReleaseIdentity, VerificationCheck, VerificationReport } from './types.js';
+import type {
+  DeploymentTarget,
+  ReleaseIdentity,
+  VerificationCheck,
+  VerificationReport,
+} from './types.js';
 import type { DeploymentProvider } from './provider.js';
 
 /**
@@ -85,7 +90,11 @@ export async function verifyDeployment(
   }
 
   try {
-    const health = await provider.health({ deploymentId: input.providerDeploymentId, target: input.target, release: input.release });
+    const health = await provider.health({
+      deploymentId: input.providerDeploymentId,
+      target: input.target,
+      release: input.release,
+    });
     checks.push({
       name: 'health',
       // `unknown` (e.g. a container still starting) is not a failure: a healthcheck that has not
@@ -103,10 +112,16 @@ export async function verifyDeployment(
 
   if (smoke === undefined) {
     // Recorded, not omitted: a missing check must be visible in the record (R51 — a skip is not a pass).
+    // In production a skip is also not a pass for the verdict: behaviour that was never checked cannot
+    // be called verified there, so the check reads `unknown` and the deployment `unresolved` until a
+    // smoke check is configured. Lower environments record the gap without blocking on it.
+    const required = input.target.environment === 'production';
     checks.push({
       name: 'smoke',
-      outcome: 'not-run',
-      detail: 'no smoke check is configured for this deployment, so behaviour was not verified',
+      outcome: required ? 'unknown' : 'not-run',
+      detail: required
+        ? 'production requires a smoke check and none is configured, so behaviour was not verified'
+        : 'no smoke check is configured for this deployment, so behaviour was not verified',
     });
   } else {
     try {
@@ -115,7 +130,11 @@ export async function verifyDeployment(
         release: input.release,
         providerDeploymentId: input.providerDeploymentId,
       });
-      checks.push({ name: smoke.name, outcome: result.passed ? 'passed' : 'failed', detail: result.detail });
+      checks.push({
+        name: smoke.name,
+        outcome: result.passed ? 'passed' : 'failed',
+        detail: result.detail,
+      });
     } catch (error) {
       checks.push({
         name: smoke.name,

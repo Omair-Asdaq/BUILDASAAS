@@ -33,7 +33,7 @@ const release = (overrides: Partial<ReleaseIdentity> = {}): ReleaseIdentity => (
 
 const target = (overrides: Partial<DeploymentRequest['target']> = {}) => ({
   projectId: 'proj-1',
-  environment: 'production' as Environment,
+  environment: 'staging' as Environment,
   service: 'api',
   ...overrides,
 });
@@ -67,17 +67,19 @@ class RecordingAlerts implements AlertSink {
   }
 }
 
-function build(options: {
-  provider?: SimulatedDeploymentProvider;
-  environments?: Environment[];
-  noAuthority?: boolean;
-  approval?: { approved: boolean; by?: string };
-  alerts?: RecordingAlerts;
-  smokePasses?: boolean;
-  policy?: PolicyEngine;
-  trustedProvenance?: string[];
-  noResolver?: boolean;
-} = {}) {
+function build(
+  options: {
+    provider?: SimulatedDeploymentProvider;
+    environments?: Environment[];
+    noAuthority?: boolean;
+    approval?: { approved: boolean; by?: string };
+    alerts?: RecordingAlerts;
+    smokePasses?: boolean;
+    policy?: PolicyEngine;
+    trustedProvenance?: string[];
+    noResolver?: boolean;
+  } = {},
+) {
   const provider = options.provider ?? new SimulatedDeploymentProvider();
   const store = new InMemoryDeploymentStore(() => clock);
   const events = new InMemoryEventSink();
@@ -94,7 +96,10 @@ function build(options: {
     ...(options.noAuthority === true ? {} : { environments: () => Promise.resolve(accepted) }),
     ...(options.noResolver === true
       ? {}
-      : { resolveProvenance: (id: string) => Promise.resolve(trusted.includes(id) ? 'trusted' : null) }),
+      : {
+          resolveProvenance: (id: string) =>
+            Promise.resolve(trusted.includes(id) ? 'trusted' : null),
+        }),
     approvals: () => Promise.resolve({ approved: approval.approved, by: approval.by ?? null }),
     ...(options.alerts === undefined ? {} : { alerts: options.alerts }),
     ...(options.smokePasses === undefined
@@ -102,7 +107,11 @@ function build(options: {
       : {
           smoke: {
             name: 'smoke',
-            run: () => Promise.resolve({ passed: options.smokePasses ?? true, detail: 'the release answers' }),
+            run: () =>
+              Promise.resolve({
+                passed: options.smokePasses ?? true,
+                detail: 'the release answers',
+              }),
           },
         }),
     now: () => clock,
@@ -166,6 +175,31 @@ describe('a deployment that works', () => {
     ]);
   });
 
+  it('does not call a production deployment verified when no smoke check ran', async () => {
+    reset();
+    const { service } = build();
+
+    const { record } = await service.deploy(
+      request({ target: target({ environment: 'production' }) }),
+    );
+
+    expect(record.state).toBe('unresolved');
+    expect(record.verification?.checks.find((check) => check.name === 'smoke')?.outcome).toBe(
+      'unknown',
+    );
+  });
+
+  it('verifies a production deployment once a smoke check passes', async () => {
+    reset();
+    const { service } = build({ smokePasses: true });
+
+    const { record } = await service.deploy(
+      request({ target: target({ environment: 'production' }) }),
+    );
+
+    expect(record.state).toBe('succeeded');
+  });
+
   it('is idempotent: a repeat of the same release does not deploy again', async () => {
     reset();
     const { service, provider, events } = build();
@@ -221,7 +255,9 @@ describe('refusals, which are not failures', () => {
     reset();
     const { service, provider, events } = build({ environments: ['development'] });
 
-    const { record } = await service.deploy(request({ target: target({ environment: 'production' }) }));
+    const { record } = await service.deploy(
+      request({ target: target({ environment: 'production' }) }),
+    );
 
     expect(record.state).toBe('rejected');
     expect(record.reason).toMatch(/not authorised for environment 'production'/);
@@ -233,7 +269,9 @@ describe('refusals, which are not failures', () => {
     reset();
     const { service } = build({ environments: ['development'] });
 
-    const { record } = await service.deploy(request({ target: target({ environment: 'development' }) }));
+    const { record } = await service.deploy(
+      request({ target: target({ environment: 'development' }) }),
+    );
 
     expect(record.state).toBe('succeeded');
   });
@@ -242,7 +280,9 @@ describe('refusals, which are not failures', () => {
     reset();
     const { service, provider } = build({ environments: [] });
 
-    const { record } = await service.deploy(request({ target: target({ environment: 'development' }) }));
+    const { record } = await service.deploy(
+      request({ target: target({ environment: 'development' }) }),
+    );
 
     expect(record.state).toBe('rejected');
     expect(record.reason).toMatch(/holds no capability/);
@@ -253,7 +293,9 @@ describe('refusals, which are not failures', () => {
     reset();
     const { service, provider } = build({ noAuthority: true });
 
-    const { record } = await service.deploy(request({ target: target({ environment: 'development' }) }));
+    const { record } = await service.deploy(
+      request({ target: target({ environment: 'development' }) }),
+    );
 
     expect(record.state).toBe('rejected');
     expect(record.reason).toMatch(/holds no capability/);
@@ -320,7 +362,10 @@ describe('approval', () => {
     const first = await blocked.service.deploy(request());
     expect(first.record.state).toBe('blocked');
 
-    const approved = build({ policy: humanOnly(), approval: { approved: true, by: 'human:release-manager' } });
+    const approved = build({
+      policy: humanOnly(),
+      approval: { approved: true, by: 'human:release-manager' },
+    });
     // The same identity resumes the blocked record rather than creating a second one.
     await approved.store.create(first.record);
     const resumed = await approved.service.deploy(request());
@@ -372,7 +417,9 @@ describe('failure modes stay distinct', () => {
 
     expect(record.state).toBe('failed');
     expect(record.reason).toMatch(/did not verify/);
-    expect(record.verification?.checks.find((check) => check.name === 'health')?.outcome).toBe('failed');
+    expect(record.verification?.checks.find((check) => check.name === 'health')?.outcome).toBe(
+      'failed',
+    );
     expect(events.types()).not.toContain('deployment.succeeded');
     expect(alerts?.raised.map((alert) => alert.rule)).toContain('deployment.outcome');
   });
@@ -386,7 +433,9 @@ describe('failure modes stay distinct', () => {
     const { record } = await service.deploy(request());
 
     expect(record.state).toBe('failed');
-    expect(record.verification?.checks.find((check) => check.name === 'identity')?.outcome).toBe('failed');
+    expect(record.verification?.checks.find((check) => check.name === 'identity')?.outcome).toBe(
+      'failed',
+    );
   });
 
   it('records an unanswerable health check as unknown, not failed', async () => {
@@ -396,7 +445,9 @@ describe('failure modes stay distinct', () => {
     const { record } = await service.deploy(request());
 
     expect(record.state).toBe('unresolved');
-    expect(record.verification?.checks.find((check) => check.name === 'health')?.outcome).toBe('unknown');
+    expect(record.verification?.checks.find((check) => check.name === 'health')?.outcome).toBe(
+      'unknown',
+    );
   });
 });
 
@@ -412,7 +463,12 @@ describe('a lost acknowledgement is reconciled, not retried', () => {
     expect(provider.calls().deploy).toHaveLength(1);
 
     clock += 60_000;
-    const report = await reconcileDeployments({ store, provider, staleAfterMs: 30_000, now: () => clock });
+    const report = await reconcileDeployments({
+      store,
+      provider,
+      staleAfterMs: 30_000,
+      now: () => clock,
+    });
 
     expect(report.resolved).toHaveLength(1);
     expect(report.resolved[0]?.resolvedState).toBe('succeeded');
@@ -452,7 +508,12 @@ describe('a lost acknowledgement is reconciled, not retried', () => {
     expect(record.state).toBe('unresolved');
 
     clock += 60_000;
-    const report = await reconcileDeployments({ store, provider, staleAfterMs: 30_000, now: () => clock });
+    const report = await reconcileDeployments({
+      store,
+      provider,
+      staleAfterMs: 30_000,
+      now: () => clock,
+    });
 
     expect(report.resolved).toHaveLength(0);
     expect(report.deferred).toHaveLength(1);
@@ -468,7 +529,12 @@ describe('a lost acknowledgement is reconciled, not retried', () => {
     await store.create(abandoned('dep-abandoned', 'preparing'));
 
     clock += 60_000;
-    const report = await reconcileDeployments({ store, provider, staleAfterMs: 30_000, now: () => clock });
+    const report = await reconcileDeployments({
+      store,
+      provider,
+      staleAfterMs: 30_000,
+      now: () => clock,
+    });
 
     expect(report.resolved[0]?.resolvedState).toBe('failed');
     expect(report.resolved[0]?.reason).toMatch(/never reached the provider/);
@@ -484,7 +550,12 @@ describe('a lost acknowledgement is reconciled, not retried', () => {
     const forgetful = new SimulatedDeploymentProvider({ observe: 'unknown' });
 
     clock += 60_000;
-    const report = await reconcileDeployments({ store, provider: forgetful, staleAfterMs: 30_000, now: () => clock });
+    const report = await reconcileDeployments({
+      store,
+      provider: forgetful,
+      staleAfterMs: 30_000,
+      now: () => clock,
+    });
 
     expect(report.resolved[0]?.resolvedState).toBe('unresolved');
     expect((await store.get('dep-stuck'))?.state).toBe('unresolved');
@@ -500,7 +571,12 @@ describe('a lost acknowledgement is reconciled, not retried', () => {
     const forgetful = new SimulatedDeploymentProvider({ observe: 'unknown' });
 
     clock += 60_000;
-    const report = await reconcileDeployments({ store, provider: forgetful, staleAfterMs: 30_000, now: () => clock });
+    const report = await reconcileDeployments({
+      store,
+      provider: forgetful,
+      staleAfterMs: 30_000,
+      now: () => clock,
+    });
 
     // The provider still answers `unknown`, but the record is already `unresolved`: re-writing it would
     // re-fire `onResolved` on every sweep, so `resolve` reports no change and nothing is resolved.
@@ -532,7 +608,12 @@ describe('reconciliation maps a rollback to rolled_back, not succeeded', () => {
     };
 
     clock += 60_000;
-    const report = await reconcileDeployments({ store, provider: observing, staleAfterMs: 30_000, now: () => clock });
+    const report = await reconcileDeployments({
+      store,
+      provider: observing,
+      staleAfterMs: 30_000,
+      now: () => clock,
+    });
 
     expect(report.resolved).toHaveLength(1);
     // A rollback that took effect is `rolled_back`, never `succeeded`: the record says it reverts a
@@ -545,7 +626,9 @@ describe('reconciliation maps a rollback to rolled_back, not succeeded', () => {
 describe('rollback is performed as the provider actually supports it', () => {
   it('switches traffic back and verifies the result', async () => {
     reset();
-    const provider = new SimulatedDeploymentProvider({ capabilities: { rollback: 'traffic-switch' } });
+    const provider = new SimulatedDeploymentProvider({
+      capabilities: { rollback: 'traffic-switch' },
+    });
     const { service } = build({ provider });
     const previous = release({ releaseId: 'rel-41', artifactId: 'art-41', digest: digest(41) });
 
@@ -560,7 +643,9 @@ describe('rollback is performed as the provider actually supports it', () => {
 
   it('a rollback to a release that succeeded earlier is performed, not answered as a repeat', async () => {
     reset();
-    const provider = new SimulatedDeploymentProvider({ capabilities: { rollback: 'traffic-switch' } });
+    const provider = new SimulatedDeploymentProvider({
+      capabilities: { rollback: 'traffic-switch' },
+    });
     const { service } = build({ provider });
     const previous = release({ releaseId: 'rel-41', artifactId: 'art-41', digest: digest(41) });
 
@@ -586,7 +671,9 @@ describe('rollback is performed as the provider actually supports it', () => {
 
   it('models a redeploy of a known-good artifact as redeploy-artifact, not as a rollback', async () => {
     reset();
-    const provider = new SimulatedDeploymentProvider({ capabilities: { rollback: 'redeploy-artifact' } });
+    const provider = new SimulatedDeploymentProvider({
+      capabilities: { rollback: 'redeploy-artifact' },
+    });
     const { service } = build({ provider });
     const previous = release({ releaseId: 'rel-41', digest: digest(41) });
 
@@ -672,7 +759,7 @@ describe('the audit trail', () => {
     const verified = recorded.at(-1);
     expect(verified?.verificationRef).toBe('verify-run-7');
     expect(verified?.runId).toBe('run-1');
-    expect(verified?.environment).toBe('production');
+    expect(verified?.environment).toBe('staging');
     // The monitoring handoff names the signal to watch rather than asserting someone is watching.
     const monitoring = verified?.monitoring as { kpi: string } | undefined;
     expect(monitoring?.kpi).toBe('builder.deploy.failures');

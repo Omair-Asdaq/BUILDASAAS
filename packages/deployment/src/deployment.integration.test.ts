@@ -1,6 +1,11 @@
 import { PolicyEngine } from '@buildasaas/policy';
 import { InMemoryEventSink } from '@buildasaas/runtime';
-import { PostgresDeploymentStore, PostgresProvenanceStore, createPool, runMigrations } from '@buildasaas/memory';
+import {
+  PostgresDeploymentStore,
+  PostgresProvenanceStore,
+  createPool,
+  runMigrations,
+} from '@buildasaas/memory';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { reconcileDeployments } from './reconcile.js';
@@ -61,6 +66,11 @@ describe.skipIf(databaseUrl === '')('deployment <-> postgres integration', () =>
       events: new InMemoryEventSink(),
       environments: () => Promise.resolve(['development', 'staging', 'production']),
       approvals: () => Promise.resolve({ approved: true, by: 'human:release-manager' }),
+      // Production requires a behavioural check before a deployment reads verified.
+      smoke: {
+        name: 'smoke',
+        run: () => Promise.resolve({ passed: true, detail: 'the release answers' }),
+      },
       // The trust test passes the *real* store read instead of this stand-in.
       resolveProvenance:
         options.resolveProvenance ??
@@ -187,7 +197,12 @@ describe.skipIf(databaseUrl === '')('deployment <-> postgres integration', () =>
     const { record } = await service.deploy(request({ release: release('rel-5') }));
     expect(record.state).toBe('unresolved');
 
-    const report = await reconcileDeployments({ store, provider, staleAfterMs: 0, now: () => Date.now() });
+    const report = await reconcileDeployments({
+      store,
+      provider,
+      staleAfterMs: 0,
+      now: () => Date.now(),
+    });
 
     // Assert the shape of the sweep, not only its verdict: a failure then says which branch it took —
     // nothing selected (`scanned` low), deferred (provider unreachable), or resolved with a verdict.
