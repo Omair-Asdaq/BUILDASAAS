@@ -1,5 +1,6 @@
 import type { KnowledgeItem, KnowledgeScope } from './lifecycle.js';
 import { contentKey, isStale } from './lifecycle.js';
+import { relevanceOf } from './lessons.js';
 
 export type RetrievalRole = 'coding' | 'security' | 'testing' | 'research' | 'default';
 
@@ -168,13 +169,22 @@ function itemDate(item: KnowledgeItem): number {
   return Date.parse(item.lastVerifiedAt ?? item.createdAt);
 }
 
-function scoreOf(item: KnowledgeItem, profile: RetrievalProfile, corpusMaxDate: number, now: number): number {
+function scoreOf(
+  item: KnowledgeItem,
+  profile: RetrievalProfile,
+  corpusMaxDate: number,
+  now: number,
+  task: string,
+): number {
   const tier = tierOf(item, now);
   const tierWeight = 10 - tier;
   const recency = Math.max(0, 1 - (corpusMaxDate - itemDate(item)) / (365 * DAY_MS));
   const preferred = item.tags.some((tag) => profile.preferredTags.includes(tag)) ? 0.5 : 0;
   const externality = profile.externalOutranksInternal && item.layer === 'external' ? 1 : 0;
-  return tierWeight + item.confidence + recency + item.retrievalScore + preferred + externality;
+  // Within a tier, what the task is about decides first: an item that shares none of the task's words
+  // ranks below one that does, whatever its age (#15, lexical first version).
+  const relevance = 2 * relevanceOf(task, item);
+  return tierWeight + item.confidence + recency + item.retrievalScore + preferred + externality + relevance;
 }
 
 export function buildRetrievalContext(
@@ -193,7 +203,7 @@ export function buildRetrievalContext(
     .map((item) => ({
       item,
       tier: tierOf(item, now),
-      score: scoreOf(item, profile, corpusMaxDate, now),
+      score: scoreOf(item, profile, corpusMaxDate, now, request.task),
     }))
     .sort((a, b) => a.tier - b.tier || b.score - a.score || a.item.id.localeCompare(b.item.id));
 

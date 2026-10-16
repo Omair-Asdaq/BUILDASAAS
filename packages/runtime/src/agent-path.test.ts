@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
-import { InMemoryKnowledgeStore, MemoryGovernor } from '@buildasaas/memory';
+import { InMemoryKnowledgeStore, MemoryGovernor, lessonItem } from '@buildasaas/memory';
 import { PolicyEngine } from '@buildasaas/policy';
 import type { SandboxRunRequest, SandboxRunResult, SandboxRunner } from '@buildasaas/sandbox';
 import { Tracer } from '@buildasaas/observability';
@@ -1046,5 +1046,62 @@ describe('the planner and the coder see the repository they change', () => {
     expect(renderWorkspaceContext(files)).not.toContain(fence);
     expect(first).toContain('truncated: 5000 more characters not shown');
     expect(first).toMatch(/1 more file\(s\) not shown: d\.ts/);
+  });
+});
+
+describe('lessons from memory reach the planner and the coder', () => {
+  const at = '2026-10-17T00:00:00.000Z';
+  async function memoryWith(...statements: [string, string][]): Promise<MemoryGovernor> {
+    const store = new InMemoryKnowledgeStore();
+    for (const [id, statement] of statements) {
+      await store.saveItem(
+        lessonItem({
+          id,
+          statement,
+          topic: 'lesson',
+          source: 'benchmark-training:dev',
+          validatedAt: at,
+        }),
+      );
+    }
+    return new MemoryGovernor({ store, now: () => Date.parse(at) });
+  }
+
+  async function prompts(memory?: MemoryGovernor): Promise<string[]> {
+    const coder = new FakeModel(() => patch('first'));
+    const { handlers } = buildAgentPath(
+      base({
+        coder: { family: 'family-a', tier: 'L', model: coder },
+        spec: 'Filter soft-deleted rows out of the repository module.',
+        ...(memory === undefined ? {} : { memory }),
+      }),
+    );
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+    await handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() });
+    return coder.prompts;
+  }
+
+  it('shows a relevant validated lesson, with its source, to both roles', async () => {
+    const memory = await memoryWith(
+      ['relevant', 'Edit the existing repository module in place rather than adding a new one.'],
+      ['irrelevant', 'Probe health after a deployment before calling it done.'],
+    );
+    const [plan = '', code = ''] = await prompts(memory);
+
+    for (const prompt of [plan, code]) {
+      expect(prompt).toContain('Edit the existing repository module in place');
+      expect(prompt).toContain('from benchmark-training:dev');
+      expect(prompt).toMatch(/advisory data between the <<<LESSONS-[0-9a-f-]+>>> markers/);
+      expect(prompt).not.toContain('Probe health after a deployment');
+    }
+  });
+
+  it('leaves the prompt exactly as it was when there is no memory, or nothing relevant in it', async () => {
+    const [plain = ''] = await prompts();
+    const [quiet = ''] = await prompts(
+      await memoryWith(['other', 'Probe health after a deployment.']),
+    );
+    expect(plain).not.toContain('Lessons from earlier work');
+    expect(quiet).not.toContain('Lessons from earlier work');
   });
 });

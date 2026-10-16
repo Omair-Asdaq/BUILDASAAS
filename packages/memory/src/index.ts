@@ -27,3 +27,4 @@ export * from './research-store.js';
 export * from './concept-store.js';
 export * from './spec-store.js';
 export * from './phase-store.js';
+export * from './lessons.js';
