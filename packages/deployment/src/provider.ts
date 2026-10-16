@@ -17,6 +17,12 @@ export interface ProviderCapabilities {
   idempotentDeploy: boolean;
 }
 
+/**
+ * Optional on a provider: why it cannot address `target`, or null when it can. A provider bound to one
+ * stack (docker-compose) must say so, or every target would silently land on that one stack.
+ */
+export type TargetRefusal = (target: DeploymentTarget) => string | null;
+
 export interface DeployRequest {
   deploymentId: string;
   target: DeploymentTarget;
@@ -75,6 +81,8 @@ export interface ObserveInput {
  * from a deployment mechanism and lets a deployment supply one, rather than inventing a provider.
  */
 export interface DeploymentProvider {
+  /** See {@link TargetRefusal}. Absent means the provider can address any target it is given. */
+  refuseTarget?: TargetRefusal;
   readonly name: string;
   capabilities(): ProviderCapabilities;
   /**

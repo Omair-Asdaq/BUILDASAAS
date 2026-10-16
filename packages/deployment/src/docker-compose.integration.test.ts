@@ -30,11 +30,22 @@ const IMAGE_B = 'redis:7';
 const project = `buildasaas-dep-${String(Date.now())}`;
 let workdir = '';
 
-function release(id: string, source: string, digestChar: string): ReleaseIdentity {
+/** The image's content digest (its id, without `sha256:`): the provider verifies identity by it. */
+function imageDigest(image: string): string {
+  const inspected = spawnSync('docker', ['image', 'inspect', '--format', '{{.Id}}', image], {
+    encoding: 'utf8',
+  });
+  if (inspected.status !== 0) {
+    throw new Error(`docker image inspect ${image} failed: ${inspected.stderr}`);
+  }
+  return inspected.stdout.trim().replace(/^sha256:/, '');
+}
+
+function release(id: string, source: string): ReleaseIdentity {
   return {
     releaseId: id,
     artifactId: `art-${id}`,
-    digest: digestChar.repeat(64),
+    digest: imageDigest(source),
     source,
     verification: { passed: true, reference: `build-${id}` },
   };
@@ -74,8 +85,8 @@ describe.skipIf(!enabled)('docker compose provider <-> docker', () => {
         '',
       ].join('\n'),
     );
-    releaseA = release('rel-a', IMAGE_A, 'a');
-    releaseB = release('rel-b', IMAGE_B, 'b');
+    releaseA = release('rel-a', IMAGE_A);
+    releaseB = release('rel-b', IMAGE_B);
     provider = new DockerComposeProvider({
       composeFile: join(workdir, 'compose.staging.yml'),
       service: 'web',
@@ -85,7 +96,16 @@ describe.skipIf(!enabled)('docker compose provider <-> docker', () => {
   }, 60_000);
 
   afterAll(() => {
-    docker(['compose', '-f', join(workdir, 'compose.staging.yml'), '-p', project, 'down', '-v', '--remove-orphans']);
+    docker([
+      'compose',
+      '-f',
+      join(workdir, 'compose.staging.yml'),
+      '-p',
+      project,
+      'down',
+      '-v',
+      '--remove-orphans',
+    ]);
     rmSync(workdir, { recursive: true, force: true });
   }, 120_000);
 

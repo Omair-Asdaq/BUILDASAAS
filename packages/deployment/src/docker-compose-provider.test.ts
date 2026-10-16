@@ -23,6 +23,28 @@ const request: DeployRequest = {
 const ok = (stdout = ''): CommandResult => ({ exitCode: 0, stdout, stderr: '' });
 const fail = (exitCode = 1, stderr = 'boom'): CommandResult => ({ exitCode, stdout: '', stderr });
 
+/** Answers the identity inspections: the reference, the image id and its repo digests. */
+function identity(
+  argv: readonly string[],
+  ref: string,
+  imageId: string,
+  repoDigests: string[] = [],
+): CommandResult | undefined {
+  if (argv.includes('{{.Config.Image}}')) {
+    return ok(`${ref}
+`);
+  }
+  if (argv.includes('{{.Image}}')) {
+    return ok(`${imageId}
+`);
+  }
+  if (argv.includes('{{json .RepoDigests}}')) {
+    return ok(`${JSON.stringify(repoDigests)}
+`);
+  }
+  return undefined;
+}
+
 /** Records every argv and answers from a matcher; the Docker daemon is never touched. */
 function scripted(answers: (argv: readonly string[]) => CommandResult): {
   run: CommandRunner;
@@ -39,7 +61,10 @@ function scripted(answers: (argv: readonly string[]) => CommandResult): {
   return { run, calls, envs };
 }
 
-const providerWith = (run: CommandRunner, behaviouralCheck?: readonly string[]): DockerComposeProvider =>
+const providerWith = (
+  run: CommandRunner,
+  behaviouralCheck?: readonly string[],
+): DockerComposeProvider =>
   new DockerComposeProvider({
     composeFile: 'compose.staging.yml',
     service: 'web',
@@ -47,6 +72,22 @@ const providerWith = (run: CommandRunner, behaviouralCheck?: readonly string[]):
     run,
     ...(behaviouralCheck === undefined ? {} : { behaviouralCheck }),
   });
+
+describe('docker-compose provider target', () => {
+  it('refuses any target outside the one stack it drives', async () => {
+    const provider = providerWith(() => Promise.resolve(ok()));
+    expect(provider.refuseTarget(request.target)).toBeNull();
+    expect(provider.refuseTarget({ ...request.target, environment: 'production' })).toMatch(
+      /'staging' stack only/,
+    );
+    expect(provider.refuseTarget({ ...request.target, service: 'api' })).toMatch(
+      /service 'web' only/,
+    );
+    await expect(
+      provider.deploy({ ...request, target: { ...request.target, environment: 'production' } }),
+    ).rejects.toThrow(/'staging' stack only/);
+  });
+});
 
 describe('docker-compose provider capabilities', () => {
   it('declares redeploy-artifact, never a traffic switch (R25)', () => {
@@ -57,10 +98,20 @@ describe('docker-compose provider capabilities', () => {
 
   it('refuses to be constructed without a compose file or service', () => {
     expect(
-      () => new DockerComposeProvider({ composeFile: '', service: 'web', run: () => Promise.resolve(ok()) }),
+      () =>
+        new DockerComposeProvider({
+          composeFile: '',
+          service: 'web',
+          run: () => Promise.resolve(ok()),
+        }),
     ).toThrow(/composeFile is required/);
     expect(
-      () => new DockerComposeProvider({ composeFile: 'x.yml', service: ' ', run: () => Promise.resolve(ok()) }),
+      () =>
+        new DockerComposeProvider({
+          composeFile: 'x.yml',
+          service: ' ',
+          run: () => Promise.resolve(ok()),
+        }),
     ).toThrow(/service is required/);
   });
 });
@@ -122,18 +173,24 @@ describe('docker-compose deploy', () => {
     const { run } = scripted(() => fail(1, 'no such image'));
     const provider = providerWith(run);
 
-    await expect(provider.deploy(request)).rejects.toThrow(/docker compose up failed.*no such image/s);
+    await expect(provider.deploy(request)).rejects.toThrow(
+      /docker compose up failed.*no such image/s,
+    );
   });
 
   it('defers when compose reports success but no container is running', async () => {
     const { run } = scripted((argv) => (argv.includes('ps') ? ok('') : ok()));
-    await expect(providerWith(run).deploy(request)).rejects.toThrow(/no 'web' container is running/);
+    await expect(providerWith(run).deploy(request)).rejects.toThrow(
+      /no 'web' container is running/,
+    );
   });
 });
 
 describe('docker-compose observe', () => {
   it('reports the requested release as running, by image and container', async () => {
-    const { run } = scripted((argv) => (argv.includes('inspect') ? ok('alpine:3\n') : ok('container-1\n')));
+    const { run } = scripted(
+      (argv) => identity(argv, 'alpine:3', `sha256:${release.digest}`) ?? ok('container-1\n'),
+    );
     const observed = await providerWith(run).observe({ ...request, providerDeploymentId: null });
 
     expect(observed.kind).toBe('running');
@@ -142,11 +199,37 @@ describe('docker-compose observe', () => {
   });
 
   it('reports a different release when another image is running', async () => {
-    const { run } = scripted((argv) => (argv.includes('inspect') ? ok('alpine:3.19\n') : ok('container-1\n')));
+    const { run } = scripted(
+      (argv) => identity(argv, 'alpine:3.19', `sha256:${'c'.repeat(64)}`) ?? ok('container-1\n'),
+    );
     const observed = await providerWith(run).observe({ ...request, providerDeploymentId: null });
 
     expect(observed.kind).toBe('other-release');
     expect(observed.detail).toContain('expected alpine:3');
+  });
+
+  it('reports a different release when the tag now points at another image (digest, not tag)', async () => {
+    const moved = 'f'.repeat(64);
+    const { run } = scripted(
+      (argv) =>
+        identity(argv, 'alpine:3', `sha256:${moved}`, [`alpine@sha256:${moved}`]) ??
+        ok('container-1\n'),
+    );
+    const observed = await providerWith(run).observe({ ...request, providerDeploymentId: null });
+
+    expect(observed.kind).toBe('other-release');
+    expect(observed.release?.digest).toBe(moved);
+  });
+
+  it('matches a release named by its registry digest', async () => {
+    const { run } = scripted(
+      (argv) =>
+        identity(argv, 'alpine:3', `sha256:${'e'.repeat(64)}`, [
+          `alpine@sha256:${release.digest}`,
+        ]) ?? ok('container-1\n'),
+    );
+    const observed = await providerWith(run).observe({ ...request, providerDeploymentId: null });
+    expect(observed.kind).toBe('running');
   });
 
   it('reports absent when no container is running', async () => {
@@ -165,7 +248,9 @@ describe('docker-compose observe', () => {
 
 describe('docker-compose health', () => {
   it('is healthy when the container is up and no behavioural check is configured', async () => {
-    const { run } = scripted((argv) => (argv.includes('inspect') ? ok('healthy\n') : ok('container-1\n')));
+    const { run } = scripted((argv) =>
+      argv.includes('inspect') ? ok('healthy\n') : ok('container-1\n'),
+    );
     const health = await providerWith(run).health(request);
 
     expect(health.healthy).toBe(true);
@@ -193,7 +278,9 @@ describe('docker-compose health', () => {
       }
       return argv.includes('inspect') ? ok('healthy\n') : ok('container-1\n');
     });
-    const health = await providerWith(run, ['curl', '-f', 'http://localhost/healthz']).health(request);
+    const health = await providerWith(run, ['curl', '-f', 'http://localhost/healthz']).health(
+      request,
+    );
 
     expect(health.healthy).toBe(false);
     expect(health.detail).toContain('not listening');
@@ -207,14 +294,18 @@ describe('docker-compose health', () => {
   });
 
   it('reports `starting` as an unknown verdict, not as unhealthy', async () => {
-    const { run } = scripted((argv) => (argv.includes('inspect') ? ok('starting\n') : ok('container-1\n')));
+    const { run } = scripted((argv) =>
+      argv.includes('inspect') ? ok('starting\n') : ok('container-1\n'),
+    );
     const health = await providerWith(run).health(request);
     expect(health.healthy).toBe(false);
     expect(health.status).toBe('unknown');
   });
 
   it('reports a terminated/unhealthy container as unhealthy', async () => {
-    const { run } = scripted((argv) => (argv.includes('inspect') ? ok('unhealthy\n') : ok('container-1\n')));
+    const { run } = scripted((argv) =>
+      argv.includes('inspect') ? ok('unhealthy\n') : ok('container-1\n'),
+    );
     const health = await providerWith(run).health(request);
     expect(health.healthy).toBe(false);
     expect(health.status).toBe('unhealthy');
@@ -228,8 +319,9 @@ describe('docker-compose health', () => {
       if (argv.includes('ps')) {
         return ok('container-1\n');
       }
-      if (argv.includes('{{.Config.Image}}')) {
-        return ok('alpine:3\n');
+      const known = identity(argv, 'alpine:3', `sha256:${release.digest}`);
+      if (known !== undefined) {
+        return known;
       }
       if (argv.some((arg) => arg.includes('.State.Health'))) {
         return ok('starting\n');

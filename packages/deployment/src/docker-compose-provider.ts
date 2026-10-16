@@ -9,7 +9,7 @@ import type {
   ProviderHealth,
   ProviderObservation,
 } from './provider.js';
-import type { ReleaseIdentity } from './types.js';
+import type { DeploymentTarget, ReleaseIdentity } from './types.js';
 
 /**
  * A real deployment mechanism: a **Docker Compose staging stack**, behind the existing provider
@@ -39,6 +39,14 @@ export interface DockerComposeProviderOptions {
   service: string;
   /** The compose project name, so one target's containers never collide with another's. */
   project?: string;
+  /**
+   * The one environment this stack is. A compose provider drives a single project and service, so it
+   * refuses every other target rather than landing a 'production' deploy on the staging stack.
+   * Default `staging`.
+   */
+  environment?: string;
+  /** When set, the one project whose deployments this stack serves; other projects are refused. */
+  projectId?: string;
   /** `docker` binary; defaults to `docker`. */
   dockerBinary?: string;
   /** An optional behavioural check run inside the container after the health check, as an argv. */
@@ -55,6 +63,7 @@ export interface DockerComposeProviderOptions {
 }
 
 export const DEFAULT_COMPOSE_PROJECT = 'buildasaas-staging';
+export const DEFAULT_COMPOSE_ENVIRONMENT = 'staging';
 
 /** No compose call is killed sooner than this, whatever the health budget. */
 const MIN_RUNNER_TIMEOUT_MS = 120_000;
@@ -97,7 +106,30 @@ export class DockerComposeProvider implements DeploymentProvider {
     return { rollback: 'redeploy-artifact', idempotentDeploy: true };
   }
 
+  refuseTarget(target: DeploymentTarget): string | null {
+    const environment = this.options.environment ?? DEFAULT_COMPOSE_ENVIRONMENT;
+    if (target.environment !== environment) {
+      return `the docker-compose provider drives the '${environment}' stack only, not '${target.environment}'`;
+    }
+    if (target.service !== this.options.service) {
+      return `the docker-compose provider drives service '${this.options.service}' only, not '${target.service}'`;
+    }
+    if (this.options.projectId !== undefined && target.projectId !== this.options.projectId) {
+      return `the docker-compose provider serves project '${this.options.projectId}' only, not '${target.projectId}'`;
+    }
+    return null;
+  }
+
+  private assertTarget(target: DeploymentTarget): void {
+    const refusal = this.refuseTarget(target);
+    if (refusal !== null) {
+      throw new Error(refusal);
+    }
+  }
+
   async deploy(request: DeployRequest): Promise<ProviderDeployment> {
+    // Preflight refuses a foreign target first; this keeps the provider safe on its own.
+    this.assertTarget(request.target);
     const image = this.imageFor(request.release);
     // `--wait` is load-bearing, not a convenience. `up -d` returns when the container is created, not
     // when its healthcheck has accepted it, and a compose healthcheck that has not run yet reports
@@ -136,6 +168,7 @@ export class DockerComposeProvider implements DeploymentProvider {
   }
 
   async observe(input: ObserveInput): Promise<ProviderObservation> {
+    this.assertTarget(input.target);
     const expected = this.imageFor(input.release);
     const containerId = input.providerDeploymentId ?? (await this.containerId(expected));
     if (containerId === null) {
@@ -147,23 +180,33 @@ export class DockerComposeProvider implements DeploymentProvider {
       };
     }
     const image = await this.runningImage(containerId);
-    if (image === expected) {
+    // Identity is the image's content digest, never the reference string: a mutable tag (`app:v2`)
+    // can point at a different image than the one the release names, and echoing the requested
+    // digest back would make the identity check pass for the wrong artifact.
+    const digests = await this.runningDigests(containerId);
+    const wanted = bareDigest(input.release.digest);
+    if (image === expected && digests.includes(wanted)) {
       return {
         kind: 'running',
         providerDeploymentId: containerId,
         release: input.release,
-        detail: `container ${containerId} is running ${image} (release ${input.release.releaseId})`,
+        detail: `container ${containerId} is running ${image} at digest ${wanted} (release ${input.release.releaseId})`,
       };
     }
+    const observed = digests[0] ?? 'unknown';
     return {
       kind: 'other-release',
       providerDeploymentId: containerId,
-      release: observedIdentity(image, `sha256:${image}`),
-      detail: `container ${containerId} is running ${image}, expected ${expected}`,
+      release: observedIdentity(image, observed),
+      detail:
+        image === expected
+          ? `container ${containerId} is running ${image} at digest ${observed}, but the release names digest ${wanted}`
+          : `container ${containerId} is running ${image}, expected ${expected}`,
     };
   }
 
   async health(request: DeployRequest): Promise<ProviderHealth> {
+    this.assertTarget(request.target);
     const image = this.imageFor(request.release);
     const containerId = await this.containerId(image);
     if (containerId === null) {
@@ -281,6 +324,53 @@ export class DockerComposeProvider implements DeploymentProvider {
     return id === '' ? null : id;
   }
 
+  /**
+   * Every content digest the running container's image is known by: its image id and its registry
+   * (repo) digests, all without the `sha256:` prefix.
+   */
+  private async runningDigests(containerId: string): Promise<string[]> {
+    const id = await this.run([
+      this.dockerBinary(),
+      'inspect',
+      '--format',
+      '{{.Image}}',
+      containerId,
+    ]);
+    if (id.exitCode !== 0) {
+      throw new Error(
+        `docker inspect failed (exit ${String(id.exitCode)}): ${lastLine(id.stderr)}`,
+      );
+    }
+    const imageId = id.stdout.trim();
+    const repo = await this.run([
+      this.dockerBinary(),
+      'image',
+      'inspect',
+      '--format',
+      '{{json .RepoDigests}}',
+      imageId,
+    ]);
+    if (repo.exitCode !== 0) {
+      throw new Error(
+        `docker image inspect failed (exit ${String(repo.exitCode)}): ${lastLine(repo.stderr)}`,
+      );
+    }
+    let repoDigests: unknown;
+    try {
+      repoDigests = JSON.parse(repo.stdout.trim() || '[]');
+    } catch {
+      throw new Error(
+        `docker image inspect returned unparseable RepoDigests: ${lastLine(repo.stdout)}`,
+      );
+    }
+    const fromRepo = Array.isArray(repoDigests)
+      ? repoDigests
+          .filter((entry): entry is string => typeof entry === 'string' && entry.includes('@'))
+          .map((entry) => bareDigest(entry.slice(entry.indexOf('@') + 1)))
+      : [];
+    return [bareDigest(imageId), ...fromRepo].filter((digest) => digest !== '');
+  }
+
   private async runningImage(containerId: string): Promise<string> {
     const inspected = await this.run([
       this.dockerBinary(),
@@ -301,6 +391,11 @@ export class DockerComposeProvider implements DeploymentProvider {
 const STATE_FORMAT = '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}';
 
 /** The identity of a release that was observed but not requested. Its digest is the running image's. */
+/** A digest without its algorithm prefix, so `sha256:abc` and `abc` compare equal. */
+function bareDigest(digest: string): string {
+  return digest.trim().replace(/^sha256:/, '');
+}
+
 function observedIdentity(image: string, digest: string): ReleaseIdentity {
   return {
     releaseId: image,

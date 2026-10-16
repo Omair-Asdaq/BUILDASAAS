@@ -1,5 +1,10 @@
 import { ENVIRONMENTS } from './types.js';
-import type { DeploymentTarget, PreflightFinding, PreflightReport, ReleaseIdentity } from './types.js';
+import type {
+  DeploymentTarget,
+  PreflightFinding,
+  PreflightReport,
+  ReleaseIdentity,
+} from './types.js';
 import type { DeploymentProvider } from './provider.js';
 
 /**
@@ -26,7 +31,7 @@ const SHA256_HEX = /^[0-9a-f]{64}$/;
 export interface PreflightInput {
   target: DeploymentTarget;
   release: ReleaseIdentity;
-  provider: Pick<DeploymentProvider, 'capabilities'>;
+  provider: Pick<DeploymentProvider, 'capabilities' | 'refuseTarget'>;
   /**
    * For a rollback: the release being reverted to. Its identity is checked exactly as strictly as the
    * release being deployed, and the provider must actually support returning to it.
@@ -102,6 +107,16 @@ export function preflight(input: PreflightInput): PreflightReport {
     ok: (ENVIRONMENTS as readonly string[]).includes(input.target.environment),
     detail: `unknown environment '${input.target.environment}'; known environments are ${ENVIRONMENTS.join(', ')}`,
   });
+
+  // Only a provider bound to particular targets declares this, so the check is named only then.
+  if (input.provider.refuseTarget !== undefined) {
+    const refusal = input.provider.refuseTarget(input.target);
+    findings.push({
+      check: 'provider.target',
+      ok: refusal === null,
+      detail: refusal ?? 'the provider can address this target',
+    });
+  }
 
   const capabilities = input.provider.capabilities();
   if (input.rollbackTo !== undefined) {
