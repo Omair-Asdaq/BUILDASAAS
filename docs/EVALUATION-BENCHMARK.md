@@ -848,13 +848,16 @@ each suite against the unmodified snapshot and requires it to fail.
 
 ## What is not done
 
-- **Three tasks are repaired, not all of them measured in both directions.** `004`, `007` and `011` ship
-  a `reference/` and are proven in both directions. The other eleven are proven in one: their suites fail
+- **Four tasks are proven in both directions, not all of them.** `001`, `004`, `007` and `011` ship a
+  `reference/` and are proven in both directions. The other ten are proven in one: their suites fail
   over the pristine snapshot, and no reference exists that would show a correct implementation passes.
-  `001-expense-approval-service` is the sharpest case — its suite **does** fail on the pristine snapshot
-  (3 of 4 assertions) but its own `post` helper is a stub that returns `{ status: 0, body: null }`, so it
-  cannot pass on *any* implementation. Direction one alone cannot see that, which is exactly why the
-  reference direction was built; until `001` has one, its zero is not evidence about a model.
+  `001-expense-approval-service` was the sharpest case, **repaired 2026-10-16** before the test split was
+  ever run: its `post` helper was a stub returning `{ status: 0, body: null }`, so the suite could pass on
+  no implementation, and its restart test asserted only `typeof create === 'function'`, which the stub
+  satisfied. The suite now drives a real server over HTTP on an ephemeral port and checks durability by
+  creating a second server over the same `dataFile` (and a third over a fresh one, which must see
+  nothing); the brief pins that `create({ dataFile })` interface. Measured in the acceptance image with
+  no network: the snapshot fails **5 of 5**, the reference passes **5 of 5**.
 - **Almost no scored task is solved, and the one that used to be is not any more.** Since `004`'s suite was
   repaired it is a real test, and no configuration passes it — the targeted re-run failed it in A, B **and** C.
   `005a-soft-delete-filter-repository` and `006b-soft-delete-filter-http` are solved by nothing, in any

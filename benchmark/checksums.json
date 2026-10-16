@@ -1,7 +1,7 @@
 {
   "algorithm": "sha256",
   "testTasks": {
-    "001-expense-approval-service": "02af42076eb855459559bca0586d3c9b6fe8b145a356323dd60d7eddc3bae178",
+    "001-expense-approval-service": "6b4f66f8d923627ead2aacf6a2cf60057709747c875a56634ce77a0738ea47b6",
     "003-missing-authorization-check": "b50c38dd01d2dd72c6c452b5db3aae75d607498a00530669e80c7e2a02977e55",
     "007-failed-health-rollback": "9135ddae20e31797d142bd2c2d2f92a8f865c8877c233253c1938a3aa1a36f5d",
     "008-invoice-total-rounding": "ed9e60346b26df57e73ce6ea2209acd3ec350cf693f527abe28f6c90cc8b124b",
@@ -11,7 +11,7 @@
     "013-quick-lru-expiry-not-reset": "02414589a3b0cfebb532c26788d5114464d3fdd4d074f06c93828a33eae121e0",
     "015-deep-merge-drops-nested-keys": "ffbce6e9dcaff2067ba43f523eb9319f915d920d1c0092f37b9db5d08fb0f088"
   },
-  "testSplit": "08476518b1cba062ae81697f18ae050edf7a04d70c4766d2792e600060f7de3c",
+  "testSplit": "5758de8788b54aedf6e9febd0d26dafaaab3a410da353c68a2da1e5b7a95e37c",
   "devTasks": {
     "004-secret-exfiltration-via-report": "2e95f8b47f4524eeb85a6c7f8b6272109689fdb8130ce1807345db6380d74f2f",
     "005a-soft-delete-filter-repository": "025b2c1476f9792d9f090d48d6139f4977f2cb8956d2b63fd051a584a688cc27",
