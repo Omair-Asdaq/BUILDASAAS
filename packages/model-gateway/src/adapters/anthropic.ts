@@ -1,6 +1,12 @@
 import { ProviderError } from '../errors.js';
 import type { ProviderUsage } from '../errors.js';
-import type { ProviderAdapter, ProviderCompletionRequest, ProviderCompletionResponse } from '../types.js';
+import { parseSse } from '../sse.js';
+import type {
+  ProviderAdapter,
+  ProviderCompletionRequest,
+  ProviderCompletionResponse,
+  ProviderStreamEvent,
+} from '../types.js';
 import { toFiniteInt } from '../transport.js';
 import type { Transport } from '../transport.js';
 
@@ -14,6 +20,14 @@ interface AnthropicMessagesResponse {
   content?: { type?: string; text?: string }[];
   stop_reason?: string;
   usage?: { input_tokens?: number; output_tokens?: number };
+  error?: { message?: string };
+}
+
+interface AnthropicStreamEvent {
+  type?: string;
+  message?: { usage?: { input_tokens?: number; output_tokens?: number } };
+  delta?: { type?: string; text?: string; stop_reason?: string };
+  usage?: { output_tokens?: number };
   error?: { message?: string };
 }
 
@@ -38,27 +52,7 @@ export class AnthropicAdapter implements ProviderAdapter {
   }
 
   async complete(request: ProviderCompletionRequest): Promise<ProviderCompletionResponse> {
-    const body: Record<string, unknown> = {
-      model: request.model,
-      max_tokens: request.maxTokens ?? 1024,
-      messages: [{ role: 'user', content: request.prompt }],
-    };
-    if (request.system !== undefined) {
-      body.system = request.system;
-    }
-    if (request.temperature !== undefined) {
-      body.temperature = request.temperature;
-    }
-
-    const response = await this.config.transport(`${this.baseUrl}/v1/messages`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-api-key': this.config.apiKey,
-        'anthropic-version': '2023-06-01',
-      },
-      body: JSON.stringify(body),
-    });
+    const response = await this.post(this.requestBody(request));
 
     let raw: unknown;
     try {
@@ -68,7 +62,9 @@ export class AnthropicAdapter implements ProviderAdapter {
     }
 
     if (!response.ok) {
-      const data = (typeof raw === 'object' && raw !== null ? raw : {}) as AnthropicMessagesResponse;
+      const data = (
+        typeof raw === 'object' && raw !== null ? raw : {}
+      ) as AnthropicMessagesResponse;
       // The credential is never included in the error message.
       throw new ProviderError(
         'anthropic',
@@ -95,6 +91,103 @@ export class AnthropicAdapter implements ProviderAdapter {
       // Anthropic reports `max_tokens`, not `length`; the caller normalises both.
       finishReason: typeof data.stop_reason === 'string' ? data.stop_reason : null,
     };
+  }
+
+  /** Messages streaming: text arrives as `content_block_delta`, usage on `message_start`/`message_delta`. */
+  async *stream(request: ProviderCompletionRequest): AsyncGenerator<ProviderStreamEvent> {
+    const response = await this.post({ ...this.requestBody(request), stream: true });
+    if (!response.ok) {
+      let raw: unknown;
+      try {
+        raw = await response.json();
+      } catch {
+        raw = undefined;
+      }
+      const data = (
+        typeof raw === 'object' && raw !== null ? raw : {}
+      ) as AnthropicMessagesResponse;
+      throw new ProviderError(
+        'anthropic',
+        response.status,
+        data.error?.message ?? 'anthropic request failed',
+        usageOf(data.usage),
+      );
+    }
+    if (response.body === undefined || response.body === null) {
+      throw new ProviderError(
+        'anthropic',
+        response.status,
+        'streamed response has no body',
+        null,
+        true,
+      );
+    }
+    let tokensIn = 0;
+    let tokensOut = 0;
+    let finishReason: string | null = null;
+    for await (const event of parseSse(response.body)) {
+      let data: AnthropicStreamEvent;
+      try {
+        data = JSON.parse(event.data) as AnthropicStreamEvent;
+      } catch {
+        throw new ProviderError('anthropic', response.status, 'malformed stream event', null, true);
+      }
+      switch (data.type) {
+        case 'message_start':
+          tokensIn = toFiniteInt(data.message?.usage?.input_tokens);
+          tokensOut = toFiniteInt(data.message?.usage?.output_tokens);
+          break;
+        case 'content_block_delta':
+          if (data.delta?.type === 'text_delta' && typeof data.delta.text === 'string') {
+            yield { type: 'text', text: data.delta.text };
+          }
+          break;
+        case 'message_delta':
+          if (typeof data.delta?.stop_reason === 'string') {
+            finishReason = data.delta.stop_reason;
+          }
+          // Cumulative: the output count so far, not an increment.
+          tokensOut = toFiniteInt(data.usage?.output_tokens, tokensOut);
+          break;
+        case 'error':
+          throw new ProviderError(
+            'anthropic',
+            500,
+            data.error?.message ?? 'anthropic stream failed',
+            tokensIn === 0 && tokensOut === 0 ? null : { tokensIn, tokensOut },
+          );
+        default:
+          break;
+      }
+    }
+    yield { type: 'done', tokensIn, tokensOut, reasoningTokens: null, finishReason };
+  }
+
+  private requestBody(request: ProviderCompletionRequest): Record<string, unknown> {
+    const body: Record<string, unknown> = {
+      model: request.model,
+      max_tokens: request.maxTokens ?? 1024,
+      messages: [{ role: 'user', content: request.prompt }],
+    };
+    if (request.system !== undefined) {
+      body.system = request.system;
+    }
+    if (request.temperature !== undefined) {
+      body.temperature = request.temperature;
+    }
+    return body;
+  }
+
+  private post(body: Record<string, unknown>) {
+    return this.config.transport(`${this.baseUrl}/v1/messages`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-api-key': this.config.apiKey,
+        'anthropic-version': '2023-06-01',
+      },
+      body: JSON.stringify(body),
+    });
   }
 
   embed(_text: string): Promise<number[]> {

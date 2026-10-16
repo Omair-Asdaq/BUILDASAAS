@@ -1,6 +1,12 @@
 import { ProviderError } from '../errors.js';
 import type { ProviderUsage } from '../errors.js';
-import type { ProviderAdapter, ProviderCompletionRequest, ProviderCompletionResponse } from '../types.js';
+import { parseSse } from '../sse.js';
+import type {
+  ProviderAdapter,
+  ProviderCompletionRequest,
+  ProviderCompletionResponse,
+  ProviderStreamEvent,
+} from '../types.js';
 import { toFiniteInt } from '../transport.js';
 import type { Transport } from '../transport.js';
 
@@ -35,6 +41,12 @@ interface OpenAiUsage {
 
 interface ChatCompletionResponse {
   choices?: { message?: { content?: string }; finish_reason?: string }[];
+  usage?: OpenAiUsage;
+  error?: { message?: string };
+}
+
+interface ChatCompletionChunk {
+  choices?: { delta?: { content?: string }; finish_reason?: string | null }[];
   usage?: OpenAiUsage;
   error?: { message?: string };
 }
@@ -86,36 +98,7 @@ export class OpenAiAdapter implements ProviderAdapter {
   }
 
   async complete(request: ProviderCompletionRequest): Promise<ProviderCompletionResponse> {
-    const messages: { role: string; content: string }[] = [];
-    if (request.system !== undefined) {
-      messages.push({ role: 'system', content: request.system });
-    }
-    messages.push({ role: 'user', content: request.prompt });
-
-    const maxTokensKey = (this.config.maxTokensParam ?? defaultMaxTokensParam)(request.model);
-    const body: Record<string, unknown> = {
-      model: request.model,
-      messages,
-      [maxTokensKey]: request.maxTokens ?? 1024,
-    };
-    if (request.temperature !== undefined) {
-      body.temperature = request.temperature;
-    }
-    if (request.seed !== undefined) {
-      body.seed = request.seed;
-    }
-    if (request.responseFormat !== undefined) {
-      body.response_format = request.responseFormat;
-    }
-
-    const response = await this.config.transport(`${this.baseUrl}/v1/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        authorization: `Bearer ${this.config.apiKey}`,
-      },
-      body: JSON.stringify(body),
-    });
+    const response = await this.post(this.requestBody(request));
 
     let raw: unknown;
     try {
@@ -153,6 +136,112 @@ export class OpenAiAdapter implements ProviderAdapter {
     };
   }
 
+  /** Chat-completions streaming. `stream_options.include_usage` makes the last chunk carry usage. */
+  async *stream(request: ProviderCompletionRequest): AsyncGenerator<ProviderStreamEvent> {
+    const response = await this.post({
+      ...this.requestBody(request),
+      stream: true,
+      stream_options: { include_usage: true },
+    });
+    if (!response.ok) {
+      let raw: unknown;
+      try {
+        raw = await response.json();
+      } catch {
+        raw = undefined;
+      }
+      const data = (typeof raw === 'object' && raw !== null ? raw : {}) as ChatCompletionResponse;
+      throw new ProviderError(
+        'openai',
+        response.status,
+        data.error?.message ?? 'openai request failed',
+        usageOf(data.usage),
+      );
+    }
+    if (response.body === undefined || response.body === null) {
+      throw new ProviderError(
+        'openai',
+        response.status,
+        'streamed response has no body',
+        null,
+        true,
+      );
+    }
+    let finishReason: string | null = null;
+    let usage: ProviderUsage | null = null;
+    for await (const event of parseSse(response.body)) {
+      if (event.data === '[DONE]') {
+        break;
+      }
+      let chunk: ChatCompletionChunk;
+      try {
+        chunk = JSON.parse(event.data) as ChatCompletionChunk;
+      } catch {
+        throw new ProviderError('openai', response.status, 'malformed stream chunk', null, true);
+      }
+      if (chunk.error !== undefined) {
+        throw new ProviderError(
+          'openai',
+          500,
+          chunk.error.message ?? 'openai stream failed',
+          usage,
+        );
+      }
+      const choice = chunk.choices?.[0];
+      const delta = choice?.delta?.content;
+      if (typeof delta === 'string' && delta !== '') {
+        yield { type: 'text', text: delta };
+      }
+      if (typeof choice?.finish_reason === 'string') {
+        finishReason = choice.finish_reason;
+      }
+      usage = usageOf(chunk.usage) ?? usage;
+    }
+    yield {
+      type: 'done',
+      tokensIn: usage?.tokensIn ?? 0,
+      tokensOut: usage?.tokensOut ?? 0,
+      reasoningTokens: usage?.reasoningTokens ?? null,
+      finishReason,
+    };
+  }
+
+  private requestBody(request: ProviderCompletionRequest): Record<string, unknown> {
+    const messages: { role: string; content: string }[] = [];
+    if (request.system !== undefined) {
+      messages.push({ role: 'system', content: request.system });
+    }
+    messages.push({ role: 'user', content: request.prompt });
+
+    const maxTokensKey = (this.config.maxTokensParam ?? defaultMaxTokensParam)(request.model);
+    const body: Record<string, unknown> = {
+      model: request.model,
+      messages,
+      [maxTokensKey]: request.maxTokens ?? 1024,
+    };
+    if (request.temperature !== undefined) {
+      body.temperature = request.temperature;
+    }
+    if (request.seed !== undefined) {
+      body.seed = request.seed;
+    }
+    if (request.responseFormat !== undefined) {
+      body.response_format = request.responseFormat;
+    }
+    return body;
+  }
+
+  private post(body: Record<string, unknown>) {
+    return this.config.transport(`${this.baseUrl}/v1/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${this.config.apiKey}`,
+      },
+      body: JSON.stringify(body),
+    });
+  }
+
   async embed(text: string): Promise<number[]> {
     const response = await this.config.transport(`${this.baseUrl}/v1/embeddings`, {
       method: 'POST',
@@ -172,7 +261,11 @@ export class OpenAiAdapter implements ProviderAdapter {
 
     if (!response.ok) {
       const data = (typeof raw === 'object' && raw !== null ? raw : {}) as EmbeddingResponse;
-      throw new ProviderError('openai', response.status, data.error?.message ?? 'openai embed failed');
+      throw new ProviderError(
+        'openai',
+        response.status,
+        data.error?.message ?? 'openai embed failed',
+      );
     }
     if (typeof raw !== 'object' || raw === null) {
       throw new ProviderError('openai', response.status, 'malformed response body', null, true);
@@ -184,12 +277,24 @@ export class OpenAiAdapter implements ProviderAdapter {
     // (if lossy) embedding: silently dropping components would return a shorter vector that compares
     // against nothing, so fail closed instead.
     if (!Array.isArray(embedding) || embedding.length === 0) {
-      throw new ProviderError('openai', response.status, 'malformed embedding response', null, true);
+      throw new ProviderError(
+        'openai',
+        response.status,
+        'malformed embedding response',
+        null,
+        true,
+      );
     }
     const vector: number[] = [];
     for (const component of embedding) {
       if (typeof component !== 'number' || !Number.isFinite(component)) {
-        throw new ProviderError('openai', response.status, 'malformed embedding response', null, true);
+        throw new ProviderError(
+          'openai',
+          response.status,
+          'malformed embedding response',
+          null,
+          true,
+        );
       }
       vector.push(component);
     }

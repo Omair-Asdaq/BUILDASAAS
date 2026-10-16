@@ -14,6 +14,8 @@ export interface HttpResponse {
   status: number;
   json(): Promise<unknown>;
   text(): Promise<string>;
+  /** The raw body as it arrives, for a streamed (`text/event-stream`) response. */
+  body?: AsyncIterable<Uint8Array> | null;
 }
 
 export type Transport = (url: string, init: HttpRequestInit) => Promise<HttpResponse>;
@@ -83,7 +85,10 @@ export function assertSafeOutboundUrl(rawUrl: string, guard: OutboundGuard = {})
   if (isPrivateHost(hostname) && !allowLocal) {
     throw new Error(`outbound request blocked: private or link-local host '${hostname}'`);
   }
-  if (guard.allowedHosts !== undefined && !guard.allowedHosts.some((entry) => entry.toLowerCase() === host)) {
+  if (
+    guard.allowedHosts !== undefined &&
+    !guard.allowedHosts.some((entry) => entry.toLowerCase() === host)
+  ) {
     throw new Error(`outbound request blocked: host '${hostname}' is not allowlisted`);
   }
   return url;
@@ -91,7 +96,8 @@ export function assertSafeOutboundUrl(rawUrl: string, guard: OutboundGuard = {})
 
 /** Coerce a possibly-untrusted provider field to a non-negative integer. */
 export function toFiniteInt(value: unknown, fallback = 0): number {
-  const n = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : Number.NaN;
+  const n =
+    typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : Number.NaN;
   return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : fallback;
 }
 
@@ -100,7 +106,9 @@ export function guardedTransport(guard: OutboundGuard = {}): Transport {
   // A non-finite or non-positive timeout would make `AbortSignal.timeout` throw per request (or fire
   // immediately), so reject it once, up front, rather than failing on every call.
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-    throw new Error(`outbound guard: timeoutMs must be a positive finite number (got ${String(guard.timeoutMs)})`);
+    throw new Error(
+      `outbound guard: timeoutMs must be a positive finite number (got ${String(guard.timeoutMs)})`,
+    );
   }
   return async (url, init) => {
     const safe = assertSafeOutboundUrl(url, guard);
@@ -110,6 +118,8 @@ export function guardedTransport(guard: OutboundGuard = {}): Transport {
       status: response.status,
       json: (): Promise<unknown> => response.json(),
       text: () => response.text(),
+      // A web `ReadableStream` is async-iterable in Node, which is all a streamed read needs.
+      body: response.body as AsyncIterable<Uint8Array> | null,
     };
   };
 }

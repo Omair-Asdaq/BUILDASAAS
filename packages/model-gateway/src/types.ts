@@ -101,10 +101,19 @@ export interface ProviderCompletionResponse {
   finishReason: string | null;
 }
 
+/** One piece of a streamed completion: a text delta, then exactly one `done` carrying the usage. */
+export type ProviderStreamEvent =
+  { type: 'text'; text: string } | ({ type: 'done' } & Omit<ProviderCompletionResponse, 'text'>);
+
 export interface ProviderAdapter {
   readonly id: ProviderId;
   /** Embedding model identifier when the adapter supports embeddings; part of the embed cache key. */
   readonly embedModel?: string;
   complete(request: ProviderCompletionRequest): Promise<ProviderCompletionResponse>;
+  /**
+   * Token streaming, when the provider supports it. A provider error before the first event throws a
+   * `ProviderError` exactly as `complete` would; the stream ends with one `done` event.
+   */
+  stream?(request: ProviderCompletionRequest): AsyncIterable<ProviderStreamEvent>;
   embed(text: string): Promise<number[]>;
 }

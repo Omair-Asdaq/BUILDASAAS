@@ -532,10 +532,122 @@ export class DefaultModelGateway implements ModelGateway {
     throw new AllProvidersFailedError(attempts);
   }
 
+  /**
+   * Token streaming. The same route, cache, budget and ledger rules as `complete`, delivered as the
+   * provider produces them:
+   *   - an exact cache hit is yielded whole, with no provider call;
+   *   - each target is tried in order; a failure **before the first token** falls through to the next
+   *     (a caller has seen nothing yet), a failure after it is thrown (the caller has seen a partial
+   *     answer, and splicing a second provider's reply onto it would be a different completion);
+   *   - the reservation is settled from the provider's final usage, the ledger and cache are written
+   *     as for `complete`, and a caller that stops reading early still has its reservation released;
+   *   - a target whose adapter cannot stream is called through `complete` and yielded as one chunk.
+   */
   async *stream(request: CompletionRequest): AsyncIterable<string> {
-    // Phase 0.2: single-chunk stream. True token streaming (SSE) is a follow-up.
-    const result = await this.complete(request);
-    yield result.text;
+    const targets = this.routes[request.tier];
+    const primary = targets?.[0];
+    if (targets === undefined || primary === undefined) {
+      throw new GatewayError(`no route configured for tier ${request.tier}`);
+    }
+    const attempts: { provider: string; reason: string }[] = [];
+
+    for (const target of targets) {
+      const hit = this.exactCacheHit(request, target);
+      if (hit !== undefined) {
+        yield hit.text;
+        return;
+      }
+      const adapter = this.providers[target.provider];
+      if (adapter === undefined) {
+        attempts.push({ provider: target.provider, reason: 'adapter not configured' });
+        continue;
+      }
+      const estimate = estimateTokens(this.withDefaultMaxTokens(request));
+      if (adapter.stream === undefined) {
+        const outcome = await this.callTarget(request, target, adapter, estimate, undefined);
+        if (outcome.ok) {
+          yield outcome.result.text;
+          return;
+        }
+        attempts.push({ provider: target.provider, reason: outcome.reason });
+        continue;
+      }
+
+      const effective = this.withDefaultMaxTokens(request);
+      const started = this.now();
+      this.budget?.reserve(estimate);
+      let reservation: number | undefined;
+      let settled = false;
+      let emitted = false;
+      let text = '';
+      const release = (): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        // Nothing reached the caller, or the caller stopped: what the provider charged is unknown, so
+        // the reservation is charged in full rather than released — a stopped stream still cost
+        // tokens, and under-counting is the failure the budget exists to prevent.
+        if (emitted) {
+          this.budget?.reconcile(estimate, estimate);
+        } else {
+          this.budget?.release(estimate);
+          if (reservation !== undefined) {
+            this.providerCaps?.release(routeKey(target.provider, target.model), reservation);
+          }
+        }
+      };
+      try {
+        reservation = this.reserveProviderCost(effective, target);
+        for await (const event of adapter.stream(this.toProviderRequest(effective, target.model))) {
+          if (event.type === 'text') {
+            emitted = true;
+            text += event.text;
+            yield event.text;
+            continue;
+          }
+          settled = true;
+          this.settleSuccess(
+            request,
+            target,
+            estimate,
+            reservation,
+            undefined,
+            {
+              text,
+              tokensIn: event.tokensIn,
+              tokensOut: event.tokensOut,
+              reasoningTokens: event.reasoningTokens,
+              finishReason: event.finishReason,
+            },
+            this.now() - started,
+          );
+          return;
+        }
+        // The provider closed the stream without its final usage event.
+        throw new ProviderError(
+          target.provider,
+          0,
+          'stream ended without a final event',
+          null,
+          true,
+        );
+      } catch (error) {
+        release();
+        if (emitted) {
+          throw error;
+        }
+        attempts.push({
+          provider: target.provider,
+          reason: error instanceof Error ? error.message : 'unknown error',
+        });
+      } finally {
+        // A caller that stopped reading (`break`/`return` on the iterator) lands here with the
+        // stream unsettled.
+        release();
+      }
+    }
+    throw new AllProvidersFailedError(attempts);
   }
 
   /** How many ledger/cache writes failed after a paid completion; the completions were still returned. */
