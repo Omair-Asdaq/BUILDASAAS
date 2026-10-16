@@ -29,6 +29,12 @@ describe('verifyChain with a recorded tip', () => {
     expect(verifyChain(truncated, { lastSeq: 3, lastHash: tip?.hash ?? '' }).valid).toBe(false);
   });
 
+  it('accepts rows appended after the tip by pre-tip code during a rolling deploy', () => {
+    const events = chain(4);
+    const tip = events[1];
+    expect(verifyChain(events, { lastSeq: 2, lastHash: tip?.hash ?? '' }).valid).toBe(true);
+  });
+
   it('detects a tip whose hash does not match the last event', () => {
     expect(verifyChain(chain(2), { lastSeq: 2, lastHash: 'not-the-hash' }).valid).toBe(false);
   });

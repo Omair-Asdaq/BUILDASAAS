@@ -230,7 +230,9 @@ Migration `0017_event_log_tip` (implemented) adds `event_log_tip` — `id (PK, a
 the chain's head, written in the same transaction as every `event_log` append and seeded from the
 current head when applied. `PostgresEventLog.verify` anchors on it: a `max(seq)` read from
 `event_log` itself falls with a deleted tail, so it could never detect one, whereas the recorded tip
-still names the removed head. Rows present with no tip also read as broken.
+still names the removed head. Rows present with no tip also read as broken. The check is that the
+recorded tip is *in* the chain (that seq, that hash), not that it is the last row, so rows appended by an
+instance still running pre-0017 code during a rolling deploy do not raise a false tampering alarm.
 
 ## 10. Indexing & retention
 

@@ -108,7 +108,13 @@ export interface ChainVerification {
 export interface ChainAnchor {
   /** The highest `seq` the source attests to (its high-water mark). */
   lastSeq: number;
-  /** The hash of that tip event, when the source records it: a rewritten tail cannot match it. */
+  /**
+   * The hash of that tip event, when the source records it (`event_log_tip`). With it, the check is
+   * that the recorded tip is **in** the chain — that event, at that seq, with that hash — rather than
+   * that it is the last row: during a rolling deploy an instance still running pre-tip code appends
+   * rows without moving the tip, and those must not read as tampering. A deleted tail still removes
+   * the tip event (every current append moves the tip), so it is still detected.
+   */
   lastHash?: string;
 }
 
@@ -135,13 +141,14 @@ export function verifyChain(
   }
   // The prefix is internally consistent. If the source named its tip, the last event must reach it —
   // otherwise the tail was removed and the remaining chain is a valid prefix of the real one.
-  if (anchor !== undefined) {
+  if (anchor !== undefined && anchor.lastHash !== undefined) {
+    const tip = events.find((event) => event.seq === anchor.lastSeq);
+    if (tip === undefined || tip.hash !== anchor.lastHash) {
+      return { valid: false, brokenAtSeq: events[events.length - 1]?.seq ?? null };
+    }
+  } else if (anchor !== undefined) {
     const last = events[events.length - 1];
-    if (
-      last === undefined ||
-      last.seq !== anchor.lastSeq ||
-      (anchor.lastHash !== undefined && last.hash !== anchor.lastHash)
-    ) {
+    if (last === undefined || last.seq !== anchor.lastSeq) {
       return { valid: false, brokenAtSeq: last?.seq ?? null };
     }
   }

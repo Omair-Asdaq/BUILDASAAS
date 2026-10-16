@@ -26,6 +26,9 @@ const UNREADABLE: readonly KillSwitch[] = [
 export class KillSwitchSnapshot {
   private source: KillSwitchSource | undefined;
   private switches: readonly KillSwitch[] = [];
+  /** Refreshes overlap (the timer and the per-run hook); only the newest read may land. */
+  private started = 0;
+  private landed = 0;
 
   attach(source: KillSwitchSource): void {
     this.source = source;
@@ -39,10 +42,18 @@ export class KillSwitchSnapshot {
     if (this.source === undefined) {
       return;
     }
+    const generation = (this.started += 1);
+    let next: readonly KillSwitch[];
     try {
-      this.switches = (await this.source.list()).filter((entry) => entry.enabled);
+      next = (await this.source.list()).filter((entry) => entry.enabled);
     } catch {
-      this.switches = UNREADABLE;
+      next = UNREADABLE;
+    }
+    // A slower, older read that finishes last must not overwrite a newer snapshot — that would undo
+    // a switch an operator just engaged until the next refresh.
+    if (generation > this.landed) {
+      this.landed = generation;
+      this.switches = next;
     }
   }
 }
