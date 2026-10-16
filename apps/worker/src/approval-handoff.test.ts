@@ -17,6 +17,12 @@ class MemoryRecords implements ApprovalRecords {
     return Promise.resolve(this.rows.get(id) ?? null);
   }
 
+  listByRun(runId: string): Promise<ApprovalRecord[]> {
+    return Promise.resolve([...this.rows.values()].filter((row) => row.runId === runId));
+  }
+
+  readonly audited: string[] = [];
+
   decide(
     id: string,
     input: {
@@ -25,6 +31,7 @@ class MemoryRecords implements ApprovalRecords {
       role: string | null;
       rationale: string;
     },
+    audit?: (decided: ApprovalRecord) => { type: string },
   ): Promise<ApprovalRecord | null> {
     const row = this.rows.get(id);
     if (row === undefined || row.decidedAt !== null) {
@@ -32,6 +39,9 @@ class MemoryRecords implements ApprovalRecords {
     }
     const decided: ApprovalRecord = { ...row, ...input, decidedAt: Date.now(), latencyMs: 0 };
     this.rows.set(id, decided);
+    if (audit !== undefined) {
+      this.audited.push(audit(decided).type);
+    }
     return Promise.resolve(decided);
   }
 }
@@ -96,8 +106,67 @@ describe('DurableApprovalHandoff', () => {
       operations: ['x'],
     });
     expect(raised.record.outcome).toBe('escalated');
-    // The stale row is closed (as a system denial), so it leaves the inbox.
+    // The stale row is closed (as a system denial), so it leaves the inbox — and is audited.
     expect([...records.rows.values()][0]?.outcome).toBe('denied');
+    expect(records.audited).toEqual(['approval.decided']);
+  });
+
+  it('closes its own row, audited, when the worker shuts down mid-wait', async () => {
+    const records = new MemoryRecords();
+    const handoff = new DurableApprovalHandoff({ records, sleep: () => Promise.resolve() });
+    handoff.close();
+
+    await expect(
+      handoff.raise({ runId: 'r', stageId: 'deploy', gateKey: 'deployment', operations: ['x'] }),
+    ).rejects.toThrow(/shutting down/);
+    expect([...records.rows.values()][0]?.outcome).toBe('denied');
+    expect(records.audited).toEqual(['approval.decided']);
+  });
+
+  it('resumes a pending row left by a process that died, instead of adding a duplicate', async () => {
+    const records = new MemoryRecords();
+    // What a crashed worker leaves behind: a pending row nobody is waiting on.
+    await records.record({
+      id: 'left-behind',
+      runId: 'r',
+      stageId: 'deploy',
+      gateKey: 'deployment',
+      operations: ['deploy x'],
+      requiredRoles: [],
+      raisedAt: Date.now(),
+      decidedAt: null,
+      outcome: null,
+      actor: null,
+      role: null,
+      rationale: null,
+      latencyMs: null,
+    });
+    let polls = 0;
+    const handoff = new DurableApprovalHandoff({
+      records,
+      sleep: async () => {
+        polls += 1;
+        if (polls === 1) {
+          await records.decide('left-behind', {
+            outcome: 'approved',
+            actor: 'ops',
+            role: null,
+            rationale: 'ok',
+          });
+        }
+      },
+    });
+
+    const raised = await handoff.raise({
+      runId: 'r',
+      stageId: 'deploy',
+      gateKey: 'deployment',
+      operations: ['deploy x'],
+    });
+
+    expect(raised.record.id).toBe('left-behind');
+    expect(raised.record.outcome).toBe('approved');
+    expect(records.rows.size).toBe(1);
   });
 
   it('refuses to raise an approval that names no operation', async () => {

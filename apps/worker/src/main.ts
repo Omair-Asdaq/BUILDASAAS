@@ -261,6 +261,12 @@ export async function bootstrapWorker(
       },
     );
     cleanups.push(() => worker.close());
+    // Runs before the worker's close (cleanups run newest first): a job waiting on an approval would
+    // otherwise hold the shutdown for the whole approval window.
+    cleanups.push(() => {
+      handoff.close();
+      return Promise.resolve();
+    });
 
     // Register the sweeps, then let them run on the queue like any other job: a reconciler that nothing
     // schedules is the same gap this was meant to close.
