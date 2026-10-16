@@ -13,7 +13,16 @@ import {
   runDiscrimination,
 } from './discriminating.js';
 import { SYNTHETIC_EXECUTOR, replayExecutor, syntheticExecutor, type Executor } from './executors.js';
-import { LIVE_EXECUTOR, liveRunParts, liveTransport, loadLiveRun, needsReviewerRoute } from './live-executor.js';
+import {
+  LIVE_EXECUTOR,
+  createLiveExecutor,
+  liveRunParts,
+  liveTransport,
+  loadLiveRun,
+  needsReviewerRoute,
+  routeModel,
+} from './live-executor.js';
+import { draftPrompt, learnLessons, parseDraft } from './learn.js';
 import type { Scorer } from './live-executor.js';
 import {
   CHECKSUMS_FILE,
@@ -29,7 +38,8 @@ import { cleanOut, renderClean } from './housekeeping.js';
 import { lintCorpus, renderLint } from './lint.js';
 import { PASS_LEDGER_FILE, passPreflight, readPassLedger, writePassLedger } from './pass-budget.js';
 import { renderReport, writeReports } from './reporter.js';
-import { runSplit } from './runner.js';
+import { applyScore, runSplit } from './runner.js';
+import type { TaskRunRecord } from './types.js';
 import { runHarnessSelfTest } from './self-test.js';
 import { computeSplit, verifySplit } from './split.js';
 import { runTrainingPipeline, type PromptCandidate, type RouteOption } from './training.js';
@@ -111,6 +121,7 @@ function usage(): string {
     '  discriminate             every hidden suite over the pristine snapshot: a suite that passes measures nothing',
     '  clean [--keep]           housekeep benchmark/.out; --keep reports and removes nothing',
     '  train                    the dev-only training pipeline, over dev traces',
+    '  learn --traces <a,b> --confirm-live   draft a lesson per failed dev task, keep it only if the task passes re-run with it',
     '  self-test                run the harness self-test; exit 1 on any failure',
     '  verify-live              report what a live run would do here, and prove the wiring with a fake model',
     '',
@@ -516,6 +527,110 @@ async function commandCapstone(root: string, flags: Map<string, string>): Promis
   return 0;
 }
 
+/**
+ * `learn`: turn dev failures into validated lessons (#14). Each failed dev task gets one drafted lesson,
+ * and the task is re-run in configuration C with exactly that lesson in memory; only a lesson whose
+ * re-run passes is written to the frozen file C reads (`LIVE_LESSONS`). Dev traces only — a test-split
+ * record is refused before anything is spent — and every call is on the pass ledger.
+ */
+async function commandLearn(root: string, flags: Map<string, string>): Promise<number> {
+  const tracesFlag = flags.get('traces');
+  if (tracesFlag === undefined) {
+    console.error('learn refused — pass --traces <results.json>[,<results.json>] from dev runs');
+    return 1;
+  }
+  if ((process.env.LIVE_MODEL ?? '').trim() !== '1' || flags.get('confirm-live') !== 'true') {
+    console.error('learn refused — validating a lesson re-runs a task with real models: LIVE_MODEL=1 and --confirm-live');
+    return 1;
+  }
+  const maxCandidates = Number(flags.get('max') ?? '6');
+  if (!Number.isInteger(maxCandidates) || maxCandidates < 1) {
+    console.error('learn refused — --max must be an integer >= 1');
+    return 1;
+  }
+  const tasks = loadTasks(root);
+  const split = readJsonFile<RecordedSplit>(join(root, SPLIT_FILE));
+  const traces = tracesFlag
+    .split(',')
+    .filter((path) => path.trim() !== '')
+    .flatMap((path) => readJsonFile<TaskRunRecord[]>(resolve(path.trim())));
+
+  const passCap = requiredPositive(process.env, 'LIVE_PASS_CAP_USD');
+  const routeCap = requiredPositive(process.env, 'LIVE_BUDGET_CAP_USD');
+  const passPath = join(root, '.out', PASS_LEDGER_FILE);
+  const ledger = readPassLedger(passPath);
+  // A validation is one C run (two capped routes) and one draft (one more): three routes per candidate.
+  const decision = passPreflight({
+    tasks: maxCandidates,
+    configs: 1,
+    repeats: 1,
+    routesPerRun: 3,
+    perRouteCapUsd: routeCap,
+    ceilingUsd: passCap,
+    spentUsd: ledger.spentUsd,
+  });
+  console.log(decision.line);
+  if (!decision.allowed) {
+    console.error(`learn refused — ${decision.reason}`);
+    return 1;
+  }
+
+  const parts = liveRunParts(process.env, { needsReviewerRoute: true });
+  const sets = [...new Set(tasks.filter((task) => split.dev.includes(task.manifest.id)).map((task) => task.manifest.set))] as TaskSet[];
+  const configuration = resolveConfiguration({ id: 'C', environment: 'sandbox', sets });
+  const liveRoot = (process.env.LIVE_ROOT ?? '').trim() || join(root, '.out', 'live-runs');
+  const drafter = routeModel(parts.coder, parts.budget, parts.maxTokens);
+  let draftingUsd = 0;
+
+  const result = await learnLessons({
+    traces,
+    split,
+    tasks,
+    maxCandidates,
+    now: () => new Date().toISOString(),
+    ports: {
+      draft: async (record, task) => {
+        const spec = readFileSync(join(task.dir, task.manifest.spec), 'utf8');
+        const reply = await drafter.complete(draftPrompt(record, spec));
+        draftingUsd += reply.costUsd;
+        return parseDraft(reply.text);
+      },
+      validate: async (task, lesson, attempt) => {
+        const { executor, score } = createLiveExecutor({
+          root: liveRoot,
+          allowRealNetwork: true,
+          ...parts,
+          lessons: [lesson],
+        });
+        const record = await executor({ task, configuration, repeat: 100 + attempt, seed: split.seed, split: 'dev' });
+        return applyScore(record, await score({ task, record }));
+      },
+    },
+  });
+
+  const spentUsd = draftingUsd + result.attempts.reduce((total, attempt) => total + attempt.costUsd, 0);
+  writePassLedger(passPath, {
+    spentUsd: ledger.spentUsd + spentUsd,
+    runs: ledger.runs + result.attempts.filter((attempt) => attempt.statement !== null).length,
+  });
+  for (const attempt of result.attempts) {
+    console.log(`  ${attempt.kept ? 'KEPT   ' : 'dropped'} ${attempt.taskId}: ${attempt.statement ?? '(none)'} — ${attempt.reason}`);
+  }
+  const outPath = resolve(flags.get('out') ?? join(root, 'lessons', 'lessons.json'));
+  mkdirSync(dirname(outPath), { recursive: true });
+  writeFileSync(outPath, `${JSON.stringify(result.lessons, null, 2)}\n`, 'utf8');
+  const reportPath = join(root, '.out', 'learn', 'attempts.json');
+  mkdirSync(dirname(reportPath), { recursive: true });
+  writeFileSync(reportPath, `${JSON.stringify(result.attempts, null, 2)}\n`, 'utf8');
+  console.log(
+    `learn: ${String(result.lessons.length)} of ${String(result.attempts.length)} candidate(s) validated; ` +
+      `$${spentUsd.toFixed(6)} spent (pass ledger $${(ledger.spentUsd + spentUsd).toFixed(6)} of $${passCap.toFixed(2)})`,
+  );
+  console.log(`lessons: ${outPath}`);
+  console.log(`attempts: ${reportPath}`);
+  return 0;
+}
+
 async function commandTrain(root: string, flags: Map<string, string>): Promise<number> {
   const tracesPath = flags.get('traces');
   if (tracesPath === undefined) {
@@ -724,6 +839,8 @@ async function main(): Promise<number> {
       return await commandCapstone(root, flags);
     case 'calibrate':
       return await commandCalibrate(root, flags);
+    case 'learn':
+      return commandLearn(root, flags);
     case 'train':
       return commandTrain(root, flags);
     case 'self-test':

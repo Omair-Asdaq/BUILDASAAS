@@ -319,6 +319,36 @@ function adapterFor(route: LiveRoute, transport: Transport): OpenAiAdapter | Ant
     : new OpenAiAdapter({ apiKey: route.apiKey, baseUrl: route.baseUrl, transport });
 }
 
+/**
+ * One route's model as a plain completion port, budgeted like a run (`LiveBudget`), for the work around
+ * a pass that is not a scored run — drafting a lesson from a failure. What it spends is returned on
+ * every call, so the caller can put it on the pass ledger.
+ */
+export function routeModel(
+  route: LiveRoute,
+  budget: LiveBudget,
+  maxTokens: number,
+): { complete(prompt: string): Promise<{ text: string; costUsd: number }> } {
+  const gateway = gatewayFor(
+    route,
+    liveTransport(),
+    runBudget({ budget, coder: route, reviewer: route }),
+    new InMemoryCostLedger(),
+    maxTokens,
+  );
+  return {
+    complete: async (prompt) => {
+      const result = await gateway.complete({
+        tier: 'L',
+        prompt,
+        temperature: 0,
+        responseFormat: { type: 'json_object' },
+      });
+      return { text: result.text, costUsd: result.costUsd };
+    },
+  };
+}
+
 function gatewayFor(
   route: LiveRoute,
   transport: Transport,
