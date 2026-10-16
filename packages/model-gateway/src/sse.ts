@@ -18,10 +18,13 @@ export async function* parseSse(body: AsyncIterable<Uint8Array>): AsyncGenerator
   }
   buffer += decoder.decode();
   buffer += '\n\n';
-  yield* drain();
+  yield* drain(true);
 
-  function* drain(): Generator<SseEvent> {
-    buffer = buffer.replace(/\r\n?/g, '\n');
+  function* drain(final = false): Generator<SseEvent> {
+    // A trailing CR may be the first half of a CRLF split across chunks: normalising it alone would
+    // turn `\r` + `\n` into two line breaks — a false blank line that cuts one event in two.
+    const held = !final && buffer.endsWith('\r') ? '\r' : '';
+    buffer = (held === '' ? buffer : buffer.slice(0, -1)).replace(/\r\n?/g, '\n');
     let boundary = buffer.indexOf('\n\n');
     while (boundary !== -1) {
       const block = buffer.slice(0, boundary);
@@ -32,6 +35,7 @@ export async function* parseSse(body: AsyncIterable<Uint8Array>): AsyncGenerator
       }
       boundary = buffer.indexOf('\n\n');
     }
+    buffer += held;
   }
 }
 

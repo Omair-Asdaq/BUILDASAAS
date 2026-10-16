@@ -125,6 +125,7 @@ export class AnthropicAdapter implements ProviderAdapter {
     let tokensIn = 0;
     let tokensOut = 0;
     let finishReason: string | null = null;
+    let complete = false;
     for await (const event of parseSse(response.body)) {
       let data: AnthropicStreamEvent;
       try {
@@ -149,6 +150,9 @@ export class AnthropicAdapter implements ProviderAdapter {
           // Cumulative: the output count so far, not an increment.
           tokensOut = toFiniteInt(data.usage?.output_tokens, tokensOut);
           break;
+        case 'message_stop':
+          complete = true;
+          break;
         case 'error':
           throw new ProviderError(
             'anthropic',
@@ -159,6 +163,15 @@ export class AnthropicAdapter implements ProviderAdapter {
         default:
           break;
       }
+    }
+    if (!complete) {
+      // The body ended without `message_stop`: a dropped connection, not an answer.
+      throw new ProviderError(
+        'anthropic',
+        0,
+        'stream ended before message_stop',
+        tokensIn === 0 && tokensOut === 0 ? null : { tokensIn, tokensOut },
+      );
     }
     yield { type: 'done', tokensIn, tokensOut, reasoningTokens: null, finishReason };
   }

@@ -169,8 +169,10 @@ export class OpenAiAdapter implements ProviderAdapter {
     }
     let finishReason: string | null = null;
     let usage: ProviderUsage | null = null;
+    let complete = false;
     for await (const event of parseSse(response.body)) {
       if (event.data === '[DONE]') {
+        complete = true;
         break;
       }
       let chunk: ChatCompletionChunk;
@@ -196,6 +198,11 @@ export class OpenAiAdapter implements ProviderAdapter {
         finishReason = choice.finish_reason;
       }
       usage = usageOf(chunk.usage) ?? usage;
+    }
+    if (!complete) {
+      // The body ended without `[DONE]`: a dropped connection, not an answer. Reported with whatever
+      // usage arrived, so the attempt is charged rather than cached as complete.
+      throw new ProviderError('openai', 0, 'stream ended before [DONE]', usage);
     }
     yield {
       type: 'done',

@@ -6,7 +6,9 @@ import {
   DefaultModelGateway,
   InMemoryCostLedger,
   OpenAiAdapter,
+  ProviderCostCaps,
   TokenBudget,
+  routeKey,
 } from './index.js';
 import type { HttpResponse, Transport } from './index.js';
 import { parseSse } from './sse.js';
@@ -74,10 +76,18 @@ describe('parseSse', () => {
     }
     expect(events).toEqual([{ event: 'a', data: '1' }, { data: '2' }]);
   });
+
+  it('keeps a CRLF split across chunks as one line break', async () => {
+    const events = [];
+    for await (const event of parseSse(chunks(['data: a\r', '\ndata: b\r\n\r\n']))) {
+      events.push(event);
+    }
+    expect(events).toEqual([{ data: 'a\nb' }]);
+  });
 });
 
 describe('gateway streaming', () => {
-  function gateway(transport: Transport, budget?: TokenBudget) {
+  function gateway(transport: Transport, budget?: TokenBudget, providerCaps?: ProviderCostCaps) {
     const ledger = new InMemoryCostLedger();
     const instance = new DefaultModelGateway({
       providers: {
@@ -92,6 +102,7 @@ describe('gateway streaming', () => {
       },
       ledger,
       ...(budget === undefined ? {} : { budget }),
+      ...(providerCaps === undefined ? {} : { providerCaps }),
       sleep: () => Promise.resolve(),
     });
     return { gateway: instance, ledger };
@@ -180,5 +191,76 @@ describe('gateway streaming', () => {
     await expect(collect(g.stream({ tier: 'M', prompt: 'hi' }))).rejects.toBeInstanceOf(
       AllProvidersFailedError,
     );
+  });
+
+  it('never caches or completes a stream that was cut off before its end marker', async () => {
+    const cut = ANTHROPIC_EVENTS.slice(0, 4);
+    let calls = 0;
+    const { gateway: g, ledger } = gateway((url) => {
+      calls += 1;
+      return Promise.resolve(url.includes('anthropic') ? streamed(cut) : streamed(OPENAI_EVENTS));
+    });
+
+    await expect(collect(g.stream({ tier: 'M', prompt: 'cut' }))).rejects.toThrow(
+      /ended before message_stop/,
+    );
+    expect(ledger.entries.at(-1)).toMatchObject({ provider: 'anthropic', outcome: 'failed' });
+
+    // Nothing truncated was cached: the repeat calls a provider again.
+    await collect(g.stream({ tier: 'M', prompt: 'cut' })).catch(() => undefined);
+    expect(calls).toBe(2);
+  });
+
+  it('retries a rate limit before the first token, as complete() does', async () => {
+    let anthropicCalls = 0;
+    const { gateway: g } = gateway((url) => {
+      if (url.includes('anthropic')) {
+        anthropicCalls += 1;
+        return Promise.resolve(anthropicCalls === 1 ? failed(429) : streamed(ANTHROPIC_EVENTS));
+      }
+      return Promise.resolve(streamed(OPENAI_EVENTS));
+    });
+
+    expect(await collect(g.stream({ tier: 'M', prompt: 'retry' }))).toEqual(['Hel', 'lo']);
+    expect(anthropicCalls).toBe(2);
+  });
+
+  it('charges a provider error that reported usage before any token', async () => {
+    const budget = new TokenBudget(1_000_000);
+    const errored = [
+      ANTHROPIC_EVENTS[0] ?? '',
+      'event: error\ndata: {"type":"error","error":{"message":"overloaded"}}\n\n',
+    ];
+    const { gateway: g, ledger } = gateway(
+      (url) =>
+        Promise.resolve(url.includes('anthropic') ? streamed(errored) : streamed(OPENAI_EVENTS)),
+      budget,
+    );
+
+    await collect(g.stream({ tier: 'M', prompt: 'charged' }));
+
+    expect(ledger.entries.find((entry) => entry.provider === 'anthropic')).toMatchObject({
+      outcome: 'failed',
+      tokensIn: 12,
+    });
+    expect(budget.reservedTokens).toBe(0);
+  });
+
+  it('settles the route cost cap when the caller stops early', async () => {
+    const route = routeKey('anthropic', 'claude-sonnet-4-5');
+    const caps = new ProviderCostCaps({ [route]: 100 });
+    const { gateway: g, ledger } = gateway(
+      () => Promise.resolve(streamed(ANTHROPIC_EVENTS)),
+      undefined,
+      caps,
+    );
+
+    for await (const piece of g.stream({ tier: 'M', prompt: 'cap' })) {
+      expect(piece).toBe('Hel');
+      break;
+    }
+
+    expect(caps.spentUsd(route)).toBeGreaterThan(0);
+    expect(ledger.entries.at(-1)).toMatchObject({ provider: 'anthropic', outcome: 'failed' });
   });
 });

@@ -1,6 +1,7 @@
 import type { ModelTier } from '@buildasaas/shared-types';
 
 import { AllProvidersFailedError, GatewayError, ProviderError } from './errors.js';
+import type { ProviderUsage } from './errors.js';
 import { InMemoryCompletionCache, completionCacheKey } from './cache.js';
 import type { CompletionCache } from './cache.js';
 import { InMemoryEmbeddingCache } from './embedding-cache.js';
@@ -103,6 +104,12 @@ export const DEFAULT_RETRY_POLICY: RetryPolicy = { maxAttempts: 3, baseDelayMs: 
  * A 429 or a 5xx is worth another attempt — the provider is briefly unable, not wrong. A malformed
  * body and every other status are **failed steps**: retrying them would only spend twice.
  */
+function canStream(
+  adapter: ProviderAdapter,
+): adapter is ProviderAdapter & { stream: NonNullable<ProviderAdapter['stream']> } {
+  return adapter.stream !== undefined;
+}
+
 function isRetryable(error: unknown): boolean {
   return (
     error instanceof ProviderError &&
@@ -563,7 +570,7 @@ export class DefaultModelGateway implements ModelGateway {
         continue;
       }
       const estimate = estimateTokens(this.withDefaultMaxTokens(request));
-      if (adapter.stream === undefined) {
+      if (!canStream(adapter)) {
         const outcome = await this.callTarget(request, target, adapter, estimate, undefined);
         if (outcome.ok) {
           yield outcome.result.text;
@@ -573,81 +580,139 @@ export class DefaultModelGateway implements ModelGateway {
         continue;
       }
 
-      const effective = this.withDefaultMaxTokens(request);
-      const started = this.now();
-      this.budget?.reserve(estimate);
-      let reservation: number | undefined;
-      let settled = false;
-      let emitted = false;
-      let text = '';
-      const release = (): void => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        // Nothing reached the caller, or the caller stopped: what the provider charged is unknown, so
-        // the reservation is charged in full rather than released — a stopped stream still cost
-        // tokens, and under-counting is the failure the budget exists to prevent.
-        if (emitted) {
-          this.budget?.reconcile(estimate, estimate);
-        } else {
-          this.budget?.release(estimate);
-          if (reservation !== undefined) {
-            this.providerCaps?.release(routeKey(target.provider, target.model), reservation);
-          }
-        }
-      };
-      try {
-        reservation = this.reserveProviderCost(effective, target);
-        for await (const event of adapter.stream(this.toProviderRequest(effective, target.model))) {
-          if (event.type === 'text') {
+      // Retried like `complete` (429/5xx, with backoff) — but only before the first token: once the
+      // caller has text, a retry or a fallback would splice a second answer onto the first.
+      let lastReason = 'unknown error';
+      for (let attempt = 1; attempt <= this.retry.maxAttempts; attempt += 1) {
+        const run = this.streamTarget(request, target, adapter, estimate);
+        let emitted = false;
+        try {
+          for (;;) {
+            const next = await run.next();
+            if (next.done === true) {
+              return;
+            }
             emitted = true;
-            text += event.text;
-            yield event.text;
-            continue;
+            yield next.value;
           }
-          settled = true;
-          this.settleSuccess(
-            request,
-            target,
-            estimate,
-            reservation,
-            undefined,
-            {
-              text,
-              tokensIn: event.tokensIn,
-              tokensOut: event.tokensOut,
-              reasoningTokens: event.reasoningTokens,
-              finishReason: event.finishReason,
-            },
-            this.now() - started,
-          );
-          return;
+        } catch (error) {
+          if (emitted) {
+            throw error;
+          }
+          lastReason = error instanceof Error ? error.message : 'unknown error';
+          if (!isRetryable(error) || attempt === this.retry.maxAttempts) {
+            break;
+          }
+          await this.sleep(this.retry.baseDelayMs * 2 ** (attempt - 1));
+        } finally {
+          // The caller stopped reading: close the inner stream so it settles its reservation.
+          await run.return(undefined);
         }
-        // The provider closed the stream without its final usage event.
-        throw new ProviderError(
-          target.provider,
-          0,
-          'stream ended without a final event',
-          null,
-          true,
-        );
-      } catch (error) {
-        release();
-        if (emitted) {
-          throw error;
-        }
-        attempts.push({
-          provider: target.provider,
-          reason: error instanceof Error ? error.message : 'unknown error',
-        });
-      } finally {
-        // A caller that stopped reading (`break`/`return` on the iterator) lands here with the
-        // stream unsettled.
-        release();
       }
+      attempts.push({ provider: target.provider, reason: lastReason });
     }
     throw new AllProvidersFailedError(attempts);
+  }
+
+  /**
+   * One streamed attempt against one target, settling its reservation on every exit:
+   *   - the final event settles at the real usage (budget, cost cap, ledger, cache);
+   *   - a provider error that reported usage is charged for it and recorded as failed, as in
+   *     `callTarget`;
+   *   - an attempt that delivered text and then stopped (the caller broke off, or the stream failed)
+   *     is charged its full reservation and recorded — what it really cost is unknown, and
+   *     under-counting is what the budget and the caps exist to prevent;
+   *   - an attempt that delivered nothing and reported nothing returns its reservation.
+   */
+  private async *streamTarget(
+    request: CompletionRequest,
+    target: RouteTarget,
+    adapter: ProviderAdapter & { stream: NonNullable<ProviderAdapter['stream']> },
+    estimate: number,
+  ): AsyncGenerator<string> {
+    const effective = this.withDefaultMaxTokens(request);
+    const started = this.now();
+    this.budget?.reserve(estimate);
+    let reservation: number | undefined;
+    let settled = false;
+    let emitted = false;
+    let text = '';
+    const unfinished = (reported: ProviderUsage | null): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      const latencyMs = this.now() - started;
+      if (reported === null && !emitted) {
+        this.budget?.release(estimate);
+        if (reservation !== undefined) {
+          this.providerCaps?.release(routeKey(target.provider, target.model), reservation);
+        }
+        return;
+      }
+      const tokensIn = reported?.tokensIn ?? 0;
+      const tokensOut = reported?.tokensOut ?? estimate;
+      const costUsd =
+        reported === null && reservation !== undefined
+          ? reservation
+          : computeCost(this.pricing, target.provider, target.model, tokensIn, tokensOut);
+      this.budget?.reconcile(estimate, reported === null ? estimate : tokensIn + tokensOut);
+      this.reconcileProviderCost(target, reservation, costUsd);
+      this.bestEffort('ledger.record', () => {
+        this.ledger.record({
+          provider: target.provider,
+          model: target.model,
+          tokensIn,
+          tokensOut,
+          reasoningTokens: reported?.reasoningTokens ?? null,
+          cached: false,
+          cacheKind: 'none',
+          outcome: 'failed',
+          savedUsd: 0,
+          savedTokensIn: 0,
+          savedTokensOut: 0,
+          latencyMs,
+          costUsd,
+          promptVersion: request.promptVersion ?? null,
+        });
+      });
+    };
+    try {
+      reservation = this.reserveProviderCost(effective, target);
+      for await (const event of adapter.stream(this.toProviderRequest(effective, target.model))) {
+        if (event.type === 'text') {
+          emitted = true;
+          text += event.text;
+          yield event.text;
+          continue;
+        }
+        settled = true;
+        this.settleSuccess(
+          request,
+          target,
+          estimate,
+          reservation,
+          undefined,
+          {
+            text,
+            tokensIn: event.tokensIn,
+            tokensOut: event.tokensOut,
+            reasoningTokens: event.reasoningTokens,
+            finishReason: event.finishReason,
+          },
+          this.now() - started,
+        );
+        return;
+      }
+      // The provider closed the stream without its final event: an incomplete answer.
+      throw new ProviderError(target.provider, 0, 'stream ended without a final event', null, true);
+    } catch (error) {
+      unfinished(error instanceof ProviderError ? error.usage : null);
+      throw error;
+    } finally {
+      // Reached unsettled only when the caller stopped reading partway.
+      unfinished(null);
+    }
   }
 
   /** How many ledger/cache writes failed after a paid completion; the completions were still returned. */
