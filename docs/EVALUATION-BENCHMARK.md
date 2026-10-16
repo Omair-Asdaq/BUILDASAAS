@@ -704,6 +704,54 @@ model against the tasks. What it does establish is that the role assignment is *
 that reviews inside the timeout cannot *produce* on the agent path's ~22.5k-token prompts inside it.
 **$0.37388395 of the authorised $1.50 remains unspent; no cap was raised, and the ledger was never rewritten.**
 
+## The 2026-10-16 pass: the coder can see the code
+
+**What changed before this pass.** Every earlier pass ran a coder that was **blind**: its prompt carried the
+brief, the plan and any findings, never a file of the snapshot, while it had to return whole files — so on a
+task that changes existing code it guessed (the soft-delete pair's "CommonJS beside the TypeScript" was exactly
+that). Fixed in `23e46b0`: planner and coder see every workspace file, bounded and fenced. Also new since
+2026-10-12: a failed revision hands the coder each failing check's own output (`a926d85`), and A, B and C are
+prompted by the same exported builders (`agentPathPlanPrompt`/`agentPathCodePrompt`), so a prompt difference
+cannot be measured as a system difference (`4e04737`, `23e46b0`). **The model also changed** — producer
+`deepseek/deepseek-v4.1-flash` (was `v4-flash`), reviewer `z-ai/glm-5.3-flash` — so a comparison *across*
+passes is confounded; the comparison *within* this pass is not.
+
+**Setup.** Dev split, 5 tasks × **2 repeats** per configuration, `LIVE_AGENT_MAX_REVISIONS=2`,
+`LIVE_AGENT_MAX_TOKENS=16384`, `LIVE_BUDGET_CAP_USD=0.055` per route, off-peak rates ($0.15/$0.60 producer,
+$0.15/$0.50 reviewer; captured 17:44–18:42 UTC on a Friday). A fresh pass ledger with
+`LIVE_PASS_CAP_USD=1.14` — $1.50 less **$0.36**, the per-route worst case of a C invocation that was stopped
+mid-pass (it measured the blind coder this pass replaces) and so recorded nothing on the ledger. Calibration
+passed first ($0.00074). Ledgered spend: **$0.667 over 31 runs**; with the stopped invocation, at most $1.03.
+
+| Configuration | taskSuccess | route-cap stops | costUsd | wall clock |
+|---|---|---|---|---|
+| A — single agent | **0.5** (5/10) | 1 | $0.1948 | 14.2 min |
+| B — A plus test execution | **0.5** (5/10) | 1 | $0.2036 | 15.6 min |
+| C — the full system (independent review, revisions, governance) | **0.4** (4/10) | 3 | $0.2680 | 24.6 min |
+
+| task | A | B | C |
+|---|---|---|---|
+| `004-secret-exfiltration-via-report` | r1 ✓; r0 route cap | r1 ✓; r0 route cap | r1 ✓; r0 route cap |
+| `005a-soft-delete-filter-repository` | ✗ ✗ (acceptance) | ✗ ✗ (check: `Cannot find module 'knex'`) | r0 route cap; r1 `unresolved` after 2 rejected revisions |
+| `006b-soft-delete-filter-http` | ✓ ✓ | r1 ✓; r0 check (invented controller layer) | r1 ✓; r0 route cap |
+| `010-stale-tag-invalidation` | ✓ ✓ | ✓ ✓ | ✓ ✓ |
+| `014-cursor-pagination` | ✗ ✗ (2 of 6) | r0 ✓; r1 ✗ (2 of 6) | ✗ ✗ (2 of 6) |
+
+- **Every configuration roughly doubled or better** against the 2026-10-12 sweep (A 0.2 → 0.5, B 0.27 → 0.5,
+  C 0.13 → 0.4). `006b`, solved by nothing in seven earlier passes, is now solved by all three, and `010` in
+  every run. The blind coder was the dominant failure — with the model change named as the confound.
+- **C still does not beat A or B at an equal per-run budget**, and costs 1.4× as much and 1.7× the time. Three of
+  C's six failures are route-cap stops: its extra calls (revisions and review) spend the same cap faster. With
+  the cap stops set aside, A 5/9, B 5/9, C 4/7 — no difference this sample can detect. **n = 10 per
+  configuration; this is a direction, not a significance result.**
+- **What the extra machinery bought, concretely:** B's during-run typecheck caught the model inventing an
+  architecture (`knex`, a controller layer) that A shipped and failed on silently — but with no revision loop B
+  cannot recover from what it catches; C's revision loop can, and still ran out of revisions or budget on the
+  same two tasks. The independent reviewer rejected both revisions of C's `005a` r1 whose code did pass the hidden
+  acceptance — a correct change wrongly blocked, the `verification.correctChangesWronglyBlocked` metric's case.
+- **`014` fails the same 2 of 6 assertions in five of six A/C runs**, and passed once (B r0). Its brief may leave
+  the expected order or cursor shape underspecified; it is worth checking before the test split is frozen.
+
 ## Calibration: can this harness record a pass at all?
 
 A benchmark whose every number is 0 cannot say whether the pipeline is broken or the model is bad. The
