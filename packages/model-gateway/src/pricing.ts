@@ -7,6 +7,11 @@ export interface ModelPrice {
   inputPerMillion: number;
   /** USD per 1,000,000 output tokens. */
   outputPerMillion: number;
+  /**
+   * USD per 1,000,000 input tokens served from the provider's prompt cache. Absent means the input
+   * rate: never cheaper than what was actually published.
+   */
+  cachedInputPerMillion?: number;
 }
 
 /**
@@ -26,12 +31,18 @@ export function computeCost(
   model: string,
   tokensIn: number,
   tokensOut: number,
+  cachedTokensIn = 0,
 ): number {
   const price = pricing.find((entry) => entry.provider === provider && entry.model === model);
   if (price === undefined) {
     return 0;
   }
-  return (tokensIn / 1_000_000) * price.inputPerMillion + (tokensOut / 1_000_000) * price.outputPerMillion;
+  const cached = Math.min(Math.max(cachedTokensIn, 0), tokensIn);
+  return (
+    ((tokensIn - cached) / 1_000_000) * price.inputPerMillion +
+    (cached / 1_000_000) * (price.cachedInputPerMillion ?? price.inputPerMillion) +
+    (tokensOut / 1_000_000) * price.outputPerMillion
+  );
 }
 
 /**

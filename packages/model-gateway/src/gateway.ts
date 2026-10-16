@@ -348,6 +348,7 @@ export class DefaultModelGateway implements ModelGateway {
             target.model,
             reported.tokensIn,
             reported.tokensOut,
+            reported.cachedTokensIn ?? 0,
           );
           this.reconcileProviderCost(target, reservation, costUsd);
           this.ledger.record({
@@ -413,6 +414,7 @@ export class DefaultModelGateway implements ModelGateway {
       target.model,
       response.tokensIn,
       response.tokensOut,
+      response.cachedTokensIn ?? 0,
     );
 
     // In-memory accounting first: it cannot fail on I/O, and it must settle exactly once.
@@ -426,6 +428,7 @@ export class DefaultModelGateway implements ModelGateway {
       tokensIn: response.tokensIn,
       tokensOut: response.tokensOut,
       reasoningTokens: response.reasoningTokens,
+      ...(response.cachedTokensIn === undefined ? {} : { cachedTokensIn: response.cachedTokensIn }),
       cached: cachedFromKind('none'),
       cacheKind: 'none',
       similarity: null,
@@ -443,6 +446,7 @@ export class DefaultModelGateway implements ModelGateway {
         tokensIn: response.tokensIn,
         tokensOut: response.tokensOut,
         reasoningTokens: response.reasoningTokens,
+        ...(response.cachedTokensIn === undefined ? {} : { cachedTokensIn: response.cachedTokensIn }),
         cached: cachedFromKind('none'),
         cacheKind: 'none',
         outcome: 'succeeded',
@@ -655,7 +659,14 @@ export class DefaultModelGateway implements ModelGateway {
       const costUsd =
         reported === null && reservation !== undefined
           ? reservation
-          : computeCost(this.pricing, target.provider, target.model, tokensIn, tokensOut);
+          : computeCost(
+              this.pricing,
+              target.provider,
+              target.model,
+              tokensIn,
+              tokensOut,
+              reported?.cachedTokensIn ?? 0,
+            );
       this.budget?.reconcile(estimate, reported === null ? estimate : tokensIn + tokensOut);
       this.reconcileProviderCost(target, reservation, costUsd);
       this.bestEffort('ledger.record', () => {
@@ -698,6 +709,7 @@ export class DefaultModelGateway implements ModelGateway {
             tokensIn: event.tokensIn,
             tokensOut: event.tokensOut,
             reasoningTokens: event.reasoningTokens,
+            ...(event.cachedTokensIn === undefined ? {} : { cachedTokensIn: event.cachedTokensIn }),
             finishReason: event.finishReason,
           },
           this.now() - started,

@@ -13,6 +13,8 @@ export interface ModelCallEntry {
    * reasoning-heavy call is not invisible in the ledger.
    */
   reasoningTokens: number | null;
+  /** Of `tokensIn`, the tokens the provider served from its own prompt cache (cheaper input). */
+  cachedTokensIn?: number;
   cached: boolean;
   /** How this call was served; `cached` is derived from `cacheKind !== 'none'`. */
   cacheKind: CacheKind;

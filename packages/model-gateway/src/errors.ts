@@ -9,11 +9,16 @@ export class GatewayError extends Error {
 export interface ProviderUsage {
   tokensIn: number;
   /**
-   * Output tokens charged for the call, **including** the provider-reported reasoning tokens: they are
-   * billed at the output rate and are absent from the wire's `completion_tokens`, so a budget that
-   * ignored them would under-count every reasoning call.
+   * Output tokens charged for the call, reasoning included. On the OpenAI wire reasoning tokens are a
+   * **part** of `completion_tokens` (measured 2026-10-17: completion 683 = reasoning 606 + a 60-word
+   * answer), so they are not added again — adding them billed every reasoning call's output about twice.
    */
   tokensOut: number;
+  /**
+   * Of `tokensIn`, the tokens the provider served from its prompt cache and bills at the cached rate
+   * (OpenAI wire `prompt_tokens_details.cached_tokens`; Anthropic `cache_read_input_tokens`).
+   */
+  cachedTokensIn?: number;
   /**
    * The reasoning tokens the response reported *beside* `completion_tokens`, or absent when the
    * provider reported no breakdown. Only for reporting: `tokensOut` already includes them.

@@ -478,6 +478,70 @@ describe('reasoning tokens (Phase L1)', () => {
     expect(ledger.entries[0]?.reasoningTokens).toBe(40);
   });
 
+  it('never bills reasoning twice when it is a share of completion_tokens (the measured wire)', async () => {
+    // Measured 2026-10-17: completion 683 = reasoning 606 + a 60-word answer.
+    const transport: Transport = () =>
+      Promise.resolve(
+        jsonResponse(200, {
+          choices: [{ message: { content: 'sixty words' } }],
+          usage: {
+            prompt_tokens: 100,
+            completion_tokens: 683,
+            completion_tokens_details: { reasoning_tokens: 606 },
+          },
+        }),
+      );
+    const ledger = new InMemoryCostLedger();
+    const gateway = new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport }) },
+      routes: { M: [{ provider: 'openai', model: 'gpt-4.1' }] },
+      ledger,
+      pricing: PRICING,
+    });
+
+    const result = await gateway.complete({ tier: 'M', prompt: 'hi' });
+
+    expect(result.tokensOut).toBe(683);
+    expect(result.reasoningTokens).toBe(606);
+    expect(result.costUsd).toBeCloseTo((100 / 1e6) * 2 + (683 / 1e6) * 8, 10);
+  });
+
+  it('prices prompt tokens the provider served from its cache at the cached rate', async () => {
+    const transport: Transport = () =>
+      Promise.resolve(
+        jsonResponse(200, {
+          choices: [{ message: { content: 'ok' } }],
+          usage: {
+            prompt_tokens: 2443,
+            completion_tokens: 100,
+            prompt_tokens_details: { cached_tokens: 2432 },
+          },
+        }),
+      );
+    const ledger = new InMemoryCostLedger();
+    const gateway = new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport }) },
+      routes: { M: [{ provider: 'openai', model: 'deepseek' }] },
+      ledger,
+      pricing: [
+        {
+          provider: 'openai',
+          model: 'deepseek',
+          inputPerMillion: 0.15,
+          outputPerMillion: 0.6,
+          cachedInputPerMillion: 0.003,
+        },
+      ],
+    });
+
+    const result = await gateway.complete({ tier: 'M', prompt: 'hi' });
+
+    expect(result.cachedTokensIn).toBe(2432);
+    expect(ledger.entries[0]?.cachedTokensIn).toBe(2432);
+    // 11 uncached at 0.15, 2432 cached at 0.003, 100 out at 0.6 (per million)
+    expect(result.costUsd).toBeCloseTo((11 * 0.15 + 2432 * 0.003 + 100 * 0.6) / 1e6, 12);
+  });
+
   it('records no reasoning breakdown as null rather than a zero', async () => {
     const transport: Transport = () =>
       Promise.resolve(

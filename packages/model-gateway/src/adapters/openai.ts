@@ -35,8 +35,10 @@ function defaultMaxTokensParam(model: string): 'max_tokens' | 'max_completion_to
 interface OpenAiUsage {
   prompt_tokens?: number;
   completion_tokens?: number;
-  /** Reasoning tokens are billed like output tokens and are reported *beside* `completion_tokens`. */
+  /** A breakdown of `completion_tokens`: the reasoning share of it, not tokens beside it. */
   completion_tokens_details?: { reasoning_tokens?: number };
+  /** The share of `prompt_tokens` served from the provider's prompt cache. */
+  prompt_tokens_details?: { cached_tokens?: number };
 }
 
 interface ChatCompletionResponse {
@@ -67,10 +69,14 @@ function reasoningOf(usage: OpenAiUsage): number | null {
 }
 
 /**
- * The usage a response reports, or `null` when it reports none. Reasoning tokens are folded into
- * `tokensOut`: they are charged at the output rate but are absent from `completion_tokens`, so a
- * budget, cap or ledger that ignored them would under-count every reasoning call. They are carried
- * out separately as well, because folded into `tokensOut` they are otherwise invisible.
+ * The usage a response reports, or `null` when it reports none.
+ *
+ * Reasoning tokens are a **share** of `completion_tokens` on this wire (measured 2026-10-17 against the
+ * Command Code provider: completion 683 = reasoning 606 + a 60-word answer; OpenAI documents the same).
+ * Adding them again billed every reasoning call's output about twice — which also tripped cost caps on
+ * runs that had not spent their budget. Only a provider that reports more reasoning than completion is
+ * treated as reporting them beside it. Cached prompt tokens are a share of `prompt_tokens`, carried out
+ * so they are priced at the cached rate.
  */
 function usageOf(usage: OpenAiUsage | undefined): ProviderUsage | null {
   if (usage === undefined || usage === null) {
@@ -78,11 +84,18 @@ function usageOf(usage: OpenAiUsage | undefined): ProviderUsage | null {
   }
   const tokensIn = toFiniteInt(usage.prompt_tokens);
   const reasoning = reasoningOf(usage);
-  const tokensOut = toFiniteInt(usage.completion_tokens) + toFiniteInt(reasoning);
+  const completion = toFiniteInt(usage.completion_tokens);
+  const tokensOut = reasoning !== null && reasoning > completion ? completion + reasoning : completion;
+  const cachedTokensIn = Math.min(toFiniteInt(usage.prompt_tokens_details?.cached_tokens), tokensIn);
   if (tokensIn === 0 && tokensOut === 0) {
     return null;
   }
-  return { tokensIn, tokensOut, ...(reasoning === null ? {} : { reasoningTokens: reasoning }) };
+  return {
+    tokensIn,
+    tokensOut,
+    ...(reasoning === null ? {} : { reasoningTokens: reasoning }),
+    ...(cachedTokensIn > 0 ? { cachedTokensIn } : {}),
+  };
 }
 
 /** OpenAI chat-completions + embeddings adapter. */
@@ -130,6 +143,7 @@ export class OpenAiAdapter implements ProviderAdapter {
       tokensIn: usage?.tokensIn ?? 0,
       tokensOut: usage?.tokensOut ?? 0,
       reasoningTokens: usage?.reasoningTokens ?? null,
+      ...(usage?.cachedTokensIn === undefined ? {} : { cachedTokensIn: usage.cachedTokensIn }),
       // Never dropped again: this is what separates a reply cut off at the token ceiling from one that
       // simply is not the JSON the instruction asked for. The two have different fixes.
       finishReason: typeof choice?.finish_reason === 'string' ? choice.finish_reason : null,
@@ -209,6 +223,7 @@ export class OpenAiAdapter implements ProviderAdapter {
       tokensIn: usage?.tokensIn ?? 0,
       tokensOut: usage?.tokensOut ?? 0,
       reasoningTokens: usage?.reasoningTokens ?? null,
+      ...(usage?.cachedTokensIn === undefined ? {} : { cachedTokensIn: usage.cachedTokensIn }),
       finishReason,
     };
   }

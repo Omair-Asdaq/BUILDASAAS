@@ -498,7 +498,7 @@ export interface ModelEnv {
    * Without it a model outside the built-in table is recorded at a cost of 0 and its cost cap is
    * bounded by the provider's most expensive known rate, not by its own.
    */
-  price?: { inputPerMillion: number; outputPerMillion: number };
+  price?: { inputPerMillion: number; outputPerMillion: number; cachedInputPerMillion?: number };
 }
 
 const REQUIRED_PROVIDER_VARS = ['API_KEY', 'BASE_URL', 'NAME'] as const;
@@ -520,7 +520,19 @@ function readPrice(env: NodeJS.ProcessEnv, prefix: string): ModelEnv['price'] {
     }
     return parsed;
   });
-  return { inputPerMillion: values[0] ?? 0, outputPerMillion: values[1] ?? 0 };
+  // The provider's prompt-cache rate, when it publishes one: optional, and never cheaper than declared.
+  const cachedRaw = (env[`${prefix}PRICE_CACHED_IN`] ?? '').trim();
+  const cached = Number(cachedRaw);
+  if (cachedRaw !== '' && (!Number.isFinite(cached) || cached < 0)) {
+    throw new Error(
+      `${prefix}PRICE_CACHED_IN must be a non-negative USD rate per million tokens (got '${cachedRaw}')`,
+    );
+  }
+  return {
+    inputPerMillion: values[0] ?? 0,
+    outputPerMillion: values[1] ?? 0,
+    ...(cachedRaw === '' ? {} : { cachedInputPerMillion: cached }),
+  };
 }
 
 function readModelGroup(env: NodeJS.ProcessEnv, prefix: string): ModelEnv | undefined {

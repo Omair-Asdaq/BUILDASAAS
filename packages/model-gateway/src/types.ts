@@ -49,6 +49,8 @@ export interface CompletionResult {
    * and the output rate — so this is the only place they are visible on their own.
    */
   reasoningTokens: number | null;
+  /** Of `tokensIn`, the tokens the provider served from its prompt cache (priced at the cached rate). */
+  cachedTokensIn?: number;
   cached: boolean;
   /** How this result was produced. Only `'exact'` is a deterministic replay boundary. */
   cacheKind: CacheKind;
@@ -97,6 +99,8 @@ export interface ProviderCompletionResponse {
   tokensOut: number;
   /** See `CompletionResult.reasoningTokens`: reported separately, already part of `tokensOut`. */
   reasoningTokens: number | null;
+  /** See `CompletionResult.cachedTokensIn`. */
+  cachedTokensIn?: number;
   /** The provider's own stop status, or `null` when it reported none. See `CompletionResult`. */
   finishReason: string | null;
 }

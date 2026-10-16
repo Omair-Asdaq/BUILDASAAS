@@ -1009,6 +1009,24 @@ describe('the planner and the coder see the repository they change', () => {
     }
   });
 
+  it('opens every prompt of a run with the same repository and brief, so the provider can cache it', async () => {
+    const workspace = new FakeWorkspace();
+    workspace.seed({ 'src/rows.ts': 'export const rows = [];\n' });
+    const coder = new FakeModel(() => patch('first'));
+    const { handlers } = buildAgentPath(
+      base({ workspace, coder: { family: 'family-a', tier: 'L', model: coder } }),
+    );
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+    await handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() });
+
+    const [planPrompt = '', codePrompt = ''] = coder.prompts;
+    const sharedEnd = planPrompt.indexOf('Decompose this specification');
+    expect(sharedEnd).toBeGreaterThan(0);
+    // Everything before the planner's own instruction is repeated verbatim at the head of the coder's.
+    expect(codePrompt.startsWith(planPrompt.slice(0, sharedEnd))).toBe(true);
+    expect(planPrompt.slice(0, sharedEnd)).toContain('--- src/rows.ts');
+  });
+
   it('says an empty repository is empty rather than showing nothing', () => {
     expect(renderWorkspaceContext(new Map())).toBe(
       'The repository is empty: every file you return is new.',

@@ -217,8 +217,8 @@ export interface AgentPathRun {
  * versions that actually ran instead of a copy that drifts when a prompt changes.
  */
 export const AGENT_PATH_PROMPT_VERSIONS = {
-  plan: 'agent-path/plan@2',
-  code: 'agent-path/code@3',
+  plan: 'agent-path/plan@3',
+  code: 'agent-path/code@4',
   review: 'agent-path/review@1',
 } as const;
 const CODE_PROMPT_VERSION = AGENT_PATH_PROMPT_VERSIONS.code;
@@ -281,11 +281,14 @@ export async function readWorkspace(workspace: WorkspacePort): Promise<Map<strin
  * `src/rows.ts` was failed by every model in every configuration, because the coder guessed a new
  * `rows.js` instead of editing a file it had never been shown.
  */
-export function renderWorkspaceContext(files: ReadonlyMap<string, string>): string {
+export function renderWorkspaceContext(
+  files: ReadonlyMap<string, string>,
+  fenceId: string = randomUUID(),
+): string {
   if (files.size === 0) {
     return 'The repository is empty: every file you return is new.';
   }
-  const fence = `<<<REPO-${randomUUID()}>>>`;
+  const fence = `<<<REPO-${fenceId}>>>`;
   const shown: string[] = [];
   const omitted: string[] = [];
   let total = 0;
@@ -314,33 +317,55 @@ export function renderWorkspaceContext(files: ReadonlyMap<string, string>): stri
   ].join('\n');
 }
 
-/** The planner's prompt. Exported so the benchmark's reduced path (A and B) asks the very same thing. */
-export function agentPathPlanPrompt(spec: string, files: ReadonlyMap<string, string>): string {
+/**
+ * What every planner and coder prompt of one run opens with, word for word: the repository, then the
+ * brief. Providers serve a repeated prompt *prefix* from their cache at a fraction of the input rate
+ * (measured: 2,432 of 2,443 tokens cached on a repeat, $0.003/M against $0.15/M), so the long part shared
+ * by plan, code and every revision goes first and the role's own instruction after it. The fence id is
+ * fixed for the run — random, so the repository cannot predict it, but stable, so the prefix repeats.
+ */
+function sharedPreamble(
+  spec: string,
+  files: ReadonlyMap<string, string>,
+  fenceId: string,
+): string[] {
   return [
-    'Decompose this specification into ordered implementation steps.',
+    'You are working on the repository below, to the specification that follows it.',
     '',
+    renderWorkspaceContext(files, fenceId),
+    '',
+    'Specification:',
     spec,
+  ];
+}
+
+/** The planner's prompt. Exported so the benchmark's reduced path (A and B) asks the very same thing. */
+export function agentPathPlanPrompt(
+  spec: string,
+  files: ReadonlyMap<string, string>,
+  fenceId: string = randomUUID(),
+): string {
+  return [
+    ...sharedPreamble(spec, files, fenceId),
     '',
-    renderWorkspaceContext(files),
+    'Decompose this specification into ordered implementation steps.',
   ].join('\n');
 }
 
-/** The coder's prompt — instruction, brief, repository, plan and any findings — shared the same way. */
+/** The coder's prompt — repository, brief, instruction, plan and any findings — shared the same way. */
 export function agentPathCodePrompt(input: {
   spec: string;
   plan: string;
   files: ReadonlyMap<string, string>;
   findings?: readonly string[];
   install?: AgentPathInstall;
+  fenceId?: string;
 }): string {
   const findings = input.findings ?? [];
   return [
+    ...sharedPreamble(input.spec, input.files, input.fenceId ?? randomUUID()),
+    '',
     agentPathCodeInstructions(input.install),
-    '',
-    'Specification:',
-    input.spec,
-    '',
-    renderWorkspaceContext(input.files),
     '',
     'Plan:',
     input.plan,
@@ -696,6 +721,8 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
   const maxRevisions = assertRevisions(deps.config.maxRevisions);
   const now = deps.now ?? ((): number => Date.now());
   const sessions = new Map<string, Session>();
+  // One fence id for every planner and coder prompt of this path, so their shared prefix caches.
+  const repositoryFence = randomUUID();
 
   /** Trust is resolved, never declared: model output and workspace writes are untrusted input. */
   const authorize = (action: string, resource: string): void => {
@@ -937,6 +964,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         plan: session.plan,
         files: session.baseline ?? new Map<string, string>(),
         findings,
+        fenceId: repositoryFence,
         ...(deps.config.install === undefined ? {} : { install: deps.config.install }),
       }),
     });
@@ -959,7 +987,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         tier: deps.coder.tier,
         temperature: 0,
         promptVersion: PLAN_PROMPT_VERSION,
-        prompt: agentPathPlanPrompt(deps.spec, await readCurrent()),
+        prompt: agentPathPlanPrompt(deps.spec, await readCurrent(), repositoryFence),
       });
       const plan = completion.text.trim();
       if (truncatedReply(completion.finishReason)) {

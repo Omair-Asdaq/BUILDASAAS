@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -128,6 +129,8 @@ export interface LiveRoute {
    */
   inputPerMillion: number;
   outputPerMillion: number;
+  /** The provider's prompt-cache input rate (`<prefix>PRICE_CACHED_IN`), when it publishes one. */
+  cachedInputPerMillion?: number;
 }
 
 /** The budget every configuration gets through the gateway. */
@@ -322,6 +325,9 @@ function gatewayFor(
         model: route.model,
         inputPerMillion: route.inputPerMillion,
         outputPerMillion: route.outputPerMillion,
+        ...(route.cachedInputPerMillion === undefined
+          ? {}
+          : { cachedInputPerMillion: route.cachedInputPerMillion }),
       },
     ],
     defaultMaxTokens: maxTokens,
@@ -634,13 +640,15 @@ async function runReducedPath(deps: {
 
   // The snapshot as copied in, before anything is written: the repository both prompts show.
   const files = await readWorkspace(deps.workspace);
+  // One fence id for both prompts of the run, as the agent path does, so their shared prefix caches.
+  const fenceId = randomUUID();
   const planStarted = deps.now();
   deps.onStage('plan');
   const plan = await deps.coder.complete({
     tier: 'L',
     temperature: 0,
-    promptVersion: 'benchmark/reduced-plan@2',
-    prompt: agentPathPlanPrompt(deps.spec, files),
+    promptVersion: 'benchmark/reduced-plan@3',
+    prompt: agentPathPlanPrompt(deps.spec, files, fenceId),
   });
   deps.stageWallClockMs.plan = deps.now() - planStarted;
   if (plan.text.trim() === '') {
@@ -652,11 +660,11 @@ async function runReducedPath(deps: {
   const coded = await deps.coder.complete({
     tier: 'L',
     temperature: 0,
-    promptVersion: 'benchmark/reduced-code@3',
+    promptVersion: 'benchmark/reduced-code@4',
     // The instruction asks for a JSON object and nothing else — which is what the provider's JSON mode
     // enforces, and what the prompt's own word "JSON" is there for.
     responseFormat: { type: 'json_object' },
-    prompt: agentPathCodePrompt({ spec: deps.spec, plan: plan.text, files }),
+    prompt: agentPathCodePrompt({ spec: deps.spec, plan: plan.text, files, fenceId }),
   });
   // Parsing and writing the files the coder named is this stage's work too, so the stage's time spans
   // both the call and the writes rather than only the first request.
@@ -785,6 +793,11 @@ export function liveRouteFrom(env: NodeJS.ProcessEnv, prefix: string): LiveRoute
     // default rate would silently misprice the run, and a zero one would record it as free.
     inputPerMillion: positiveNumber(env, `${prefix}PRICE_IN`),
     outputPerMillion: positiveNumber(env, `${prefix}PRICE_OUT`),
+    // Optional: the cached-input rate, so a prompt the provider served from its cache is charged what
+    // it costs rather than the full input rate.
+    ...((env[`${prefix}PRICE_CACHED_IN`] ?? '').trim() === ''
+      ? {}
+      : { cachedInputPerMillion: positiveNumber(env, `${prefix}PRICE_CACHED_IN`) }),
   };
 }
 
