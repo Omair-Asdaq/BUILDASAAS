@@ -162,6 +162,11 @@ three are.
 - **Rejected revisions are reverted and recorded.** The workspace is snapshotted once and restored
   before each later attempt, and every rejection is written to memory as a `failure` observation
   (Rule 8).
+- **The planner and the coder see the repository.** Both prompts carry every workspace file (bounded,
+  inside a per-call random fence, as untrusted data) — the coder returns whole files, and a coder that
+  never saw the file it must change guesses a new one instead (measured: the benchmark's soft-delete
+  pair). The prompts are built by `agentPathPlanPrompt`/`agentPathCodePrompt`, which the benchmark's
+  reduced path (A and B) uses too, so a comparison never measures a prompt difference.
 - **A failed attempt says what failed.** Each failing check's own output (bounded) goes back to the
   coder as a finding and, at exhaustion, to the operator as approval evidence — never only the count.
 - **Dependencies are declared, then installed — never written.** A candidate touching `node_modules/`

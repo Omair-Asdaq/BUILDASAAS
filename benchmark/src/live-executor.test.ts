@@ -285,6 +285,21 @@ describe('the hidden acceptance suite is unreachable to the agent', () => {
     expect(seen.length).toBeGreaterThan(0);
   });
 
+  it('shows A and C the same repository: the snapshot, and still never the hidden suite', async () => {
+    for (const id of ['A', 'C'] as const) {
+      const { task } = corpus();
+      const seen: Seen[] = [];
+      await run(options({ transport: fakeModel(seen) }), task, configuration(id));
+      const coder = seen.find((request) => request.body.includes('implementation agent'));
+      // The coder is shown the code it is asked to change — not left to guess its path and format.
+      expect(coder?.body).toContain('--- src/thing.ts');
+      expect(coder?.body).toContain('export const value = 1;');
+      for (const request of seen) {
+        expect(request.body).not.toContain(CANARY);
+      }
+    }
+  });
+
   it('applies the acceptance suite only when the scorer runs, after the executor returned', async () => {
     const { root, task } = corpus();
     const settings = options({ root });

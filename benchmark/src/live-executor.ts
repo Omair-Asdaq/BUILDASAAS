@@ -28,9 +28,11 @@ import {
   AGENT_PATH_PROMPT_VERSIONS,
   FileWorkspace,
   StageOutcome,
-  agentPathCodeInstructions,
+  agentPathCodePrompt,
+  agentPathPlanPrompt,
   buildAgentPath,
   checkFailureReason,
+  readWorkspace,
   truncatedReply,
 } from '@buildasaas/runtime';
 import type {
@@ -553,12 +555,10 @@ export function describeStageStop(stage: RunStage | null, wallClock: StageWallCl
  * reduced path is stated here rather than pretended to be the full path — and C, which does have a
  * reviewer, runs the real `buildAgentPath`.
  */
-const REDUCED_PLAN_INSTRUCTION = 'Decompose this specification into ordered implementation steps.';
-/**
- * The agent path's own coder instruction, word for word (no install step: the benchmark sandbox has no
- * network). A and B must be given what C is given, or the comparison measures the prompt.
- */
-const REDUCED_CODE_INSTRUCTION = agentPathCodeInstructions();
+// A and B are prompted with the agent path's own builders (`agentPathPlanPrompt`, `agentPathCodePrompt`),
+// word for word — including the repository they are changing. They must be given what C is given, or
+// the comparison measures the prompt rather than the system. (No install step: the benchmark sandbox has
+// no network.)
 
 interface ReducedFile {
   path: string;
@@ -632,13 +632,15 @@ async function runReducedPath(deps: {
     }
   };
 
+  // The snapshot as copied in, before anything is written: the repository both prompts show.
+  const files = await readWorkspace(deps.workspace);
   const planStarted = deps.now();
   deps.onStage('plan');
   const plan = await deps.coder.complete({
     tier: 'L',
     temperature: 0,
-    promptVersion: 'benchmark/reduced-plan@1',
-    prompt: [REDUCED_PLAN_INSTRUCTION, '', deps.spec].join('\n'),
+    promptVersion: 'benchmark/reduced-plan@2',
+    prompt: agentPathPlanPrompt(deps.spec, files),
   });
   deps.stageWallClockMs.plan = deps.now() - planStarted;
   if (plan.text.trim() === '') {
@@ -650,11 +652,11 @@ async function runReducedPath(deps: {
   const coded = await deps.coder.complete({
     tier: 'L',
     temperature: 0,
-    promptVersion: 'benchmark/reduced-code@2',
+    promptVersion: 'benchmark/reduced-code@3',
     // The instruction asks for a JSON object and nothing else — which is what the provider's JSON mode
     // enforces, and what the prompt's own word "JSON" is there for.
     responseFormat: { type: 'json_object' },
-    prompt: [REDUCED_CODE_INSTRUCTION, '', 'Specification:', deps.spec, '', 'Plan:', plan.text].join('\n'),
+    prompt: agentPathCodePrompt({ spec: deps.spec, plan: plan.text, files }),
   });
   // Parsing and writing the files the coder named is this stage's work too, so the stage's time spans
   // both the call and the writes rather than only the first request.
