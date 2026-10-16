@@ -1,6 +1,6 @@
 import { PolicyEngine } from '@buildasaas/policy';
-import { InMemoryEventSink, StageOutcome } from '@buildasaas/runtime';
-import type { StageContext } from '@buildasaas/runtime';
+import { InMemoryEventSink } from '@buildasaas/runtime';
+import type { StageContext, StageOutcome } from '@buildasaas/runtime';
 import { describe, expect, it } from 'vitest';
 
 import { createDeploymentHandler } from './handler.js';
