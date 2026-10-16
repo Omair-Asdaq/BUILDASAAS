@@ -25,8 +25,10 @@ import type {
 import { DockerSandboxRunner } from '@buildasaas/sandbox';
 import type { SandboxRunner } from '@buildasaas/sandbox';
 import {
+  AGENT_PATH_PROMPT_VERSIONS,
   FileWorkspace,
   StageOutcome,
+  agentPathCodeInstructions,
   buildAgentPath,
   checkFailureReason,
   truncatedReply,
@@ -51,8 +53,16 @@ import type { ConfigurationId, ResolvedConfiguration, RunStage, StageWallClock, 
 /** The executor label a real run carries. The reporter treats exactly this label as a model result. */
 export const LIVE_EXECUTOR = 'live';
 
-/** The prompt versions the agent path uses; part of a record's `promptHash`. */
-export const LIVE_PROMPT_VERSIONS = ['agent-path/plan@1', 'agent-path/code@1', 'agent-path/review@1'] as const;
+/**
+ * The prompt versions the agent path uses; part of a record's `promptHash`. Read from the runtime, never
+ * copied: a copy said `code@1` after the coder's prompt became `code@2`, so a record would have named a
+ * prompt that did not run.
+ */
+export const LIVE_PROMPT_VERSIONS = [
+  AGENT_PATH_PROMPT_VERSIONS.plan,
+  AGENT_PATH_PROMPT_VERSIONS.code,
+  AGENT_PATH_PROMPT_VERSIONS.review,
+] as const;
 
 /**
  * The image this repository builds from `benchmark/acceptance/`, and the one a hidden acceptance suite
@@ -544,11 +554,11 @@ export function describeStageStop(stage: RunStage | null, wallClock: StageWallCl
  * reviewer, runs the real `buildAgentPath`.
  */
 const REDUCED_PLAN_INSTRUCTION = 'Decompose this specification into ordered implementation steps.';
-const REDUCED_CODE_INSTRUCTION = [
-  'You are the implementation agent. Return ONLY a JSON object of the shape',
-  '{"summary": string, "files": [{"path": string, "content": string}]}.',
-  'Every path is relative to the repository root. No prose outside the JSON.',
-].join('\n');
+/**
+ * The agent path's own coder instruction, word for word (no install step: the benchmark sandbox has no
+ * network). A and B must be given what C is given, or the comparison measures the prompt.
+ */
+const REDUCED_CODE_INSTRUCTION = agentPathCodeInstructions();
 
 interface ReducedFile {
   path: string;
@@ -640,7 +650,7 @@ async function runReducedPath(deps: {
   const coded = await deps.coder.complete({
     tier: 'L',
     temperature: 0,
-    promptVersion: 'benchmark/reduced-code@1',
+    promptVersion: 'benchmark/reduced-code@2',
     // The instruction asks for a JSON object and nothing else — which is what the provider's JSON mode
     // enforces, and what the prompt's own word "JSON" is there for.
     responseFormat: { type: 'json_object' },

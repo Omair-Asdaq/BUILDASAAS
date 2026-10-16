@@ -212,9 +212,18 @@ export interface AgentPathRun {
   specs: readonly StageSpec[];
 }
 
-const CODE_PROMPT_VERSION = 'agent-path/code@2';
-const REVIEW_PROMPT_VERSION = 'agent-path/review@1';
-const PLAN_PROMPT_VERSION = 'agent-path/plan@1';
+/**
+ * The prompt version of each role's call. Exported so a recorder (the benchmark's `promptHash`) reads the
+ * versions that actually ran instead of a copy that drifts when a prompt changes.
+ */
+export const AGENT_PATH_PROMPT_VERSIONS = {
+  plan: 'agent-path/plan@1',
+  code: 'agent-path/code@2',
+  review: 'agent-path/review@1',
+} as const;
+const CODE_PROMPT_VERSION = AGENT_PATH_PROMPT_VERSIONS.code;
+const REVIEW_PROMPT_VERSION = AGENT_PATH_PROMPT_VERSIONS.review;
+const PLAN_PROMPT_VERSION = AGENT_PATH_PROMPT_VERSIONS.plan;
 
 /** The instruction the coder is held to. Output is data: it is parsed, authorised, then written. */
 const CODE_INSTRUCTIONS = [
@@ -227,9 +236,19 @@ const CODE_INSTRUCTIONS = [
 /** What the coder is told about third-party packages: true to how this path is configured. */
 function dependencyInstructions(install: AgentPathInstall | undefined): string {
   return install === undefined
-    ? 'There is no network and nothing is installed: use only the language standard library.'
+    ? 'There is no network and nothing new can be installed: use only the language standard library ' +
+        'and the packages the project already has.'
     : 'Declare any third-party package in package.json "dependencies"; it is installed from the ' +
         'package registry before the tests run. The tests themselves run with no network.';
+}
+
+/**
+ * The coder's full instruction for a path configured with (or without) an install step. Exported so a
+ * comparison that drives the coder outside this path (the benchmark's reduced path for A and B) gives it
+ * the **same** words: a difference in the prompt would otherwise be measured as a difference in the system.
+ */
+export function agentPathCodeInstructions(install?: AgentPathInstall): string {
+  return `${CODE_INSTRUCTIONS}\n${dependencyInstructions(install)}`;
 }
 
 const REVIEW_INSTRUCTIONS = [
@@ -824,8 +843,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       // mode enforces. Opt-in, and only on this call: the plan's reply is prose.
       responseFormat: { type: 'json_object' },
       prompt: [
-        CODE_INSTRUCTIONS,
-        dependencyInstructions(deps.config.install),
+        agentPathCodeInstructions(deps.config.install),
         '',
         'Specification:',
         deps.spec,

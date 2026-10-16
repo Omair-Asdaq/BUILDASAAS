@@ -899,7 +899,9 @@ describe('declared dependencies are installed, never written (registry-only egre
   it('tells the coder how dependencies work here, true to the configuration', async () => {
     const offline = new FakeModel(() => patch('first'));
     await code(base({ coder: { family: 'family-a', tier: 'L', model: offline } }));
-    expect(offline.prompts[1]).toContain('use only the language standard library');
+    expect(offline.prompts[1]).toContain(
+      'use only the language standard library and the packages the project',
+    );
 
     const online = new FakeModel(() => patch('first'));
     await code(
