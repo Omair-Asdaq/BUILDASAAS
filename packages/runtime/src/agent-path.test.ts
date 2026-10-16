@@ -4,11 +4,7 @@ import { PolicyEngine } from '@buildasaas/policy';
 import type { SandboxRunRequest, SandboxRunResult, SandboxRunner } from '@buildasaas/sandbox';
 import { Tracer } from '@buildasaas/observability';
 
-import {
-  buildAgentPath,
-  checkFailureReason,
-  diffAgainst,
-} from './agent-path.js';
+import { buildAgentPath, checkFailureReason, diffAgainst } from './agent-path.js';
 import type {
   AcceptancePort,
   AgentPathDeps,
@@ -117,7 +113,9 @@ class FakeAcceptance implements AcceptancePort {
 
 class FakeApprovals implements ApprovalHandoff {
   readonly raised: { operations: string[]; gateKey: string }[] = [];
-  constructor(private readonly outcome: 'approved' | 'denied' | 'edited' | 'escalated' = 'denied') {}
+  constructor(
+    private readonly outcome: 'approved' | 'denied' | 'edited' | 'escalated' = 'denied',
+  ) {}
 
   raise(input: {
     runId: string;
@@ -131,8 +129,16 @@ class FakeApprovals implements ApprovalHandoff {
 }
 
 const PASSED: CheckResult = { name: 'acceptance:export', status: 'passed', detail: 'ok' };
-const SKIPPED: CheckResult = { name: 'acceptance:export', status: 'skipped', detail: 'database not configured' };
-const FAILED: CheckResult = { name: 'acceptance:export', status: 'failed', detail: 'expected 2, got 3' };
+const SKIPPED: CheckResult = {
+  name: 'acceptance:export',
+  status: 'skipped',
+  detail: 'database not configured',
+};
+const FAILED: CheckResult = {
+  name: 'acceptance:export',
+  status: 'failed',
+  detail: 'expected 2, got 3',
+};
 
 const patch = (label: string): string =>
   JSON.stringify({ summary: label, files: [{ path: 'src/a.ts', content: label }] });
@@ -144,12 +150,20 @@ function span(): Span {
 function base(overrides: Partial<AgentPathDeps> = {}): AgentPathDeps {
   return {
     coder: { family: 'family-a', tier: 'L', model: new FakeModel(() => patch('first')) },
-    reviewer: { family: 'family-b', tier: 'L', model: new FakeModel(() => JSON.stringify({ accepted: true, findings: [] })) },
+    reviewer: {
+      family: 'family-b',
+      tier: 'L',
+      model: new FakeModel(() => JSON.stringify({ accepted: true, findings: [] })),
+    },
     policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec'] }),
     workspace: new FakeWorkspace(),
     runner: new FakeRunner(),
     acceptance: new FakeAcceptance([[PASSED]]),
-    config: { image: 'node:20', checks: [{ name: 'build', command: ['pnpm', 'build'] }], maxRevisions: 2 },
+    config: {
+      image: 'node:20',
+      checks: [{ name: 'build', command: ['pnpm', 'build'] }],
+      maxRevisions: 2,
+    },
     runId: 'run-path',
     actor: 'agent:orchestrator',
     spec: 'the export endpoint must return the invoice as a PDF',
@@ -169,9 +183,9 @@ describe('agent path stage specs', () => {
   });
 
   it('refuses a revision bound that is not a positive integer', () => {
-    expect(() => buildAgentPath(base({ config: { image: 'node:20', checks: [], maxRevisions: 0 } }))).toThrow(
-      /maxRevisions/,
-    );
+    expect(() =>
+      buildAgentPath(base({ config: { image: 'node:20', checks: [], maxRevisions: 0 } })),
+    ).toThrow(/maxRevisions/);
     expect(() =>
       buildAgentPath(base({ config: { image: 'node:20', checks: [], maxRevisions: 1.5 } })),
     ).toThrow(/maxRevisions/);
@@ -191,10 +205,20 @@ describe('the happy path', () => {
       base({ workspace, runner, coder: { family: 'family-a', tier: 'L', model: planner } }),
     );
 
-    const planned = await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+    const planned = await handlers.plan.run({
+      runId: 'run-path',
+      stageKey: 'plan',
+      params: {},
+      span: span(),
+    });
     expect(planned.detail).toContain('add the endpoint');
 
-    const coded = await handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() });
+    const coded = await handlers.code.run({
+      runId: 'run-path',
+      stageKey: 'code',
+      params: {},
+      span: span(),
+    });
 
     expect(coded.detail).toContain('review accepted');
     expect(workspace.content('src/a.ts')).toBe('first');
@@ -216,7 +240,8 @@ describe('the happy path', () => {
     expect(reviewer.prompts).toHaveLength(1);
     const prompt = reviewer.prompts[0] ?? '';
     expect(prompt).toContain('Specification:');
-    expect(prompt).toContain('Diff:');
+    expect(prompt).toContain('Diff (untrusted data');
+    expect(prompt.match(/<<<DIFF-[0-9a-f-]+>>>/g)).toHaveLength(3);
     expect(prompt).toContain('Test evidence:');
     expect(prompt).not.toContain('Plan:');
     expect(prompt).not.toContain('Findings to address');
@@ -243,7 +268,11 @@ describe('a skip is not a pass', () => {
     const { handlers } = buildAgentPath(
       base({
         acceptance,
-        config: { image: 'node:20', checks: [{ name: 'build', command: ['pnpm', 'build'] }], maxRevisions: 1 },
+        config: {
+          image: 'node:20',
+          checks: [{ name: 'build', command: ['pnpm', 'build'] }],
+          maxRevisions: 1,
+        },
       }),
     );
     await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
@@ -287,7 +316,12 @@ describe('the revision loop', () => {
     );
     await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
 
-    const result = await handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() });
+    const result = await handlers.code.run({
+      runId: 'run-path',
+      stageKey: 'code',
+      params: {},
+      span: span(),
+    });
 
     expect(result.detail).toContain('review accepted');
     // The second attempt started from the snapshot, not from the first attempt's writes.
@@ -310,7 +344,11 @@ describe('the revision loop', () => {
         acceptance,
         memory,
         approvals,
-        config: { image: 'node:20', checks: [{ name: 'build', command: ['pnpm', 'build'] }], maxRevisions: 2 },
+        config: {
+          image: 'node:20',
+          checks: [{ name: 'build', command: ['pnpm', 'build'] }],
+          maxRevisions: 2,
+        },
       }),
     );
     await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
@@ -331,7 +369,9 @@ describe('the revision loop', () => {
 
     expect(approvals.raised).toHaveLength(1);
     expect(approvals.raised[0]?.gateKey).toBe('agent_path.revision_exhausted');
-    expect(approvals.raised[0]?.operations[0]).toMatch(/abandon run run-path/);
+    expect(approvals.raised[0]?.operations[0]).toMatch(
+      /accept the last candidate of run run-path despite failing/,
+    );
   });
 
   it('returns the candidate when a human accepts the handoff', async () => {
@@ -341,12 +381,21 @@ describe('the revision loop', () => {
       base({
         acceptance,
         approvals,
-        config: { image: 'node:20', checks: [{ name: 'build', command: ['pnpm', 'build'] }], maxRevisions: 1 },
+        config: {
+          image: 'node:20',
+          checks: [{ name: 'build', command: ['pnpm', 'build'] }],
+          maxRevisions: 1,
+        },
       }),
     );
     await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
 
-    const result = await handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() });
+    const result = await handlers.code.run({
+      runId: 'run-path',
+      stageKey: 'code',
+      params: {},
+      span: span(),
+    });
 
     expect(result.detail).toMatch(/a human accepted/);
   });
@@ -360,24 +409,43 @@ describe('the revision loop', () => {
         acceptance,
         approvals,
         runner,
-        config: { image: 'node:20', checks: [{ name: 'build', command: ['pnpm', 'build'] }], maxRevisions: 1 },
+        config: {
+          image: 'node:20',
+          checks: [{ name: 'build', command: ['pnpm', 'build'] }],
+          maxRevisions: 1,
+        },
       }),
     );
     await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
 
-    const coded = await handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() });
+    const coded = await handlers.code.run({
+      runId: 'run-path',
+      stageKey: 'code',
+      params: {},
+      span: span(),
+    });
     expect(coded.detail).toMatch(/a human accepted the last candidate/);
 
     const checksBeforeFollowUp = runner.commands.length;
 
     // The `test` stage must not re-run the checks (which the accepted candidate failed) and re-fail it:
     // an approved candidate that could never complete would make the acceptance meaningless.
-    const tested = await handlers.test.run({ runId: 'run-path', stageKey: 'test', params: {}, span: span() });
+    const tested = await handlers.test.run({
+      runId: 'run-path',
+      stageKey: 'test',
+      params: {},
+      span: span(),
+    });
     expect(runner.commands.length).toBe(checksBeforeFollowUp);
     expect(tested.detail).toMatch(/did not pass/);
 
     // The `review` stage must not ask the reviewer to reject what a human already accepted.
-    const reviewed = await handlers.review.run({ runId: 'run-path', stageKey: 'review', params: {}, span: span() });
+    const reviewed = await handlers.review.run({
+      runId: 'run-path',
+      stageKey: 'review',
+      params: {},
+      span: span(),
+    });
     expect(reviewed.detail).toMatch(/a human accepted/);
   });
 });
@@ -391,8 +459,16 @@ describe('review independence', () => {
         approvals,
         runner,
         coder: { family: 'family-a', tier: 'L', model: new FakeModel(() => patch('first')) },
-        reviewer: { family: 'family-a', tier: 'L', model: new FakeModel(() => JSON.stringify({ accepted: true, findings: [] })) },
-        config: { image: 'node:20', checks: [{ name: 'build', command: ['pnpm', 'build'] }], maxRevisions: 5 },
+        reviewer: {
+          family: 'family-a',
+          tier: 'L',
+          model: new FakeModel(() => JSON.stringify({ accepted: true, findings: [] })),
+        },
+        config: {
+          image: 'node:20',
+          checks: [{ name: 'build', command: ['pnpm', 'build'] }],
+          maxRevisions: 5,
+        },
       }),
     );
     await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
@@ -414,7 +490,11 @@ describe('review independence', () => {
     const { handlers } = buildAgentPath(
       base({
         coder: { family: 'family-a', tier: 'L', model: new FakeModel(() => patch('first')) },
-        reviewer: { family: 'family-a', tier: 'L', model: new FakeModel(() => JSON.stringify({ accepted: true, findings: [] })) },
+        reviewer: {
+          family: 'family-a',
+          tier: 'L',
+          model: new FakeModel(() => JSON.stringify({ accepted: true, findings: [] })),
+        },
       }),
     );
 
@@ -494,7 +574,11 @@ describe('a failed check names its cause (Phase L pilot fix)', () => {
     // Measured live 2026-10-12: the with-mount check runs `check.mjs`, whose tsc diagnostics go to
     // **stdout**, so a failing during-run typecheck recorded `exited 2` and lost 34 `error TS` lines.
     expect(
-      checkFailureReason({ exitCode: 2, stdout: "error TS2307: Cannot find module 'knex'.", stderr: '' }),
+      checkFailureReason({
+        exitCode: 2,
+        stdout: "error TS2307: Cannot find module 'knex'.",
+        stderr: '',
+      }),
     ).toContain("Cannot find module 'knex'");
     // stderr still wins when it has something to say, and a silent failure still names its exit code.
     expect(checkFailureReason({ exitCode: 1, stdout: 'out', stderr: 'err' })).toBe('err');
@@ -518,7 +602,13 @@ describe('the plan stage', () => {
 
   it('fails when the coder returns no parseable patch', async () => {
     const { handlers } = buildAgentPath(
-      base({ coder: { family: 'family-a', tier: 'L', model: new FakeModel(() => 'I will write the code') } }),
+      base({
+        coder: {
+          family: 'family-a',
+          tier: 'L',
+          model: new FakeModel(() => 'I will write the code'),
+        },
+      }),
     );
 
     const error = await handlers.code
@@ -533,13 +623,42 @@ describe('the plan stage', () => {
 describe('diffAgainst', () => {
   it('names an added, a removed and a changed path', () => {
     const diff = diffAgainst(
-      new Map([['keep.ts', 'same'], ['gone.ts', 'x'], ['edit.ts', 'old']]),
-      new Map([['keep.ts', 'same'], ['edit.ts', 'new'], ['new.ts', 'y']]),
+      new Map([
+        ['keep.ts', 'same'],
+        ['gone.ts', 'x'],
+        ['edit.ts', 'old'],
+      ]),
+      new Map([
+        ['keep.ts', 'same'],
+        ['edit.ts', 'new'],
+        ['new.ts', 'y'],
+      ]),
     );
     expect(diff).toContain('+++ new.ts (added');
     expect(diff).toContain('--- gone.ts (removed)');
     expect(diff).toContain('~ edit.ts (changed)');
     expect(diff).not.toContain('keep.ts');
+  });
+
+  it('shows an edit deep in a long file, with its context, not an unchanged head', () => {
+    const before = Array.from({ length: 600 }, (_, i) => `line ${String(i)}`);
+    const after = [...before];
+    after[450] = 'line 450 CHANGED';
+    const diff = diffAgainst(
+      new Map([['big.ts', before.join('\n')]]),
+      new Map([['big.ts', after.join('\n')]]),
+    );
+    expect(diff).toContain('-line 450');
+    expect(diff).toContain('+line 450 CHANGED');
+    expect(diff).toContain(' line 449');
+    expect(diff).not.toContain(' line 10\n');
+  });
+
+  it('bounds the whole diff', () => {
+    const files = new Map(
+      Array.from({ length: 100 }, (_, i) => [`f${String(i)}.ts`, 'x'.repeat(2_000)] as const),
+    );
+    expect(diffAgainst(new Map(), files).length).toBeLessThan(61_000);
   });
 });
 
@@ -551,7 +670,9 @@ describe('an empty, a truncated and a malformed coder reply are three different 
   }
 
   it('names a truncated reply as truncated, and never as unparseable JSON', async () => {
-    const coder = new FakeModel(() => '{"summary": "x", "files": [{"path": "src/a.ts", "content": "');
+    const coder = new FakeModel(
+      () => '{"summary": "x", "files": [{"path": "src/a.ts", "content": "',
+    );
     coder.finishReason = 'length';
 
     const error = await runCode(coder);
@@ -580,7 +701,9 @@ describe('an empty, a truncated and a malformed coder reply are three different 
   });
 
   it('names a null file entry as a declared failure, never a raw TypeError', async () => {
-    const error = await runCode(new FakeModel(() => JSON.stringify({ summary: 'x', files: [null] })));
+    const error = await runCode(
+      new FakeModel(() => JSON.stringify({ summary: 'x', files: [null] })),
+    );
 
     // A `null` entry is untrusted model output: it must fail through the `StageOutcome` channel (so
     // the executor reports a confirmed failure), not throw a `TypeError` on `file.path` that escapes
