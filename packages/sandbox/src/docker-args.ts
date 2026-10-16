@@ -1,9 +1,17 @@
 import { assertInsideRoot } from './paths.js';
+import { isEgressAllowed } from './types.js';
 import type { SandboxRunRequest } from './types.js';
 
 export interface DockerRunnerConfig {
   /** Pre-provisioned network fronted by an allowlisting proxy (for egress allowlists). */
   egressNetwork?: string;
+  /**
+   * The hosts that proxy grants. A request may narrow them but never ask for more: an allowlist the
+   * proxy would not honour is refused here, so a run cannot believe it was granted what it was not.
+   */
+  egressHosts?: readonly string[];
+  /** The proxy's URL as a container on the egress network reaches it (e.g. `http://egress-proxy:3128`). */
+  egressProxyUrl?: string;
   /** The only host tree that may be bind-mounted into a sandbox. Required if a workspace is set. */
   workspaceRoot?: string;
   dockerBinary?: string;
@@ -17,6 +25,7 @@ const DEFAULTS = {
   memoryMb: 512,
   cpus: 1,
   pids: 256,
+  tmpMb: 64,
 };
 
 /**
@@ -53,7 +62,11 @@ export function buildDockerRunArgs(
   args.push('--pids-limit', String(limits.pids ?? DEFAULTS.pids));
   args.push('--memory', `${limits.memoryMb ?? DEFAULTS.memoryMb}m`);
   args.push('--cpus', String(limits.cpus ?? DEFAULTS.cpus));
-  args.push('--tmpfs', '/tmp:rw,noexec,nosuid,size=64m');
+  const tmpMb = limits.tmpMb ?? DEFAULTS.tmpMb;
+  if (!Number.isInteger(tmpMb) || tmpMb < 1) {
+    throw new Error(`sandbox tmpMb must be a positive integer (got ${String(limits.tmpMb)})`);
+  }
+  args.push('--tmpfs', `/tmp:rw,noexec,nosuid,size=${String(tmpMb)}m`);
 
   if (allowlist.length === 0) {
     args.push('--network', 'none');
@@ -61,7 +74,18 @@ export function buildDockerRunArgs(
     throw new Error(
       'egress allowlist requested but no egress proxy network is configured (set DockerRunnerConfig.egressNetwork)',
     );
+  } else if (config.egressHosts === undefined || config.egressHosts.length === 0) {
+    throw new Error(
+      'egress allowlist requested but the hosts the egress proxy grants are not configured (set DockerRunnerConfig.egressHosts)',
+    );
   } else {
+    const granted = config.egressHosts;
+    const refused = allowlist.filter((host) => !isEgressAllowed(host, granted));
+    if (refused.length > 0) {
+      throw new Error(
+        `egress allowlist asks for host(s) the egress proxy does not grant: ${refused.join(', ')}`,
+      );
+    }
     args.push('--network', config.egressNetwork);
   }
 
@@ -79,7 +103,20 @@ export function buildDockerRunArgs(
     args.push('-v', `${workspace}:/workspace:rw`, '-w', '/workspace');
   }
 
-  for (const [key, value] of Object.entries(request.env ?? {})) {
+  // Tools find the proxy through the conventional variables (npm reads its own `npm_config_*` too).
+  // Only a request that was granted egress gets them; everything else stays on `--network none`.
+  const proxyEnv: Record<string, string> =
+    allowlist.length > 0 && config.egressProxyUrl !== undefined
+      ? {
+          HTTPS_PROXY: config.egressProxyUrl,
+          HTTP_PROXY: config.egressProxyUrl,
+          https_proxy: config.egressProxyUrl,
+          http_proxy: config.egressProxyUrl,
+          npm_config_https_proxy: config.egressProxyUrl,
+          npm_config_proxy: config.egressProxyUrl,
+        }
+      : {};
+  for (const [key, value] of Object.entries({ ...proxyEnv, ...(request.env ?? {}) })) {
     args.push('--env', `${key}=${value}`);
   }
 

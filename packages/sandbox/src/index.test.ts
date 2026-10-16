@@ -105,9 +105,44 @@ describe('docker run args', () => {
     );
     const args = buildDockerRunArgs(
       { ...base, egressAllowlist: ['example.com'] },
-      { egressNetwork: 'buildasaas-egress' },
+      { egressNetwork: 'buildasaas-egress', egressHosts: ['example.com'] },
     );
     expect(valueAfter(args, '--network')).toBe('buildasaas-egress');
+  });
+
+  it('refuses an allowlist the proxy does not grant, and one with no granted hosts configured', () => {
+    expect(() =>
+      buildDockerRunArgs({ ...base, egressAllowlist: ['example.com'] }, { egressNetwork: 'buildasaas-egress' }),
+    ).toThrow(/egressHosts/);
+    expect(() =>
+      buildDockerRunArgs(
+        { ...base, egressAllowlist: ['registry.npmjs.org', 'evil.example'] },
+        { egressNetwork: 'buildasaas-egress', egressHosts: ['registry.npmjs.org'] },
+      ),
+    ).toThrow(/does not grant: evil\.example/);
+  });
+
+  it('points a granted request at the proxy, and never a request without egress', () => {
+    const config = {
+      egressNetwork: 'buildasaas-egress',
+      egressHosts: ['registry.npmjs.org'],
+      egressProxyUrl: 'http://egress-proxy:3128',
+    };
+    const granted = buildDockerRunArgs({ ...base, egressAllowlist: ['registry.npmjs.org'] }, config);
+    expect(granted).toContain('HTTPS_PROXY=http://egress-proxy:3128');
+    expect(granted).toContain('npm_config_https_proxy=http://egress-proxy:3128');
+
+    const offline = buildDockerRunArgs(base, config);
+    expect(valueAfter(offline, '--network')).toBe('none');
+    expect(offline.some((arg) => arg.startsWith('HTTPS_PROXY='))).toBe(false);
+  });
+
+  it('sizes /tmp from the limits and refuses a nonsense size', () => {
+    expect(valueAfter(buildDockerRunArgs(base), '--tmpfs')).toBe('/tmp:rw,noexec,nosuid,size=64m');
+    expect(valueAfter(buildDockerRunArgs({ ...base, limits: { tmpMb: 256 } }), '--tmpfs')).toBe(
+      '/tmp:rw,noexec,nosuid,size=256m',
+    );
+    expect(() => buildDockerRunArgs({ ...base, limits: { tmpMb: 0 } })).toThrow(/tmpMb/);
   });
 
   it('passes env and command through', () => {

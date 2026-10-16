@@ -32,6 +32,30 @@ services:
       timeout: 5s
       retries: 5
 
+  # The sandbox's only way out (packages/sandbox/src/egress-proxy.ts). Sandboxes granted egress run on
+  # the `egress` network, which is internal: it has no route of its own, so every connection goes
+  # through this proxy, which tunnels HTTPS to the allowlisted hosts only and logs every decision
+  # (`docker compose logs egress-proxy`). Needs `pnpm build` first: it runs the compiled proxy.
+  egress-proxy:
+    image: node:22-alpine
+    command: ["node", "/app/dist/egress-proxy-main.js"]
+    environment:
+      EGRESS_ALLOWLIST: registry.npmjs.org
+      EGRESS_PROXY_PORT: "3128"
+    volumes:
+      - ./packages/sandbox:/app:ro
+    user: node
+    read_only: true
+    restart: unless-stopped
+    networks:
+      - default
+      - egress
+
+networks:
+  egress:
+    name: buildasaas-egress
+    internal: true
+
 volumes:
   pgdata:
   redisdata:

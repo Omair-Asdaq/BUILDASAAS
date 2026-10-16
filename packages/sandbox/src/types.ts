@@ -2,6 +2,8 @@ export interface ResourceLimits {
   memoryMb?: number;
   cpus?: number;
   pids?: number;
+  /** Size of the writable `/tmp` tmpfs (the root filesystem is read-only); 64 by default. */
+  tmpMb?: number;
 }
 
 export interface SandboxRunRequest {
