@@ -226,6 +226,12 @@ for the alert list, a partial `approval_pending` index for the approvals inbox, 
 its own row; the hash-chained `event_log` row that raised the alert is never rewritten. See
 `docs/API.md`.
 
+Migration `0017_event_log_tip` (implemented) adds `event_log_tip` — `id (PK, always 1) · seq · hash` —
+the chain's head, written in the same transaction as every `event_log` append and seeded from the
+current head when applied. `PostgresEventLog.verify` anchors on it: a `max(seq)` read from
+`event_log` itself falls with a deleted tail, so it could never detect one, whereas the recorded tip
+still names the removed head. Rows present with no tip also read as broken.
+
 ## 10. Indexing & retention
 
 - pgvector: HNSW index on `embedding.vector`; cosine distance.
