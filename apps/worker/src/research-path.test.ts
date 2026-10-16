@@ -40,6 +40,20 @@ function fetcher(pages: Record<string, string> = PAGES): WebFetcher & { asked: s
 function model(fabricate = false): ExtractionModel {
   return {
     complete: ({ prompt }) => {
+      if (prompt.includes('You group user complaints')) {
+        // The two "slow and manual" complaints (numbered 1 and 3 in extraction order) are one problem.
+        const numbered = [...prompt.matchAll(/^(\d+)\. (.*)$/gm)].map(
+          (match) => [Number(match[1]), match[2] ?? ''] as const,
+        );
+        const same = numbered
+          .filter(([, text]) => /slow and manual/i.test(text))
+          .map(([index]) => index);
+        return Promise.resolve({
+          text: JSON.stringify({
+            themes: [{ title: 'Invoicing is slow and manual.', members: same }],
+          }),
+        });
+      }
       const records = [];
       if (prompt.toLowerCase().includes('invoicing is slow and manual')) {
         records.push({
@@ -123,11 +137,30 @@ describe('the research path', () => {
     );
     // The shared pain, read on two sites, ranks first and names both.
     expect(score).toMatch(/1\. Invoicing is slow and manual\.\n {3}score [\d.]+ · 2 mention\(s\)/);
+    expect(score).toContain('Grouped by the model over verified complaints.');
+    expect(score).toContain('“invoicing is slow and manual”');
     expect(score).toContain(
       'sources: https://forum.example/invoicing, https://reviews.example/acme',
     );
     expect(score).toContain(
       'Gate: every claim is backed by at least one source that was actually read.',
+    );
+  });
+
+  it('falls back to word-count clustering, and says so, when the model cannot group', async () => {
+    const extractOnly: ExtractionModel = {
+      complete: (request) =>
+        request.prompt.includes('You group user complaints')
+          ? Promise.resolve({ text: 'cannot help' })
+          : model().complete(request),
+    };
+    const handlers = createResearchHandlers(
+      { maxSources: 12 },
+      { fetcher: fetcher(), model: extractOnly, policy: allowWeb },
+    );
+    const score = (await handlers.score.run(context('run-fb', 'score'))).detail;
+    expect(score).toMatch(
+      /Model grouping failed \(the clustering model returned no JSON object\); fell back/,
     );
   });
 

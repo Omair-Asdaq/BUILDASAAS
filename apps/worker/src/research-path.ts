@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 
-import { ResearchPipeline, extractWithModel } from '@buildasaas/research';
+import { ResearchPipeline, clusterComplaints, extractWithModel } from '@buildasaas/research';
 import type {
   ExtractionModel,
+  Problem,
   RawDoc,
   ResearchRecord,
   Source,
@@ -336,18 +337,45 @@ export function createResearchHandlers(
         const records = await normalize(context, session);
         const docs = session.docs ?? [];
         const pipeline = new ResearchPipeline({ fetcher: ports.fetcher, clusterThreshold: 0.5 });
-        const problems = pipeline.mineProblems(records);
+        // Problems are grouped by the model, over verified records only; if that call fails, the
+        // word-count clustering is the fallback, and the report says which one ranked the list.
+        let problems: Problem[];
+        let members: Record<string, ResearchRecord[]> = {};
+        let grouping: string;
+        try {
+          const clustered = await clusterComplaints(records, ports.model);
+          problems = clustered.problems;
+          members = clustered.members;
+          grouping =
+            `Grouped by the model over verified complaints` +
+            (clustered.rejectedMembers > 0
+              ? `; ${String(clustered.rejectedMembers)} grouping reference(s) it returned named no complaint and were ignored`
+              : '') +
+            '.';
+        } catch (error) {
+          problems = pipeline.mineProblems(records);
+          grouping = `Model grouping failed (${error instanceof Error ? error.message : String(error)}); fell back to word-count clustering, which can merge unrelated complaints.`;
+        }
         const signals = pipeline.scoreSignals(problems);
         const opportunities = pipeline.buildOpportunities(signals, problems);
         const evidence = pipeline.packageEvidence(opportunities, docs);
         const gate = pipeline.gate(evidence);
         const urlOf = new Map(docs.map((doc) => [doc.id, doc.url]));
         const byProblem = new Map(problems.map((problem) => [problem.id, problem]));
-        const quoteFor = (problemId: string): string | undefined => {
+        const quotesFor = (problemId: string): string[] => {
+          const own = members[problemId];
+          if (own !== undefined) {
+            return [...own]
+              .sort((a, b) => b.confidence - a.confidence)
+              .map((record) => record.quote)
+              .filter((quote): quote is string => quote !== undefined)
+              .slice(0, 2);
+          }
           const problem = byProblem.get(problemId);
-          return records.find(
+          const found = records.find(
             (record) => record.type === 'complaint' && record.text === problem?.summary,
           )?.quote;
+          return found === undefined ? [] : [found];
         };
         if (opportunities.length === 0) {
           return {
@@ -366,17 +394,16 @@ export function createResearchHandlers(
                 .filter((url) => url !== undefined),
             ),
           ];
-          const quote = quoteFor(problemId);
           return [
             `${String(index + 1)}. ${opportunity.title}`,
             `   score ${opportunity.score.toFixed(2)} · ${String(problem?.frequency ?? 0)} mention(s) · severity ${(problem?.severity ?? 0).toFixed(2)}`,
-            ...(quote === undefined ? [] : [`   “${quote}”`]),
+            ...quotesFor(problemId).map((quote) => `   “${quote}”`),
             `   sources: ${urls.join(', ') || 'none'}`,
           ].join('\n');
         });
         return {
           detail: [
-            `Ranked ${String(opportunities.length)} problem(s) by demand signal (rubric ${signals[0]?.rubricVersion ?? '?'}):`,
+            `Ranked ${String(opportunities.length)} problem(s) by demand signal (rubric ${signals[0]?.rubricVersion ?? '?'}). ${grouping}`,
             ...lines,
             gate.evidenceComplete
               ? 'Gate: every claim is backed by at least one source that was actually read.'

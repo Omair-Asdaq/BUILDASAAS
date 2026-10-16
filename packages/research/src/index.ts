@@ -7,3 +7,4 @@ export * from './engineering.js';
 export * from './pipeline.js';
 export * from './web.js';
 export * from './model-extractor.js';
+export * from './model-clustering.js';

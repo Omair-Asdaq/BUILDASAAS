@@ -189,8 +189,10 @@ model-backed (`extractWithModel`) and **cites or drops**: a record is kept only 
 verbatim in the page, and the dropped count is reported. The score stage names the URLs behind every ranked
 problem and reports the 1.8 gate. **Still not done:** no source discovery (no search API — the operator
 names the pages), no human approval of the scope before collection, results live in the run's event log
-rather than the research tables (whose fixed ids would collide across runs), and problem clustering is
-still the bag-of-words embedder.
+rather than the research tables (whose fixed ids would collide across runs). Problems are grouped by the
+model (`clusterComplaints`) over verified complaints only — a member must name a real, unplaced complaint —
+because the bag-of-words clustering merged unrelated complaints into one "8 mentions" headline on a live run;
+it remains as a stated fallback.
 
 **Gate 1:** ranked, evidence-backed opportunity list approved by a human.
 
