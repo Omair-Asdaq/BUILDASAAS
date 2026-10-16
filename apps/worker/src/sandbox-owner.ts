@@ -1,0 +1,73 @@
+import { lchownSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { DockerSandboxRunner } from '@buildasaas/sandbox';
+import type {
+  DockerRunnerConfig,
+  SandboxRunRequest,
+  SandboxRunResult,
+  SandboxRunner,
+} from '@buildasaas/sandbox';
+
+/** The unprivileged account a root worker hands the workspace to (`nobody:nogroup`). */
+export const UNPRIVILEGED_UID = 65534;
+export const UNPRIVILEGED_GID = 65534;
+
+/** The process identity, or undefined where the platform has none (Windows). */
+export interface ProcessIdentity {
+  uid: number;
+  gid: number;
+}
+
+export function currentIdentity(): ProcessIdentity | undefined {
+  return typeof process.getuid === 'function' && typeof process.getgid === 'function'
+    ? { uid: process.getuid(), gid: process.getgid() }
+    : undefined;
+}
+
+/** Hands a tree to `uid:gid` without following symlinks (`lchown`, and links are not descended). */
+function chownTree(dir: string, uid: number, gid: number): void {
+  lchownSync(dir, uid, gid);
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const child = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      chownTree(child, uid, gid);
+    } else {
+      lchownSync(child, uid, gid);
+    }
+  }
+}
+
+/**
+ * The sandbox runner the worker uses, with the container user matched to the workspace owner.
+ *
+ * The sandbox defaults to an unprivileged `65534:65534` with `--cap-drop ALL`, so it cannot write a
+ * workspace the worker created (0755, owned by the worker's uid) — every check that writes build
+ * output failed with EACCES. So:
+ *   - a non-root worker runs the container as its own uid:gid, which owns the workspace;
+ *   - a root worker keeps the unprivileged container user and hands the workspace tree to it before
+ *     each run (the coder's writes between runs are made as root, so it is re-done every time).
+ */
+export class WorkspaceOwnedRunner implements SandboxRunner {
+  private readonly inner: SandboxRunner;
+
+  constructor(
+    config: DockerRunnerConfig,
+    private readonly identity: ProcessIdentity | undefined = currentIdentity(),
+    inner?: SandboxRunner,
+  ) {
+    const user =
+      identity === undefined || identity.uid === 0
+        ? undefined
+        : `${String(identity.uid)}:${String(identity.gid)}`;
+    this.inner =
+      inner ?? new DockerSandboxRunner({ ...config, ...(user === undefined ? {} : { user }) });
+  }
+
+  async run(request: SandboxRunRequest): Promise<SandboxRunResult> {
+    if (this.identity?.uid === 0 && request.workspace !== undefined) {
+      chownTree(request.workspace, UNPRIVILEGED_UID, UNPRIVILEGED_GID);
+    }
+    return this.inner.run(request);
+  }
+}

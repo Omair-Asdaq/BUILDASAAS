@@ -10,7 +10,14 @@ const SENSITIVE_KEY =
   /(secret|token|passwd|password|passphrase|api[-_]?key|access[-_]?key|private[-_]?key|authoriz|authentic|session|bearer|credential|cookie)/i;
 // Base64 and base64url credentials contain `+`, `/` and `=`, which `[\w.-]` did not match, so the
 // old pattern redacted only the prefix and left the secret tail in place.
-const BEARER = /((?:bearer|token|basic)\s+)[A-Za-z0-9._~+/=-]+/gi;
+//
+// The value must look like a credential — a digit, a base64 symbol or an inner dot (a JWT) in at least
+// 8 characters, or 20+
+// characters of any token alphabet — and the scheme must start a word. Otherwise every "token budget
+// exceeded" or "basic checks failed" lost the word that explained it, and `API_TOKEN must` matched
+// mid-identifier.
+const BEARER =
+  /\b((?:bearer|token|basic)\s+)(?:(?=[A-Za-z0-9._~+/=-]*(?:[0-9+/=_]|\.[A-Za-z0-9]))[A-Za-z0-9._~+/=-]{8,}|[A-Za-z0-9._~+/=-]{20,})/gi;
 const EMAIL = /[\w.+-]+@[\w-]+\.[\w.-]+/g;
 
 export function isSensitiveKey(key: string): boolean {

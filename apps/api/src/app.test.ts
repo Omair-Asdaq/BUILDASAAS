@@ -223,8 +223,11 @@ describe('stream', () => {
     controller.abort();
     await reader.cancel().catch(() => {});
     expect(text).toContain('event: ready');
+    // The ready frame carries the resume point as its id, so a drop before any event resumes there.
+    expect(text).toMatch(/event: ready\ndata: \{"seq":1\}\nid: 1\n/);
     expect(text).toContain('id: 2');
-    expect(text).not.toContain('id: 1\n');
+    // Event 1 itself is not replayed as an event frame.
+    expect(text).not.toMatch(/event: event\n[^\n]*\nid: 1\n/);
   });
 
   it('refuses a malformed resume point', async () => {

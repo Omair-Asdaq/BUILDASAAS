@@ -81,7 +81,13 @@ export async function bootstrapApi(env: NodeJS.ProcessEnv = process.env): Promis
           return;
         }
         closed = true;
-        await new Promise<void>((done) => server.close(() => done()));
+        // `close()` waits for every open connection, and a live /api/stream response never ends on its
+        // own — so the open connections are closed too, or shutdown hangs while the console is open.
+        const stopped = new Promise<void>((done) => server.close(() => done()));
+        if ('closeAllConnections' in server) {
+          server.closeAllConnections();
+        }
+        await stopped;
         await queue.close();
         await pool.end();
       },
@@ -102,7 +108,13 @@ if (isInvokedDirectly()) {
   bootstrapApi()
     .then((runtime) => {
       console.log(`api listening on port ${runtime.port}`);
+      let stopping = false;
       const shutdown = (): void => {
+        // A second signal during a slow shutdown forces the exit, as an operator expects.
+        if (stopping) {
+          process.exit(1);
+        }
+        stopping = true;
         runtime.close().then(
           () => process.exit(0),
           (error: unknown) => {
@@ -111,8 +123,8 @@ if (isInvokedDirectly()) {
           },
         );
       };
-      process.once('SIGINT', shutdown);
-      process.once('SIGTERM', shutdown);
+      process.on('SIGINT', shutdown);
+      process.on('SIGTERM', shutdown);
     })
     .catch((error: unknown) => {
       console.error(`api: ${describeError(error)}`);

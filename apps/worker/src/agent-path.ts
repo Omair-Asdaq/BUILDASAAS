@@ -20,7 +20,6 @@ import type {
   RouteKey,
   Transport,
 } from '@buildasaas/model-gateway';
-import { DockerSandboxRunner } from '@buildasaas/sandbox';
 import type { SandboxRunner } from '@buildasaas/sandbox';
 import { FileWorkspace, buildAgentPath } from '@buildasaas/runtime';
 import type {
@@ -32,6 +31,8 @@ import type {
   StageHandler,
 } from '@buildasaas/runtime';
 import type { ModelTier } from '@buildasaas/shared-types';
+
+import { WorkspaceOwnedRunner } from './sandbox-owner.js';
 
 /**
  * Wiring the agent path into the worker's stage-handler registry.
@@ -142,7 +143,11 @@ function parseChecks(raw: string | undefined, name: string): AgentPathCheck[] {
     if (typeof check.name !== 'string' || check.name.trim() === '') {
       throw new Error(`${name}: every check needs a name`);
     }
-    if (!Array.isArray(check.command) || check.command.length === 0 || !check.command.every((part) => typeof part === 'string')) {
+    if (
+      !Array.isArray(check.command) ||
+      check.command.length === 0 ||
+      !check.command.every((part) => typeof part === 'string')
+    ) {
       throw new Error(`${name}: check '${check.name}' needs a non-empty command array of strings`);
     }
     return { name: check.name, command: check.command };
@@ -210,7 +215,10 @@ export function createAgentPathHandlers(
 ): Record<(typeof AGENT_PATH_STAGES)[number], StageHandler> {
   const paths = new Map<string, ReturnType<typeof buildAgentPath>>();
 
-  const pathFor = (runId: string, params: Record<string, unknown>): ReturnType<typeof buildAgentPath> => {
+  const pathFor = (
+    runId: string,
+    params: Record<string, unknown>,
+  ): ReturnType<typeof buildAgentPath> => {
     const existing = paths.get(runId);
     if (existing !== undefined) {
       return existing;
@@ -264,10 +272,18 @@ export function createAgentPathHandlers(
   // Each `run` is async so a synchronous failure inside `pathFor` (a missing spec, a bad run id)
   // becomes a rejected promise, which is what every caller's `.catch` expects.
   return {
-    plan: { run: async (context) => pathFor(context.runId, context.params).handlers.plan.run(context) },
-    code: { run: async (context) => pathFor(context.runId, context.params).handlers.code.run(context) },
-    test: { run: async (context) => pathFor(context.runId, context.params).handlers.test.run(context) },
-    review: { run: async (context) => pathFor(context.runId, context.params).handlers.review.run(context) },
+    plan: {
+      run: async (context) => pathFor(context.runId, context.params).handlers.plan.run(context),
+    },
+    code: {
+      run: async (context) => pathFor(context.runId, context.params).handlers.code.run(context),
+    },
+    test: {
+      run: async (context) => pathFor(context.runId, context.params).handlers.test.run(context),
+    },
+    review: {
+      run: async (context) => pathFor(context.runId, context.params).handlers.review.run(context),
+    },
   };
 }
 
@@ -289,7 +305,7 @@ export class SandboxAcceptance implements AcceptancePort {
   ) {
     if (workspace.trim() === '') {
       throw new Error(
-        'SandboxAcceptance needs the run\'s own workspace: a case run with no workspace scores the image',
+        "SandboxAcceptance needs the run's own workspace: a case run with no workspace scores the image",
       );
     }
   }
@@ -311,15 +327,23 @@ export class SandboxAcceptance implements AcceptancePort {
         command: [...check.command],
         // The case is about this run's tree, so it has to run *in* it.
         workspace: this.workspace,
-        ...(this.egressAllowlist.length === 0 ? {} : { egressAllowlist: [...this.egressAllowlist] }),
+        ...(this.egressAllowlist.length === 0
+          ? {}
+          : { egressAllowlist: [...this.egressAllowlist] }),
       });
       results.push(
         result.exitCode === 0
-          ? { name: `acceptance:${check.name}`, status: 'passed', detail: result.stdout.trim() || 'ok' }
+          ? {
+              name: `acceptance:${check.name}`,
+              status: 'passed',
+              detail: result.stdout.trim() || 'ok',
+            }
           : {
               name: `acceptance:${check.name}`,
               status: 'failed',
-              detail: result.timedOut ? `${check.name} timed out` : result.stderr.trim() || `exited ${result.exitCode}`,
+              detail: result.timedOut
+                ? `${check.name} timed out`
+                : result.stderr.trim() || `exited ${result.exitCode}`,
             },
       );
     }
@@ -360,7 +384,9 @@ function readModelGroup(env: NodeJS.ProcessEnv, prefix: string): ModelEnv | unde
   const model = (env[`${prefix}NAME`] ?? '').trim();
   const provider = ((env[`${prefix}PROVIDER`] ?? 'openai').trim() || 'openai') as ProviderId;
   if (provider !== 'openai' && provider !== 'anthropic') {
-    throw new Error(`unsupported ${prefix}PROVIDER '${provider}': only 'openai' and 'anthropic' are wired`);
+    throw new Error(
+      `unsupported ${prefix}PROVIDER '${provider}': only 'openai' and 'anthropic' are wired`,
+    );
   }
   return { provider, apiKey, baseUrl, model };
 }
@@ -456,11 +482,16 @@ export interface AgentPathRuntimeDeps {
 export function validateAgentPathModelEnv(env: NodeJS.ProcessEnv): void {
   const coder = readModelGroup(env, 'MODEL_');
   if (coder === undefined) {
-    throw new Error('MODEL_API_KEY, MODEL_BASE_URL and MODEL_NAME are required when the agent path is configured');
+    throw new Error(
+      'MODEL_API_KEY, MODEL_BASE_URL and MODEL_NAME are required when the agent path is configured',
+    );
   }
   const reviewer = loadReviewModelConfig(env) ?? coder;
   // Called for its validation only: a bad `MODEL_COST_CAP_USD` is refused here rather than mid-run.
-  void readCostCaps(env, [routeKey(coder.provider, coder.model), routeKey(reviewer.provider, reviewer.model)]);
+  void readCostCaps(env, [
+    routeKey(coder.provider, coder.model),
+    routeKey(reviewer.provider, reviewer.model),
+  ]);
 }
 
 /**
@@ -480,7 +511,9 @@ export function defaultAgentPathPorts(
   const tier: ModelTier = 'L';
   const coder = readModelGroup(env, 'MODEL_');
   if (coder === undefined) {
-    throw new Error('MODEL_API_KEY, MODEL_BASE_URL and MODEL_NAME are required when the agent path is configured');
+    throw new Error(
+      'MODEL_API_KEY, MODEL_BASE_URL and MODEL_NAME are required when the agent path is configured',
+    );
   }
   const reviewerModel = loadReviewModelConfig(env);
   const reviewer = reviewerModel ?? coder;
@@ -504,13 +537,13 @@ export function defaultAgentPathPorts(
     policy: deps.policy,
     // The guard root, so a check's workspace (under `<root>/runs/<runId>/workspace`) can be mounted;
     // without it every request that carries a workspace is refused before a container starts.
-    runner: new DockerSandboxRunner({ workspaceRoot: config.root }),
+    runner: new WorkspaceOwnedRunner({ workspaceRoot: config.root }),
     // One leg per run, each in that run's own tree. A single shared instance was the residual defect:
     // it ran every case with no workspace *and* its runner had no guard root, so a workspace could not
     // even have been mounted on it.
     acceptance: (workspaceDir: string) =>
       new SandboxAcceptance(
-        new DockerSandboxRunner({ workspaceRoot: config.root }),
+        new WorkspaceOwnedRunner({ workspaceRoot: config.root }),
         config.image,
         config.acceptance,
         workspaceDir,

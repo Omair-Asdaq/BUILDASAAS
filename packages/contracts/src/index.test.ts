@@ -18,8 +18,20 @@ describe('contracts', () => {
   it('accepts a run without an actor and refuses one that names an actor', () => {
     expect(CreateRunBodySchema.safeParse({ kind: 'build', stages: [stage] }).success).toBe(true);
     expect(
-      CreateRunBodySchema.safeParse({ kind: 'build', stages: [stage], actor: 'someone-else' }).success,
+      CreateRunBodySchema.safeParse({ kind: 'build', stages: [stage], actor: 'someone-else' })
+        .success,
     ).toBe(false);
+  });
+
+  it('refuses a run id the job queue would refuse (all digits, or a colon)', () => {
+    for (const runId of ['1001', 'proj:42']) {
+      expect(CreateRunBodySchema.safeParse({ kind: 'build', runId, stages: [stage] }).success).toBe(
+        false,
+      );
+    }
+    expect(
+      CreateRunBodySchema.safeParse({ kind: 'build', runId: 'run-1001', stages: [stage] }).success,
+    ).toBe(true);
   });
 
   it('refuses a run with no stages, an unknown kind, or an id with path characters', () => {
@@ -34,9 +46,15 @@ describe('contracts', () => {
   it('requires a rationale to deny, not to approve', () => {
     expect(DecisionBodySchema.safeParse({ outcome: 'approved' }).success).toBe(true);
     expect(DecisionBodySchema.safeParse({ outcome: 'denied' }).success).toBe(false);
-    expect(DecisionBodySchema.safeParse({ outcome: 'denied', rationale: '   ' }).success).toBe(false);
-    expect(DecisionBodySchema.safeParse({ outcome: 'denied', rationale: 'unsafe' }).success).toBe(true);
-    expect(DecisionBodySchema.safeParse({ outcome: 'escalated', rationale: 'x' }).success).toBe(false);
+    expect(DecisionBodySchema.safeParse({ outcome: 'denied', rationale: '   ' }).success).toBe(
+      false,
+    );
+    expect(DecisionBodySchema.safeParse({ outcome: 'denied', rationale: 'unsafe' }).success).toBe(
+      true,
+    );
+    expect(DecisionBodySchema.safeParse({ outcome: 'escalated', rationale: 'x' }).success).toBe(
+      false,
+    );
   });
 
   it('requires a scope reference exactly when the switch is scoped', () => {

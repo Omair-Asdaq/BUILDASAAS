@@ -22,13 +22,28 @@ import { bearerToken, tokenMatches } from './auth.js';
 import type { ApiConfig } from './config.js';
 import type { ApiDeps } from './ports.js';
 
-type AppConfig = Pick<ApiConfig, 'token' | 'operator' | 'operatorRoles' | 'corsOrigin' | 'streamPollMs'>;
+type AppConfig = Pick<
+  ApiConfig,
+  'token' | 'operator' | 'operatorRoles' | 'corsOrigin' | 'streamPollMs'
+>;
 
 /** How many events one SSE poll delivers; a backlog drains over successive polls. */
 const STREAM_BATCH = 200;
 
-function toEvent(event: ChainedEvent): { seq: number; actor: string; type: string; payload: unknown; at: string } {
-  return { seq: event.seq, actor: event.actor, type: event.type, payload: event.payload, at: event.at };
+function toEvent(event: ChainedEvent): {
+  seq: number;
+  actor: string;
+  type: string;
+  payload: unknown;
+  at: string;
+} {
+  return {
+    seq: event.seq,
+    actor: event.actor,
+    type: event.type,
+    payload: event.payload,
+    at: event.at,
+  };
 }
 
 /** zod's optionals are `T | undefined`; `StageSpec`'s are absent-or-`T` (exactOptionalPropertyTypes). */
@@ -58,7 +73,10 @@ async function parseBody<S extends z.ZodType>(
   }
   const parsed = schema.safeParse(raw);
   if (!parsed.success) {
-    return { ok: false, response: c.json({ error: 'invalid body', issues: parsed.error.issues }, 400) };
+    return {
+      ok: false,
+      response: c.json({ error: 'invalid body', issues: parsed.error.issues }, 400),
+    };
   }
   return { ok: true, value: parsed.data };
 }
@@ -77,10 +95,14 @@ function positiveInt(raw: string | undefined, fallback: number): number | null {
  */
 export function createApp(deps: ApiDeps, config: AppConfig): Hono {
   const app = new Hono();
-  const resolveRoles = (actor: string): string[] => (actor === config.operator ? config.operatorRoles : []);
+  const resolveRoles = (actor: string): string[] =>
+    actor === config.operator ? config.operatorRoles : [];
 
   if (config.corsOrigin !== null) {
-    app.use('/api/*', cors({ origin: config.corsOrigin, allowHeaders: ['Authorization', 'Content-Type'] }));
+    app.use(
+      '/api/*',
+      cors({ origin: config.corsOrigin, allowHeaders: ['Authorization', 'Content-Type'] }),
+    );
   }
 
   app.get('/api/health', async (c) => {
@@ -174,7 +196,10 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
   app.get('/api/approvals', async (c) => {
     const state = c.req.query('state') ?? 'pending';
     if (state !== 'pending') {
-      return c.json({ error: "only state=pending is supported; use /api/runs/:id/approvals for history" }, 400);
+      return c.json(
+        { error: 'only state=pending is supported; use /api/runs/:id/approvals for history' },
+        400,
+      );
     }
     return c.json({ approvals: await deps.approvals.listPending() });
   });
@@ -206,7 +231,10 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
     });
     if (decided === null) {
       // Lost the race to a concurrent decision: the stored one stands.
-      return c.json({ error: 'approval already decided', approval: await deps.approvals.get(id) }, 409);
+      return c.json(
+        { error: 'approval already decided', approval: await deps.approvals.get(id) },
+        409,
+      );
     }
     await deps.audit.append({
       actor: config.operator,
@@ -227,7 +255,12 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
     await deps.audit.append({
       actor: config.operator,
       type: 'kill_switch.set',
-      payload: { scope: record.scope, scopeRef: record.scopeRef, enabled: record.enabled, reason: record.reason },
+      payload: {
+        scope: record.scope,
+        scopeRef: record.scopeRef,
+        enabled: record.enabled,
+        reason: record.reason,
+      },
     });
     return c.json(record);
   });
@@ -246,6 +279,12 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
     if (outcome === 'not-found') {
       return c.json({ error: 'alert not found' }, 404);
     }
+    // Every operator mutation is appended to the audit chain (docs/API.md), the ack included.
+    await deps.audit.append({
+      actor: config.operator,
+      type: 'alert.acked',
+      payload: { alertSeq: seq, outcome },
+    });
     return c.json({ seq, outcome });
   });
 
@@ -262,11 +301,21 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
     }
     let position = cursor;
     return streamSSE(c, async (stream) => {
-      await stream.writeSSE({ event: 'ready', data: JSON.stringify({ seq: position }) });
+      // The ready frame carries an id too: a client that drops before any event frame would otherwise
+      // reconnect without Last-Event-ID, start at the new tip and skip everything in the gap.
+      await stream.writeSSE({
+        id: String(position),
+        event: 'ready',
+        data: JSON.stringify({ seq: position }),
+      });
       while (!stream.aborted) {
         const batch = await deps.events.readSince(position, STREAM_BATCH);
         for (const event of batch) {
-          await stream.writeSSE({ id: String(event.seq), event: 'event', data: JSON.stringify(toEvent(event)) });
+          await stream.writeSSE({
+            id: String(event.seq),
+            event: 'event',
+            data: JSON.stringify(toEvent(event)),
+          });
           position = event.seq;
         }
         if (batch.length < STREAM_BATCH) {

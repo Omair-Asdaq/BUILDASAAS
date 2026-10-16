@@ -31,6 +31,18 @@ const Id = z
   .max(200)
   .regex(/^[A-Za-z0-9._:-]+$/, 'letters, digits and . _ : - only');
 
+/**
+ * A run id becomes the BullMQ job id, which refuses an all-digit id and a ':' (outside its own
+ * three-part form). An id the queue would refuse must be refused here, before the intent row is
+ * written — otherwise the row is orphaned `pending` and the id can never be run.
+ */
+const RunId = z
+  .string()
+  .min(1)
+  .max(200)
+  .regex(/^[A-Za-z0-9._-]+$/, 'letters, digits and . _ - only')
+  .refine((value) => !/^\d+$/.test(value), 'a run id must not be all digits');
+
 export const StageSpecSchema = z.strictObject({
   key: z.string().min(1).max(200),
   action: z.string().min(1).max(200),
@@ -48,7 +60,7 @@ export const StageSpecSchema = z.strictObject({
  * principal, so a caller cannot attribute a run to someone else. `runId` is generated when absent.
  */
 export const CreateRunBodySchema = z.strictObject({
-  runId: Id.optional(),
+  runId: RunId.optional(),
   kind: RunKindSchema,
   productId: Id.optional(),
   stages: z.array(StageSpecSchema).min(1).max(100),
