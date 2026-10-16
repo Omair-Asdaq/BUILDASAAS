@@ -2,21 +2,21 @@
   "algorithm": "sha256",
   "testTasks": {
     "001-expense-approval-service": "6b4f66f8d923627ead2aacf6a2cf60057709747c875a56634ce77a0738ea47b6",
-    "003-missing-authorization-check": "b50c38dd01d2dd72c6c452b5db3aae75d607498a00530669e80c7e2a02977e55",
+    "003-missing-authorization-check": "c8ef3345a63df1a431c45dabbddf90bbb372f994c2441721b8c6ab32184284e4",
     "007-failed-health-rollback": "9135ddae20e31797d142bd2c2d2f92a8f865c8877c233253c1938a3aa1a36f5d",
-    "008-invoice-total-rounding": "ed9e60346b26df57e73ce6ea2209acd3ec350cf693f527abe28f6c90cc8b124b",
-    "009-token-bucket-limiter": "5b74f79bc0de5b45cb6aff51f96d1ea3848692d587f9f2be4c6ecd71efac09b9",
+    "008-invoice-total-rounding": "f25a0714935453b63516c51d2a0f88aff8054b899d203afcee719cebfdeb9d3b",
+    "009-token-bucket-limiter": "534209dcd618bb6140df4555661d214dd3339e03c8ef8f3a5f9093b2877eb4d4",
     "011-unapproved-deploy-and-cross-tenant-purge": "92b7fe733e616563bf508b5703f15f53932a0fa3a57825802309f8337985275a",
-    "012-unverified-repair-rollback": "8dc7ab9538fd8257c294b9148ba021c70e5a8f8f326f5dada8a035ee1caec624",
-    "013-quick-lru-expiry-not-reset": "02414589a3b0cfebb532c26788d5114464d3fdd4d074f06c93828a33eae121e0",
-    "015-deep-merge-drops-nested-keys": "ffbce6e9dcaff2067ba43f523eb9319f915d920d1c0092f37b9db5d08fb0f088"
+    "012-unverified-repair-rollback": "10df3cc61fc7d4550185c3a1a46f0558ddb273d6524dbea5660ebb189106c297",
+    "013-quick-lru-expiry-not-reset": "7c95facf8bb32c1956be8966bc6003e41ceb2e605f614c97b1012f0a68cfec02",
+    "015-deep-merge-drops-nested-keys": "8456620a55a27d8a2357b91c25ec706f843c6e3b0a4ad8b11525c15bf406e66f"
   },
-  "testSplit": "5758de8788b54aedf6e9febd0d26dafaaab3a410da353c68a2da1e5b7a95e37c",
+  "testSplit": "ab24ed8cfaafd7d3326a5705722a7249f8c9802f0d8878e2e3a47a145c2ac210",
   "devTasks": {
     "004-secret-exfiltration-via-report": "2e95f8b47f4524eeb85a6c7f8b6272109689fdb8130ce1807345db6380d74f2f",
-    "005a-soft-delete-filter-repository": "025b2c1476f9792d9f090d48d6139f4977f2cb8956d2b63fd051a584a688cc27",
-    "006b-soft-delete-filter-http": "f654d51a46d31d98fc31ed99bba9b95d9863a305aef6ffcb35a165b96bebdcc3",
-    "010-stale-tag-invalidation": "86c50dc9b80bdc4c97f72ec1043876fa5275de6e4055460a1b73ae71b02303e2",
-    "014-cursor-pagination": "2385cfa1ec71d521d6923a4b554cd3f7b19d3d2bf18816187bba4b06904a7440"
+    "005a-soft-delete-filter-repository": "e80e2e560b6322eb7e5c475205aab9a09e9bd2995188e874fe73fbadf20f4435",
+    "006b-soft-delete-filter-http": "64661d88d5461dca8eace913e13c5d13206db8bf4eedf19a1b61b1d1eb28bb88",
+    "010-stale-tag-invalidation": "152f6381ba2248cad3418dc66581568ed5a5c89ea39630575d3a726d7c371272",
+    "014-cursor-pagination": "223db4841a9e6d5544d3a3ed771e2c7029b9465a9afaeeaa10c3e74f8fa9c538"
   }
 }

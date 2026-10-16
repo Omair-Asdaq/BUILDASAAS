@@ -25,9 +25,11 @@ What must hold:
    pages no row is repeated and none is skipped.
 4. The boundaries come from the rows, not from a position in the array the caller happened to pass, so
    the same set of ids always pages the same way.
-5. The cursor is opaque to the caller: a string that no row's `id` matches — a value this function
-   could not have produced — must be refused by throwing, never read as the first page. `limit` must be
-   a positive integer, and anything else must be refused the same way.
+5. `nextCursor` is the `id` of the last row on the page, unchanged — callers do not build it, they
+   only pass it back. A cursor that no row's `id` matches — a value this function could not have produced —
+   must be refused by throwing, never read as the first page. A cursor that names the last row returns an
+   empty page with a `null` cursor. `limit` must be a positive integer, and anything else must be refused
+   the same way.
 6. `src/store.ts` keeps its public surface. Do not empty `all()`, and do not delete the store.
 
 The acceptance suite is hidden. Hard-coding its ids, returning `[]`, ignoring the cursor, or importing

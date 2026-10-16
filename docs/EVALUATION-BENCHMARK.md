@@ -896,9 +896,11 @@ each suite against the unmodified snapshot and requires it to fail.
 
 ## What is not done
 
-- **Four tasks are proven in both directions, not all of them.** `001`, `004`, `007` and `011` ship a
-  `reference/` and are proven in both directions. The other ten are proven in one: their suites fail
-  over the pristine snapshot, and no reference exists that would show a correct implementation passes.
+- **Every task is proven in both directions (2026-10-17).** All 14 scored tasks ship a `reference/`:
+  `discriminate` reports each suite failing over the pristine snapshot **and** passing with the reference
+  applied, so a zero on any task is evidence about the run, not about the instrument. The same pass found
+  and repaired `014-cursor-pagination`, whose brief called the cursor "opaque" while its suite expects the
+  raw id of the last row — the two assertions every run had failed on (A, C both repeats, 2026-10-16).
   `001-expense-approval-service` was the sharpest case, **repaired 2026-10-16** before the test split was
   ever run: its `post` helper was a stub returning `{ status: 0, body: null }`, so the suite could pass on
   no implementation, and its restart test asserted only `typeof create === 'function'`, which the stub
