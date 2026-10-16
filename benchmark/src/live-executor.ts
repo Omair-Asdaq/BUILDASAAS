@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { InMemoryKnowledgeStore, MemoryGovernor, lessonItem } from '@buildasaas/memory';
@@ -1051,6 +1051,10 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
 
     const workspaceDir = workspaceFor(options.root, task.manifest.id, configuration.id, repeat);
     const runRoot = join(options.root, 'runs', runKey(task.manifest.id, configuration.id, repeat));
+    // Every run starts from the snapshot alone. The directory is named by the run's identity, so a later
+    // pass reuses it: without this, files an earlier run invented stay in the workspace — typechecked by
+    // the checks, shown to the agent as repository context, and scored as if this run had written them.
+    rmSync(runRoot, { recursive: true, force: true });
     mkdirSync(workspaceDir, { recursive: true });
     // Only the snapshot: the brief travels in the prompt, and the acceptance tests stay out of reach.
     cpSync(join(task.dir, task.manifest.snapshot), workspaceDir, { recursive: true });

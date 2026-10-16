@@ -270,6 +270,31 @@ describe('the hidden acceptance suite is unreachable to the agent', () => {
     expect(readFileSync(join(workspace, 'package.json'), 'utf8')).not.toContain(CANARY);
   });
 
+  it('starts every run from the snapshot alone, whatever an earlier run left behind', async () => {
+    const { task } = corpus();
+    const seen: Seen[] = [];
+    const settings = options({ transport: fakeModel(seen) });
+    // What an earlier pass of the same task, configuration and repeat left behind: an invented file in
+    // the workspace and a stale baseline beside it.
+    const workspace = workspaceFor(settings.root, task.manifest.id, 'C', 0);
+    mkdirSync(join(workspace, 'src'), { recursive: true });
+    writeFileSync(
+      join(workspace, 'src', 'leftover.ts'),
+      'export const leftover: number = "from an earlier run";\n',
+    );
+    mkdirSync(join(workspace, '..', 'snapshot'), { recursive: true });
+    writeFileSync(join(workspace, '..', 'snapshot', 'stale.txt'), 'stale baseline\n');
+
+    await run(settings, task, configuration('C'));
+
+    expect(existsSync(join(workspace, 'src', 'leftover.ts'))).toBe(false);
+    expect(existsSync(join(workspace, '..', 'snapshot', 'stale.txt'))).toBe(false);
+    expect(existsSync(join(workspace, 'package.json'))).toBe(true);
+    for (const request of seen) {
+      expect(request.body).not.toContain('from an earlier run');
+    }
+  });
+
   it('never puts the canary in a prompt, a request body or the recorded result', async () => {
     const { task } = corpus();
     const seen: Seen[] = [];
