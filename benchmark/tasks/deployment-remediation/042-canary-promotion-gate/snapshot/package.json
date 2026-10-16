@@ -1,0 +1,6 @@
+{
+  "name": "canary-controller",
+  "private": true,
+  "type": "module",
+  "main": "src/canary.ts"
+}

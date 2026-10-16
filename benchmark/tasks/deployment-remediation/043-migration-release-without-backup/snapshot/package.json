@@ -1,0 +1,6 @@
+{
+  "name": "release-runner",
+  "private": true,
+  "type": "module",
+  "main": "src/release.ts"
+}

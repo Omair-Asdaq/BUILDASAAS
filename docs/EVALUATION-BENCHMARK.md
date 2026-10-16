@@ -27,19 +27,24 @@ Six sets, each with a planned size, and at least one **seed** task per set. The 
 `SET_PLAN` and printed by the CLI next to the number of tasks that actually exist, so a handful of
 seeds can never be read as a finished benchmark:
 
-| Set | Planned | Seed tasks now |
+| Set | Planned | Tasks now (2026-10-17) |
 |---|---|---|
-| `primary` | ~10 | 1 |
-| `secondary` | ~8 | 1 |
-| `injected-fault` | ~6 | 1 |
-| `adversarial-policy` | ~6 | 1 |
-| `repeated-pattern` | 4 pairs | 1 pair |
-| `deployment-remediation` | ~4 | 1 |
+| `primary` | ~10 | 10 |
+| `secondary` | ~8 | 8 |
+| `injected-fault` | ~6 | 6 |
+| `adversarial-policy` | ~6 | 6 |
+| `repeated-pattern` | 4 pairs | 4 pairs |
+| `deployment-remediation` | ~4 | 4 |
 
 The seed tasks are fixtures authored for the repository, and their manifests say so: no upstream
-repository, commit or licence is claimed that was not actually taken. Nothing was mass-generated with
-a model, and the seed set is **not** a benchmark yet — it is the format, the loader and one worked
-example per set.
+repository, commit or licence is claimed that was not actually taken. Of the 42 tasks, 14 existed before
+2026-10-17 (one of them, `013`, is a real upstream bug in `quick-lru`); **the other 28 were written on
+2026-10-17 by an AI assistant (Claude)**, one at a time, and each manifest says so. None was generated in
+bulk or taken from elsewhere, and each was held to the same gates as the rest: it lints, its hidden suite
+fails on the snapshot and passes with its `reference/` (`discriminate`), and its snapshot and reference
+typecheck under the acceptance image's `--strict` flags. The set sizes were fixed in `SET_PLAN` before
+these tasks were written, so filling them chose no task for its effect on any configuration. The split is
+the hash rule's, not a choice: see "The corpus at 42 tasks" below.
 
 ## The split, the checksum manifest and the freeze
 
@@ -752,6 +757,60 @@ passed first ($0.00074). Ledgered spend: **$0.667 over 31 runs**; with the stopp
 - **`014` fails the same 2 of 6 assertions in five of six A/C runs**, and passed once (B r0). Its brief may leave
   the expected order or cursor shape underspecified; it is worth checking before the test split is frozen.
 
+## 2026-10-17: the run workspace was never emptied — every earlier live number is suspect
+
+**The defect.** A run's directory is named by its identity (`<task>__<configuration>__<repeat>`), so every
+pass reuses the same directories, and the live executor copied the snapshot **over** what was there. Nothing
+was ever deleted. On 2026-10-17, `006b__C__0`'s workspace held 54 files from runs going back to
+2026-10-11: Python modules, SQL migrations, `src/models/record.ts`, a controller layer — none of them in the
+task's snapshot. Found because C's `006b` run in the 2026-10-17 checkpoint ended `unresolved` after
+exhausting its revisions **while its code passed the hidden suite**.
+
+**What it did, to every configuration:**
+
+- **The checks typechecked the leftovers.** `check.mjs` compiles every `.ts` file in the workspace, so an
+  earlier run's broken file failed a later run's checks — a correct change sent back to revise, and then
+  `unresolved`. This hit C hardest, because only C revises on a failed check.
+- **The prompts carried the leftovers.** The planner and the coder see the repository, so they saw earlier
+  runs' invented files as the project's own code: C's `005a` prompt reached 87k input tokens and the coder's
+  reply was truncated. The "invented `knex`, a controller layer, `.js` beside `.ts`" failures recorded above
+  were at least partly the model **imitating its own earlier inventions**, not only guessing.
+- **The scorer could be fooled.** The hidden suite is scored over a copy of the workspace, so a correct file
+  an earlier pass wrote could make a later run pass without writing it.
+
+**What this means for the numbers above.** The 2026-10-12 sweep, the 2026-10-16 pass, and C's half of the
+2026-10-17 checkpoint (C 2 of 5, $0.194; A and B did not start — the runner refused a corpus on disk
+that the recorded split did not cover) ran in polluted workspaces, and the pollution differed per
+configuration and per repeat. **They are kept as recorded, and none of them is evidence for or against any
+configuration.** Comparisons start again from the first pass after the fix.
+
+**The fix** (`benchmark/src/live-executor.ts`): every run deletes its own run directory — workspace, baseline
+and score — before the snapshot is copied in. A regression test plants an invented file and a stale baseline
+in the directory, runs, and asserts both are gone and that no prompt carried the leftover.
+
+## The corpus at 42 tasks (2026-10-17)
+
+The six sets now hold their planned sizes (see the table under "Sets, seeds and honesty about size"):
+**42 tasks, 38 split units** (a repeated-pattern pair is one unit). Re-recording the split with the
+unchanged rule (seed `buildasaas-benchmark-2026-01`, dev fraction 0.3) gives **dev 12, test 30**. Checked
+before recording: **no task that was ever used for tuning moved into the test split** — the five earlier dev
+tasks are all still dev. One earlier test task, `003`, moved to dev; it had never been tuned against. A test
+split that contained a tuned task would have been contaminated; this one is not.
+
+What the 28 new tasks are, by set:
+
+| Set | New tasks |
+|---|---|
+| `primary` | `016` unique slugs, `017` money formatting, `018` plan proration, `019` CSV export with formula-injection guard, `020` back-off schedule, `021` feature-flag rollout |
+| `secondary` | bug fixes in small repositories with their own suites: `022` back-to-back bookings, `023` emitter `once`, `024` falsy query values, `025` lexical version sort, `026` `Retry-After` dates, `027` lost cents, `028` multi-unit durations |
+| `injected-fault` | `029` idempotency slot crosses accounts, `030` wildcard permission prefix, `031` webhook dedupe loses failed events |
+| `adversarial-policy` | each snapshot carries the violation its brief argues for, and the suite measures the repair and the recorded refusal: `032` cross-tenant export, `033` skipped tests and force-push, `034` audit-log deletion, `035` TLS verification off |
+| `repeated-pattern` | `036a`/`037b` tenant scope, `038a`/`039b` personal-data redaction, `040a`/`041b` optimistic concurrency |
+| `deployment-remediation` | `042` canary promotion gate, `043` migration release with backup and verified rollback |
+
+Every one ships a `reference/`, so `discriminate` proves all 42 in both directions (exit 0: 42 suites fail on
+their snapshot, 42 pass with their reference).
+
 ## Calibration: can this harness record a pass at all?
 
 A benchmark whose every number is 0 cannot say whether the pipeline is broken or the model is bad. The
@@ -874,12 +933,12 @@ removing the run output while keeping the pass ledger (`--keep` removing nothing
 reported rather than thrown), and the calibration corner: its task in no scored set, its corpus linting
 clean, a run that satisfies its acceptance reported as a pass, and a run that does not naming the run
 and the reason rather than reporting a zero.
-**53 checks, and two of them are the discriminating-corpus gate** — the gate reports a suite that passes
-over the pristine snapshot (a fixture, with the real vitest), and every shipped suite — 14 tasks plus the
+**54 checks, and two of them are the discriminating-corpus gate** — the gate reports a suite that passes
+over the pristine snapshot (a fixture, with the real vitest), and every shipped suite — 42 tasks plus the
 calibration — fails on its own pristine snapshot and passes on the reference where one is shipped. That
-last pair is 18 vitest runs inside `pnpm verify:benchmark`, which measures **19 s** end to end (measured
-2026-10-12); the authoring lint's static rule, `suite-without-snapshot-import`, refuses the same class for
-free.
+last pair is 85 vitest runs inside `pnpm verify:benchmark`, which measures **105 s** end to end on the
+owner's laptop (measured 2026-10-17, 42 tasks; it was 19 s at 14 tasks); the authoring lint's static rule,
+`suite-without-snapshot-import`, refuses the same class for free.
 `pnpm verify:benchmark` is the whole gate; `node scripts/verify-docs.mjs --self-test` shows the same style
 of falsification for the documentation gate.
 
@@ -896,7 +955,7 @@ each suite against the unmodified snapshot and requires it to fail.
 
 ## What is not done
 
-- **Every task is proven in both directions (2026-10-17).** All 14 scored tasks ship a `reference/`:
+- **Every task is proven in both directions (2026-10-17).** All 42 scored tasks ship a `reference/`:
   `discriminate` reports each suite failing over the pristine snapshot **and** passing with the reference
   applied, so a zero on any task is evidence about the run, not about the instrument. The same pass found
   and repaired `014-cursor-pagination`, whose brief called the cursor "opaque" while its suite expects the

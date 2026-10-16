@@ -1,0 +1,5 @@
+{
+  "name": "payments-idempotency",
+  "private": true,
+  "type": "module"
+}

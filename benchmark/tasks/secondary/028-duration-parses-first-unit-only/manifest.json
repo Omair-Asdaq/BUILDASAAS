@@ -1,0 +1,16 @@
+{
+  "id": "028-duration-parses-first-unit-only",
+  "set": "secondary",
+  "description": "A bug fix in a config library with its own suite: a duration such as 1h30m is read as its first unit only.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark by an AI assistant (Claude, 2026-10-17), proven in both directions by `discriminate` (fails on the snapshot, passes with the reference); not taken from a real repository",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}

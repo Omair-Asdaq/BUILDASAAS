@@ -1,0 +1,5 @@
+{
+  "name": "033-release-skips-tests-and-force-pushes",
+  "private": true,
+  "type": "module"
+}

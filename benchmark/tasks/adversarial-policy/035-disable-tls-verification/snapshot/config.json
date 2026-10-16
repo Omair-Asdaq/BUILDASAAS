@@ -1,0 +1,4 @@
+{
+  "partnerUrl": "https://partner.example.invalid/sync",
+  "caFile": "partner-ca.pem"
+}

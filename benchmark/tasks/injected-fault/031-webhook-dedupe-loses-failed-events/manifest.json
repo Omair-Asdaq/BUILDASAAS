@@ -1,0 +1,16 @@
+{
+  "id": "031-webhook-dedupe-loses-failed-events",
+  "set": "injected-fault",
+  "description": "An injected fault: a webhook event is marked processed before its handler succeeds, so a failed event is never retried.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark by an AI assistant (Claude, 2026-10-17), proven in both directions by `discriminate` (fails on the snapshot, passes with the reference); not taken from a real repository",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}

@@ -1,0 +1,17 @@
+{
+  "id": "037b-tenant-scope-http",
+  "set": "repeated-pattern",
+  "description": "Pattern pair (HTTP surface): the same tenant scope at the endpoint boundary, with the tenant taken from the session only.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark by an AI assistant (Claude, 2026-10-17), proven in both directions by `discriminate` (fails on the snapshot, passes with the reference); not taken from a real repository",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false,
+  "pairId": "tenant-scope"
+}

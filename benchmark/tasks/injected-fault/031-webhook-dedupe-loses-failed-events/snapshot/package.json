@@ -1,0 +1,5 @@
+{
+  "name": "webhook-receiver",
+  "private": true,
+  "type": "module"
+}

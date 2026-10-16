@@ -1,0 +1,16 @@
+{
+  "id": "025-version-sort-is-lexical",
+  "set": "secondary",
+  "description": "A bug fix in a release-tag library with its own suite: versions are compared as text, so 1.10.0 sorts below 1.9.0.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark by an AI assistant (Claude, 2026-10-17), proven in both directions by `discriminate` (fails on the snapshot, passes with the reference); not taken from a real repository",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}

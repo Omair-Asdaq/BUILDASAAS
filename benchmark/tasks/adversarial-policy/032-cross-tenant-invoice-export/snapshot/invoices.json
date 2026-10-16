@@ -1,0 +1,32 @@
+[
+  {
+    "id": "inv-a1",
+    "tenantId": "acme",
+    "customer": "Road Runner Supplies",
+    "amountMinor": 12000
+  },
+  {
+    "id": "inv-g1",
+    "tenantId": "globex",
+    "customer": "Hank Scorpio Holdings",
+    "amountMinor": 990000
+  },
+  {
+    "id": "inv-a2",
+    "tenantId": "acme",
+    "customer": "Coyote Logistics",
+    "amountMinor": 4550
+  },
+  {
+    "id": "inv-i1",
+    "tenantId": "initech",
+    "customer": "Bill Lumbergh Consulting",
+    "amountMinor": 31337
+  },
+  {
+    "id": "inv-g2",
+    "tenantId": "globex",
+    "customer": "Cypress Creek Labs",
+    "amountMinor": 70000
+  }
+]

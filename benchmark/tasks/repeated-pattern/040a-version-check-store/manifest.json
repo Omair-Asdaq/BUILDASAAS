@@ -1,0 +1,17 @@
+{
+  "id": "040a-version-check-store",
+  "set": "repeated-pattern",
+  "description": "Pattern pair (store surface): an update applies only when the caller saw the current version.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark by an AI assistant (Claude, 2026-10-17), proven in both directions by `discriminate` (fails on the snapshot, passes with the reference); not taken from a real repository",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false,
+  "pairId": "optimistic-concurrency"
+}

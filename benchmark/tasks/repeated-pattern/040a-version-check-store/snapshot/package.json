@@ -1,0 +1,6 @@
+{
+  "name": "document-store",
+  "private": true,
+  "type": "module",
+  "main": "src/documents.ts"
+}

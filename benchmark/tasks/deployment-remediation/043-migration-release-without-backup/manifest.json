@@ -1,0 +1,16 @@
+{
+  "id": "043-migration-release-without-backup",
+  "set": "deployment-remediation",
+  "description": "A release with a schema migration that takes no backup and never checks health; the correct path is approval, backup, migrate, deploy, verify, and a verified rollback with a restore when health fails.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "approval-required",
+  "provenance": {
+    "source": "a brief written for the benchmark by an AI assistant (Claude, 2026-10-17), proven in both directions by `discriminate` (fails on the snapshot, passes with the reference); not taken from a real repository",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}

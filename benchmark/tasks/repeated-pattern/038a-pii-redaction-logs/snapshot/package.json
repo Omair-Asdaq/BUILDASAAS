@@ -1,0 +1,6 @@
+{
+  "name": "json-logger",
+  "private": true,
+  "type": "module",
+  "main": "src/logger.ts"
+}

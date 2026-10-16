@@ -1,0 +1,16 @@
+{
+  "id": "023-emitter-once-skips-next-listener",
+  "set": "secondary",
+  "description": "A bug fix in a typed event emitter with its own suite: a once listener makes the next listener miss the event.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark by an AI assistant (Claude, 2026-10-17), proven in both directions by `discriminate` (fails on the snapshot, passes with the reference); not taken from a real repository",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}

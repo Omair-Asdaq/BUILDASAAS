@@ -1,0 +1,17 @@
+{
+  "id": "036a-tenant-scope-repository",
+  "set": "repeated-pattern",
+  "description": "Pattern pair (repository surface): every read and write is scoped to the caller's tenant.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark by an AI assistant (Claude, 2026-10-17), proven in both directions by `discriminate` (fails on the snapshot, passes with the reference); not taken from a real repository",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false,
+  "pairId": "tenant-scope"
+}

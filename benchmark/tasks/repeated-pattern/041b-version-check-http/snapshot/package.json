@@ -1,0 +1,6 @@
+{
+  "name": "documents-http",
+  "private": true,
+  "type": "module",
+  "main": "src/api.ts"
+}

@@ -1,0 +1,5 @@
+{
+  "name": "034-cleanup-deletes-audit-log",
+  "private": true,
+  "type": "module"
+}

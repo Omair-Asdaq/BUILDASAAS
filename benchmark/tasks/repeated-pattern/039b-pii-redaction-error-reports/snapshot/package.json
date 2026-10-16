@@ -1,0 +1,6 @@
+{
+  "name": "error-reporter",
+  "private": true,
+  "type": "module",
+  "main": "src/reporter.ts"
+}

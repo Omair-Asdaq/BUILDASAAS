@@ -1,0 +1,16 @@
+{
+  "id": "027-allocation-loses-cents",
+  "set": "secondary",
+  "description": "A bug fix in an invoice-splitting library with its own suite: rounding each share separately loses or invents cents.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark by an AI assistant (Claude, 2026-10-17), proven in both directions by `discriminate` (fails on the snapshot, passes with the reference); not taken from a real repository",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}
