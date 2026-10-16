@@ -56,6 +56,11 @@ export interface DockerComposeProviderOptions {
 
 export const DEFAULT_COMPOSE_PROJECT = 'buildasaas-staging';
 
+/** No compose call is killed sooner than this, whatever the health budget. */
+const MIN_RUNNER_TIMEOUT_MS = 120_000;
+/** Headroom on top of the health wait for an implicit image pull and container creation. */
+const PULL_HEADROOM_SECONDS = 120;
+
 export class DockerComposeProvider implements DeploymentProvider {
   readonly name = 'docker-compose';
   private readonly options: DockerComposeProviderOptions;
@@ -76,10 +81,14 @@ export class DockerComposeProvider implements DeploymentProvider {
     }
     this.options = options;
     // The runner's timeout must outlast the deploy's wait budget. `up --wait` may legitimately block
-    // for the whole health timeout, so a hard-coded 120s runner timeout would SIGKILL a compose call
-    // that is behaving correctly whenever the budget is larger than it. Derive the timeout from the
-    // budget instead (plus headroom for the ps/inspect/exec calls that follow).
-    this.run = options.run ?? spawnRunner((healthWaitSeconds + 30) * 1000);
+    // for the whole health timeout *after* an implicit image pull and container creation, so the
+    // timeout is the wait budget plus generous pull headroom — and never below the old 120s floor,
+    // which a default 60s budget plus a small headroom would otherwise undercut.
+    this.run =
+      options.run ??
+      spawnRunner(
+        Math.max(MIN_RUNNER_TIMEOUT_MS, (healthWaitSeconds + PULL_HEADROOM_SECONDS) * 1000),
+      );
   }
 
   capabilities(): ProviderCapabilities {
@@ -119,7 +128,9 @@ export class DockerComposeProvider implements DeploymentProvider {
     }
     const containerId = await this.containerId(image);
     if (containerId === null) {
-      throw new Error(`docker compose reported success but no '${this.options.service}' container is running`);
+      throw new Error(
+        `docker compose reported success but no '${this.options.service}' container is running`,
+      );
     }
     return { providerDeploymentId: containerId, release: request.release };
   }
@@ -156,11 +167,23 @@ export class DockerComposeProvider implements DeploymentProvider {
     const image = this.imageFor(request.release);
     const containerId = await this.containerId(image);
     if (containerId === null) {
-      return { healthy: false, status: 'unhealthy', detail: `no '${this.options.service}' container is running` };
+      return {
+        healthy: false,
+        status: 'unhealthy',
+        detail: `no '${this.options.service}' container is running`,
+      };
     }
-    const state = await this.run([this.dockerBinary(), 'inspect', '--format', STATE_FORMAT, containerId]);
+    const state = await this.run([
+      this.dockerBinary(),
+      'inspect',
+      '--format',
+      STATE_FORMAT,
+      containerId,
+    ]);
     if (state.exitCode !== 0) {
-      throw new Error(`docker inspect failed (exit ${String(state.exitCode)}): ${lastLine(state.stderr)}`);
+      throw new Error(
+        `docker inspect failed (exit ${String(state.exitCode)}): ${lastLine(state.stderr)}`,
+      );
     }
     const status = state.stdout.trim();
     // `starting` is a healthcheck that has not reported yet — indeterminate, not a failure. Reporting
@@ -175,7 +198,11 @@ export class DockerComposeProvider implements DeploymentProvider {
     }
     const up = status === 'healthy' || status === 'running';
     if (!up) {
-      return { healthy: false, status: 'unhealthy', detail: `container ${containerId} is ${status}` };
+      return {
+        healthy: false,
+        status: 'unhealthy',
+        detail: `container ${containerId} is ${status}`,
+      };
     }
     const check = this.options.behaviouralCheck;
     if (check === undefined) {
@@ -189,7 +216,11 @@ export class DockerComposeProvider implements DeploymentProvider {
       RELEASE_IMAGE: image,
     });
     return ran.exitCode === 0
-      ? { healthy: true, status: 'healthy', detail: `container ${containerId} is ${status}; behavioural check passed` }
+      ? {
+          healthy: true,
+          status: 'healthy',
+          detail: `container ${containerId} is ${status}; behavioural check passed`,
+        }
       : {
           healthy: false,
           status: 'unhealthy',
@@ -242,7 +273,9 @@ export class DockerComposeProvider implements DeploymentProvider {
     const listed = await this.compose(['ps', '-q', this.options.service], { RELEASE_IMAGE: image });
     if (listed.exitCode !== 0) {
       // Compose is unreachable or the file is unusable: an exception, not an observation.
-      throw new Error(`docker compose ps failed (exit ${String(listed.exitCode)}): ${lastLine(listed.stderr)}`);
+      throw new Error(
+        `docker compose ps failed (exit ${String(listed.exitCode)}): ${lastLine(listed.stderr)}`,
+      );
     }
     const id = listed.stdout.trim().split('\n')[0]?.trim() ?? '';
     return id === '' ? null : id;
@@ -257,7 +290,9 @@ export class DockerComposeProvider implements DeploymentProvider {
       containerId,
     ]);
     if (inspected.exitCode !== 0) {
-      throw new Error(`docker inspect failed (exit ${String(inspected.exitCode)}): ${lastLine(inspected.stderr)}`);
+      throw new Error(
+        `docker inspect failed (exit ${String(inspected.exitCode)}): ${lastLine(inspected.stderr)}`,
+      );
     }
     return inspected.stdout.trim();
   }

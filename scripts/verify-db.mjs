@@ -103,12 +103,16 @@ export function summarizeReport(report) {
     const assertions = file.assertionResults ?? [];
     const passed = assertions.filter((entry) => entry.status === 'passed').length;
     const skipped = assertions.filter(
-      (entry) => entry.status === 'skipped' || entry.status === 'pending' || entry.status === 'todo',
+      (entry) =>
+        entry.status === 'skipped' || entry.status === 'pending' || entry.status === 'todo',
     ).length;
     const name = (file.name ?? 'unknown').split(/[\\/]/).pop();
     suites.push({ name, passed, skipped });
     if (passed === 0) {
-      problems.push({ name, reason: `${name} reported no passing tests while services were configured` });
+      problems.push({
+        name,
+        reason: `${name} reported no passing tests while services were configured`,
+      });
     }
   }
   return { suites, problems };
@@ -139,7 +143,9 @@ if (process.argv.includes('--self-test')) {
     console.log(line(suite));
   }
   if (problems.length === 0) {
-    console.error('verify:db self-test FAILED: a skipped suite was accepted as a pass. The gate is broken.');
+    console.error(
+      'verify:db self-test FAILED: a skipped suite was accepted as a pass. The gate is broken.',
+    );
     process.exit(1);
   }
   console.log(`verify:db self-test OK — the skipped suite is rejected: ${problems[0].reason}`);
@@ -167,14 +173,18 @@ if (failed) {
 
 const packages = discoverPackages();
 if (packages.length === 0) {
-  fail(`no *.integration.test.ts found under ${WORKSPACES.join('/')} — the discovery itself is broken`);
+  fail(
+    `no *.integration.test.ts found under ${WORKSPACES.join('/')} — the discovery itself is broken`,
+  );
   process.exit(1);
 }
 
 /** Build the package's dependencies so a stale dist cannot be consumed (M17). */
 function buildPackage(name) {
   if (!existsSync(TURBO_CLI)) {
-    console.warn(`verify:db: turbo not found at ${TURBO_CLI}; skipping the pre-build (run pnpm build yourself).`);
+    console.warn(
+      `verify:db: turbo not found at ${TURBO_CLI}; skipping the pre-build (run pnpm build yourself).`,
+    );
     return;
   }
   execFileSync(process.execPath, [TURBO_CLI, 'run', 'build', `--filter=${name}`], {
@@ -192,14 +202,20 @@ for (const pkg of packages) {
 
   const reportPath = join(ROOT, `.verify-db-${pkg.dir.replace(/[\\/]/g, '-')}.json`);
   try {
-    execFileSync(process.execPath, [VITEST_CLI, 'run', '--reporter=json', `--outputFile=${reportPath}`], {
-      cwd: join(ROOT, pkg.dir),
-      stdio: 'inherit',
-      // The explicit opt-in the gated suites read: it turns a missing service into a loud failure
-      // rather than a silent skip, so a verify:db run cannot report "passed" for a suite that did not
-      // run (M18).
-      env: { ...process.env, BUILDASAAS_INTEGRATION_TESTS: '1' },
-    });
+    execFileSync(
+      process.execPath,
+      [VITEST_CLI, 'run', '--reporter=json', `--outputFile=${reportPath}`],
+      {
+        cwd: join(ROOT, pkg.dir),
+        stdio: 'inherit',
+        // The explicit opt-in the gated suites read: it turns a missing service into a loud failure
+        // rather than a silent skip, so a verify:db run cannot report "passed" for a suite that did not
+        // run (M18).
+        // REDIS_INTEGRATION is set too: REDIS_URL is already required above, so the Redis-backed
+        // breaker and queue suites must run here rather than report GATED OFF.
+        env: { ...process.env, BUILDASAAS_INTEGRATION_TESTS: '1', REDIS_INTEGRATION: '1' },
+      },
+    );
   } catch {
     fail(`the test run failed in ${pkg.dir}`);
   }
@@ -233,7 +249,9 @@ for (const pkg of packages) {
     if (requirement !== undefined && process.env[requirement.variable] !== requirement.value) {
       off.add(suite.name);
       gatedOff += 1;
-      summary.push(`  GATED OFF  ${suite.name}  — needs ${requirement.variable}=${requirement.value}`);
+      summary.push(
+        `  GATED OFF  ${suite.name}  — needs ${requirement.variable}=${requirement.value}`,
+      );
       continue;
     }
     gatedSuites += 1;
@@ -248,10 +266,14 @@ for (const pkg of packages) {
   }
 }
 
-console.log(`verify:db — ${gatedSuites} gated suite(s) across ${packages.length} package(s), by discovery:`);
+console.log(
+  `verify:db — ${gatedSuites} gated suite(s) across ${packages.length} package(s), by discovery:`,
+);
 console.log(summary.join('\n'));
 if (gatedOff > 0) {
-  console.log(`(${gatedOff} further suite(s) are gated off and named above — not run, and not passed.)`);
+  console.log(
+    `(${gatedOff} further suite(s) are gated off and named above — not run, and not passed.)`,
+  );
 }
 
 if (failed) {

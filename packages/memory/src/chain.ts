@@ -84,9 +84,13 @@ export function computeEventHash(prevHash: string, input: EventInput): string {
   // makes the existing chain fail verification at its first row — an audit-trail break, which is
   // worse than the narrow collision the re-encoding would close. A hardening here needs a versioned
   // hash scheme applied to *new* events, not a change to the format.
-  const material = [prevHash, input.actor, input.type, stableStringify(input.payload ?? null), input.at].join(
-    '\n',
-  );
+  const material = [
+    prevHash,
+    input.actor,
+    input.type,
+    stableStringify(input.payload ?? null),
+    input.at,
+  ].join('\n');
   return createHash('sha256').update(material).digest('hex');
 }
 
@@ -104,10 +108,15 @@ export interface ChainVerification {
 export interface ChainAnchor {
   /** The highest `seq` the source attests to (its high-water mark). */
   lastSeq: number;
+  /** The hash of that tip event, when the source records it: a rewritten tail cannot match it. */
+  lastHash?: string;
 }
 
 /** Recomputes the chain from genesis; any edit breaks the hash and is detected. */
-export function verifyChain(events: readonly ChainedEvent[], anchor?: ChainAnchor): ChainVerification {
+export function verifyChain(
+  events: readonly ChainedEvent[],
+  anchor?: ChainAnchor,
+): ChainVerification {
   let prev = GENESIS_HASH;
   for (const event of events) {
     if (event.prevHash !== prev) {
@@ -128,7 +137,11 @@ export function verifyChain(events: readonly ChainedEvent[], anchor?: ChainAncho
   // otherwise the tail was removed and the remaining chain is a valid prefix of the real one.
   if (anchor !== undefined) {
     const last = events[events.length - 1];
-    if (last === undefined || last.seq !== anchor.lastSeq) {
+    if (
+      last === undefined ||
+      last.seq !== anchor.lastSeq ||
+      (anchor.lastHash !== undefined && last.hash !== anchor.lastHash)
+    ) {
       return { valid: false, brokenAtSeq: last?.seq ?? null };
     }
   }

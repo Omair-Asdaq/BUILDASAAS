@@ -24,6 +24,11 @@ export const DEFAULT_BREAKER_THRESHOLD = 3;
 
 /** Counters expire, so a system that has recovered is not held to an old run of failures. */
 const COUNTER_TTL_SECONDS = 24 * 60 * 60;
+/**
+ * While tripped, one job per this many seconds is let through as a probe (half-open). Its success
+ * closes the breaker; without a probe nothing could ever succeed, and a trip would last the full day.
+ */
+export const PROBE_INTERVAL_SECONDS = 5 * 60;
 
 /**
  * INCR and EXPIRE in one server-side step. Two round-trips could interleave with a crash, leaving a
@@ -66,6 +71,26 @@ export class ConsecutiveFailureBreaker {
   }
 
   /** The shared marker that says this job name is currently refused (R3). */
+  private probeKey(jobName: string): string {
+    const namespace = this.options.namespace ?? 'default';
+    return `buildasaas:breaker:${namespace}:${jobName}:probe`;
+  }
+
+  /**
+   * Claims the half-open probe slot for this job name. True for at most one caller per
+   * {@link PROBE_INTERVAL_SECONDS}, shared across workers through Redis.
+   */
+  async claimProbe(jobName: string): Promise<boolean> {
+    const claimed = await this.redis.set(
+      this.probeKey(jobName),
+      '1',
+      'EX',
+      PROBE_INTERVAL_SECONDS,
+      'NX',
+    );
+    return claimed !== null;
+  }
+
   private trippedKey(jobName: string): string {
     const namespace = this.options.namespace ?? 'default';
     return `buildasaas:breaker:${namespace}:${jobName}:tripped`;
@@ -84,12 +109,15 @@ export class ConsecutiveFailureBreaker {
   async succeeded(jobName: string): Promise<void> {
     await this.redis.del(this.key(jobName));
     await this.redis.del(this.trippedKey(jobName));
+    await this.redis.del(this.probeKey(jobName));
   }
 
   /** Records a failure and returns the trip when this one crossed the threshold, else null. */
   async failed(jobName: string): Promise<BreakerTrip | null> {
     const key = this.key(jobName);
-    const failures = Number(await this.redis.eval(INCR_WITH_TTL, 1, key, String(COUNTER_TTL_SECONDS)));
+    const failures = Number(
+      await this.redis.eval(INCR_WITH_TTL, 1, key, String(COUNTER_TTL_SECONDS)),
+    );
 
     if (failures < this.threshold) {
       return null;

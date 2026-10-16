@@ -9,13 +9,14 @@ const MIGRATION_LOCK_KEY = 0x6d696700 & 0x7fffffff;
 export async function runMigrations(pool: Pool): Promise<string[]> {
   const client = await pool.connect();
   try {
-    // Bound the wait before taking the session advisory lock. `pg_advisory_lock` blocks indefinitely,
-    // so a stuck concurrent runner would hang this one forever with no output. `lock_timeout` makes a
-    // contended lock fail fast; `statement_timeout` is a generous backstop against any single runaway
-    // statement. Both are set before acquiring, so the lock wait itself is subject to `lock_timeout`.
-    await client.query("SET lock_timeout = '10s'");
+    // The advisory lock is waited for without `lock_timeout`: the orchestrator and the worker both
+    // migrate at boot, and the second must wait its turn rather than crash while the first runs a
+    // long migration. `statement_timeout` still bounds that wait (and any single runaway statement),
+    // so a stuck runner cannot hang this one forever. Only after the lock is held does a short
+    // `lock_timeout` apply, to the DDL's own table locks.
     await client.query("SET statement_timeout = '600s'");
     await client.query('SELECT pg_advisory_lock($1)', [MIGRATION_LOCK_KEY]);
+    await client.query("SET lock_timeout = '10s'");
     await client.query(
       'CREATE TABLE IF NOT EXISTS schema_migrations (id text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())',
     );
@@ -45,6 +46,9 @@ export async function runMigrations(pool: Pool): Promise<string[]> {
     // Likewise the unlock: if the connection already died, its lock is released with it — the unlock
     // error is noise and must not replace whatever the caller is about to see.
     await client.query('SELECT pg_advisory_unlock($1)', [MIGRATION_LOCK_KEY]).catch(() => {});
+    // The timeouts were set on a pooled connection; reset them so they do not leak to its next user.
+    await client.query('RESET lock_timeout').catch(() => {});
+    await client.query('RESET statement_timeout').catch(() => {});
     client.release();
   }
 }

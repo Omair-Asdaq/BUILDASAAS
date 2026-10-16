@@ -661,4 +661,19 @@ CREATE TABLE IF NOT EXISTS alert_ack (
 );
 `,
   },
+  {
+    id: '0017_event_log_tip',
+    sql: `
+-- The chain's tip, written in the same transaction as every append. verify() anchors on it: max(seq)
+-- read from event_log itself falls with a deleted tail, so it could never detect one.
+CREATE TABLE IF NOT EXISTS event_log_tip (
+  id   smallint PRIMARY KEY CHECK (id = 1),
+  seq  bigint NOT NULL,
+  hash text NOT NULL
+);
+INSERT INTO event_log_tip (id, seq, hash)
+SELECT 1, seq, hash FROM event_log ORDER BY seq DESC LIMIT 1
+ON CONFLICT (id) DO NOTHING;
+`,
+  },
 ];

@@ -1,4 +1,4 @@
-import { Queue, Worker } from 'bullmq';
+import { DelayedError, Queue, Worker } from 'bullmq';
 import type { Job } from 'bullmq';
 import { Redis } from 'ioredis';
 import type { RunStatus } from '@buildasaas/shared-types';
@@ -27,6 +27,9 @@ export interface WorkflowEngine<TRequest = unknown> {
 export const WORKFLOW_QUEUE = 'buildasaas-workflow';
 
 /** BullMQ's default is a single attempt, which loses a failed job instead of retrying it (R36). */
+/** How long a job refused by an open breaker waits before it is offered again. */
+export const BREAKER_HOLD_MS = 60_000;
+
 export const DEFAULT_JOB_ATTEMPTS = 3;
 export const DEFAULT_BACKOFF_MS = 1_000;
 
@@ -90,7 +93,9 @@ export function redisConnection(redisUrl: string): RedisConnection {
   if (parsed.pathname !== '' && parsed.pathname !== '/') {
     const db = Number(parsed.pathname.replace(/^\//, ''));
     if (!Number.isInteger(db) || db < 0) {
-      throw new Error(`workflow: REDIS_URL db path must be a non-negative integer (got '${parsed.pathname}')`);
+      throw new Error(
+        `workflow: REDIS_URL db path must be a non-negative integer (got '${parsed.pathname}')`,
+      );
     }
     connection.db = db;
   }
@@ -186,11 +191,15 @@ export class BullMqEngine<TRequest = unknown> implements WorkflowEngine<TRequest
       throw new Error(`workflow: backoffMs must be a non-negative integer (got ${this.backoffMs})`);
     }
     try {
-      this.queue = new Queue<WorkflowJobData<TRequest>>(queueName, { connection: redisConnection(redisUrl) });
+      this.queue = new Queue<WorkflowJobData<TRequest>>(queueName, {
+        connection: redisConnection(redisUrl),
+      });
     } catch (error) {
       // Never let a connection error carry the credential-bearing URL into a log.
       const reason = error instanceof Error ? redactSecrets(error.message) : 'unknown error';
-      throw new Error(`workflow: failed to create queue for ${redactRedisUrl(redisUrl)}: ${reason}`);
+      throw new Error(
+        `workflow: failed to create queue for ${redactRedisUrl(redisUrl)}: ${reason}`,
+      );
     }
   }
 
@@ -296,12 +305,13 @@ export function createWorker<TRequest = unknown>(
 
   const worker = new Worker<WorkflowJobData<TRequest>>(
     queueName,
-    async (job: Job<WorkflowJobData<TRequest>>) => {
-      // Scope the short-circuit to the tripped job name. Pausing the whole worker stopped every
-      // unrelated job on the queue and was never resumed (R3); the Redis marker expires with the
-      // breaker window, so only this name is refused, and it resumes on its own.
-      if (await breaker.tripped(job.name)) {
-        throw new Error(`workflow: breaker open for job '${job.name}'; refusing to run`);
+    async (job: Job<WorkflowJobData<TRequest>>, token?: string) => {
+      // Scope the short-circuit to the tripped job name. A refused job is *delayed*, not failed:
+      // failing it would burn its retries and lose the run for the whole trip window. One job per
+      // probe interval is let through (half-open), so a success can close the breaker.
+      if ((await breaker.tripped(job.name)) && !(await breaker.claimProbe(job.name))) {
+        await job.moveToDelayed(Date.now() + BREAKER_HOLD_MS, token);
+        throw new DelayedError();
       }
       try {
         // The delivery number is passed through so the executor can record it: without it a
@@ -309,7 +319,12 @@ export function createWorker<TRequest = unknown>(
         await processor(job.data, job.name, job.attemptsMade);
         await breaker.succeeded(job.name);
       } catch (error) {
-        await breaker.failed(job.name);
+        // Counted once per job, on its last delivery: every run shares the job name, so counting
+        // each retry would let one bad run (3 deliveries) trip the breaker for every other run.
+        const attempts = job.opts.attempts ?? 1;
+        if (job.attemptsMade + 1 >= attempts) {
+          await breaker.failed(job.name);
+        }
         throw error;
       }
     },

@@ -58,7 +58,8 @@ export class PostgresEventLog implements EventLog {
     const at = new Date(input.at ?? Date.now()).toISOString();
     // Store the sanitized payload, so what is hashed (dangerous keys dropped by the hasher) is exactly
     // what is persisted and later re-hashed.
-    const payload = input.payload === null || input.payload === undefined ? null : sanitizePayload(input.payload);
+    const payload =
+      input.payload === null || input.payload === undefined ? null : sanitizePayload(input.payload);
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
@@ -68,7 +69,12 @@ export class PostgresEventLog implements EventLog {
         'SELECT hash FROM event_log ORDER BY seq DESC LIMIT 1',
       );
       const prevHash = previous.rows[0]?.hash ?? GENESIS_HASH;
-      const hash = computeEventHash(prevHash, { actor: input.actor, type: input.type, payload, at });
+      const hash = computeEventHash(prevHash, {
+        actor: input.actor,
+        type: input.type,
+        payload,
+        at,
+      });
 
       const inserted = await client.query<{ seq: string }>(
         `INSERT INTO event_log (actor, type, payload, prev_hash, hash, at)
@@ -76,10 +82,17 @@ export class PostgresEventLog implements EventLog {
          RETURNING seq`,
         [input.actor, input.type, JSON.stringify(payload), prevHash, hash, at],
       );
+      const seq = Number(inserted.rows[0]?.seq ?? 0);
+      // The tip moves with the append, in the same transaction, so it always names the real head.
+      await client.query(
+        `INSERT INTO event_log_tip (id, seq, hash) VALUES (1, $1, $2)
+         ON CONFLICT (id) DO UPDATE SET seq = EXCLUDED.seq, hash = EXCLUDED.hash`,
+        [seq, hash],
+      );
 
       await client.query('COMMIT');
       return {
-        seq: Number(inserted.rows[0]?.seq ?? 0),
+        seq,
         actor: input.actor,
         type: input.type,
         payload,
@@ -147,16 +160,27 @@ export class PostgresEventLog implements EventLog {
     // entirely (R59). A single SELECT is one consistent snapshot, so appends during the read cannot
     // produce a false verdict. The trade-off is memory: the chain is held in full.
     //
-    // The same snapshot also carries the high-water mark (`max(seq)` in this very statement), which is
+    // The same snapshot also carries the tip recorded by every append (`event_log_tip`), which is
     // passed as the anchor. Without it a deleted tail would still verify — the remaining rows form a
-    // valid prefix. Reading the mark in the same statement keeps the anchor consistent with the rows.
-    const result = await this.pool.query<EventRow & { high_water: string | null }>(
+    // valid prefix — and `max(seq)` cannot stand in for it, because deleting the tail lowers it too.
+    // Reading the tip in the same statement keeps the anchor consistent with the rows.
+    const result = await this.pool.query<
+      EventRow & { tip_seq: string | null; tip_hash: string | null }
+    >(
       `SELECT seq, actor, type, payload, prev_hash, hash, at,
-              (SELECT max(seq) FROM event_log) AS high_water
+              (SELECT seq FROM event_log_tip WHERE id = 1) AS tip_seq,
+              (SELECT hash FROM event_log_tip WHERE id = 1) AS tip_hash
          FROM event_log ORDER BY seq ASC`,
     );
     const events = result.rows.map((row) => toChainedEvent(row));
-    const highWater = result.rows[0]?.high_water ?? null;
-    return highWater === null ? verifyChain(events) : verifyChain(events, { lastSeq: Number(highWater) });
+    const first = result.rows[0];
+    if (first === undefined) {
+      return verifyChain(events);
+    }
+    // Rows without a tip means the tip itself was removed: that is tampering, not "unanchored".
+    if (first.tip_seq === null || first.tip_hash === null) {
+      return { valid: false, brokenAtSeq: null };
+    }
+    return verifyChain(events, { lastSeq: Number(first.tip_seq), lastHash: first.tip_hash });
   }
 }

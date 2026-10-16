@@ -42,6 +42,19 @@ function fakeRedis(): Redis {
 }
 
 describe('consecutive failure breaker', () => {
+  it('lets one probe through while tripped, and a success closes it', async () => {
+    const breaker = new ConsecutiveFailureBreaker(fakeRedis(), { threshold: 1 });
+    await breaker.failed('run');
+    expect(await breaker.tripped('run')).toBe(true);
+
+    expect(await breaker.claimProbe('run')).toBe(true);
+    expect(await breaker.claimProbe('run')).toBe(false);
+
+    await breaker.succeeded('run');
+    expect(await breaker.tripped('run')).toBe(false);
+    expect(await breaker.claimProbe('run')).toBe(true);
+  });
+
   it('short-circuits only the tripped job name, so unrelated jobs still process', async () => {
     const breaker = new ConsecutiveFailureBreaker(fakeRedis(), { threshold: 3 });
     expect(await breaker.failed('bad')).toBeNull();
