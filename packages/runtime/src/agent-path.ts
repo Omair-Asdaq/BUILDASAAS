@@ -240,7 +240,7 @@ export interface AgentPathRun {
  * versions that actually ran instead of a copy that drifts when a prompt changes.
  */
 export const AGENT_PATH_PROMPT_VERSIONS = {
-  plan: 'agent-path/plan@3',
+  plan: 'agent-path/plan@4',
   code: 'agent-path/code@4',
   review: 'agent-path/review@2',
   qa: 'agent-path/qa@1',
@@ -422,6 +422,11 @@ export function agentPathPlanPrompt(
     ...sharedPreamble(spec, files, fenceId, lessons),
     '',
     'Decompose this specification into ordered implementation steps.',
+    // Measured failures this targets: a coder that invented a dependency (`knex`) or a framework
+    // layer the repository does not have, and one that added a `.js` copy beside existing TypeScript.
+    'Begin with a "Conventions" section stating what the repository already uses — language and module',
+    'format, the files to change, the test framework, and the packages it declares — and keep every step',
+    'inside those conventions: change the existing files, add no dependency the project does not declare.',
   ].join('\n');
 }
 

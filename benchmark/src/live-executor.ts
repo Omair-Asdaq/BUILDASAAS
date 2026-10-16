@@ -659,7 +659,7 @@ async function runReducedPath(deps: {
   const plan = await deps.coder.complete({
     tier: 'L',
     temperature: 0,
-    promptVersion: 'benchmark/reduced-plan@3',
+    promptVersion: 'benchmark/reduced-plan@4',
     prompt: agentPathPlanPrompt(deps.spec, files, fenceId),
   });
   deps.stageWallClockMs.plan = deps.now() - planStarted;
