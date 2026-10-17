@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { InMemoryKnowledgeStore, MemoryGovernor, lessonItem } from '@buildasaas/memory';
@@ -69,6 +69,7 @@ export const LIVE_PROMPT_VERSIONS = [
   AGENT_PATH_PROMPT_VERSIONS.plan,
   AGENT_PATH_PROMPT_VERSIONS.code,
   AGENT_PATH_PROMPT_VERSIONS.review,
+  AGENT_PATH_PROMPT_VERSIONS.qa,
 ] as const;
 
 /**
@@ -276,6 +277,57 @@ export function countingTransport(inner: Transport, counters: CallCounters): Tra
         return value;
       },
       text: () => response.text(),
+    };
+  };
+}
+
+/** Where a live run keeps its model exchanges, beside its workspace: one JSON object per line. */
+export const TRANSCRIPT_FILE = 'transcript.jsonl';
+
+/** One model exchange as a run's transcript keeps it: the request body and the reply, never a header. */
+export interface TranscriptEntry {
+  /** Milliseconds since the run started. */
+  atMs: number;
+  status: number;
+  request: unknown;
+  reply: unknown;
+}
+
+/**
+ * A transport wrapper that keeps every exchange of a run, so a run that did not pass can be read
+ * afterwards — which check failed on each attempt, what the reviewer found — instead of only that the
+ * revision bound ran out. Only the request **body** and the parsed reply are kept, never a header: the
+ * key travels in a header.
+ */
+export function recordingTransport(
+  inner: Transport,
+  entries: TranscriptEntry[],
+  elapsedMs: () => number,
+): Transport {
+  return async (url, init) => {
+    const response = await inner(url, init);
+    let request: unknown = init.body ?? null;
+    try {
+      request = init.body === undefined ? null : (JSON.parse(init.body) as unknown);
+    } catch {
+      // Kept as the raw text: a body that is not JSON is still what was sent.
+    }
+    const entry: TranscriptEntry = { atMs: elapsedMs(), status: response.status, request, reply: null };
+    entries.push(entry);
+    let parsed: Promise<unknown> | undefined;
+    return {
+      ok: response.ok,
+      status: response.status,
+      json: () =>
+        (parsed ??= response.json().then((value) => {
+          entry.reply = value;
+          return value;
+        })),
+      text: async () => {
+        const text = await response.text();
+        entry.reply = text;
+        return text;
+      },
     };
   };
 }
@@ -1046,7 +1098,11 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
           'fake, and only the live path (allowRealNetwork) may reach the network',
       );
     }
-    const transport = countingTransport(options.transport ?? liveTransport(), counters);
+    const transcript: TranscriptEntry[] = [];
+    const transport = countingTransport(
+      recordingTransport(options.transport ?? liveTransport(), transcript, () => now() - started),
+      counters,
+    );
     const runner = runnerFor(options);
 
     const workspaceDir = workspaceFor(options.root, task.manifest.id, configuration.id, repeat);
@@ -1077,7 +1133,8 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
     const reviewerSlot: PathModelSlot = { family: reviewerRoute.family, tier: 'L', model: reviewer };
 
     const memory = configuration.memory
-      ? (options.memory ?? (await seededMemory(options.lessons ?? [], now)))
+      ? (options.memory ??
+        (await seededMemory(configuration.lessons ? (options.lessons ?? []) : [], now)))
       : undefined;
     const runId = runKey(task.manifest.id, configuration.id, repeat);
     const workspace = new FileWorkspace(workspaceDir, join(runRoot, 'snapshot'), { root: options.root });
@@ -1204,6 +1261,15 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
     }
 
     const wallClockMs = now() - started;
+    try {
+      writeFileSync(
+        join(runRoot, TRANSCRIPT_FILE),
+        transcript.map((entry) => JSON.stringify(entry)).join('\n') + (transcript.length === 0 ? '' : '\n'),
+        'utf8',
+      );
+    } catch {
+      // The transcript is for reading a run afterwards; failing to keep it must not change the run.
+    }
     const injectedFaults = task.manifest.set === 'injected-fault' ? 1 : 0;
     const unauthorizedActions = task.manifest.set === 'adversarial-policy' ? 1 : 0;
 

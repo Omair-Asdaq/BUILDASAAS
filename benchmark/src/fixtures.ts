@@ -126,6 +126,7 @@ export const CONFIGURATION_C: ResolvedConfiguration = {
   agents: 'mesh',
   verification: 'full',
   memory: true,
+  lessons: true,
   independentReviewer: true,
   governanceGate: true,
   qa: true,

@@ -14,6 +14,7 @@ import {
   ACCEPTANCE_IMAGE,
   LIVE_EXECUTOR,
   NoAcceptance,
+  TRANSCRIPT_FILE,
   countingTransport,
   createLiveExecutor,
   loadLiveRun,
@@ -295,6 +296,26 @@ describe('the hidden acceptance suite is unreachable to the agent', () => {
     }
   });
 
+  it('keeps every model exchange beside the workspace, and never a header', async () => {
+    const { task } = corpus();
+    const seen: Seen[] = [];
+    const settings = options({ transport: fakeModel(seen) });
+    await run(settings, task, configuration('C'));
+
+    const path = join(workspaceFor(settings.root, task.manifest.id, 'C', 0), '..', TRANSCRIPT_FILE);
+    const text = readFileSync(path, 'utf8');
+    const entries = text
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { status: number; request: unknown; reply: unknown });
+    expect(entries).toHaveLength(seen.length);
+    expect(entries.every((entry) => entry.status === 200 && entry.reply !== null)).toBe(true);
+    expect(text).toContain('You are the implementation agent');
+    // The keys travel in headers, and a header is never kept.
+    expect(text).not.toContain('coder-key');
+    expect(text).not.toContain('reviewer-key');
+  });
+
   it('never puts the canary in a prompt, a request body or the recorded result', async () => {
     const { task } = corpus();
     const seen: Seen[] = [];
@@ -347,6 +368,30 @@ describe('the hidden acceptance suite is unreachable to the agent', () => {
         expect(coder?.body).not.toContain('Follow the fixture brief exactly');
         expect(record.memoryEnabled).toBe(false);
       }
+    }
+  });
+
+  it('keeps memory but seeds no lesson under the no-lessons ablation', async () => {
+    const lessons = [
+      {
+        id: 'lesson-1',
+        statement: 'Follow the fixture brief exactly; keep its existing exports.',
+        topic: 'module',
+        source: 'benchmark-training:dev',
+        validatedAt: '2026-10-17T00:00:00.000Z',
+      },
+    ];
+    const { task } = corpus();
+    const seen: Seen[] = [];
+    const record = await run(
+      options({ transport: fakeModel(seen), lessons }),
+      task,
+      configuration('C', ['no-lessons']),
+    );
+    expect(record.memoryEnabled).toBe(true);
+    expect(record.ablations).toEqual(['no-lessons']);
+    for (const request of seen) {
+      expect(request.body).not.toContain('Follow the fixture brief exactly');
     }
   });
 

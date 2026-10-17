@@ -106,7 +106,13 @@ export interface FreezeMarker {
 export const CONFIGURATION_IDS = ['A', 'B', 'C'] as const;
 export type ConfigurationId = (typeof CONFIGURATION_IDS)[number];
 
-export const ABLATION_IDS = ['no-memory', 'no-independent-reviewer', 'no-governance-gate', 'no-qa'] as const;
+export const ABLATION_IDS = [
+  'no-memory',
+  'no-lessons',
+  'no-independent-reviewer',
+  'no-governance-gate',
+  'no-qa',
+] as const;
 export type AblationId = (typeof ABLATION_IDS)[number];
 
 /** A configuration after its ablations have been resolved, with every switch explicit. */
@@ -116,6 +122,12 @@ export interface ResolvedConfiguration {
   agents: 'single' | 'mesh';
   verification: 'none' | 'test-execution' | 'full';
   memory: boolean;
+  /**
+   * Memory is seeded with the frozen, dev-validated lessons (C only). Apart from `memory`, so the lessons'
+   * effect can be told from memory's own (a run's rejected revisions read back): `no-lessons` keeps memory
+   * and drops the lessons.
+   */
+  lessons: boolean;
   independentReviewer: boolean;
   governanceGate: boolean;
   /** The QA specialist writes spec-derived tests before the coder starts (C only). */

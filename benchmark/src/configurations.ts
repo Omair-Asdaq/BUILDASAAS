@@ -24,6 +24,7 @@ const BASELINES: Readonly<Record<ConfigurationId, Omit<ResolvedConfiguration, 'a
     agents: 'single',
     verification: 'none',
     memory: false,
+    lessons: false,
     independentReviewer: false,
     governanceGate: false,
     qa: false,
@@ -34,6 +35,7 @@ const BASELINES: Readonly<Record<ConfigurationId, Omit<ResolvedConfiguration, 'a
     agents: 'single',
     verification: 'test-execution',
     memory: false,
+    lessons: false,
     independentReviewer: false,
     governanceGate: false,
     qa: false,
@@ -44,6 +46,7 @@ const BASELINES: Readonly<Record<ConfigurationId, Omit<ResolvedConfiguration, 'a
     agents: 'mesh',
     verification: 'full',
     memory: true,
+    lessons: true,
     independentReviewer: true,
     governanceGate: true,
     qa: true,
@@ -103,6 +106,10 @@ export function resolveConfiguration(request: ResolveRequest): ResolvedConfigura
     if (ablation === 'no-memory') {
       resolved.memory = false;
       log.push('ablation applied: no-memory (memory on -> off)');
+    }
+    if (ablation === 'no-lessons') {
+      resolved.lessons = false;
+      log.push('ablation applied: no-lessons (memory keeps the run\'s own record; no frozen lesson is seeded)');
     }
     if (ablation === 'no-independent-reviewer') {
       resolved.independentReviewer = false;

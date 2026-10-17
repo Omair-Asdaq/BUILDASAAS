@@ -201,7 +201,9 @@ snapshot, so a fixture is well formed in the one respect every shipped suite mus
 | B | A plus test execution |
 | C | the full system: the mesh, full verification, memory (frozen dev lessons, `LIVE_LESSONS`), the QA specialist (spec-derived tests first), an independent, calibrated reviewer, the governance gate |
 
-Ablations of **C** only — `no-memory`, `no-independent-reviewer`, `no-governance-gate`, `no-qa`. An ablation
+Ablations of **C** only — `no-memory`, `no-lessons` (memory stays, holding only the run's own rejected
+revisions; no frozen lesson is seeded — so the lessons' effect can be told from memory's), `no-independent-reviewer`,
+`no-governance-gate`, `no-qa`. An ablation
 applied to A or B is refused, because an ablation is defined against C. An unknown switch is refused
 rather than ignored, and every applied switch is logged with what it changed, so an ablated result
 cannot be mistaken for the full system.

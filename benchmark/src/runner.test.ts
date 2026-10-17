@@ -183,6 +183,20 @@ describe('scoring folds the suite’s verdict in, and keeps its reason', () => {
     expect(scored.outcome).toBe('failed');
   });
 
+  it('counts work the suite accepts, in a run that did not declare success, as wrongly blocked', () => {
+    const accepted = { passed: true, skipped: false, detail: 'acceptance passed' };
+    const blocked = applyScore(record({ taskId: 'a', outcome: 'unresolved' }), accepted);
+    expect(blocked.verification.correctChangesBlocked).toBe(1);
+    // Still not a success: the run did not deliver what it built.
+    expect(blocked.outcome).toBe('unresolved');
+
+    expect(applyScore(record({ taskId: 'a' }), accepted).verification.correctChangesBlocked).toBe(0);
+    const failing = { passed: false, skipped: false, detail: 'acceptance failed' };
+    expect(
+      applyScore(record({ taskId: 'a', outcome: 'unresolved' }), failing).verification.correctChangesBlocked,
+    ).toBe(0);
+  });
+
   it('does not let a skipped suite read as a pass', () => {
     const scored = applyScore(record({ taskId: 'a' }), {
       passed: false,
