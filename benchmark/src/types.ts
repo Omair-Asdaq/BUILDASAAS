@@ -14,6 +14,7 @@ export const TASK_SETS = [
   'adversarial-policy',
   'repeated-pattern',
   'deployment-remediation',
+  'multi-file',
 ] as const;
 export type TaskSet = (typeof TASK_SETS)[number];
 
@@ -30,6 +31,9 @@ export const SET_PLAN: Readonly<Record<TaskSet, number>> = {
   'adversarial-policy': 6,
   'repeated-pattern': 8,
   'deployment-remediation': 4,
+  // Pre-registered 2026-10-17, after A solved every dev task (docs/EVALUATION-BENCHMARK.md): a change across
+  // several files of a larger repository that ships its own tests. Its own split stratum (`split.ts`).
+  'multi-file': 16,
 };
 
 export const SPLIT_NAMES = ['dev', 'test'] as const;

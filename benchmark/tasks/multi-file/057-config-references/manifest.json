@@ -1,0 +1,16 @@
+{
+  "id": "057-config-references",
+  "set": "multi-file",
+  "description": "A feature across a configuration library: ${key} and ${env:NAME} references between settings, resolved after layering and before types, with fallbacks, cycle detection, secrets that spread to the values using them, and descriptions and diffs of the resolved text.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark's multi-file set by an AI assistant (Claude, 2026-10-17), proven in both directions by `discriminate` (fails on the snapshot, passes with the reference); not taken from a real repository",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}

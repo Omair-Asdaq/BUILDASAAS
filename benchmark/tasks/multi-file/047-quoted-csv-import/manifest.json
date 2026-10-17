@@ -1,0 +1,16 @@
+{
+  "id": "047-quoted-csv-import",
+  "set": "multi-file",
+  "description": "A feature across a CRM contact importer: quoted CSV fields (commas, quotes and line breaks inside), physical line numbers in the error report, a notes column, and an error download that stays valid CSV.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark's multi-file set by an AI assistant (Claude, 2026-10-17), proven in both directions by `discriminate` (fails on the snapshot, passes with the reference); not taken from a real repository",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}

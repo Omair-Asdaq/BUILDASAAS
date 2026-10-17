@@ -95,6 +95,24 @@ describe('the split is a deterministic function of the seed and the ids', () => 
   });
 });
 
+describe('a separate stratum never moves an existing task', () => {
+  it('splits the multi-file set among itself and leaves every other assignment as it was', () => {
+    const before = computeSplit(corpus(singles(20)));
+    const added: TaskFixtureInput[] = Array.from({ length: 16 }, (_, index) => ({
+      id: `9${String(index).padStart(2, '0')}-multi`,
+      set: 'multi-file',
+    }));
+    const after = computeSplit(corpus([...singles(20), ...added]));
+
+    const core = (ids: readonly string[]): string[] => ids.filter((id) => !id.endsWith('-multi'));
+    expect(core(after.dev)).toEqual(before.dev);
+    expect(core(after.test)).toEqual(before.test);
+    // Within its own stratum, the same rule: round(0.3 × 16) = 5 dev units.
+    expect(after.dev.filter((id) => id.endsWith('-multi'))).toHaveLength(5);
+    expect(after.test.filter((id) => id.endsWith('-multi'))).toHaveLength(11);
+  });
+});
+
 describe('a recorded split is verified, not trusted', () => {
   const tasks = corpus([
     ...singles(4),

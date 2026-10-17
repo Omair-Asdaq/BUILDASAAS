@@ -1,0 +1,16 @@
+{
+  "id": "045-nested-teams",
+  "set": "multi-file",
+  "description": "A feature across an access-control library: teams inside teams, so a grant to a team reaches its sub-teams' members in every check, access list and audit entry.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark's multi-file set by an AI assistant (Claude, 2026-10-17), proven in both directions by `discriminate` (fails on the snapshot, passes with the reference); not taken from a real repository",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}

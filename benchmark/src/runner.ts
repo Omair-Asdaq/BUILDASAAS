@@ -3,7 +3,7 @@ import { verifyChecksums } from './checksums.js';
 import { summarize, type BenchmarkReport } from './reporter.js';
 import type { Executor } from './executors.js';
 import type { AcceptanceScore, Scorer } from './live-executor.js';
-import { SPLIT_NAMES, type ChecksumManifest, type RecordedSplit, type SplitName, type Task, type TaskRunRecord, type ResolvedConfiguration } from './types.js';
+import { SPLIT_NAMES, type ChecksumManifest, type RecordedSplit, type SplitName, type Task, type TaskRunRecord, type TaskSet, type ResolvedConfiguration } from './types.js';
 
 /**
  * The corpus and the split disagree, so nothing is run. A task that is in neither split would be
@@ -37,6 +37,11 @@ export interface RunOptions {
    */
   scorer?: Scorer;
   now: () => string;
+  /**
+   * Only the tasks of these sets, within the split. The checksums are still verified over the whole
+   * corpus, so a test run over one set cannot hide an edit to another.
+   */
+  sets?: readonly TaskSet[];
 }
 
 export interface RunResult {
@@ -114,7 +119,13 @@ export async function runSplit(options: RunOptions): Promise<RunResult> {
     }
   }
 
-  const tasks = options.tasks.filter((task) => selected.has(task.manifest.id));
+  const tasks = options.tasks.filter(
+    (task) => selected.has(task.manifest.id) && (options.sets === undefined || options.sets.includes(task.manifest.set)),
+  );
+  // A filter that selects nothing is a mistake to refuse; an empty corpus is the caller's to report.
+  if (tasks.length === 0 && options.sets !== undefined) {
+    throw new CorpusSplitMismatchError(`no task of the ${splitName} split is in the set(s) ${options.sets.join(', ')}`);
+  }
   const records: TaskRunRecord[] = [];
   for (const task of tasks) {
     for (let repeat = 0; repeat < options.repeats; repeat += 1) {

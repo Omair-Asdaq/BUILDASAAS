@@ -1,0 +1,12 @@
+export { SearchAnalytics, type QueryCount } from './analytics.js';
+export { ArticleStore, type Article } from './documents.js';
+export { tagFacets, type Facet } from './facets.js';
+export { snippet } from './highlight.js';
+export { FIELDS, InvertedIndex, type Field, type FieldCounts } from './inverted-index.js';
+export { pageInfo, type PageInfo } from './paginate.js';
+export { parseQuery, positiveTerms, type Query } from './query.js';
+export { TITLE_WEIGHT, byScore, scoreArticle } from './ranking.js';
+export { SearchEngine, type SearchOptions, type SearchPage, type SearchResult } from './search.js';
+export { stem } from './stemmer.js';
+export { editDistance, suggestTerm } from './suggest.js';
+export { normalizeWord, termsOf, tokenize, type Token } from './tokenizer.js';

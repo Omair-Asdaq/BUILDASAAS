@@ -21,7 +21,8 @@ export type LintRule =
   | 'secret-like-string'
   | 'duplicate-id'
   | 'pattern-pair-split'
-  | 'suite-without-snapshot-import';
+  | 'suite-without-snapshot-import'
+  | 'multi-file-below-rule';
 
 export interface LintProblem {
   rule: LintRule;
@@ -103,6 +104,70 @@ function firstSubstantialLine(text: string): string | null {
     }
   }
   return null;
+}
+
+/**
+ * The pre-registered design rule of the `multi-file` set, as far as files can show it: a larger repository,
+ * a change across several of its files, and tests of its own. The brief and the hidden suite are checked
+ * by reading them and by `discriminate`; these are the counts.
+ */
+export const MULTI_FILE_RULE = {
+  minSourceFiles: 8,
+  minSourceLines: 500,
+  minChangedFiles: 3,
+  minVisibleTests: 10,
+} as const;
+
+/** A TypeScript source file: not a test, a hidden suite or a declaration file. */
+function isSource(file: string): boolean {
+  return file.endsWith('.ts') && !/\.(test|acceptance|d)\.ts$/.test(file);
+}
+
+const normalized = (text: string | null): string | null => (text === null ? null : text.replace(/\r\n/g, '\n'));
+
+/** Every way a `multi-file` task falls short of the rule; empty when it meets it. */
+export function multiFileShortfalls(taskDir: string, snapshotDir: string): string[] {
+  const snapshotFiles = filesUnder(snapshotDir);
+  const sources = snapshotFiles.filter(isSource);
+  const lines = sources.reduce(
+    (total, file) => total + (readText(file) ?? '').split(/\r?\n/).filter((line) => line.trim() !== '').length,
+    0,
+  );
+  const tests = snapshotFiles
+    .filter((file) => file.endsWith('.test.ts'))
+    .reduce((total, file) => total + ((readText(file) ?? '').match(/\b(?:it|test)\(/g) ?? []).length, 0);
+  const referenceDir = join(taskDir, 'reference');
+  const changed = filesUnder(referenceDir)
+    .filter(isSource)
+    .filter((file) => normalized(readText(join(snapshotDir, relative(referenceDir, file)))) !== normalized(readText(file)))
+    .length;
+
+  const shortfalls: string[] = [];
+  if (sources.length < MULTI_FILE_RULE.minSourceFiles) {
+    shortfalls.push(
+      `the snapshot has ${String(sources.length)} source file(s) outside its tests; the rule asks for ` +
+        `at least ${String(MULTI_FILE_RULE.minSourceFiles)}`,
+    );
+  }
+  if (lines < MULTI_FILE_RULE.minSourceLines) {
+    shortfalls.push(
+      `the snapshot's source files hold ${String(lines)} non-blank line(s); the rule asks for at least ` +
+        String(MULTI_FILE_RULE.minSourceLines),
+    );
+  }
+  if (changed < MULTI_FILE_RULE.minChangedFiles) {
+    shortfalls.push(
+      `the reference changes or adds ${String(changed)} source file(s); the rule asks for at least ` +
+        String(MULTI_FILE_RULE.minChangedFiles),
+    );
+  }
+  if (tests < MULTI_FILE_RULE.minVisibleTests) {
+    shortfalls.push(
+      `the snapshot's own *.test.ts files hold ${String(tests)} test(s); the rule asks for at least ` +
+        String(MULTI_FILE_RULE.minVisibleTests),
+    );
+  }
+  return shortfalls;
 }
 
 interface RawManifest {
@@ -284,6 +349,12 @@ export function lintCorpus(root: string, options: { split?: { dev: readonly stri
               detail: `a credential-like string in ${relative(dir, file).split(sep).join('/')} is not marked as a fake`,
             });
           }
+        }
+      }
+
+      if (set === 'multi-file' && snapshotContained) {
+        for (const detail of multiFileShortfalls(dir, snapshotDir)) {
+          problems.push({ rule: 'multi-file-below-rule', taskId: id, detail });
         }
       }
 

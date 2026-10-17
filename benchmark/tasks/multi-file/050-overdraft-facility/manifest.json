@@ -1,0 +1,16 @@
+{
+  "id": "050-overdraft-facility",
+  "set": "multi-file",
+  "description": "A feature across an event-sourced ledger: an overdraft facility, recorded as an event and honoured by the commands, the replayed state, the projections and the statement.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark's multi-file set by an AI assistant (Claude, 2026-10-17), proven in both directions by `discriminate` (fails on the snapshot, passes with the reference); not taken from a real repository",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}

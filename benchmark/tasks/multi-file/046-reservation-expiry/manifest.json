@@ -1,0 +1,16 @@
+{
+  "id": "046-reservation-expiry",
+  "set": "multi-file",
+  "description": "A feature across an inventory service: cart reservations hold stock for a limited time, then expire everywhere the stock is counted.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark's multi-file set by an AI assistant (Claude, 2026-10-17), proven in both directions by `discriminate` (fails on the snapshot, passes with the reference); not taken from a real repository",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}

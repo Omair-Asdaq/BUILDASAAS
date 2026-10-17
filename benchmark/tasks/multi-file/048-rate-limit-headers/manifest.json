@@ -1,0 +1,16 @@
+{
+  "id": "048-rate-limit-headers",
+  "set": "multi-file",
+  "description": "A feature across an API gateway: rate-limit headers on every response a valid key gets (cache hits and 404s included), Retry-After on 429, and per-account contract limits.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark's multi-file set by an AI assistant (Claude, 2026-10-17), proven in both directions by `discriminate` (fails on the snapshot, passes with the reference); not taken from a real repository",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}

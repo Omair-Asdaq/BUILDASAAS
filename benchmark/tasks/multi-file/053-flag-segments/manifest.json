@@ -1,0 +1,16 @@
+{
+  "id": "053-flag-segments",
+  "set": "multi-file",
+  "description": "A feature across a feature-flag service: reusable segments that targeting rules can name, honoured by validation, evaluation, the cache, explanations, the audit log and export/import.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark's multi-file set by an AI assistant (Claude, 2026-10-17), proven in both directions by `discriminate` (fails on the snapshot, passes with the reference); not taken from a real repository",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}

@@ -1,0 +1,16 @@
+{
+  "id": "058-method-not-allowed",
+  "set": "multi-file",
+  "description": "A feature across an HTTP router: 405 with an Allow header built from every route matching the path, HEAD served by GET routes without a body, automatic OPTIONS, all through middleware and mounted routers.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark's multi-file set by an AI assistant (Claude, 2026-10-17), proven in both directions by `discriminate` (fails on the snapshot, passes with the reference); not taken from a real repository",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}

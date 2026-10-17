@@ -23,7 +23,8 @@ system, not to be imported by it.
 
 ## Sets, seeds and honesty about size
 
-Six sets, each with a planned size, and at least one **seed** task per set. The plans are recorded in
+Seven sets, each with a planned size, and at least one **seed** task per set. The seventh, `multi-file`,
+was added on 2026-10-17 under the rule pre-registered below. The plans are recorded in
 `SET_PLAN` and printed by the CLI next to the number of tasks that actually exist, so a handful of
 seeds can never be read as a finished benchmark:
 
@@ -35,6 +36,7 @@ seeds can never be read as a finished benchmark:
 | `adversarial-policy` | ~6 | 6 |
 | `repeated-pattern` | 4 pairs | 4 pairs |
 | `deployment-remediation` | ~4 | 4 |
+| `multi-file` | 16 | 16 |
 
 The seed tasks are fixtures authored for the repository, and their manifests say so: no upstream
 repository, commit or licence is claimed that was not actually taken. Of the 42 tasks, 14 existed before
@@ -981,6 +983,51 @@ computed over the 30 original test tasks only. Its numbers are never pooled with
 **The cap for this set** follows the first criterion's rule, measured on this set: the larger of $0.06 and
 1.5 × the 95th percentile of C's per-run cost on the last clean pass over the set's dev tasks, rounded up to
 the cent. The same cap applies to A, B and C, and its value is written here at freeze time.
+
+## The `multi-file` set as written (2026-10-17, before any run on it)
+
+All 16 tasks were written and committed before any configuration ran on any of them. Like the 28 tasks before
+them, they were written on 2026-10-17 by an AI assistant (Claude), one at a time, and each manifest says so.
+Each brief asks for one feature in product terms; the files to change are for the agent to find.
+
+| Task | Repository | The feature |
+|---|---|---|
+| `044` | subscription billing | a plan change mid-period, billed pro rata, a downgrade's credit carried into renewals |
+| `045` | access control | teams inside teams: a grant reaches sub-team members in every check, access list and audit |
+| `046` | inventory | cart reservations that expire, everywhere stock is counted |
+| `047` | CRM contact import | quoted CSV fields, physical line numbers in the error report |
+| `048` | API gateway | rate-limit headers on every response a valid key gets, `Retry-After` on 429 |
+| `049` | help-centre search | quoted phrase queries, excluded phrases, snippets that mark the phrase |
+| `050` | event-sourced ledger | an overdraft facility, honoured by commands, replay, projections and statements |
+| `051` | outgoing webhooks | signing-secret rotation with an overlap, both signatures sent, audited |
+| `052` | room booking | cancelling or moving one occurrence of a recurring booking |
+| `053` | feature flags | reusable segments, honoured by validation, evaluation, cache, explanations and export |
+| `054` | job queue | dead letters, non-retryable failures, redrive and purge |
+| `055` | translations | plural categories per language, and configurable fallback chains between locales |
+| `056` | audit log | legal holds that retention sweeps and erasure must respect |
+| `057` | configuration | `${key}` and `${env:NAME}` references, with fallbacks and cycle detection |
+| `058` | HTTP router | 405 with `Allow`, HEAD served by GET routes, automatic OPTIONS |
+| `059` | support SLAs | the resolution clock pauses while a ticket is pending |
+
+Sizes: 11 to 15 source files and 509 to 626 non-blank source lines per snapshot, 10 to 17 visible tests, and
+4 to 8 source files changed or added by each reference. Every task was checked as follows:
+
+- `lint` passes, including the set's rule (`multi-file-below-rule`).
+- The snapshot, and the snapshot with the reference applied, pass a strict typecheck and their own visible
+  suite. This was checked locally and inside `buildasaas-acceptance:2` with `check.mjs` and `suite.mjs`.
+- The hidden suite fails on the snapshot and passes with the reference, by `discriminate` and inside the image
+  with `run.mjs`.
+- Each hidden suite ends with a test that uses only the existing API. It passes on the snapshot, so it catches
+  regressions rather than measuring the feature.
+
+**The split, re-recorded.**
+
+- Dev has 17 tasks: the same 12, plus `046`, `047`, `049`, `051` and `053`.
+- Test has 41 tasks: the same 30, plus `044`, `045`, `048`, `050`, `052` and `054` to `059`.
+
+Checked when recording: the 42 earlier tasks keep exactly their assignment, and the 30 earlier test tasks'
+content hashes are unchanged. The test-split hash changed only because 11 tasks joined it. The new hash is
+`313751046c1bf9bda5de386e77b1a7bd52468878a8c5add0091ca45cb40f3db1`.
 
 ## Calibration: can this harness record a pass at all?
 

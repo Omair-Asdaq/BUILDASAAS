@@ -1,0 +1,13 @@
+export { AuditLog, type AuditAction, type AuditEntry } from './audit.js';
+export { EvaluationCache } from './cache.js';
+export { systemClock, type Clock } from './clock.js';
+export { OPERATORS, describeCondition, matches, validateCondition, type Condition, type Operator } from './conditions.js';
+export { exportConfig, parseConfig, type ConfigDocument } from './config.js';
+export { attributeOf, contextKey, type AttributeValue, type EvaluationContext } from './context.js';
+export { FlagError, type FlagErrorCode } from './errors.js';
+export { evaluate, type Evaluation, type Reason, type ReasonKind } from './evaluate.js';
+export { explain } from './explain.js';
+export { ENVIRONMENTS, FlagStore, KEY_PATTERN, newFlag, type Environment, type EnvironmentConfig, type Flag } from './flags.js';
+export { BUCKETS, bucketOf, fnv1a } from './hash.js';
+export { describeServe, pickFromRollout, validateRules, validateServe, type Rollout, type Serve, type TargetingRule } from './rules.js';
+export { FlagService, type NewFlag } from './service.js';

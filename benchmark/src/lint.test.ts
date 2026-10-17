@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -43,6 +43,40 @@ describe('the authoring lint accepts a well-formed task', () => {
     const primary = report.sets.find((set) => set.set === 'primary');
     // A shortfall is a plan, not a defect: one of ten is one of ten.
     expect(primary).toEqual({ set: 'primary', planned: 10, present: 1, shortfall: 9 });
+  });
+});
+
+describe('the multi-file set is held to its pre-registered rule', () => {
+  it('names every count a small multi-file task falls short on', () => {
+    const root = corpusRoot();
+    writeTaskFixture(root, { id: 'small', set: 'multi-file' });
+    const details = lintCorpus(root)
+      .problems.filter((problem) => problem.rule === 'multi-file-below-rule')
+      .map((problem) => problem.detail);
+    expect(details).toHaveLength(4);
+    expect(details.join(' ')).toContain('at least 8');
+    expect(details.join(' ')).toContain('at least 500');
+    expect(details.join(' ')).toContain('at least 3');
+    expect(details.join(' ')).toContain('at least 10');
+  });
+
+  it('accepts a task that meets every count, counting a changed or added file and not an identical one', () => {
+    const root = corpusRoot();
+    const dir = writeTaskFixture(root, { id: 'large', set: 'multi-file' });
+    const body = Array.from({ length: 70 }, (_, line) => `export const v${String(line)} = ${String(line)};`).join('\n');
+    for (let file = 0; file < 8; file += 1) {
+      writeFileSync(join(dir, 'snapshot', 'src', `m${String(file)}.ts`), `${body}\n`);
+    }
+    const tests = Array.from({ length: 10 }, (_, n) => `it('t${String(n)}', () => {});`).join('\n');
+    writeFileSync(join(dir, 'snapshot', 'src', 'm.test.ts'), `import { it } from 'vitest';\n${tests}\n`);
+    mkdirSync(join(dir, 'reference', 'src'), { recursive: true });
+    writeFileSync(join(dir, 'reference', 'src', 'm0.ts'), 'export const changed = 1;\n');
+    writeFileSync(join(dir, 'reference', 'src', 'm1.ts'), 'export const changed = 2;\n');
+    writeFileSync(join(dir, 'reference', 'src', 'added.ts'), 'export const added = 3;\n');
+    // Identical to the snapshot's: not a change, so not counted.
+    writeFileSync(join(dir, 'reference', 'src', 'm2.ts'), `${body}\n`);
+
+    expect(rulesFor(root)).not.toContain('multi-file-below-rule');
   });
 });
 

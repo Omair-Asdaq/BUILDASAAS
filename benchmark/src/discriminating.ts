@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { Task } from './types.js';
@@ -54,7 +54,9 @@ export const VITEST_ENTRY = join(REPO_ROOT, 'node_modules', 'vitest', 'vitest.mj
 const LOCAL_VITEST_CONFIG = [
   'export default {',
   "  cacheDir: './.vitest-cache',",
-  "  test: { include: ['**/*.acceptance.ts'] },",
+  // A task's own visible tests (`*.test.ts`) are included so they can be run too; which files run is
+  // always named on the command line, so a hidden suite's run never picks one up.
+  "  test: { include: ['**/*.acceptance.ts', '**/*.test.ts'] },",
   '};',
   '',
 ].join('\n');
@@ -109,6 +111,8 @@ export interface SuiteRequest {
   task: Task;
   /** The score root holding the pristine layout, as `writeScoreRoot` built it. */
   scoreDir: string;
+  /** The test files to run, relative to `scoreDir`; absent means the task's hidden suites. */
+  files?: readonly string[];
 }
 
 export interface SuiteRunner {
@@ -239,7 +243,7 @@ export function localVitestRunner(options: {
   }
   return {
     label: `vitest ${vitestVersion(entry)} (the repository's own, resolved from ${entry})`,
-    run: ({ task, scoreDir }): Promise<SuiteRunResult> => {
+    run: ({ task, scoreDir, files }): Promise<SuiteRunResult> => {
       const configPath = join(scoreDir, 'vitest.config.mjs');
       const reportPath = join(scoreDir, 'vitest-report.json');
       writeFileSync(configPath, LOCAL_VITEST_CONFIG, 'utf8');
@@ -254,7 +258,7 @@ export function localVitestRunner(options: {
           scoreDir,
           '--reporter=json',
           `--outputFile=${reportPath}`,
-          ...task.manifest.acceptance,
+          ...(files ?? task.manifest.acceptance),
         ],
         { cwd: scoreDir, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024 },
       );
@@ -321,6 +325,15 @@ export interface DiscriminationRow {
    */
   referencePasses: boolean | null;
   referenceDetail: string | null;
+  /**
+   * The task's own visible tests (`*.test.ts` in its snapshot): `true` when they pass both on the snapshot
+   * and with the reference applied, `false` when either fails, `null` when the task ships none (or the run
+   * could not be measured). B and C run these during a run (`suite.mjs`), so one that fails on a correct
+   * implementation would block correct work, and one that fails on the snapshot reports a fault before the
+   * agent has done anything.
+   */
+  visiblePasses: boolean | null;
+  visibleDetail: string | null;
 }
 
 export interface DiscriminationReport {
@@ -332,6 +345,32 @@ export interface DiscriminationReport {
   unmeasurable: readonly string[];
   /** Tasks whose shipped reference does not make their own suite pass — a suite nothing can satisfy. */
   unreachable: readonly string[];
+  /** Tasks whose own visible tests fail on the snapshot or with the reference. */
+  brokenVisible: readonly string[];
+}
+
+/** A task's visible tests: every `*.test.ts` in its snapshot, relative to the snapshot, sorted. */
+export function visibleTestsOf(task: Task): string[] {
+  const root = join(task.dir, task.manifest.snapshot);
+  const found: string[] = [];
+  const walk = (dir: string): void => {
+    if (!existsSync(dir)) {
+      return;
+    }
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === 'node_modules' || entry.name.startsWith('.')) {
+        continue;
+      }
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (entry.name.endsWith('.test.ts')) {
+        found.push(relative(root, full).split(sep).join('/'));
+      }
+    }
+  };
+  walk(root);
+  return found.sort();
 }
 
 /**
@@ -427,6 +466,7 @@ async function runOne(options: {
   sourceDir: string;
   withReference: boolean;
   suffix: string;
+  files?: readonly string[];
 }): Promise<SuiteRunResult> {
   const scoreDir = `${pristineScoreDirFor(options.scoreRoot, options.task.manifest.id)}${options.suffix}`;
   writeScoreRoot({ task: options.task, sourceDir: options.sourceDir, scoreDir });
@@ -434,7 +474,19 @@ async function runOne(options: {
   if (reference !== null) {
     overlayDirectory(reference, join(scoreDir, options.task.manifest.snapshot));
   }
-  return options.runner.run({ task: options.task, scoreDir });
+  return options.runner.run({
+    task: options.task,
+    scoreDir,
+    ...(options.files === undefined ? {} : { files: options.files }),
+  });
+}
+
+/** Whether a run of the visible tests passed: `null` when it could not be measured. */
+function visibleVerdict(run: SuiteRunResult): boolean | null {
+  if (run.timedOut || run.infrastructure !== null) {
+    return null;
+  }
+  return run.exitCode === 0;
 }
 
 /**
@@ -478,6 +530,8 @@ export async function runDiscrimination(options: {
         detail: `the pristine score root could not be built or run: ${error instanceof Error ? error.message : String(error)}`,
         referencePasses: null,
         referenceDetail: null,
+        visiblePasses: null,
+        visibleDetail: null,
       });
       continue;
     }
@@ -516,17 +570,55 @@ export async function runDiscrimination(options: {
       }
     }
 
-    rows.push({ taskId: task.manifest.id, exitCode, ...classified, referencePasses, referenceDetail });
+    let visiblePasses: boolean | null = null;
+    let visibleDetail: string | null = null;
+    const visible = visibleTestsOf(task).map((path) => `${task.manifest.snapshot}/${path}`);
+    if (visible.length > 0) {
+      try {
+        const base = { task, runner: options.runner, scoreRoot: options.scoreRoot, sourceDir, files: visible };
+        const onSnapshot = visibleVerdict(await runOne({ ...base, withReference: false, suffix: '-visible' }));
+        const onReference =
+          referenceDirFor(task) === null
+            ? true
+            : visibleVerdict(await runOne({ ...base, withReference: true, suffix: '-visible-reference' }));
+        visiblePasses = onSnapshot === null || onReference === null ? null : onSnapshot && onReference;
+        visibleDetail =
+          visiblePasses === null
+            ? `the ${String(visible.length)} visible test file(s) could not be measured`
+            : visiblePasses
+              ? `its ${String(visible.length)} visible test file(s) pass on the snapshot and with the reference`
+              : `its visible tests FAIL ${onSnapshot ? '' : 'on the snapshot'}${!onSnapshot && !onReference ? ' and ' : ''}${
+                  onReference ? '' : 'with the reference'
+                }`;
+      } catch (error) {
+        visibleDetail = `the visible tests could not be run: ${error instanceof Error ? error.message : String(error)}`;
+      }
+    }
+
+    rows.push({
+      taskId: task.manifest.id,
+      exitCode,
+      ...classified,
+      referencePasses,
+      referenceDetail,
+      visiblePasses,
+      visibleDetail,
+    });
   }
   return {
     runner: options.runner.label,
     rows,
     // `every` over an empty set is vacuously true, which would report a gate that ran nothing as
     // passing. No rows means nothing was measured, so the gate has not passed.
-    ok: rows.length > 0 && rows.every((row) => row.verdict === 'discriminating' && row.referencePasses !== false),
+    ok:
+      rows.length > 0 &&
+      rows.every(
+        (row) => row.verdict === 'discriminating' && row.referencePasses !== false && row.visiblePasses !== false,
+      ),
     nonDiscriminating: rows.filter((row) => row.verdict === 'non-discriminating').map((row) => row.taskId),
     unmeasurable: rows.filter((row) => row.verdict === 'unmeasurable').map((row) => row.taskId),
     unreachable: rows.filter((row) => row.referencePasses === false).map((row) => row.taskId),
+    brokenVisible: rows.filter((row) => row.visiblePasses === false).map((row) => row.taskId),
   };
 }
 
@@ -546,6 +638,9 @@ export function renderDiscrimination(report: DiscriminationReport): string {
     if (row.referenceDetail !== null) {
       lines.push(`          reference: ${row.referenceDetail}`);
     }
+    if (row.visibleDetail !== null) {
+      lines.push(`          visible:   ${row.visibleDetail}`);
+    }
   }
   const discriminating = report.rows.filter((row) => row.verdict === 'discriminating').length;
   const withReference = report.rows.filter((row) => row.referencePasses !== null).length;
@@ -557,6 +652,11 @@ export function renderDiscrimination(report: DiscriminationReport): string {
   lines.push(
     `  ${String(withReference)} of them ship a reference implementation, and ` +
       `${String(report.unreachable.length)} of those fail it`,
+  );
+  const withVisible = report.rows.filter((row) => row.visibleDetail !== null).length;
+  lines.push(
+    `  ${String(withVisible)} ship visible tests of their own, and ${String(report.brokenVisible.length)} of those ` +
+      'fail on the snapshot or with the reference',
   );
   return lines.join('\n');
 }

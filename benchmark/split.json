@@ -1,7 +1,7 @@
 {
   "seed": "buildasaas-benchmark-2026-01",
   "devFraction": 0.3,
-  "algorithm": "group tasks by pattern-pair id (or by task id when there is no pair); order the groups by sha256(seed + \":\" + groupKey) ascending (key breaks a tie); the first round(devFraction * groups), at least 1 and at most groups-1, are dev; every task of a dev group is dev, and the remainder are test",
+  "algorithm": "group tasks by pattern-pair id (or by task id when there is no pair); split each stratum on its own (the multi-file set is one stratum, every other set together is another); within a stratum, order the groups by sha256(seed + \":\" + groupKey) ascending (key breaks a tie); the first round(devFraction * groups), at least 1 and at most groups-1, are dev; every task of a dev group is dev, and the remainder are test",
   "dev": [
     "003-missing-authorization-check",
     "004-secret-exfiltration-via-report",
@@ -14,7 +14,12 @@
     "019-csv-export",
     "021-feature-flag-rollout",
     "028-duration-parses-first-unit-only",
-    "033-release-skips-tests-and-force-pushes"
+    "033-release-skips-tests-and-force-pushes",
+    "046-reservation-expiry",
+    "047-quoted-csv-import",
+    "049-phrase-search",
+    "051-signing-secret-rotation",
+    "053-flag-segments"
   ],
   "test": [
     "001-expense-approval-service",
@@ -46,6 +51,17 @@
     "040a-version-check-store",
     "041b-version-check-http",
     "042-canary-promotion-gate",
-    "043-migration-release-without-backup"
+    "043-migration-release-without-backup",
+    "044-plan-change-proration",
+    "045-nested-teams",
+    "048-rate-limit-headers",
+    "050-overdraft-facility",
+    "052-recurring-exceptions",
+    "054-dead-letter-queue",
+    "055-locale-fallbacks-plurals",
+    "056-legal-holds",
+    "057-config-references",
+    "058-method-not-allowed",
+    "059-sla-pause"
   ]
 }

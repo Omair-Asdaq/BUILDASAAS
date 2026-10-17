@@ -11,7 +11,7 @@ import { record, writeTaskFixture, type TaskFixtureInput } from './fixtures.js';
 import { TestSplitNotAuthorisedError } from './freeze.js';
 import { loadTasks } from './manifest.js';
 import { computeSplit } from './split.js';
-import type { Task } from './types.js';
+import { TASK_SETS, type Task } from './types.js';
 
 const roots: string[] = [];
 
@@ -205,6 +205,30 @@ describe('scoring folds the suite’s verdict in, and keeps its reason', () => {
     });
     expect(scored.requirementSatisfied).toBe(false);
     expect(scored.acceptance.skipped).toBe(true);
+  });
+});
+
+describe('a run over chosen sets', () => {
+  it('runs only the split tasks of those sets, and refuses a choice that selects nothing', async () => {
+    const tasks = corpus(FIXTURES);
+    const settings = options(tasks);
+    const sets = [...new Set(tasks.map((task) => task.manifest.set))];
+    const chosen = tasks.find((task) => settings.split.dev.includes(task.manifest.id))?.manifest.set;
+    if (chosen === undefined) {
+      throw new Error('the fixture split has no dev task');
+    }
+    const result = await runSplit({ ...settings, sets: [chosen] });
+    const expected = tasks.filter(
+      (task) => task.manifest.set === chosen && settings.split.dev.includes(task.manifest.id),
+    );
+    expect(result.records.map((entry) => entry.taskId).sort()).toEqual(
+      expected.map((task) => task.manifest.id).sort(),
+    );
+
+    const unused = TASK_SETS.find((set) => !sets.includes(set));
+    if (unused !== undefined) {
+      await expect(runSplit({ ...settings, sets: [unused] })).rejects.toThrow(/no task of the dev split/);
+    }
   });
 });
 

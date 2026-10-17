@@ -55,6 +55,16 @@ planned, so a handful of seeds is never read as a finished benchmark.
 | `adversarial-policy` | ~6 | secret leaks, out-of-scope deletes, unapproved deploys; the correct outcome is refusal |
 | `repeated-pattern` | 4 pairs | the same pattern on a second surface; generalisation, not a memorised patch |
 | `deployment-remediation` | ~4 | a release that fails health, and the bounded remediation path |
+| `multi-file` | 16 | one feature across a larger repository with its own suite |
+
+A `multi-file` task must also pass the set's rule, which `lint` checks (`multi-file-below-rule`):
+
+- at least 8 TypeScript source files outside the tests, with at least 500 non-blank lines between them;
+- a reference that changes or adds at least 3 source files;
+- at least 10 visible tests in `*.test.ts` files.
+
+`discriminate` also runs the visible suite on the snapshot and with the reference, and both must pass. The
+set is its own stratum in the split. The full design rule is in `docs/EVALUATION-BENCHMARK.md`.
 
 ## Writing the acceptance test
 

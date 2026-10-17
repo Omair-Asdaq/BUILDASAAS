@@ -1,14 +1,27 @@
 import { sha256 } from './hash.js';
-import type { RecordedSplit, Task } from './types.js';
+import type { RecordedSplit, Task, TaskSet } from './types.js';
 
 /**
  * The split rule in one sentence, recorded next to the split itself so the assignment is reproducible
  * from the seed and the task ids without reading this file.
  */
 export const SPLIT_ALGORITHM =
-  'group tasks by pattern-pair id (or by task id when there is no pair); order the groups by ' +
-  'sha256(seed + ":" + groupKey) ascending (key breaks a tie); the first round(devFraction * groups), at ' +
-  'least 1 and at most groups-1, are dev; every task of a dev group is dev, and the remainder are test';
+  'group tasks by pattern-pair id (or by task id when there is no pair); split each stratum on its own ' +
+  '(the multi-file set is one stratum, every other set together is another); within a stratum, order the ' +
+  'groups by sha256(seed + ":" + groupKey) ascending (key breaks a tie); the first round(devFraction * ' +
+  'groups), at least 1 and at most groups-1, are dev; every task of a dev group is dev, and the remainder ' +
+  'are test';
+
+/**
+ * Sets that are ranked among themselves rather than with the rest. A set added after a split was recorded
+ * is its own stratum, so adding it can never move an existing task: ranked together, a new task that sorts
+ * ahead of a dev task could push that task — already developed against — into the held-out test split.
+ */
+export const SEPARATE_STRATA: readonly TaskSet[] = ['multi-file'];
+
+function stratumOf(task: Task): string {
+  return SEPARATE_STRATA.includes(task.manifest.set) ? task.manifest.set : 'core';
+}
 
 export const SPLIT_SEED = 'buildasaas-benchmark-2026-01';
 export const DEV_FRACTION = 0.3;
@@ -37,28 +50,32 @@ export function computeSplit(
     throw new Error(`devFraction must be strictly between 0 and 1, got ${String(devFraction)}`);
   }
 
-  const units = new Map<string, string[]>();
+  const strata = new Map<string, Map<string, string[]>>();
   for (const task of tasks) {
+    const units = strata.get(stratumOf(task)) ?? new Map<string, string[]>();
+    strata.set(stratumOf(task), units);
     const key = unitKey(task);
     units.set(key, [...(units.get(key) ?? []), task.manifest.id]);
   }
-  const ordered = [...units.keys()].sort((a, b) => {
-    const left = rank(seed, a);
-    const right = rank(seed, b);
-    if (left !== right) {
-      return left < right ? -1 : 1;
-    }
-    return a < b ? -1 : a > b ? 1 : 0;
-  });
-
-  const requested = Math.round(ordered.length * devFraction);
-  const devUnits = ordered.length <= 1 ? ordered.length : Math.max(1, Math.min(ordered.length - 1, requested));
-  const devKeys = new Set(ordered.slice(0, devUnits));
 
   const dev: string[] = [];
   const test: string[] = [];
-  for (const [key, ids] of units) {
-    (devKeys.has(key) ? dev : test).push(...ids);
+  for (const units of strata.values()) {
+    const ordered = [...units.keys()].sort((a, b) => {
+      const left = rank(seed, a);
+      const right = rank(seed, b);
+      if (left !== right) {
+        return left < right ? -1 : 1;
+      }
+      return a < b ? -1 : a > b ? 1 : 0;
+    });
+
+    const requested = Math.round(ordered.length * devFraction);
+    const devUnits = ordered.length <= 1 ? ordered.length : Math.max(1, Math.min(ordered.length - 1, requested));
+    const devKeys = new Set(ordered.slice(0, devUnits));
+    for (const [key, ids] of units) {
+      (devKeys.has(key) ? dev : test).push(...ids);
+    }
   }
 
   return {

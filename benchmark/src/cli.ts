@@ -44,7 +44,7 @@ import type { TaskRunRecord } from './types.js';
 import { runHarnessSelfTest } from './self-test.js';
 import { computeSplit, verifySplit } from './split.js';
 import { runTrainingPipeline, type PromptCandidate, type RouteOption } from './training.js';
-import { SET_PLAN, type ConfigurationId, type RecordedSplit, type SplitName, type TaskSet } from './types.js';
+import { SET_PLAN, TASK_SETS, type ConfigurationId, type RecordedSplit, type SplitName, type TaskSet } from './types.js';
 import { liveEnvVerdict, renderLiveEnv, runLiveVerification } from './verify-live.js';
 
 /** `/…/benchmark/dist/cli.js` and `/…/benchmark/src/cli.ts` both resolve to `/…/benchmark`. */
@@ -119,15 +119,15 @@ function usage(): string {
     '  capstone                 one pass through the real agent path, printed as a decision timeline',
     '  calibrate                run the calibration task - can this harness record a pass at all?',
     '  lint                     the authoring lint: hidden tests, provenance, ids, splits',
-    '  discriminate             every hidden suite over the pristine snapshot: a suite that passes measures nothing',
+    '  discriminate [--sets a,b] every hidden suite over the pristine snapshot: a suite that passes measures nothing',
     '  clean [--keep]           housekeep benchmark/.out; --keep reports and removes nothing',
     '  train                    the dev-only training pipeline, over dev traces',
     '  learn --traces <a,b> --confirm-live   draft a lesson per failed dev task, keep it only if the task passes re-run with it',
-    '  compare --left <a.json> --right <c.json> [--criterion 0.40] [--out <file>]   paired per-task difference, bootstrap 95% interval, sign test',
+    '  compare --left <a.json> --right <c.json> [--criterion 0.40] [--sets a,b] [--out <file>]   paired per-task difference, bootstrap 95% interval, sign test',
     '  self-test                run the harness self-test; exit 1 on any failure',
     '  verify-live              report what a live run would do here, and prove the wiring with a fake model',
     '',
-    'run flags: --split dev|test  --config A|B|C  --ablations a,b  --environment sandbox|real',
+    'run flags: --split dev|test  --config A|B|C  --ablations a,b  --environment sandbox|real  --sets a,b',
     '           --repeats <n>  --executor synthetic|replay:<file>|live  --out <dir>  --confirm-test',
     '           --confirm-live (required with --executor live, and LIVE_MODEL=1 in the environment)',
     'calibrate flags: --config A|B|C  --ablations a,b  --environment sandbox|real  --out <dir>',
@@ -259,7 +259,15 @@ async function commandRun(root: string, flags: Map<string, string>): Promise<num
   const tasks = loadTasks(root);
   const split = readJsonFile<RecordedSplit>(join(root, SPLIT_FILE));
   const checksums = existsSync(join(root, CHECKSUMS_FILE)) ? readJsonFile<Parameters<typeof verifyChecksums>[0]>(join(root, CHECKSUMS_FILE)) : null;
-  const selected = splitName === 'test' ? split.test : split.dev;
+  const onlySets = parseSets(flags);
+  if (onlySets === null) {
+    console.error(`run refused — --sets must name sets from: ${TASK_SETS.join(', ')}`);
+    return 1;
+  }
+  const setOf = new Map(tasks.map((task) => [task.manifest.id, task.manifest.set]));
+  const selected = (splitName === 'test' ? split.test : split.dev).filter(
+    (id) => onlySets === undefined || onlySets.includes(setOf.get(id) as TaskSet),
+  );
   const sets = [...new Set(tasks.filter((task) => selected.includes(task.manifest.id)).map((task) => task.manifest.set))] as TaskSet[];
 
   const configuration = resolveConfiguration({
@@ -345,6 +353,7 @@ async function commandRun(root: string, flags: Map<string, string>): Promise<num
     confirmed: flags.get('confirm-test') === 'true',
     checksums,
     now: () => new Date().toISOString(),
+    ...(onlySets === undefined ? {} : { sets: onlySets }),
   });
 
   if (pass !== null) {
@@ -771,7 +780,15 @@ async function commandDiscriminate(root: string, flags: Map<string, string>): Pr
     return 1;
   }
   const scoreRoot = flags.get('score-root') ?? join(root, '.out', 'discriminate');
-  const tasks = [...loadTasks(root), ...loadCalibrationTasks(root)];
+  const onlySets = parseSets(flags);
+  if (onlySets === null) {
+    console.error(`discriminate refused — --sets must name sets from: ${TASK_SETS.join(', ')}`);
+    return 1;
+  }
+  const tasks =
+    onlySets === undefined
+      ? [...loadTasks(root), ...loadCalibrationTasks(root)]
+      : loadTasks(root).filter((task) => onlySets.includes(task.manifest.set));
   const runner = localVitestRunner({ scoreRoot, timeoutMs });
   const report = await runDiscrimination({ tasks, scoreRoot, runner });
   console.log(renderDiscrimination(report));
@@ -793,6 +810,13 @@ async function commandDiscriminate(root: string, flags: Map<string, string>): Pr
         `own task’s reference implementation, so no run can satisfy them: ${report.unreachable.join(', ')}`,
     );
   }
+  if (report.brokenVisible.length > 0) {
+    console.error(
+      `benchmark discriminate FAILED — ${String(report.brokenVisible.length)} task(s) ship visible tests that ` +
+        `fail on the snapshot or with the reference, so the suite check would block correct work: ` +
+        report.brokenVisible.join(', '),
+    );
+  }
   if (!report.ok) {
     return 1;
   }
@@ -801,6 +825,22 @@ async function commandDiscriminate(root: string, flags: Map<string, string>): Pr
       'evidence that a run changed something.',
   );
   return 0;
+}
+
+/**
+ * `--sets a,b`: `undefined` when absent, `null` when it names a set that does not exist (or none), so a typo
+ * is refused rather than silently selecting nothing — or, worse, everything.
+ */
+function parseSets(flags: Map<string, string>): readonly TaskSet[] | undefined | null {
+  const raw = flags.get('sets');
+  if (raw === undefined) {
+    return undefined;
+  }
+  const named = raw
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => part !== '');
+  return named.length > 0 && named.every((set) => TASK_SETS.includes(set as TaskSet)) ? (named as TaskSet[]) : null;
 }
 
 /**
@@ -815,11 +855,19 @@ function commandCompare(flags: Map<string, string>): number {
     console.error('compare refused — pass --left <results.json>[,...] and --right <results.json>[,...]');
     return 1;
   }
+  const onlySets = parseSets(flags);
+  if (onlySets === null) {
+    console.error(`compare refused — --sets must name sets from: ${TASK_SETS.join(', ')}`);
+    return 1;
+  }
+  // A criterion stated over some sets is computed over exactly those: the first pre-registered criterion
+  // never pools the multi-file set's records with its own.
   const load = (paths: string): TaskRunRecord[] =>
     paths
       .split(',')
       .filter((path) => path.trim() !== '')
-      .flatMap((path) => readJsonFile<TaskRunRecord[]>(resolve(path.trim())));
+      .flatMap((path) => readJsonFile<TaskRunRecord[]>(resolve(path.trim())))
+      .filter((record) => onlySets === undefined || onlySets.includes(record.taskSet));
   const criterion = flags.has('criterion') ? Number(flags.get('criterion')) : null;
   if (criterion !== null && !Number.isFinite(criterion)) {
     console.error('compare refused — --criterion must be a number (0.40 is forty percentage points)');
