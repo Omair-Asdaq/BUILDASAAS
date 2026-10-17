@@ -1,0 +1,16 @@
+{
+  "id": "068-warehouse-allocation",
+  "set": "large-repo",
+  "description": "A feature across a warehouse management system: an allocation engine (eligibility by holds, expiry and customer shelf life, FEFO/FIFO rotation, whole-case preference, priority-ordered batches, ship-complete orders, splitting across warehouses, and releasing reservations when stock comes up short) where today's allocation is greedy.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark's large-repo set by an AI assistant (Claude, 2026-10-18), proven in both directions by `discriminate` (fails on the snapshot, passes with the reference); not taken from a real repository",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}
