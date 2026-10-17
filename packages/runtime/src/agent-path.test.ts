@@ -1439,6 +1439,49 @@ describe('the QA specialist writes the tests first', () => {
   });
 });
 
+describe('a reply with no candidate costs an attempt, not the run, while a revision remains', () => {
+  /** The first coder reply is all reasoning, cut off at the ceiling; the next is whole. */
+  function truncatedFirst(): PathModel & { prompts: string[] } {
+    const prompts: string[] = [];
+    return {
+      prompts,
+      complete(request: PathCompletionRequest): Promise<PathCompletion> {
+        prompts.push(request.prompt);
+        const first = prompts.length === 1;
+        return Promise.resolve({
+          text: first ? '' : patch('second'),
+          provider: 'fake',
+          model: 'fake-1',
+          cached: false,
+          finishReason: first ? 'length' : null,
+        });
+      },
+    };
+  }
+
+  function codeWith(coder: PathModel, maxRevisions: number): Promise<{ detail: string }> {
+    return buildAgentPath(
+      base({
+        coder: { family: 'family-a', tier: 'L', model: coder },
+        config: { image: 'node:22', checks: [{ name: 'build', command: ['tsc'] }], maxRevisions },
+      }),
+    ).handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() });
+  }
+
+  it('sends the coder back with what went wrong, and accepts the revision', async () => {
+    const coder = truncatedFirst();
+    const result = await codeWith(coder, 2);
+    expect(result.detail).toContain('second');
+    expect(coder.prompts[1]).toContain('Findings to address');
+    expect(coder.prompts[1]).toMatch(/truncated \(finish_reason: length\)/);
+    expect(coder.prompts[1]).toContain('Keep your reasoning short');
+  });
+
+  it('still fails the run when it was the last attempt', async () => {
+    await expect(codeWith(truncatedFirst(), 1)).rejects.toThrow(/truncated/);
+  });
+});
+
 describe('fixed tests', () => {
   const withTest = JSON.stringify({
     summary: 'code and a test',

@@ -675,6 +675,14 @@ function normalisePath(path: string): string {
   return path.replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase();
 }
 
+/**
+ * What the coder is told after a reply that held no candidate. Measured (L29, multi-file 049): the coder
+ * spent the whole ceiling reasoning, twice (32,768 then 65,536 tokens), and wrote no answer at all.
+ */
+const NO_CANDIDATE_GUIDANCE =
+  'Your last reply held no usable answer. Keep your reasoning short, then return the JSON object, with ' +
+  'the complete content of only the files you change.';
+
 /** How much of one failing check's output is carried into a finding (the coder's next prompt). */
 const FINDING_DETAIL_MAX_CHARS = 2_000;
 /** How much of one failing check's output is shown to the operator deciding an exhausted run. */
@@ -1555,13 +1563,20 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       }
 
       /**
-       * The attempt's candidate and its evidence. `sentBack` is a candidate that passed the checks and
-       * that QA sent back before any review: if the revision QA asked for comes back with no candidate
-       * at all (truncated, empty, unparseable), that one goes to the reviewer instead of the run failing
-       * on the reply. Measured (L28, multi-file 046): the revision after a QA failure was cut off at the
-       * token ceiling, and the run failed with a check-passing candidate nobody had reviewed.
+       * The attempt's candidate and its evidence. A reply with no candidate at all (truncated, empty,
+       * unparseable) does not end the run while there is something better to do:
+       *
+       * - `sentBack` is a candidate that passed the checks and that QA sent back before any review. If the
+       *   revision QA asked for has no candidate, that one goes to the reviewer. Measured (L28, multi-file
+       *   046): the revision after a QA failure was cut off at the token ceiling, and the run failed with
+       *   a check-passing candidate nobody had reviewed.
+       * - Otherwise, while a revision remains, the reply costs this attempt and the coder is sent back
+       *   with what went wrong. Measured (L29, multi-file 049): the first reply was all reasoning.
+       *
+       * On the last attempt with nothing to fall back to, the reply still fails the run.
        */
       const nextCandidate = async (
+        attempt: number,
         findings: readonly string[],
         sentBack: CheckedCandidate | null,
       ): Promise<CheckedCandidate & { fellBack: boolean }> => {
@@ -1569,15 +1584,32 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         try {
           drafted = await draftCandidate(session, findings);
         } catch (error) {
-          if (sentBack === null || !(error instanceof StageOutcome)) {
+          if (!(error instanceof StageOutcome)) {
             throw error;
           }
-          context.span.setAttribute('agent_path.revision_without_candidate', error.message);
-          // Every attempt starts from the baseline, so its files reproduce the sent-back candidate
-          // exactly as it was checked.
-          await deps.workspace.restore();
-          await writeFiles(sentBack.candidate.files);
-          return { ...sentBack, fellBack: true };
+          if (sentBack !== null) {
+            context.span.setAttribute('agent_path.revision_without_candidate', error.message);
+            // Every attempt starts from the baseline, so its files reproduce the sent-back candidate
+            // exactly as it was checked.
+            await deps.workspace.restore();
+            await writeFiles(sentBack.candidate.files);
+            return { ...sentBack, fellBack: true };
+          }
+          if (attempt >= maxRevisions) {
+            throw error;
+          }
+          context.span.setAttribute('agent_path.attempt_without_candidate', error.message);
+          return {
+            candidate: { summary: 'no candidate', files: [], blocked: [], dropped: [] },
+            evidence: summarize([
+              {
+                name: 'reply',
+                status: 'failed',
+                detail: `${error.message}. ${NO_CANDIDATE_GUIDANCE}`,
+              },
+            ]),
+            fellBack: false,
+          };
         }
         const candidate = await applyCandidate(drafted);
         const evidence =
@@ -1602,7 +1634,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         if (attempt > 1) {
           await deps.workspace.restore();
         }
-        const { candidate, evidence, fellBack } = await nextCandidate(findings, sentBack);
+        const { candidate, evidence, fellBack } = await nextCandidate(attempt, findings, sentBack);
         sentBack = null;
         if (candidate.dropped.length > 0) {
           context.span.setAttribute('agent_path.dropped_test_writes', candidate.dropped.join(', '));
