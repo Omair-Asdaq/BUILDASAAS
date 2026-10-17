@@ -17,10 +17,12 @@ import {
   TRANSCRIPT_FILE,
   countingTransport,
   createLiveExecutor,
+  hostFailedToLaunch,
   LIVE_REQUEST_TIMEOUT_MS,
   liveRunParts,
   loadLiveRun,
   needsReviewerRoute,
+  retryHostLaunchFailures,
   runBudget,
   scoreDirFor,
   stagesFor,
@@ -979,6 +981,64 @@ describe('reasoning tokens are recorded apart from tokensOut (Phase L fix)', () 
     const { task } = corpus();
     const record = await run(options({ transport: fakeModel([]) }), task, configuration('A'));
     expect(record.efficiency.reasoningTokens).toBeNull();
+  });
+});
+
+describe('a sandbox command the host failed to launch is retried, and only that', () => {
+  /** Answers each run with the next exit status of the script (the last one repeats). */
+  function scripted(exits: number[], timedOut = false): SandboxRunner & { calls: number } {
+    const runner = {
+      calls: 0,
+      run: (): Promise<SandboxRunResult> => {
+        const exitCode = exits[Math.min(runner.calls, exits.length - 1)] ?? 0;
+        runner.calls += 1;
+        return Promise.resolve({ exitCode, stdout: '', stderr: 'docker', timedOut, durationMs: 1 });
+      },
+    };
+    return runner;
+  }
+  const request = { image: 'node:20', command: ['node', 'check.mjs'] };
+  const noWait = (): Promise<void> => Promise.resolve();
+
+  it('names a host status as a launch failure, and a container status as not', () => {
+    const result = (exitCode: number, timedOut = false): SandboxRunResult => ({
+      exitCode,
+      stdout: '',
+      stderr: '',
+      timedOut,
+      durationMs: 1,
+    });
+    expect(hostFailedToLaunch(result(3221225794))).toBe(true);
+    expect(hostFailedToLaunch(result(-1))).toBe(true);
+    for (const exitCode of [0, 1, 2, 125, 137, 255]) {
+      expect(hostFailedToLaunch(result(exitCode))).toBe(false);
+    }
+    expect(hostFailedToLaunch(result(-1, true))).toBe(false);
+  });
+
+  it('retries a launch failure until the command runs, and returns what it ran', async () => {
+    const inner = scripted([3221225794, 3221225794, 1]);
+    const result = await retryHostLaunchFailures(inner, 4, 0, noWait).run(request);
+    expect(inner.calls).toBe(3);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toBe('docker');
+  });
+
+  it('gives up after the attempts, and says the host failed rather than the code', async () => {
+    const inner = scripted([3221225794]);
+    const result = await retryHostLaunchFailures(inner, 4, 0, noWait).run(request);
+    expect(inner.calls).toBe(4);
+    expect(result.exitCode).toBe(3221225794);
+    expect(result.stderr).toMatch(/^the host failed to launch the sandbox \(exit 3221225794\) on 4 attempts/);
+  });
+
+  it('never retries a container that ran and failed, or timed out', async () => {
+    const failed = scripted([1]);
+    await retryHostLaunchFailures(failed, 4, 0, noWait).run(request);
+    expect(failed.calls).toBe(1);
+    const timedOut = scripted([-1], true);
+    await retryHostLaunchFailures(timedOut, 4, 0, noWait).run(request);
+    expect(timedOut.calls).toBe(1);
   });
 });
 

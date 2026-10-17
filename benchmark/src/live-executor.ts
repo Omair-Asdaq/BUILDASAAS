@@ -29,7 +29,7 @@ import type {
   Transport,
 } from '@buildasaas/model-gateway';
 import { DockerSandboxRunner } from '@buildasaas/sandbox';
-import type { SandboxRunner } from '@buildasaas/sandbox';
+import type { SandboxRunResult, SandboxRunner } from '@buildasaas/sandbox';
 import {
   AGENT_PATH_PROMPT_VERSIONS,
   FileWorkspace,
@@ -650,11 +650,66 @@ function reviewerRouteFor(configuration: ResolvedConfiguration, options: LiveExe
 }
 
 /**
+ * An exit status no container can produce: a container's process exits 0–255 (docker's own errors are
+ * 125–127), so anything else comes from the host, never from the code under test. Measured (L29,
+ * multi-file 051): under memory pressure every `docker` launch exited 3221225794 (0xC0000142, a Windows
+ * process that failed to initialise), and the run's checks and its hidden suite all "failed" on code that
+ * never ran.
+ */
+export function hostFailedToLaunch(result: SandboxRunResult): boolean {
+  return !result.timedOut && (result.exitCode < 0 || result.exitCode > 255);
+}
+
+/** How many times one sandbox command is tried when the host fails to launch it. */
+export const HOST_LAUNCH_ATTEMPTS = 4;
+/** The wait before the first retry; each later retry waits one step longer. */
+const HOST_LAUNCH_BACKOFF_MS = 15_000;
+
+/**
+ * Retries a sandbox command the host failed to launch (`hostFailedToLaunch`). The command and its
+ * workspace are unchanged, so a retry measures the same thing; a container that ran and failed is never
+ * retried. A failure that persists is returned as it is, with its stderr saying so, so the record names
+ * the host instead of blaming the code. The same for every configuration: A's scorer, B's checks and C's.
+ */
+export function retryHostLaunchFailures(
+  runner: SandboxRunner,
+  attempts = HOST_LAUNCH_ATTEMPTS,
+  backoffMs = HOST_LAUNCH_BACKOFF_MS,
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+): SandboxRunner {
+  return {
+    async run(request) {
+      let result = await runner.run(request);
+      for (let attempt = 2; attempt <= attempts && hostFailedToLaunch(result); attempt += 1) {
+        console.error(
+          `sandbox: the host failed to launch '${request.command.join(' ')}' (exit ${String(result.exitCode)}); ` +
+            `try ${String(attempt)} of ${String(attempts)}`,
+        );
+        await sleep(backoffMs * (attempt - 1));
+        result = await runner.run(request);
+      }
+      if (hostFailedToLaunch(result)) {
+        return {
+          ...result,
+          stderr:
+            `the host failed to launch the sandbox (exit ${String(result.exitCode)}) on ${String(attempts)} ` +
+            `attempts; nothing ran\n${result.stderr}`,
+        };
+      }
+      return result;
+    },
+  };
+}
+
+/**
  * The docker runner needs the root it is allowed to mount, or it refuses every request that carries a
  * workspace — which is every acceptance run. The checks and the scorer therefore share this one.
  */
 function runnerFor(options: LiveExecutorOptions): SandboxRunner {
-  return options.runner ?? new DockerSandboxRunner({ workspaceRoot: options.root });
+  return (
+    options.runner ??
+    retryHostLaunchFailures(new DockerSandboxRunner({ workspaceRoot: options.root }))
+  );
 }
 
 /** Which stages configuration runs, from its own switches. A and B are reduced, never extended. */
