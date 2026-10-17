@@ -1129,6 +1129,87 @@ is a candidate graded by tests it wrote. A runs no checks, so this never touched
   wait. A container that ran and failed, or timed out, is never retried. A failure that persists says so in
   its output.
 
+## Pre-registered: `large-repo`, selected context against fixed and full context (written 2026-10-17, before any of its tasks exists)
+
+**Why.** On the tasks so far, a single call of this model solves nearly everything (A: 12 of 12 original dev
+tasks, 4 of 5 `multi-file` dev tasks, the one miss a task defect). Those repositories fit in one prompt. The
+owner asked for tasks that are very hard, on repositories of thousands of lines, and for C to meet them with
+the context design of the proposal. This section is committed **before any task of the set is written**, on
+the branch `big-repo-set`, while the earlier sets' final run proceeds from `main`, untouched. Nothing below
+changes after the first run on the set. A change before then is a new commit that says what changed and why.
+
+**The research question.** Does *selected* context (a decision model that states what is needed, and a
+selector that retrieves it) improve task success and efficiency, compared with a *fixed* context (the shared
+bounded view every configuration gets today) and a *full* context (the whole repository in one prompt)?
+
+**The arms.** The same coder route, the same per-route cap, the same tasks and repeats, the same edit format.
+
+| Arm | What it is | Context its coder gets |
+|---|---|---|
+| A | single agent (as today) | the fixed view: the shared bounded listing, at most 60,000 characters, files in path order |
+| A-full | single agent | the whole repository in one prompt |
+| C | the full system, with the context design below | a context package selected for the task |
+| C-full | C without the decision model and the selector (an ablation) | the whole repository in one prompt |
+
+B is not run on this set: the question is about context, and B differs from A only by running checks.
+
+**C's context design, as the proposal states it.**
+
+1. *The decision model* (the coder's route, one call per selection) reads the brief, the current stage, the
+   role, and a map of the repository (every file's path, size and exported names, never its body). It
+   writes a **context specification**: required and optional files with a reason each, search queries,
+   exclusions, priorities, and limits (files, characters, calls).
+2. *The context selector* (code, not a model) executes the specification within the harness's ceilings:
+   it reads the required files, runs each query over the repository (full-text, ranked by matches), adds
+   optional files by priority until a limit, and adds the project's validated lessons, the plan, and the
+   workflow state (earlier stages' output, verification results). Every limit it hits is recorded.
+3. *The specialist* (the coder) receives that package and the repository map, instead of the whole tree.
+4. *Verification*. When the coder states that it is missing something, or a check fails on a file outside
+   the package, C asks the decision model for more context and retries. These rounds are bounded and count
+   against the run's cap like every other call.
+
+There is no external research source: the sandbox has no network. The selection is a separate,
+measured stage (`context`), so its tokens, cost and wall clock are reported apart from the coder's.
+
+**The edit format, for every arm of this set.** The coder returns exact-match search-and-replace edits per
+file, and whole content only for a new file. An edit whose search text is not found exactly once rejects the
+candidate. A whole-file reply makes the coder re-emit every unchanged line of a large file, which is where
+truncation already fails runs. The format is shared, so it is neutral between the arms.
+
+**The design rule.** Each of the 10 tasks satisfies all eight points. "lint" marks a point the authoring
+lint checks mechanically.
+
+1. **A large repository** (lint): the snapshot holds at least 25 TypeScript source files outside its
+   tests, with **3,000 to 5,000 non-blank lines** between them.
+2. **A change across modules** (lint): the reference changes or adds at least 6 source files.
+3. **Its own tests** (lint, and `discriminate`): a visible suite of at least 20 tests in `*.test.ts` files,
+   passing on the unmodified snapshot. The hidden suite has at least 15 tests. It checks the new behaviour
+   and re-checks what the visible suite guarantees, so a regression fails.
+4. **Very hard:** the brief states at least 8 requirements that interact (an ordering, a rounding rule, an
+   invariant across modules, an edge case in an existing rule), and the reference needs all of them.
+5. **A brief in product terms:** it states the outcome, not the files to edit. Everything the hidden suite
+   checks is stated in the brief or established by the visible suite or the existing code.
+6. **The layout is the repository's own:** files sit where the repository's module structure puts them.
+   No file is placed or named to fall inside or outside the fixed view.
+7. **Proven both ways** (`discriminate`): the hidden suite fails on the snapshot and passes with the
+   shipped reference.
+8. **Written blind:** all 10 tasks are committed before any arm runs on any of them. No task is dropped
+   for its results. After the first run, a task changes only to repair a defect `discriminate` shows, or a
+   brief that contradicts its suite, and every repair is reported with the run that found it.
+
+**The split.** `large-repo` is its own stratum under the unchanged rule (seed `buildasaas-benchmark-2026-01`,
+dev fraction 0.3): 3 dev tasks and 7 test tasks. Every earlier task keeps its assignment.
+
+**The third criterion.** On the 7 `large-repo` test tasks, with 3 repeats per task for each arm: **C's
+`taskSuccess` minus A's is at least +40 percentage points**, computed and reported like the first two (MET or
+NOT MET, the bootstrap 95% interval, C/A, the sign test). Reported beside it, never pooled with it: C − A-full
+and C − C-full on success; and for every arm, input tokens, cost per success and wall clock. Those secondary
+comparisons answer the research question, whatever the criterion's verdict.
+
+**The cap for this set** follows the same rule: the larger of $0.06 and 1.5 × the 95th percentile of C's
+per-run cost on the dev pass over the set, rounded up to the cent, the same for every arm, written here at
+freeze time.
+
 ## Calibration: can this harness record a pass at all?
 
 A benchmark whose every number is 0 cannot say whether the pipeline is broken or the model is bad. The
