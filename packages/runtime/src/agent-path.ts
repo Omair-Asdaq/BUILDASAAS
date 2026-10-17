@@ -40,6 +40,8 @@ export interface PathCompletionRequest {
    * Absent means the provider's own default, so an existing caller is unchanged.
    */
   responseFormat?: { type: 'json_object' };
+  /** Bounds a reasoning model's thinking (`reasoning_effort`); absent leaves the provider's default. */
+  reasoningEffort?: 'low' | 'medium' | 'high';
 }
 
 export interface PathCompletion {
@@ -187,6 +189,12 @@ export interface AgentPathQa {
   command: readonly string[];
   /** How to write it: the framework and import style the repository's own tests use. */
   guidance: string;
+  /**
+   * How hard the QA specialist's model may think. A reasoning model left at its default can spend the
+   * whole output budget thinking and return no test at all, and that failure is silent: the run goes on
+   * without QA.
+   */
+  reasoningEffort?: 'low' | 'medium' | 'high';
 }
 
 export interface AgentPathInstall {
@@ -1180,6 +1188,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         temperature: 0,
         promptVersion: AGENT_PATH_PROMPT_VERSIONS.qa,
         responseFormat: { type: 'json_object' },
+        ...(qa.reasoningEffort === undefined ? {} : { reasoningEffort: qa.reasoningEffort }),
         prompt: agentPathQaPrompt({
           spec: deps.spec,
           files: await readCurrent(),

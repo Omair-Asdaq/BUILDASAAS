@@ -250,6 +250,9 @@ export class OpenAiAdapter implements ProviderAdapter {
     if (request.responseFormat !== undefined) {
       body.response_format = request.responseFormat;
     }
+    if (request.reasoningEffort !== undefined) {
+      body.reasoning_effort = request.reasoningEffort;
+    }
     return body;
   }
 

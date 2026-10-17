@@ -900,6 +900,7 @@ export class DefaultModelGateway implements ModelGateway {
       ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
       ...(request.seed !== undefined ? { seed: request.seed } : {}),
       ...(request.responseFormat !== undefined ? { responseFormat: request.responseFormat } : {}),
+      ...(request.reasoningEffort !== undefined ? { reasoningEffort: request.reasoningEffort } : {}),
     };
   }
 }

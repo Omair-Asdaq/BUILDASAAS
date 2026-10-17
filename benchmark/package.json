@@ -17,7 +17,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "self-test": "node dist/cli.js self-test",
-    "acceptance:image": "docker build -t buildasaas-acceptance:1 acceptance",
+    "acceptance:image": "docker build -t buildasaas-acceptance:2 acceptance",
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\""
   },
   "devDependencies": {

@@ -323,6 +323,50 @@ describe.skipIf(!enabled)('the acceptance image scores a seed task against the r
     }
   }, 120_000);
 
+  it("the suite check runs the repository's own tests: passes them, fails a failing one, passes none", async () => {
+    const dirs = ['suite-ok-', 'suite-bad-', 'suite-none-'].map((prefix) =>
+      containerReadable(mkdtempSync(join(root, prefix))),
+    );
+    const [passing, failing, none] = dirs as [string, string, string];
+    const suite = (workspace: string) =>
+      runner.run({
+        image: ACCEPTANCE_IMAGE,
+        command: ['node', '/opt/acceptance/suite.mjs'],
+        workspace,
+        timeoutMs: 60_000,
+      });
+    const test =
+      "import { expect, it } from 'vitest';\nimport { add } from './add.js';\n" +
+      "it('adds', () => { expect(add(2, 2)).toBe(4); });\n";
+    try {
+      for (const [dir, body] of [
+        [passing, 'a + b'],
+        [failing, 'a - b'],
+      ] as const) {
+        mkdirSync(join(dir, 'src'), { recursive: true });
+        writeFileSync(
+          join(dir, 'src', 'add.ts'),
+          `export const add = (a: number, b: number): number => ${body};\n`,
+        );
+        writeFileSync(join(dir, 'src', 'add.test.ts'), test);
+      }
+      mkdirSync(join(none, 'src'), { recursive: true });
+      writeFileSync(join(none, 'src', 'a.ts'), 'export const a = 1;\n');
+
+      expect((await suite(passing)).exitCode).toBe(0);
+      const failed = await suite(failing);
+      expect(failed.exitCode).not.toBe(0);
+      expect(`${failed.stdout}${failed.stderr}`).toContain('expected');
+      const empty = await suite(none);
+      expect(empty.exitCode).toBe(0);
+      expect(empty.stdout).toContain('no *.test.ts file');
+    } finally {
+      for (const dir of dirs) {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  }, 180_000);
+
   /**
    * The **during-run** check, end to end: `LIVE_AGENT_CHECKS` is `check.mjs`, which typechecks whatever
    * is in the mounted workspace. Before the fix it ran with no workspace and refused every run with "no

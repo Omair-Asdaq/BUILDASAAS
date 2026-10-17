@@ -761,6 +761,29 @@ describe('finish_reason and JSON mode (Phase L)', () => {
     expect(Object.prototype.hasOwnProperty.call(plain, 'response_format')).toBe(false);
   });
 
+  it('sends reasoning_effort only when a caller asks for it, and keys the cache on it', async () => {
+    const bodies: string[] = [];
+    const transport: Transport = (_url, init) => {
+      bodies.push(init.body ?? '');
+      return Promise.resolve(
+        jsonResponse(200, {
+          choices: [{ message: { content: '{"a":1}' } }],
+          usage: { prompt_tokens: 10, completion_tokens: 5 },
+        }),
+      );
+    };
+    const gateway = gatewayWith(transport);
+
+    await gateway.complete({ tier: 'M', prompt: 'write the tests', reasoningEffort: 'low' });
+    expect((JSON.parse(bodies[0] ?? '{}') as Record<string, unknown>).reasoning_effort).toBe('low');
+
+    // The same prompt without the bound is a different request, not a cache hit on the bounded one.
+    await gateway.complete({ tier: 'M', prompt: 'write the tests' });
+    expect(bodies).toHaveLength(2);
+    const plain = JSON.parse(bodies[1] ?? '{}') as Record<string, unknown>;
+    expect(Object.prototype.hasOwnProperty.call(plain, 'reasoning_effort')).toBe(false);
+  });
+
   it('sends max_completion_tokens for a reasoning model and max_tokens for a chat model', async () => {
     const bodies: string[] = [];
     const transport: Transport = (_url, init) => {

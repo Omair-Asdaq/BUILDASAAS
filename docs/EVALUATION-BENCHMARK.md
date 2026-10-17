@@ -296,7 +296,7 @@ exists to measure) **and** a stated budget.
 - **The scorer rebuilds the task's own directory layout inside the sandbox**, so a hidden test's relative
   import (e.g. `../snapshot/src/rows.js`) resolves exactly as it does in `benchmark/tasks/<set>/<id>/`: the
   run's workspace is mounted under the manifest's snapshot name, and each hidden test at its task-relative
-  path. The suite is executed by `benchmark/acceptance/run.mjs` in the image `buildasaas-acceptance:1`, built
+  path. The suite is executed by `benchmark/acceptance/run.mjs` in the image `buildasaas-acceptance:2`, built
   once from `benchmark/acceptance/` (`pnpm --filter @buildasaas/benchmark acceptance:image`) with vitest and
   TypeScript baked in — the sandbox has **no network at run time**, so nothing can be installed during a
   score. The end-to-end proof is `benchmark/src/acceptance-image.integration.test.ts`, gated behind
@@ -314,8 +314,12 @@ exists to measure) **and** a stated budget.
   whatever the run wrote — a harness defect, not a model failure.
 - **The during-run check is a real typecheck, not a placeholder, and it runs in the run's own
   workspace.** `benchmark/acceptance/check.mjs` typechecks every `.ts` in the mounted workspace with the
-  compiler installed in the image, and refuses to report a pass when it finds none. `LIVE_AGENT_CHECKS` is
-  `[["node","/opt/acceptance/check.mjs"]]`. The image carries `typescript` **and `@types/node`** — without
+  compiler installed in the image, and refuses to report a pass when it finds none. Since image `:2`,
+  `benchmark/acceptance/suite.mjs` runs the repository's **own** `*.test.ts` files as a second check, so B and
+  C execute the tests the agent can already read (a hidden suite is never in the workspace). It passes,
+  saying so, when there are none. Before it was added, all 13 tasks that ship visible tests were checked:
+  each suite passes on its snapshot and with its reference, so it cannot block a correct change.
+  `LIVE_AGENT_CHECKS` is `[["node","/opt/acceptance/check.mjs"],["node","/opt/acceptance/suite.mjs"]]`. The image carries `typescript` **and `@types/node`** — without
   the latter a fixture that imports `node:fs` fails the check before the agent has done anything. Without a
   real check here the tester stage would be vacuous and the A-versus-C comparison would measure nothing.
   Both the reduced path (`runReducedPath`) and the runtime's tester (`AgentPathConfig.workspacePath`) mount

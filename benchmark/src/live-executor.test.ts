@@ -316,6 +316,40 @@ describe('the hidden acceptance suite is unreachable to the agent', () => {
     expect(text).not.toContain('reviewer-key');
   });
 
+  it('keeps a call that threw, and why it threw', async () => {
+    const { task } = corpus();
+    const answered = fakeModel([]);
+    let calls = 0;
+    const transport: Transport = (url, init) => {
+      calls += 1;
+      return calls === 2 ? Promise.reject(new Error('request timed out after 180000 ms')) : answered(url, init);
+    };
+    const settings = options({ transport });
+    await run(settings, task, configuration('C'));
+
+    const path = join(workspaceFor(settings.root, task.manifest.id, 'C', 0), '..', TRANSCRIPT_FILE);
+    const entries = readFileSync(path, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { status: number | null; error?: string });
+    expect(entries[1]).toMatchObject({ status: null, error: 'Error: request timed out after 180000 ms' });
+  });
+
+  it('asks the QA model for a bounded reasoning effort, and only the QA model', async () => {
+    const { task } = corpus();
+    const seen: Seen[] = [];
+    // The reviewer's route on the OpenAI wire, as the live benchmark's is: the Anthropic adapter does not
+    // send the setting.
+    const reviewer = { ...REVIEWER, provider: 'openai' as const, baseUrl: 'https://api.commandcode.ai/provider' };
+    await run(options({ transport: fakeModel(seen), reviewer }), task, configuration('C'));
+    const qa = seen.filter((request) => request.body.includes('You are the QA specialist'));
+    expect(qa.length).toBeGreaterThan(0);
+    for (const request of seen) {
+      const effort = (JSON.parse(request.body) as { reasoning_effort?: string }).reasoning_effort;
+      expect(effort).toBe(request.body.includes('You are the QA specialist') ? 'low' : undefined);
+    }
+  });
+
   it('never puts the canary in a prompt, a request body or the recorded result', async () => {
     const { task } = corpus();
     const seen: Seen[] = [];

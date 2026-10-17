@@ -139,6 +139,9 @@ export function cacheKey(request: CompletionRequest): string {
     temperature: request.temperature ?? null,
     seed: request.seed ?? null,
     promptVersion: request.promptVersion ?? null,
+    // A bounded reasoning budget is a different reply. Only present when asked for, so every key made
+    // before the option existed is unchanged.
+    ...(request.reasoningEffort === undefined ? {} : { reasoningEffort: request.reasoningEffort }),
     // One convention across both caches: an absent scope *is* `'global'`, matching the semantic
     // cache, so an explicit `'global'` and an unnamed scope share a key instead of forking it.
     cacheScope: request.cacheScope ?? 'global',

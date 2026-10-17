@@ -14,6 +14,9 @@ export interface ResponseFormat {
   type: 'json_object';
 }
 
+/** How hard a reasoning model may think before it answers (`reasoning_effort` on the OpenAI wire). */
+export type ReasoningEffort = 'low' | 'medium' | 'high';
+
 /**
  * A gateway request. `promptVersion` is part of the cache key so a prompt change can
  * never reuse a stale completion (see `docs/ARCHITECTURE-IMPROVEMENTS.md` §3.2).
@@ -35,6 +38,13 @@ export interface CompletionRequest {
    * leaves the request body unchanged and the provider on its own default.
    */
   responseFormat?: ResponseFormat;
+  /**
+   * Explicit opt-in to bound a reasoning model's thinking, sent as `reasoning_effort` by the
+   * OpenAI-compatible adapter. Absent — every existing caller — leaves the provider's default. Measured
+   * 2026-10-17 on GLM 5.3 Flash: a QA prompt at the default reasoned through all 16,384 tokens and
+   * returned nothing (158 s); at `low` it answered in 991 tokens (13 s).
+   */
+  reasoningEffort?: ReasoningEffort;
 }
 
 export interface CompletionResult {
@@ -91,6 +101,7 @@ export interface ProviderCompletionRequest {
   temperature?: number;
   seed?: number;
   responseFormat?: ResponseFormat;
+  reasoningEffort?: ReasoningEffort;
 }
 
 export interface ProviderCompletionResponse {

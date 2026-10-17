@@ -19,6 +19,7 @@ import type {
   CompletionRequest,
   CompletionResult,
   CostLedger,
+  HttpResponse,
   ModelCallEntry,
   ModelGateway,
   ProviderCostBudget,
@@ -80,7 +81,7 @@ export const LIVE_PROMPT_VERSIONS = [
  * read-only rootfs, so the suite can only run in an image that already contains a runner. The harness
  * self-test fails if this tag drifts from the build script in `benchmark/package.json`.
  */
-export const ACCEPTANCE_IMAGE = 'buildasaas-acceptance:1';
+export const ACCEPTANCE_IMAGE = 'buildasaas-acceptance:2';
 
 /**
  * The **default** `max_tokens` for a live completion; a run overrides it with `LIVE_AGENT_MAX_TOKENS`.
@@ -288,9 +289,12 @@ export const TRANSCRIPT_FILE = 'transcript.jsonl';
 export interface TranscriptEntry {
   /** Milliseconds since the run started. */
   atMs: number;
-  status: number;
+  /** The HTTP status, or `null` when the call threw before any response (a timeout, a reset). */
+  status: number | null;
   request: unknown;
   reply: unknown;
+  /** Why the call threw, when it did. */
+  error?: string;
 }
 
 /**
@@ -305,12 +309,26 @@ export function recordingTransport(
   elapsedMs: () => number,
 ): Transport {
   return async (url, init) => {
-    const response = await inner(url, init);
     let request: unknown = init.body ?? null;
     try {
       request = init.body === undefined ? null : (JSON.parse(init.body) as unknown);
     } catch {
       // Kept as the raw text: a body that is not JSON is still what was sent.
+    }
+    let response: HttpResponse;
+    try {
+      response = await inner(url, init);
+    } catch (error) {
+      // A call that never answered is the one most worth reading afterwards: a timed-out call that left
+      // no line is how a silently skipped QA step went unseen in L24.
+      entries.push({
+        atMs: elapsedMs(),
+        status: null,
+        request,
+        reply: null,
+        error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+      });
+      throw error;
     }
     const entry: TranscriptEntry = { atMs: elapsedMs(), status: response.status, request, reply: null };
     entries.push(entry);
@@ -948,6 +966,10 @@ export const QA_DEFAULTS: AgentPathQa = {
   guidance:
     "Write TypeScript for vitest: import { describe, it, expect } from 'vitest'. Import the code under test " +
     "with a relative path ending in .js (for src/total.ts write '../src/total.js'). Use only the vitest API.",
+  // Measured in L24: at its default, the QA model reasoned past the 180 s request timeout on 7 of 12
+  // tasks and through all 16,384 tokens on 2 more, so QA tests were written on 3. At `low`, the same
+  // prompt answered in 991 tokens.
+  reasoningEffort: 'low',
 };
 
 /** A memory over a fresh in-memory store holding exactly these lessons. */

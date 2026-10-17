@@ -9,13 +9,14 @@
 #
 #   pnpm --filter @buildasaas/benchmark acceptance:image
 #
-# Building needs network access; running never does. `run.mjs` is the entry point the sandbox invokes.
+# Building needs network access; running never does. `run.mjs` is the entry point the sandbox invokes for a
+# hidden suite; `check.mjs` (typecheck) and `suite.mjs` (the repository's own tests) are the checks a run makes.
 FROM node:20-bookworm-slim
 
 WORKDIR /opt/acceptance
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
-COPY vitest.config.mjs run.mjs check.mjs ./
+COPY vitest.config.mjs run.mjs check.mjs suite.config.mjs suite.mjs ./
 
 # A bare import from the mounted workspace resolves by walking `node_modules` upwards from the
 # importing file, so the runner's own installation is reachable from /workspace without a second
