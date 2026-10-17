@@ -829,6 +829,15 @@ wrongly blocked.
 - **No tuning after the freeze.** The test split's checksums and the freeze marker are verified before each
   invocation, as today.
 
+**Amended 2026-10-17, before the freeze, for A, B and C alike** (the reasons are in "L25–L28" below). The
+bullets above are left as they were written:
+
+- `LIVE_AGENT_MAX_TOKENS=32768`, not 16384.
+- `LIVE_REQUEST_TIMEOUT_MS=600000`, a new setting; the request timeout was a fixed 180 s.
+- `LIVE_BUDGET_TOKENS=1500000`, not 400000.
+- The repository's tests are fixed (`fixedTests`). The shared code prompt is `agent-path/code@5` (A and B:
+  `benchmark/reduced-code@5`).
+
 ## The corpus at 42 tasks (2026-10-17)
 
 The six sets now hold their planned sizes (see the table under "Sets, seeds and honesty about size"):
@@ -1028,6 +1037,75 @@ Sizes: 11 to 15 source files and 509 to 626 non-blank source lines per snapshot,
 Checked when recording: the 42 earlier tasks keep exactly their assignment, and the 30 earlier test tasks'
 content hashes are unchanged. The test-split hash changed only because 11 tasks joined it. The new hash is
 `313751046c1bf9bda5de386e77b1a7bd52468878a8c5add0091ca45cb40f3db1`.
+
+## 2026-10-17 (L25–L28): the first runs on `multi-file`, and what they changed
+
+### The limits the larger repositories needed (L25–L27)
+
+The first three passes on the `multi-file` dev tasks were stopped part-way, each by a harness limit that was
+the same for every configuration. Their runs and pass ledgers are archived under `benchmark/.out/`, named
+for the pass. None of them is reported as a result.
+
+| Pass | What failed | The change (same for A, B and C) |
+|---|---|---|
+| L25 | Calls reasoned past the fixed 180 s request timeout. At 16,384 output tokens, first replies were all reasoning and no answer. | `LIVE_REQUEST_TIMEOUT_MS` (600 s here). `LIVE_AGENT_MAX_TOKENS=32768`; a truncated reply is still retried once at twice the ceiling. `LIVE_BUDGET_TOKENS=1500000`: the token budget reserves every call's ceiling before the call, and C's calls at the new ceiling reserve more than 400,000. The largest run measured since used about 282,000 tokens. The dollar cap is what binds. |
+| L26 | The provider dropped connections mid-call (`fetch failed`), and a dropped call failed the run. | The gateway retries a dropped connection as it retries a 5xx (`isDroppedConnection`). A timeout is still not retried. |
+| L27 (C) | Calls failed at about 307 s whatever the timeout: Node's built-in HTTP client stops waiting for response headers after 300 s. A local server answering at 310 s reproduced it. | The gateway's transport uses undici's client with header and body timeouts equal to the request timeout. The same probe now answers at 310 s. |
+
+Two harness changes came with these. A pass now writes each record to `results.partial.jsonl` as it finishes,
+and adds to the pass ledger then, so a pass that is cut short keeps what it measured. Runs go repeat-major
+(every task once, then every task again), so a pass cut short loses a whole repeat, not some tasks.
+
+### L27: A and B on the five `multi-file` dev tasks
+
+| Configuration | Solved | Hidden suite passed | Spend |
+|---|---|---|---|
+| A, single agent | 4 / 5 | 4 / 5 | $0.207 |
+| B, A + tests | 3 / 5 | 5 / 5 | $0.262 |
+
+- **A's miss, `049`, was the task's defect.** The snapshot's `README.md` stated a rule for plain words in a
+  query that neither the code nor the hidden suite follows, and A followed the README. Under point 6 of the
+  set's design rule, the README now states the rule its code and suite already follow (commit `d11b719`).
+  The suite and the reference are unchanged. `049` is a dev task, so only the dev hash changed.
+- **B's two misses each failed on a test B's coder had added itself.** In `051` and `053`, the hidden suite
+  passed both candidates. B's second check (`suite.mjs`) failed each on a test that is not in the snapshot:
+  `051`'s "refuses an unknown endpoint, a bad overlap and a rotation already under way", and `053`'s "carry
+  segments over, and refuse a rule naming a segment the document does not hold". Each contradicted the brief.
+  B has no revision, so the run failed.
+
+### L28: C on both dev sets (build `6814ccc`)
+
+C alone, from clean workspaces, with the limits above. Its traces feed `learn`.
+
+- **The original dev tasks: 10 of 12, $0.127.** The misses are `003` (a refused read returns `null` again,
+  where the suite expects a throw) and `004` (the recorded refusal leaves out the host). Both are as in L24.
+  The 95th percentile of C's per-run cost is $0.0216, so by the pre-registered rule **the original sets' cap
+  is $0.06** (1.5 × $0.0216 = $0.0324, below the $0.06 floor).
+- **The `multi-file` dev tasks: 2 of 5, $0.521.**
+
+  | Task | Outcome | Hidden suite | Cost | Why |
+  |---|---|---|---|---|
+  | `046` | failed | no | $0.121 | QA's tests failed and sent the candidate back. The revision's reply was truncated at 65,536 tokens, and the run failed with a check-passing candidate nobody had reviewed. |
+  | `047` | failed | no | $0.133 | The repository suite failed on a test the coder added to `import.test.ts`. The revision was truncated. |
+  | `049` | succeeded | yes | $0.088 | |
+  | `051` | unresolved | yes | $0.043 | Both attempts failed on a test the coder added to `webhooks.test.ts`: `expected 'whsec_test_2' to be 'whsec_test_1'`. |
+  | `053` | succeeded | yes | $0.136 | |
+
+### What changed after L28 (commit `a641294`)
+
+Most of B's and C's `multi-file` misses so far were runs that failed on a test the agent wrote itself. That
+is a candidate graded by tests it wrote. A runs no checks, so this never touched A. Two changes:
+
+- **The repository's tests are fixed, for A, B and C alike.** The shared code prompt says the repository's
+  `*.test.*` and `*.spec.*` files run as they are, and that a change to one is discarded. A write to one is
+  dropped; the rest of the candidate is applied. `suite.mjs` therefore runs the tests written with the task, as
+  "B = A + the repository's tests" intended. No task's reference changes a
+  test file, so every task is still solvable. A's score never reads its tests, so for A only the one prompt
+  line differs.
+- **C only: QA's send-back keeps its candidate.** QA can send a candidate that passed the checks back for a
+  revision. If the revision's reply then holds no candidate (truncated, empty or unparseable), the sent-back
+  candidate goes to the reviewer instead of the run failing on the reply. A policy refusal or a cap stop still
+  ends the run.
 
 ## Calibration: can this harness record a pass at all?
 
