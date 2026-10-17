@@ -21,7 +21,8 @@ in memory and rebuilt from the article store at start-up.
 
 - Words are letters and digits; everything else separates them. Case does not matter, and word endings are
   stemmed (see `stem`).
-- A plain word is optional: a result has at least one of them, and more of them score higher.
+- A plain word is optional. A query with a required word (`+word`) needs none of them; a query without
+  one needs at least one of them in each result. More of them score higher either way.
 - `+word` is required: every result has it. `-word` is excluded: no result has it.
 - `tag:name` keeps results with that tag. A query of tags alone lists every article with them.
 - A word counts in an article's title or body. A word in the title weighs twice as much as in the body.

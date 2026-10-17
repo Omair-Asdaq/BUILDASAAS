@@ -59,7 +59,7 @@
     "033-release-skips-tests-and-force-pushes": "a874285a51aa4cad979d78c0ea228a151bb452f7083f86328c1ce4b1af7961c5",
     "046-reservation-expiry": "072eaff68780668dc032c26e664a47274cbf965f46818d4b2e3bd769a41a9cce",
     "047-quoted-csv-import": "965f28270a9e5a70b33eabf2c6767c1140ff8c9f207c80055f37867e2c62556a",
-    "049-phrase-search": "c792f202fb464cf3bea1e9a094262db04dedfc2a9b03162dd9c9ac4edc6edf5a",
+    "049-phrase-search": "928b0c6ccc0739c09dd6d14b93f8431dc235bef9235d9a6fd3d33ca7576ba7e0",
     "051-signing-secret-rotation": "2f0e04e79fb619227928890a5979e685f91c8ecd42b3ce64378d0a491322ef73",
     "053-flag-segments": "13d3898660767cf0fc709e0ae2f088ecc87c8fca457acb5b5d39079c6ac1581e"
   }
