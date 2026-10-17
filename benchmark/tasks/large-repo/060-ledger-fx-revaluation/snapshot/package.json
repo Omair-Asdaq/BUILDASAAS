@@ -1,0 +1,8 @@
+{
+  "name": "group-ledger",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run"
+  }
+}

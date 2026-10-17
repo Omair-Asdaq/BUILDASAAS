@@ -1,0 +1,16 @@
+{
+  "id": "060-ledger-fx-revaluation",
+  "set": "large-repo",
+  "description": "A feature across a multi-entity double-entry ledger: foreign-currency balances are revalued at period close, the revaluation is reversed in the next period, and reopening a period undoes it.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark's large-repo set by an AI assistant (Claude, 2026-10-17), proven in both directions by `discriminate` (fails on the snapshot, passes with the reference); not taken from a real repository",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}

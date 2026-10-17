@@ -1,0 +1,130 @@
+import type { AuditLog } from '../audit/audit-log.js';
+import type { ChartOfAccounts } from '../accounts/chart.js';
+import type { BalanceCalculator } from '../balances/balances.js';
+import { trialBalance } from '../balances/trial-balance.js';
+import { isYearEnd, lastDay, yearOf } from '../dates.js';
+import type { PeriodId } from '../dates.js';
+import type { Entity } from '../entities/entity.js';
+import type { EntityRegistry } from '../entities/registry.js';
+import { ensure } from '../errors.js';
+import type { JournalLine } from '../journal/entry.js';
+import type { PostingService, PreparedEntry } from '../journal/posting.js';
+import { money } from '../money.js';
+import type { PeriodCalendar } from '../periods/calendar.js';
+
+export interface PeriodCloseDeps {
+  entities: EntityRegistry;
+  chart: ChartOfAccounts;
+  calendar: PeriodCalendar;
+  balances: BalanceCalculator;
+  posting: PostingService;
+  audit: AuditLog;
+  /** The retained earnings account's code. */
+  retainedEarnings: string;
+}
+
+export interface CloseResult {
+  readonly entityId: string;
+  readonly period: PeriodId;
+  /** The year-end closing entry, for a December period with income or expense. */
+  readonly closingEntry: string | null;
+}
+
+function key(entityId: string, period: PeriodId): string {
+  return `${entityId}|${period}`;
+}
+
+/**
+ * Closing and reopening periods. A close checks the order rules and the trial balance first, posts what it
+ * posts, and only then marks the period closed, so a refused close leaves the books as they were.
+ */
+export class PeriodClose {
+  private readonly closingEntries = new Map<string, string>();
+
+  constructor(private readonly deps: PeriodCloseDeps) {}
+
+  close(entityId: string, period: PeriodId): CloseResult {
+    const { entities, calendar, balances, posting, audit } = this.deps;
+    const entity = entities.get(entityId);
+    calendar.assertCanClose(entityId, period);
+    const tb = trialBalance(balances, entity, lastDay(period));
+    ensure(tb.balanced, 'trial_balance_unbalanced', `${entityId} ${period} does not balance`);
+
+    let closingEntry: string | null = null;
+    if (isYearEnd(period)) {
+      const prepared = this.closingEntry(entity, period);
+      if (prepared !== null) {
+        closingEntry = posting.postPrepared(prepared).id;
+        this.closingEntries.set(key(entityId, period), closingEntry);
+      }
+    }
+    calendar.close(entityId, period);
+    audit.record('period.closed', entityId, { period, closingEntry });
+    return { entityId, period, closingEntry };
+  }
+
+  /** Moves every income and expense balance of the year into retained earnings, dated the year's last day. */
+  private closingEntry(entity: Entity, period: PeriodId): PreparedEntry | null {
+    const { chart, balances } = this.deps;
+    const retained = chart.get(entity.id, this.deps.retainedEarnings);
+    const asOf = lastDay(period);
+    const lines: JournalLine[] = [];
+    let removed = 0;
+    for (const account of chart.list(entity.id)) {
+      if (account.type !== 'income' && account.type !== 'expense') {
+        continue;
+      }
+      const balance = balances.balance(entity.id, account.code, asOf);
+      if (balance.amount.amount === 0 && balance.functional.amount === 0) {
+        continue;
+      }
+      const direction = balance.functional.amount !== 0 ? balance.functional.amount : balance.amount.amount;
+      lines.push({
+        account: account.code,
+        side: direction > 0 ? 'credit' : 'debit',
+        amount: money(Math.abs(balance.amount.amount), account.currency),
+        functional: money(Math.abs(balance.functional.amount), entity.functionalCurrency),
+        memo: 'Year-end close',
+      });
+      removed += balance.functional.amount;
+    }
+    if (lines.length === 0) {
+      return null;
+    }
+    if (removed !== 0) {
+      lines.push({
+        account: retained.code,
+        side: removed > 0 ? 'debit' : 'credit',
+        amount: money(Math.abs(removed), retained.currency),
+        functional: money(Math.abs(removed), entity.functionalCurrency),
+        memo: 'Year-end close',
+      });
+    }
+    return {
+      entityId: entity.id,
+      date: asOf,
+      memo: `Year-end close ${yearOf(period)}`,
+      reference: null,
+      kind: 'closing',
+      lines,
+      reverses: null,
+    };
+  }
+
+  /** Reopens a closed period; a year-end close is undone by reversing its closing entry. */
+  reopen(entityId: string, period: PeriodId): void {
+    const { entities, calendar, posting, audit } = this.deps;
+    entities.get(entityId);
+    calendar.reopen(entityId, period);
+    const closing = this.closingEntries.get(key(entityId, period));
+    if (closing !== undefined) {
+      posting.reverse(closing, lastDay(period), `Reopening ${period}`);
+      this.closingEntries.delete(key(entityId, period));
+    }
+    audit.record('period.reopened', entityId, { period });
+  }
+
+  closingEntryOf(entityId: string, period: PeriodId): string | null {
+    return this.closingEntries.get(key(entityId, period)) ?? null;
+  }
+}

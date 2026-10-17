@@ -1,0 +1,16 @@
+{
+  "id": "061-sql-group-by",
+  "set": "large-repo",
+  "description": "A feature across an in-memory SQL engine: GROUP BY, aggregate functions and HAVING, through the parser, planner, evaluator, executor and EXPLAIN.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark's large-repo set by an AI assistant (Claude, 2026-10-18), proven in both directions by `discriminate` (fails on the snapshot, passes with the reference); not taken from a real repository",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}
