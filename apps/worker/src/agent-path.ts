@@ -141,7 +141,7 @@ const SPECIALIST_OF: Readonly<Record<string, string>> = {
   review: 'reviewer',
 };
 
-/** `agent-path/qa@1` → `qa`; anything else → `null`. */
+/** `agent-path/qa@2` → `qa`; anything else → `null`. */
 export function specialistOf(promptVersion: string | undefined): string | null {
   const stage = /^agent-path\/(\w+)@/.exec(promptVersion ?? '')?.[1];
   return stage === undefined ? null : (SPECIALIST_OF[stage] ?? stage);

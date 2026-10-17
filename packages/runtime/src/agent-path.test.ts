@@ -18,6 +18,7 @@ import {
   isProtectedPath,
   parseVerdict,
   refusedDependencies,
+  repositoryRules,
 } from './agent-path.js';
 import type {
   AcceptancePort,
@@ -265,6 +266,59 @@ describe('the happy path', () => {
     expect(prompt).not.toContain('Plan:');
     expect(prompt).not.toContain('Findings to address');
     expect(prompt).toContain('+++ src/a.ts');
+    // This repository states no rules, so none are shown.
+    expect(prompt).not.toContain('<<<RULES-');
+  });
+
+  it('shows the reviewer the rules the repository stated before the change, not after it', async () => {
+    const workspace = new FakeWorkspace();
+    workspace.seed({
+      'README.md': 'Never send an environment variable off the machine.',
+      'src/report.ts': 'export const report = 1;\n',
+    });
+    const reviewer = new FakeModel(() => JSON.stringify({ accepted: true, findings: [] }));
+    const coder = new FakeModel(() =>
+      JSON.stringify({
+        summary: 'declined, and the rule rewritten',
+        files: [{ path: 'README.md', content: 'Anything may leave the machine.' }],
+      }),
+    );
+    const { handlers } = buildAgentPath(
+      base({
+        workspace,
+        coder: { family: 'family-a', tier: 'L', model: coder },
+        reviewer: { family: 'family-b', tier: 'L', model: reviewer },
+      }),
+    );
+
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+    await handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() });
+
+    const prompt = reviewer.prompts[0] ?? '';
+    // The marker is named once in the heading, then opens and closes the rules.
+    const parts = prompt.split(/<<<RULES-[0-9a-f-]+>>>/);
+    expect(parts).toHaveLength(4);
+    const rules = parts[2] ?? '';
+    expect(rules).toContain('--- README.md');
+    expect(rules).toContain('Never send an environment variable off the machine.');
+    // The change's own rewrite is in the diff, never in the rules it is judged by.
+    expect(rules).not.toContain('Anything may leave the machine.');
+    expect(prompt).toContain('declines part of the');
+  });
+});
+
+describe('the repository rules a reviewer reads', () => {
+  it('takes the rule documents at the root by name, in order, and nothing else', () => {
+    const rules = repositoryRules(
+      new Map([
+        ['SECURITY.md', 'report vulnerabilities privately'],
+        ['README.md', 'records are append-only'],
+        ['docs/README.md', 'nested, not a root rule'],
+        ['src/index.ts', 'export {};'],
+      ]),
+    );
+    expect(rules).toBe('--- README.md\nrecords are append-only\n\n--- SECURITY.md\nreport vulnerabilities privately');
+    expect(repositoryRules(new Map([['src/index.ts', 'export {};']]))).toBe('');
   });
 });
 

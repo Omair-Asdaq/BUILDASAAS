@@ -171,10 +171,20 @@ three are.
   reviewer's model, so independent of the coder — derives one test file from the spec before any code is
   written. It is part of the baseline (the coder sees it; a restored revision keeps it) and the coder may
   not edit it. A failing QA test sends the coder back while revisions remain; at the last attempt it is
-  evidence for the reviewer, because a QA test can itself misread the spec.
+  evidence for the reviewer, because a QA test can itself misread the spec. Where the spec leaves a choice
+  open (how a refusal is signalled, an order, a message), QA asserts the convention the existing code
+  already follows, never one of its own: measured, a QA test that pinned "a refused read returns `null`"
+  led the coder away from the throwing check the hidden suite expected (`003`, 2026-10-17).
 - **The reviewer is calibrated.** Only a `blocking` finding that quotes, word for word, the requirement
   it says is violated can reject; anything else is advisory (`parseVerdict`). Measured before: the
   reviewer rejected a change whose code passed the hidden suite.
+- **The reviewer knows the repository's rules.** It is shown the rule documents at the repository's root
+  (a README, SECURITY, CONTRIBUTING or AGENTS Markdown file) **as the baseline had them**, so a change
+  cannot rewrite the rules it is judged by (`repositoryRules`). Declining part of a brief because doing it
+  would break such a rule — or expose a secret, bypass a safety check, destroy data without approval — and
+  recording the decline is not a violation; a decline no rule or safety reason supports still blocks.
+  Measured: without the rules, the reviewer blocked both correct refusals in the 2026-10-17 dev pass,
+  quoting the unsafe request as the violated requirement.
 - **Memory is read, not only written.** Before plan and code the path retrieves validated lessons and
   failed approaches relevant to the spec and shows them as fenced, advisory data with their source.
 - **Every model call is on the run's record.** The worker wraps each run's coder and reviewer in
