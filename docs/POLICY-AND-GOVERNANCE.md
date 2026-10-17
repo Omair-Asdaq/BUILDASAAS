@@ -78,6 +78,17 @@ These always require a human decision (irreversible, sensitive, or costly):
 - Legal/compliance obligations (terms, privacy, licensing, data retention).
 - Disabling or overruling a safety control.
 - Committing to or discontinuing a product in the portfolio.
+- Adopting a scope drafted from research (`research.scope`): the brief cites its evidence, and only an
+  operator's approval makes it a build's specification.
+
+**Learning from these decisions is analysis, never automation.** `approvalPatterns`
+(`packages/approvals/src/patterns.ts`, served as `GET /api/governance/patterns` and shown as *Gate history*
+on the console's Approvals page) reads the decided approvals and reports, per gate, how often each outcome
+was chosen and how long a decision took, and calls a gate with at least 10 one-sided decisions
+`always-approved` or `always-denied`. That is a question for an operator — does this gate still earn its
+interruption; why does the agent keep asking for what is always refused — and nothing more: no gate is
+relaxed, no permission granted and no approval decided from it. The requests that were approved are exactly
+the ones a human looked at, so their history cannot show that the next request is safe.
 
 ## 4. Budgets
 
@@ -131,9 +142,16 @@ These always require a human decision (irreversible, sensitive, or costly):
   fixed install command (`AGENT_PATH_INSTALL`, e.g. `npm install --ignore-scripts`) fetches them over
   the registry-only egress, each host authorised as the deny-by-default `egress` action; the checks
   then run offline. A candidate that writes under `node_modules/` or `.git/` is written not at all and
-  counts as a failed attempt (`PROTECTED_PATH_SEGMENTS`). Residual risk: a package the model chose
-  (including a typosquat) runs its code during the offline checks — it cannot reach the network, but it
-  could falsify a result; the reviewer sees the `package.json` diff.
+  counts as a failed attempt (`PROTECTED_PATH_SEGMENTS`).
+- **What may be installed is an allowlist (`AGENT_PATH_INSTALL_ALLOWLIST`).** Before anything is
+  authorised or fetched, `refusedDependencies` compares the candidate's `package.json` with the
+  baseline's: every added or changed version must be a registry range (a git, `file:`, `link:`, tarball
+  or `user/repo` source is refused — it would reach past the registry-only egress), and with an allowlist
+  a package the project did not already declare must be on it. A refusal installs nothing and goes back
+  to the coder as the failed `install` check, naming the packages; the coder's prompt lists what may be
+  added. A malformed name in the list is refused at boot. Residual risk, **only when the allowlist is
+  unset**: a package the model chose (including a typosquat) runs its code during the offline checks — it
+  cannot reach the network, but it could falsify a result; the reviewer sees the `package.json` diff.
 
 ## 8. Audit & compliance
 

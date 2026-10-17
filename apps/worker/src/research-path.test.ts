@@ -2,11 +2,14 @@ import { describe, expect, it } from 'vitest';
 
 import { Tracer } from '@buildasaas/observability';
 import { PolicyEngine } from '@buildasaas/policy';
+import type { KnowledgeItem, Observation } from '@buildasaas/memory';
 import type { ExtractionModel, WebFetcher, WebFetchResult } from '@buildasaas/research';
 import type { StageOutcome } from '@buildasaas/runtime';
 import type { StageContext } from '@buildasaas/runtime';
 
 import {
+  RESEARCH_SCOPE_GATE,
+  RESEARCH_SPEC_STAGE,
   RESEARCH_STAGES,
   createResearchHandlers,
   loadResearchConfig,
@@ -147,6 +150,66 @@ describe('the research path', () => {
     );
   });
 
+  it('records each ranked problem in memory as an unverified discovery with its quotes and sources', async () => {
+    const observed: Observation[] = [];
+    const handlers = createResearchHandlers(
+      { maxSources: 12 },
+      {
+        fetcher: fetcher(),
+        model: model(),
+        policy: allowWeb,
+        now: () => Date.parse('2026-10-17T00:00:00.000Z'),
+        knowledge: {
+          observe: (input) => {
+            observed.push(input);
+            return Promise.resolve({} as KnowledgeItem);
+          },
+        },
+      },
+    );
+    let score = '';
+    for (const stage of RESEARCH_STAGES) {
+      score = (await handlers[stage].run(context('run-k', stage, { ...params, projectId: 'p-1' })))
+        .detail;
+    }
+
+    expect(score).toContain('Recorded 2 finding(s) in memory as unverified discoveries');
+    expect(observed[0]).toMatchObject({
+      kind: 'discovery',
+      scope: 'project',
+      projectId: 'p-1',
+      topic: 'research:invoicing software',
+      provenance: {
+        source: 'research-run:run-k',
+        verificationStatus: 'unverified',
+        externalRef: { url: 'https://forum.example/invoicing', authority: 'forum.example' },
+      },
+    });
+    expect(observed[0]?.statement).toContain('users report "Invoicing is slow and manual."');
+    expect(observed[0]?.evidence?.map((item) => item.summary)).toEqual(
+      expect.arrayContaining(['https://forum.example/invoicing', 'https://reviews.example/acme']),
+    );
+    expect(observed[0]?.evidence?.every((item) => item.trustLabel === 'untrusted')).toBe(true);
+  });
+
+  it('reports a finding it could not record without failing the research', async () => {
+    const handlers = createResearchHandlers(
+      { maxSources: 12 },
+      {
+        fetcher: fetcher(),
+        model: model(),
+        policy: allowWeb,
+        knowledge: { observe: () => Promise.reject(new Error('database unavailable')) },
+      },
+    );
+    let score = '';
+    for (const stage of RESEARCH_STAGES) {
+      score = (await handlers[stage].run(context('run-f', stage))).detail;
+    }
+    expect(score).toContain('Recorded 0 finding(s)');
+    expect(score).toContain('2 could not be recorded: database unavailable');
+  });
+
   it('falls back to word-count clustering, and says so, when the model cannot group', async () => {
     const extractOnly: ExtractionModel = {
       complete: (request) =>
@@ -245,6 +308,96 @@ describe('the research path', () => {
     );
     const score = (await handlers.score.run(context('run-fresh', 'score'))).detail;
     expect(score).toContain('Invoicing is slow and manual.');
+  });
+});
+
+describe('a build scope drafted from the research (Phase 4)', () => {
+  /** The extraction fake, plus a spec draft that answers the drafting prompt with `reply`. */
+  function drafting(reply: unknown): ExtractionModel {
+    const base = model();
+    return {
+      complete: (request) =>
+        request.prompt.includes('You turn one researched user problem')
+          ? Promise.resolve({ text: JSON.stringify(reply) })
+          : base.complete(request),
+    };
+  }
+  const draft = {
+    title: 'Quick invoices',
+    users: 'freelancers',
+    requirements: [
+      { text: 'Create an invoice from a saved client in one step.', evidence: [1] },
+      { text: 'Add a crypto wallet.', evidence: [] },
+    ],
+    outOfScope: ['payroll'],
+  };
+  type Raised = { gateKey: string; stageId: string; operations: string[]; evidence?: string[] };
+  const inbox = (outcome: 'approved' | 'denied') => {
+    const raised: Raised[] = [];
+    return {
+      raised,
+      raise: (input: Raised) => {
+        raised.push(input);
+        return Promise.resolve({ record: { outcome } });
+      },
+    };
+  };
+  const specify = (handlers: ReturnType<typeof createResearchHandlers>, runId: string) =>
+    handlers[RESEARCH_SPEC_STAGE].run(context(runId, RESEARCH_SPEC_STAGE));
+
+  it('drafts a brief whose every requirement cites the research, and adopts it only when approved', async () => {
+    const approvals = inbox('approved');
+    const handlers = createResearchHandlers(
+      { maxSources: 12 },
+      { fetcher: fetcher(), model: drafting(draft), policy: allowWeb, approvals },
+    );
+    const { detail } = await specify(handlers, 'run-s');
+
+    expect(detail).toContain('Scope approved by an operator.');
+    expect(detail).toContain('1 drafted requirement(s) cited no verified quote and were dropped.');
+    expect(detail).toContain('# Quick invoices');
+    expect(detail).toContain('1. Create an invoice from a saved client in one step.');
+    expect(detail).toMatch(/Evidence: \u201c[^\u201d]*slow and manual[^\u201d]*\u201d \(https:\/\/[a-z.]+\/[a-z]+\)/);
+    expect(detail).not.toContain('crypto');
+    expect(approvals.raised).toHaveLength(1);
+    expect(approvals.raised[0]).toMatchObject({ gateKey: RESEARCH_SCOPE_GATE, stageId: 'specify' });
+    expect(approvals.raised[0]?.operations[0]).toContain('adopt "Quick invoices"');
+    expect(approvals.raised[0]?.evidence?.[0]).toContain('# Quick invoices');
+  });
+
+  it('leaves the scope unapproved without an inbox, and failed when an operator declines it', async () => {
+    const without = createResearchHandlers(
+      { maxSources: 12 },
+      { fetcher: fetcher(), model: drafting(draft), policy: allowWeb },
+    );
+    const unresolved = await specify(without, 'run-n').catch((caught: unknown) => caught);
+    expect((unresolved as StageOutcome).outcome).toBe('unresolved');
+    expect((unresolved as StageOutcome).message).toContain('NOT approved');
+
+    const declined = createResearchHandlers(
+      { maxSources: 12 },
+      { fetcher: fetcher(), model: drafting(draft), policy: allowWeb, approvals: inbox('denied') },
+    );
+    const failed = await specify(declined, 'run-d').catch((caught: unknown) => caught);
+    expect((failed as StageOutcome).outcome).toBe('failed');
+    expect((failed as StageOutcome).message).toContain('not approved (denied)');
+  });
+
+  it('raises nothing when the draft cites no verified quote', async () => {
+    const approvals = inbox('approved');
+    const handlers = createResearchHandlers(
+      { maxSources: 12 },
+      {
+        fetcher: fetcher(),
+        model: drafting({ title: 'x', requirements: [{ text: 'Invented.', evidence: [42] }] }),
+        policy: allowWeb,
+        approvals,
+      },
+    );
+    const failed = await specify(handlers, 'run-x').catch((caught: unknown) => caught);
+    expect((failed as StageOutcome).outcome).toBe('failed');
+    expect((failed as StageOutcome).message).toContain('cited no quote the research verified');
+    expect(approvals.raised).toHaveLength(0);
   });
 });
 

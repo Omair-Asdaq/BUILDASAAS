@@ -3,6 +3,7 @@ import {
   ApprovalListSchema,
   ApprovalSchema,
   CreatedRunSchema,
+  GovernancePatternsSchema,
   ErrorSchema,
   EventListSchema,
   KillSwitchListSchema,
@@ -16,6 +17,7 @@ import type {
   CreateRunBody,
   DecisionBody,
   Event,
+  GovernancePatterns,
   KillSwitch,
   Run,
   RunStatus,
@@ -47,6 +49,8 @@ export interface ControlPlaneClient {
   createRun(body: CreateRunBody): Promise<string>;
   pendingApprovals(): Promise<Approval[]>;
   decide(approvalId: string, body: DecisionBody): Promise<Approval>;
+  /** Each gate's decision history - analysis for a human, never a change to a gate. */
+  governancePatterns(): Promise<GovernancePatterns>;
   killSwitches(): Promise<KillSwitch[]>;
   setKillSwitch(body: SetKillSwitchBody): Promise<KillSwitch>;
   alerts(filter?: { unacked?: boolean }): Promise<Alert[]>;
@@ -95,6 +99,10 @@ export class HttpClient implements ControlPlaneClient {
 
   decide(approvalId: string, body: DecisionBody): Promise<Approval> {
     return this.send('POST', `/approvals/${encodeURIComponent(approvalId)}/decision`, body, ApprovalSchema);
+  }
+
+  governancePatterns(): Promise<GovernancePatterns> {
+    return this.get('/governance/patterns', GovernancePatternsSchema);
   }
 
   async killSwitches(): Promise<KillSwitch[]> {

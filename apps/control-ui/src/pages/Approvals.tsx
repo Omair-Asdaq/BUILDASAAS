@@ -1,12 +1,75 @@
 import { useQuery } from '@tanstack/react-query';
 import type { ReactElement } from 'react';
 
+import type { GovernancePatterns } from '@buildasaas/contracts';
+
 import { useClient } from '../api/context';
 import { ApprovalCard, ErrorNote } from '../components';
 
+/**
+ * What humans decided at each gate, so far. Analysis only: a gate approved every time is a question
+ * for an operator (does it still earn its interruption?), never a change the system makes on its own.
+ */
+function GateHistory({ data }: { data: GovernancePatterns }): ReactElement | null {
+  if (data.patterns.length === 0) {
+    return null;
+  }
+  return (
+    <section className="card" aria-label="gate history" style={{ marginTop: 20 }}>
+      <h2>Gate history</h2>
+      <p className="muted">
+        From the last {data.decisionsRead} decisions. Analysis only — nothing here changes a gate or
+        decides an approval.
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>Gate</th>
+            <th>Decided</th>
+            <th>Approved</th>
+            <th>Denied</th>
+            <th>Median wait</th>
+            <th>Pattern</th>
+          </tr>
+        </thead>
+        <tbody>
+          {data.patterns.map((gate) => (
+            <tr key={gate.gateKey}>
+              <td className="mono">{gate.gateKey}</td>
+              <td>{gate.decided}</td>
+              <td>{gate.approved}</td>
+              <td>{gate.denied}</td>
+              <td>
+                {gate.medianLatencyMs === null
+                  ? '—'
+                  : `${Math.round(gate.medianLatencyMs / 1000)} s`}
+              </td>
+              <td title={gate.note}>{gate.pattern}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {data.patterns
+        .filter((gate) => gate.pattern === 'always-approved' || gate.pattern === 'always-denied')
+        .map((gate) => (
+          <p key={gate.gateKey} className="muted">
+            <span className="mono">{gate.gateKey}</span>: {gate.note}
+          </p>
+        ))}
+    </section>
+  );
+}
+
 export function ApprovalsPage(): ReactElement {
   const client = useClient();
-  const pending = useQuery({ queryKey: ['approvals', 'pending'], queryFn: () => client.pendingApprovals() });
+  const pending = useQuery({
+    queryKey: ['approvals', 'pending'],
+    queryFn: () => client.pendingApprovals(),
+  });
+  const history = useQuery({
+    queryKey: ['governance', 'patterns'],
+    queryFn: () => client.governancePatterns(),
+  });
 
   return (
     <>
@@ -18,7 +81,9 @@ export function ApprovalsPage(): ReactElement {
       </div>
       {pending.isError ? <ErrorNote error={pending.error} /> : null}
       {pending.data === undefined ? (
-        pending.isPending ? <p className="muted">Loading…</p> : null
+        pending.isPending ? (
+          <p className="muted">Loading…</p>
+        ) : null
       ) : pending.data.length === 0 ? (
         <div className="card empty">Nothing is waiting for a decision.</div>
       ) : (
@@ -28,6 +93,7 @@ export function ApprovalsPage(): ReactElement {
           ))}
         </div>
       )}
+      {history.data === undefined ? null : <GateHistory data={history.data} />}
     </>
   );
 }

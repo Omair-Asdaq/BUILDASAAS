@@ -32,7 +32,10 @@ import type {
   ApprovalHandoff,
   Authorizer,
   CheckResult,
+  EventSink,
+  PathModel,
   PathModelSlot,
+  StageContext,
   StageHandler,
 } from '@buildasaas/runtime';
 import type { ModelTier } from '@buildasaas/shared-types';
@@ -96,6 +99,96 @@ export interface AgentPathPorts {
   memory?: MemoryGovernor;
   /** When present, an exhausted revision loop asks an operator through the durable inbox. */
   approvals?: ApprovalHandoff;
+  /**
+   * When present, every model call a run makes is appended here as a `model.usage` event — the run's
+   * own, durable cost record. The worker's gateway ledger is process-wide and in memory, so without
+   * this a run's spend is visible nowhere after the process exits.
+   */
+  usage?: EventSink;
+}
+
+/** The event type of one model call's usage, appended to the run's event log. */
+export const MODEL_USAGE_EVENT = 'model.usage';
+
+export interface ModelUsagePayload {
+  runId: string;
+  stage: string;
+  /** The model slot that answered: the coder's route or the reviewer's. */
+  role: 'coder' | 'reviewer';
+  /**
+   * The specialist that made the call — planner, coder, qa or reviewer — read from the prompt version, so
+   * the record is also the run's log of which specialists were invoked. `null` for a prompt with no
+   * agent-path version.
+   */
+  specialist: string | null;
+  promptVersion: string | null;
+  provider: string;
+  model: string;
+  /** `null` when the model port reported no usage: unknown, never zero. */
+  tokensIn: number | null;
+  tokensOut: number | null;
+  cachedTokensIn: number | null;
+  reasoningTokens: number | null;
+  costUsd: number | null;
+  latencyMs: number | null;
+  cached: boolean;
+}
+
+const SPECIALIST_OF: Readonly<Record<string, string>> = {
+  plan: 'planner',
+  code: 'coder',
+  qa: 'qa',
+  review: 'reviewer',
+};
+
+/** `agent-path/qa@1` → `qa`; anything else → `null`. */
+export function specialistOf(promptVersion: string | undefined): string | null {
+  const stage = /^agent-path\/(\w+)@/.exec(promptVersion ?? '')?.[1];
+  return stage === undefined ? null : (SPECIALIST_OF[stage] ?? stage);
+}
+
+/**
+ * A path model that appends each completed call's usage to `sink`. Recording is observability: an
+ * append that fails is reported on stderr and never fails the call it describes. A call that fails before
+ * the provider answered has no usage to record here; the gateway's own ledger keeps those attempts.
+ */
+export function usageRecordingModel(
+  model: PathModel,
+  input: { sink: EventSink; runId: string; role: 'coder' | 'reviewer'; stage: () => string },
+): PathModel {
+  return {
+    complete: async (request) => {
+      const result = await model.complete(request);
+      const payload: ModelUsagePayload = {
+        runId: input.runId,
+        stage: input.stage(),
+        role: input.role,
+        specialist: specialistOf(request.promptVersion),
+        promptVersion: request.promptVersion ?? null,
+        provider: result.provider,
+        model: result.model,
+        tokensIn: result.tokensIn ?? null,
+        tokensOut: result.tokensOut ?? null,
+        cachedTokensIn: result.cachedTokensIn ?? null,
+        reasoningTokens: result.reasoningTokens ?? null,
+        costUsd: result.costUsd ?? null,
+        latencyMs: result.latencyMs ?? null,
+        cached: result.cached,
+      };
+      try {
+        await input.sink.append({
+          actor: `agent-path:${input.runId}`,
+          type: MODEL_USAGE_EVENT,
+          payload,
+        });
+      } catch (error) {
+        console.error(
+          `agent path: could not record model usage for run ${input.runId}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      return result;
+    },
+  };
 }
 
 export const DEFAULT_AGENT_PATH_MAX_REVISIONS = 3;
@@ -157,6 +250,9 @@ export function egressRunnerConfig(egress: SandboxEgressConfig | undefined): Doc
 }
 
 /** Splits a comma-separated env value into trimmed, non-empty entries. Shared by every loader here. */
+/** An npm package name, scoped or not (lower case, no spaces, no leading dot or underscore). */
+const NPM_PACKAGE_NAME = /^(@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~-][a-z0-9._~-]*$/;
+
 export function readList(value: string | undefined): string[] {
   return (value ?? '')
     .split(',')
@@ -294,6 +390,20 @@ export function loadAgentPathWorkerConfig(
     throw new Error('AGENT_PATH_INSTALL_EGRESS is set but AGENT_PATH_INSTALL (the command) is not');
   }
   assertGranted(installEgress, egress, 'AGENT_PATH_INSTALL_EGRESS');
+  // The packages a candidate may add; unset means any registry package. A name that is not an npm
+  // package name is a typo in the operator's list, refused at boot rather than never matching.
+  const installAllowlist = readList(env.AGENT_PATH_INSTALL_ALLOWLIST);
+  if (installCommand === undefined && installAllowlist.length > 0) {
+    throw new Error(
+      'AGENT_PATH_INSTALL_ALLOWLIST is set but AGENT_PATH_INSTALL (the command) is not',
+    );
+  }
+  const badNames = installAllowlist.filter((name) => !NPM_PACKAGE_NAME.test(name));
+  if (badNames.length > 0) {
+    throw new Error(
+      `AGENT_PATH_INSTALL_ALLOWLIST names what is not a package: ${badNames.join(', ')}`,
+    );
+  }
   return {
     root: resolve(root),
     image,
@@ -308,6 +418,7 @@ export function loadAgentPathWorkerConfig(
             egressAllowlist: installEgress,
             env: INSTALL_ENV,
             tmpMb: INSTALL_TMP_MB,
+            ...(installAllowlist.length === 0 ? {} : { allowedPackages: installAllowlist }),
           },
         }),
     ...(egress === undefined ? {} : { egress }),
@@ -347,6 +458,24 @@ export function createAgentPathHandlers(
   ports: AgentPathPorts,
 ): Record<(typeof AGENT_PATH_STAGES)[number], StageHandler> {
   const paths = new Map<string, ReturnType<typeof buildAgentPath>>();
+  // The stage each run is in, so a recorded model call says which stage spent it.
+  const stages = new Map<string, string>();
+  const slotFor = (
+    slot: PathModelSlot,
+    runId: string,
+    role: 'coder' | 'reviewer',
+  ): PathModelSlot =>
+    ports.usage === undefined
+      ? slot
+      : {
+          ...slot,
+          model: usageRecordingModel(slot.model, {
+            sink: ports.usage,
+            runId,
+            role,
+            stage: () => stages.get(runId) ?? 'unknown',
+          }),
+        };
 
   const pathFor = (
     runId: string,
@@ -368,8 +497,8 @@ export function createAgentPathHandlers(
     // does not exist is an error rather than an empty baseline — so the directory is created here.
     mkdirSync(workspaceDir, { recursive: true });
     const built = buildAgentPath({
-      coder: ports.coder,
-      reviewer: ports.reviewer,
+      coder: slotFor(ports.coder, runId, 'coder'),
+      reviewer: slotFor(ports.reviewer, runId, 'reviewer'),
       policy: ports.policy,
       workspace: new FileWorkspace(workspaceDir, join(runRoot, 'snapshot'), { root: config.root }),
       runner: ports.runner,
@@ -398,26 +527,40 @@ export function createAgentPathHandlers(
       const oldest = paths.keys().next().value;
       if (oldest !== undefined) {
         paths.delete(oldest);
+        stages.delete(oldest);
       }
     }
     paths.set(runId, built);
     return built;
   };
 
+  /** Runs one stage with the run's current stage recorded, so its model calls are attributed to it. */
+  const inStage = (
+    context: StageContext,
+    handler: () => StageHandler,
+  ): Promise<{ detail: string }> => {
+    stages.set(context.runId, context.stageKey);
+    return handler().run(context);
+  };
+
   // Each `run` is async so a synchronous failure inside `pathFor` (a missing spec, a bad run id)
   // becomes a rejected promise, which is what every caller's `.catch` expects.
   return {
     plan: {
-      run: async (context) => pathFor(context.runId, context.params).handlers.plan.run(context),
+      run: async (context) =>
+        inStage(context, () => pathFor(context.runId, context.params).handlers.plan),
     },
     code: {
-      run: async (context) => pathFor(context.runId, context.params).handlers.code.run(context),
+      run: async (context) =>
+        inStage(context, () => pathFor(context.runId, context.params).handlers.code),
     },
     test: {
-      run: async (context) => pathFor(context.runId, context.params).handlers.test.run(context),
+      run: async (context) =>
+        inStage(context, () => pathFor(context.runId, context.params).handlers.test),
     },
     review: {
-      run: async (context) => pathFor(context.runId, context.params).handlers.review.run(context),
+      run: async (context) =>
+        inStage(context, () => pathFor(context.runId, context.params).handlers.review),
     },
   };
 }

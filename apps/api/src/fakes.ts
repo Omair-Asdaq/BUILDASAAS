@@ -108,6 +108,12 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink {
     );
   }
 
+  listDecided(): Promise<ApprovalRecord[]> {
+    return Promise.resolve(
+      [...this.approvalRecords.values()].filter((record) => record.decidedAt !== null),
+    );
+  }
+
   getApproval(id: string): ApprovalRecord | null {
     return this.approvalRecords.get(id) ?? null;
   }
@@ -208,6 +214,7 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink {
       approvals: {
         listPending: () => this.listPending(),
         listByRun: (runId) => this.listByRun(runId),
+        listDecided: () => this.listDecided(),
         get: (id) => Promise.resolve(this.getApproval(id)),
         decide: (id, input, audit) => this.decide(id, input, audit),
       },

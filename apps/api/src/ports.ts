@@ -46,6 +46,8 @@ export interface AuditEntry {
 export interface ApprovalInbox {
   listPending(limit?: number): Promise<ApprovalRecord[]>;
   listByRun(runId: string): Promise<ApprovalRecord[]>;
+  /** Decided approvals, most recent first. */
+  listDecided(limit?: number): Promise<ApprovalRecord[]>;
   get(id: string): Promise<ApprovalRecord | null>;
   /** `audit` is written with the decision, atomically; it is not written when nothing was decided. */
   decide(

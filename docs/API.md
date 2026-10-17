@@ -61,6 +61,7 @@ audit record, and a failed audit append rolls the mutation back.
 | `GET /api/runs/:id/events` | The run's timeline from `event_log` (index `event_log_run`) |
 | `GET /api/runs/:id/approvals` | Every approval raised for the run, decided or not |
 | `GET /api/approvals` | The pending inbox, oldest first |
+| `GET /api/governance/patterns` | Per gate, from the last 1,000 decided approvals: approved / denied / edited counts, median decision latency, and whether the history is one-sided (`always-approved`, `always-denied`, `mixed`, `too-few` under 10 decisions). **Analysis only** — it never changes a gate or decides anything |
 | `POST /api/approvals/:id/decision` | `{outcome:'approved', rationale?}` or `{outcome:'denied', rationale}` — a denial must say why. `404` unknown, `403` when the operator lacks a required role, **`409` when already decided** |
 | `GET /api/kill-switch` / `PUT /api/kill-switch` | List, or set `{scope, scopeRef, enabled, reason}`. `global` takes no `scopeRef`; `product`/`agent` require one |
 | `GET /api/alerts?unacked=true` | `alert.raised` events, newest first, with their acknowledgement |
@@ -80,6 +81,12 @@ skips. A new client starts at the chain's tip, not at genesis. It polls every `A
 
 ## Not yet served
 
-Costs and phase artifacts have no route: the cost ledger is in-memory only (`InMemoryCostLedger`), so
-there is nothing durable to read, and no run kind yet produces artifacts an operator would open. Both
-arrive with the `product` run kind.
+A run's **model spend** is durable and read through the timeline: the worker's agent path appends one
+`model.usage` event per completed model call (`stage`, `role`, `specialist` — planner, coder, qa or
+reviewer, read from the prompt version, so the record is also the run's log of who was invoked — `provider`, `model`, `tokensIn`,
+`cachedTokensIn`, `tokensOut`, `reasoningTokens`, `costUsd`, `latencyMs`; a figure the model port did not
+report is `null`, never 0), so `GET /api/runs/:id/events` carries it and the console's run page sums it by
+stage. Two limits: a call that failed before the provider answered is not in it (the gateway's in-memory
+`InMemoryCostLedger` keeps those attempts, process-wide), and there is no aggregate route across runs yet.
+Phase artifacts have no route: no run kind yet produces artifacts an operator would open; they arrive
+with the `product` run kind.

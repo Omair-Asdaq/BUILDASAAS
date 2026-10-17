@@ -1,8 +1,15 @@
 import { createHash } from 'node:crypto';
 
-import { ResearchPipeline, clusterComplaints, extractWithModel } from '@buildasaas/research';
+import {
+  ResearchPipeline,
+  clusterComplaints,
+  draftSpecification,
+  extractWithModel,
+  renderSpecification,
+} from '@buildasaas/research';
 import type {
   ExtractionModel,
+  Opportunity,
   Problem,
   RawDoc,
   ResearchRecord,
@@ -11,8 +18,14 @@ import type {
   WebFetcher,
   WebFetchResult,
 } from '@buildasaas/research';
+import type { KnowledgeItem, Observation } from '@buildasaas/memory';
 import { StageOutcome } from '@buildasaas/runtime';
-import type { Authorizer, StageContext, StageHandler } from '@buildasaas/runtime';
+import type {
+  ApprovalHandoff,
+  Authorizer,
+  StageContext,
+  StageHandler,
+} from '@buildasaas/runtime';
 
 /**
  * The research path: Phase 1 (`docs/ROADMAP.md`) as four stages a running worker executes —
@@ -31,6 +44,16 @@ import type { Authorizer, StageContext, StageHandler } from '@buildasaas/runtime
  * results live in the run's event log rather than the research tables.
  */
 export const RESEARCH_STAGES = ['scope', 'collect', 'normalize', 'score'] as const;
+
+/**
+ * The optional fifth stage: a build brief drafted from the top ranked problem, every requirement citing
+ * the quotes it rests on, and raised for a human to approve as a scope. Registered beside the four, and
+ * run only when a research request asks for it.
+ */
+export const RESEARCH_SPEC_STAGE = 'specify';
+
+/** The approval gate a drafted scope is raised under. */
+export const RESEARCH_SCOPE_GATE = 'research.scope';
 
 export const SOURCE_CATEGORIES: readonly SourceCategory[] = [
   'market',
@@ -125,7 +148,18 @@ export interface ResearchPorts {
   model: ExtractionModel;
   policy: Authorizer;
   now?: () => number;
+  /**
+   * When present, each ranked problem is recorded as knowledge — an **unverified** `discovery` with its
+   * quotes and source URLs as evidence — so a later stage (a spec, a build) can cite what research found
+   * rather than re-reading the event log. `MemoryGovernor` satisfies it.
+   */
+  knowledge?: { observe(input: Observation): Promise<KnowledgeItem> };
+  /** Where a drafted scope is raised for a human to approve; without it, no scope is ever approved. */
+  approvals?: ApprovalHandoff;
 }
+
+/** How many ranked problems a research run records as knowledge. */
+export const RESEARCH_FINDINGS_RECORDED = 10;
 
 interface Session {
   params: ResearchParams;
@@ -135,6 +169,19 @@ interface Session {
   deduped: string[];
   records: ResearchRecord[] | null;
   extraction: { unsupported: number; malformed: number; truncated: number; failed: string[] };
+  ranking: Ranking | null;
+}
+
+/** The ranked problems and what backs each, computed once per run and shared by `score` and `specify`. */
+interface Ranking {
+  opportunities: Opportunity[];
+  rubricVersion: string;
+  grouping: string;
+  gate: { evidenceComplete: boolean; unsourced: number };
+  problemOf(opportunity: Opportunity): Problem | undefined;
+  /** The opportunity's verified quotes, most confident first, each with the page it was read on. */
+  evidenceOf(opportunity: Opportunity, max: number): { quote: string; url: string | null }[];
+  urlsOf(opportunity: Opportunity): string[];
 }
 
 function sourceId(url: string): string {
@@ -145,7 +192,7 @@ function sourceId(url: string): string {
 export function createResearchHandlers(
   config: ResearchWorkerConfig,
   ports: ResearchPorts,
-): Record<(typeof RESEARCH_STAGES)[number], StageHandler> {
+): Record<(typeof RESEARCH_STAGES)[number] | typeof RESEARCH_SPEC_STAGE, StageHandler> {
   const sessions = new Map<string, Session>();
 
   const authorize = (actor: string, action: string, resource: string): void => {
@@ -161,6 +208,88 @@ export function createResearchHandlers(
         `research: policy ${decision.result} for ${action} on ${resource} — ${decision.reason}`,
       );
     }
+  };
+
+  /**
+   * Records the top ranked problems as unverified discoveries, each with its quotes and URLs. A finding is
+   * a user's claim read on a page, not a verified fact, so it enters memory as evidence and never as
+   * knowledge to rely on. A failed write is reported in the stage's detail and never fails the research.
+   * `null` when no knowledge port is configured.
+   */
+  const recordFindings = async (
+    context: StageContext,
+    session: Session,
+    ranked: readonly Opportunity[],
+    detailOf: (opportunity: Opportunity) => {
+      problem: Problem | undefined;
+      quotes: string[];
+      urls: string[];
+    },
+  ): Promise<string | null> => {
+    const knowledge = ports.knowledge;
+    if (knowledge === undefined) {
+      return null;
+    }
+    const at = new Date((ports.now ?? Date.now)()).toISOString();
+    const projectId =
+      typeof context.params.projectId === 'string' && context.params.projectId.trim() !== ''
+        ? context.params.projectId.trim()
+        : undefined;
+    let recorded = 0;
+    const failed: string[] = [];
+    for (const opportunity of ranked.slice(0, RESEARCH_FINDINGS_RECORDED)) {
+      const { problem, quotes, urls } = detailOf(opportunity);
+      const first = urls[0];
+      try {
+        await knowledge.observe({
+          kind: 'discovery',
+          statement:
+            `${session.params.market}: users report "${opportunity.title}" ` +
+            `(${String(problem?.frequency ?? 0)} mention(s), severity ${(problem?.severity ?? 0).toFixed(2)})`,
+          topic: `research:${session.params.market}`,
+          scope: 'project',
+          ...(projectId === undefined ? {} : { projectId }),
+          provenance: {
+            source: `research-run:${context.runId}`,
+            date: at,
+            verificationStatus: 'unverified',
+            ...(first === undefined
+              ? {}
+              : { externalRef: { url: first, authority: new URL(first).hostname } }),
+          },
+          confidence: 0.5,
+          tags: ['research', 'problem', `run:${context.runId}`],
+          evidence: [
+            ...quotes.map((quote) => ({
+              kind: 'quote',
+              summary: `“${quote}”`,
+              provenance: null,
+              trustLabel: 'untrusted' as const,
+              observedAt: at,
+            })),
+            ...urls.map((url) => ({
+              kind: 'source',
+              summary: url,
+              provenance: null,
+              trustLabel: 'untrusted' as const,
+              observedAt: at,
+            })),
+          ],
+          lastingValueReason:
+            'a ranked user problem with cited sources, for the specification that may follow',
+          at,
+        });
+        recorded += 1;
+      } catch (error) {
+        failed.push(error instanceof Error ? error.message : String(error));
+      }
+    }
+    return (
+      `Recorded ${String(recorded)} finding(s) in memory as unverified discoveries, each with its quotes and sources.` +
+      (failed.length === 0
+        ? ''
+        : ` ${String(failed.length)} could not be recorded: ${failed[0] ?? ''}`)
+    );
   };
 
   const sessionFor = (context: StageContext): Session => {
@@ -182,6 +311,7 @@ export function createResearchHandlers(
       deduped: [],
       records: null,
       extraction: { unsupported: 0, malformed: 0, truncated: 0, failed: [] },
+      ranking: null,
     };
     sessions.set(context.runId, session);
     return session;
@@ -253,6 +383,74 @@ export function createResearchHandlers(
     }
     session.records = records;
     return records;
+  };
+
+  const rank = async (context: StageContext, session: Session): Promise<Ranking> => {
+    if (session.ranking !== null) {
+      return session.ranking;
+    }
+    const records = await normalize(context, session);
+    const docs = session.docs ?? [];
+    const pipeline = new ResearchPipeline({ fetcher: ports.fetcher, clusterThreshold: 0.5 });
+    // Problems are grouped by the model, over verified records only; if that call fails, the
+    // word-count clustering is the fallback, and the report says which one ranked the list.
+    let problems: Problem[];
+    let members: Record<string, ResearchRecord[]> = {};
+    let grouping: string;
+    try {
+      const clustered = await clusterComplaints(records, ports.model);
+      problems = clustered.problems;
+      members = clustered.members;
+      grouping =
+        `Grouped by the model over verified complaints` +
+        (clustered.rejectedMembers > 0
+          ? `; ${String(clustered.rejectedMembers)} grouping reference(s) it returned named no complaint and were ignored`
+          : '') +
+        '.';
+    } catch (error) {
+      problems = pipeline.mineProblems(records);
+      grouping = `Model grouping failed (${error instanceof Error ? error.message : String(error)}); fell back to word-count clustering, which can merge unrelated complaints.`;
+    }
+    const signals = pipeline.scoreSignals(problems);
+    const opportunities = pipeline.buildOpportunities(signals, problems);
+    const gate = pipeline.gate(pipeline.packageEvidence(opportunities, docs));
+    const urlOf = new Map(docs.map((doc) => [doc.id, doc.url]));
+    const byProblem = new Map(problems.map((problem) => [problem.id, problem]));
+    const recordsOf = (opportunity: Opportunity): ResearchRecord[] => {
+      const problemId = opportunity.problemIds[0] ?? '';
+      const own = members[problemId];
+      if (own !== undefined) {
+        return [...own].sort((a, b) => b.confidence - a.confidence);
+      }
+      const problem = byProblem.get(problemId);
+      return records.filter(
+        (record) => record.type === 'complaint' && record.text === problem?.summary,
+      );
+    };
+    const ranking: Ranking = {
+      opportunities,
+      rubricVersion: signals[0]?.rubricVersion ?? '?',
+      grouping,
+      gate,
+      problemOf: (opportunity) => byProblem.get(opportunity.problemIds[0] ?? ''),
+      evidenceOf: (opportunity, max) =>
+        recordsOf(opportunity)
+          .filter((record) => record.quote !== undefined)
+          .slice(0, max)
+          .map((record) => ({
+            quote: record.quote ?? '',
+            url: urlOf.get(record.rawDocId) ?? null,
+          })),
+      urlsOf: (opportunity) => [
+        ...new Set(
+          opportunity.evidenceRefs
+            .map((ref) => urlOf.get(ref))
+            .filter((url) => url !== undefined),
+        ),
+      ],
+    };
+    session.ranking = ranking;
+    return ranking;
   };
 
   return {
@@ -334,49 +532,8 @@ export function createResearchHandlers(
     score: {
       run: async (context) => {
         const session = sessionFor(context);
-        const records = await normalize(context, session);
-        const docs = session.docs ?? [];
-        const pipeline = new ResearchPipeline({ fetcher: ports.fetcher, clusterThreshold: 0.5 });
-        // Problems are grouped by the model, over verified records only; if that call fails, the
-        // word-count clustering is the fallback, and the report says which one ranked the list.
-        let problems: Problem[];
-        let members: Record<string, ResearchRecord[]> = {};
-        let grouping: string;
-        try {
-          const clustered = await clusterComplaints(records, ports.model);
-          problems = clustered.problems;
-          members = clustered.members;
-          grouping =
-            `Grouped by the model over verified complaints` +
-            (clustered.rejectedMembers > 0
-              ? `; ${String(clustered.rejectedMembers)} grouping reference(s) it returned named no complaint and were ignored`
-              : '') +
-            '.';
-        } catch (error) {
-          problems = pipeline.mineProblems(records);
-          grouping = `Model grouping failed (${error instanceof Error ? error.message : String(error)}); fell back to word-count clustering, which can merge unrelated complaints.`;
-        }
-        const signals = pipeline.scoreSignals(problems);
-        const opportunities = pipeline.buildOpportunities(signals, problems);
-        const evidence = pipeline.packageEvidence(opportunities, docs);
-        const gate = pipeline.gate(evidence);
-        const urlOf = new Map(docs.map((doc) => [doc.id, doc.url]));
-        const byProblem = new Map(problems.map((problem) => [problem.id, problem]));
-        const quotesFor = (problemId: string): string[] => {
-          const own = members[problemId];
-          if (own !== undefined) {
-            return [...own]
-              .sort((a, b) => b.confidence - a.confidence)
-              .map((record) => record.quote)
-              .filter((quote): quote is string => quote !== undefined)
-              .slice(0, 2);
-          }
-          const problem = byProblem.get(problemId);
-          const found = records.find(
-            (record) => record.type === 'complaint' && record.text === problem?.summary,
-          )?.quote;
-          return found === undefined ? [] : [found];
-        };
+        const ranking = await rank(context, session);
+        const { opportunities, gate } = ranking;
         if (opportunities.length === 0) {
           return {
             detail:
@@ -384,32 +541,95 @@ export function createResearchHandlers(
               'Add sources where users describe their pain (reviews, forums, community threads).',
           };
         }
+        const findings = await recordFindings(context, session, opportunities, (opportunity) => ({
+          problem: ranking.problemOf(opportunity),
+          quotes: ranking.evidenceOf(opportunity, 2).map((item) => item.quote),
+          urls: ranking.urlsOf(opportunity),
+        }));
         const lines = opportunities.slice(0, 10).map((opportunity, index) => {
-          const problemId = opportunity.problemIds[0] ?? '';
-          const problem = byProblem.get(problemId);
-          const urls = [
-            ...new Set(
-              opportunity.evidenceRefs
-                .map((ref) => urlOf.get(ref))
-                .filter((url) => url !== undefined),
-            ),
-          ];
+          const problem = ranking.problemOf(opportunity);
+          const urls = ranking.urlsOf(opportunity);
           return [
             `${String(index + 1)}. ${opportunity.title}`,
             `   score ${opportunity.score.toFixed(2)} · ${String(problem?.frequency ?? 0)} mention(s) · severity ${(problem?.severity ?? 0).toFixed(2)}`,
-            ...quotesFor(problemId).map((quote) => `   “${quote}”`),
+            ...ranking.evidenceOf(opportunity, 2).map((item) => `   “${item.quote}”`),
             `   sources: ${urls.join(', ') || 'none'}`,
           ].join('\n');
         });
         return {
           detail: [
-            `Ranked ${String(opportunities.length)} problem(s) by demand signal (rubric ${signals[0]?.rubricVersion ?? '?'}). ${grouping}`,
+            `Ranked ${String(opportunities.length)} problem(s) by demand signal (rubric ${ranking.rubricVersion}). ${ranking.grouping}`,
             ...lines,
             gate.evidenceComplete
               ? 'Gate: every claim is backed by at least one source that was actually read.'
               : `Gate NOT met: ${String(gate.unsourced)} claim(s) have no source that was read.`,
+            ...(findings === null ? [] : [findings]),
           ].join('\n'),
         };
+      },
+    },
+    [RESEARCH_SPEC_STAGE]: {
+      run: async (context) => {
+        const session = sessionFor(context);
+        const ranking = await rank(context, session);
+        const top = ranking.opportunities[0];
+        if (top === undefined) {
+          throw new StageOutcome(
+            'failed',
+            'research: nothing to specify — the research ranked no problem',
+          );
+        }
+        let drafted: Awaited<ReturnType<typeof draftSpecification>>;
+        try {
+          drafted = await draftSpecification(
+            {
+              goal: session.params.goal,
+              market: session.params.market,
+              problem: top.title,
+              evidence: ranking.evidenceOf(top, 12),
+            },
+            ports.model,
+          );
+        } catch (error) {
+          throw new StageOutcome(
+            'failed',
+            `research: the specification could not be drafted — ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+        if (drafted.spec.requirements.length === 0) {
+          throw new StageOutcome(
+            'failed',
+            `research: the drafted specification cited no quote the research verified (${String(drafted.dropped)} requirement(s) dropped), so there is nothing to approve`,
+          );
+        }
+        const spec = renderSpecification(drafted.spec, `research run ${context.runId}`);
+        const dropped =
+          drafted.dropped === 0
+            ? ''
+            : `\n${String(drafted.dropped)} drafted requirement(s) cited no verified quote and were dropped.`;
+        if (ports.approvals === undefined) {
+          throw new StageOutcome(
+            'unresolved',
+            `No approval inbox is configured, so this scope is NOT approved and no build may start from it.${dropped}\n\n${spec}`,
+          );
+        }
+        const raised = await ports.approvals.raise({
+          runId: context.runId,
+          stageId: RESEARCH_SPEC_STAGE,
+          gateKey: RESEARCH_SCOPE_GATE,
+          // The operation names exactly what approving does: adopt this brief as a build's scope.
+          operations: [
+            `adopt "${drafted.spec.title}" (below) as the specification of a build, from research run ${context.runId}`,
+          ],
+          evidence: [spec],
+        });
+        if (raised.record.outcome !== 'approved') {
+          throw new StageOutcome(
+            'failed',
+            `The scope was not approved (${raised.record.outcome}); no build may start from it.${dropped}\n\n${spec}`,
+          );
+        }
+        return { detail: `Scope approved by an operator.${dropped}\n\n${spec}` };
       },
     },
   };

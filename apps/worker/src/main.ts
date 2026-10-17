@@ -187,8 +187,16 @@ export async function bootstrapWorker(
       agentPathConfig !== undefined || researchConfig !== undefined
         ? createWorkerModelGateways(env, agentPathConfig?.maxTokens)
         : undefined;
-    const agentPath = buildAgentPathWiring(agentPathConfig, env, pool, policy, handoff, gateways);
-    const research = buildResearchWiring(researchConfig, policy, gateways);
+    const agentPath = buildAgentPathWiring(
+      agentPathConfig,
+      env,
+      pool,
+      policy,
+      handoff,
+      gateways,
+      eventLog,
+    );
+    const research = buildResearchWiring(researchConfig, policy, gateways, knowledge, handoff);
     for (const [stage, handler] of [...Object.entries(agentPath ?? {}), ...Object.entries(research ?? {})]) {
       if (Object.hasOwn(handlers, stage)) {
         throw new Error(
@@ -347,6 +355,7 @@ function buildAgentPathWiring(
   policy: ReturnType<typeof loadPolicyEngine>,
   handoff: DurableApprovalHandoff,
   gateways: WorkerModelGateways | undefined,
+  eventLog: PostgresEventLog,
 ): Record<string, StageHandler> | undefined {
   if (config === undefined) {
     return undefined;
@@ -354,6 +363,9 @@ function buildAgentPathWiring(
   return createAgentPathHandlers(config, {
     ...defaultAgentPathPorts(env, { pool, policy }, config, gateways),
     approvals: handoff,
+    // Every model call a run makes is recorded on the run's own event log, so its spend outlives the
+    // process (the gateway's ledger is in memory and process-wide).
+    usage: eventLog,
   });
 }
 
@@ -366,6 +378,8 @@ function buildResearchWiring(
   config: ResearchWorkerConfig | undefined,
   policy: ReturnType<typeof loadPolicyEngine>,
   gateways: WorkerModelGateways | undefined,
+  knowledge: MemoryGovernor,
+  approvals: DurableApprovalHandoff,
 ): Record<string, StageHandler> | undefined {
   if (config === undefined || gateways === undefined) {
     return undefined;
@@ -375,6 +389,10 @@ function buildResearchWiring(
     // The gateway routes the tier it was built for; extraction asks for its own, so it is pinned here.
     model: { complete: (request) => gateways.coder.complete({ ...request, tier: gateways.tier }) },
     policy,
+    // Ranked problems are recorded as unverified discoveries with their sources (Phase 4).
+    knowledge,
+    // A scope drafted from the research waits in the same durable inbox as every other approval.
+    approvals,
   });
 }
 

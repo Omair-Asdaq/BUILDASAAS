@@ -17,6 +17,7 @@ import {
   diffAgainst,
   isProtectedPath,
   parseVerdict,
+  refusedDependencies,
 } from './agent-path.js';
 import type {
   AcceptancePort,
@@ -896,6 +897,79 @@ describe('declared dependencies are installed, never written (registry-only egre
       'install failed: npm error 404 Not Found',
     );
     expect(result.detail).toContain('review accepted');
+  });
+
+  it('refuses a package off the allowlist before anything is fetched, and names it to the coder', async () => {
+    const { runner, requests } = scriptedRunner(() => ({
+      exitCode: 0,
+      stdout: 'added 1 package',
+      stderr: '',
+    }));
+    const declaring = (name: string): string =>
+      JSON.stringify({
+        summary: name,
+        files: [
+          {
+            path: 'package.json',
+            content: `{"type":"module","dependencies":{"${name}":"^1.0.0"}}`,
+          },
+          { path: 'pad.js', content: name },
+        ],
+      });
+    const coder = new FakeModel((prompt) =>
+      declaring(prompt.includes('Findings to address') ? 'is-number' : 'left-pad'),
+    );
+    const result = await code(
+      base({
+        runner,
+        coder: { family: 'family-a', tier: 'L', model: coder },
+        policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'egress'] }),
+        config: {
+          image: 'node:22',
+          checks: [{ name: 'build', command: ['node', '--test'] }],
+          maxRevisions: 2,
+          install: { ...INSTALL, allowedPackages: ['is-number'] },
+        },
+      }),
+    );
+
+    // Attempt 1 fetched nothing at all; attempt 2 installed the allowed package, then checked.
+    expect(requests.map((request) => request.command[0])).toEqual(['npm', 'node']);
+    const codePrompts = coder.prompts.filter((prompt) =>
+      prompt.includes('Declare any third-party package'),
+    );
+    expect(codePrompts).toHaveLength(2);
+    for (const prompt of codePrompts) {
+      expect(prompt).toContain('Only these packages may be added: is-number');
+    }
+    expect(coder.prompts.find((prompt) => prompt.includes('Findings to address'))).toContain(
+      'left-pad is not on the package allowlist',
+    );
+    expect(result.detail).toContain('review accepted');
+  });
+
+  it('allows only registry versions, and keeps what the project already declared', () => {
+    expect(
+      refusedDependencies(
+        '{"dependencies":{"a":"git+https://example.test/a.git","b":"file:../b","c":"user/repo","d":"^1.0.0"}}',
+        null,
+      ),
+    ).toEqual([
+      'a@git+https://example.test/a.git is not a registry version',
+      'b@file:../b is not a registry version',
+      'c@user/repo is not a registry version',
+    ]);
+    expect(
+      refusedDependencies(
+        '{"dependencies":{"zod":"^3.2.0","local":"workspace:*"},"devDependencies":{"x":"1"}}',
+        '{"dependencies":{"zod":"^3.1.0","local":"workspace:*"}}',
+        [],
+      ),
+    ).toEqual(['x is not on the package allowlist']);
+    expect(refusedDependencies('{"dependencies":', null)).toEqual([
+      'package.json is not valid JSON',
+    ]);
+    expect(refusedDependencies('{"dependencies":{"left-pad":"latest"}}', null)).toEqual([]);
   });
 
   it('tells the coder how dependencies work here, true to the configuration', async () => {

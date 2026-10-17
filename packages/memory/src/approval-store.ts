@@ -100,6 +100,15 @@ export class PostgresApprovalStore {
     return result.rows.map((row) => toRecord(row));
   }
 
+  /** Decided approvals, most recent first — the history governance analysis reads. */
+  async listDecided(limit = 1000): Promise<ApprovalRecord[]> {
+    const result = await this.pool.query<ApprovalRow>(
+      `SELECT ${COLUMNS} FROM approval WHERE decided_at IS NOT NULL ORDER BY decided_at DESC LIMIT $1`,
+      [Math.min(Math.max(1, Math.trunc(limit)), 5000)],
+    );
+    return result.rows.map((row) => toRecord(row));
+  }
+
   /**
    * Records a decision on a pending approval, atomically: the update applies only while
    * `decided_at IS NULL`, so of two concurrent decisions exactly one lands and the other gets `null`.

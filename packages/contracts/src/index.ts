@@ -137,14 +137,32 @@ export type ResearchRequest = z.infer<typeof ResearchRequestSchema>;
  * `RESEARCH_PATH=1` executes them. Every stage carries the whole request, so any stage can rebuild what
  * it needs on a redelivered job. `collect` is authorised as `web_fetch`, the deny-by-default action an
  * operator grants to let the system read the web.
+ *
+ * With `draftSpec`, a fifth stage, `specify`, drafts a build brief from the top ranked problem — every
+ * requirement citing the quotes it rests on — and waits for an operator to approve it as a scope. It is
+ * retry-safe: a redelivered job resumes the pending approval rather than raising a second one.
  */
-export function researchStages(request: ResearchRequest): z.infer<typeof StageSpecSchema>[] {
+export function researchStages(
+  request: ResearchRequest,
+  options: { draftSpec?: boolean } = {},
+): z.infer<typeof StageSpecSchema>[] {
   const params = ResearchRequestSchema.parse(request);
   return [
     { key: 'scope', action: 'read', resource: 'research:scope', retrySafe: true, params },
     { key: 'collect', action: 'web_fetch', resource: 'research:sources', retrySafe: true, params },
     { key: 'normalize', action: 'read', resource: 'model:extractor', retrySafe: true, params },
     { key: 'score', action: 'read', resource: 'research:score', retrySafe: true, params },
+    ...(options.draftSpec === true
+      ? [
+          {
+            key: 'specify',
+            action: 'generate',
+            resource: 'research:specification',
+            retrySafe: true,
+            params,
+          },
+        ]
+      : []),
   ];
 }
 
@@ -239,3 +257,22 @@ export const ApprovalListSchema = z.object({ approvals: z.array(ApprovalSchema) 
 export const KillSwitchListSchema = z.object({ switches: z.array(KillSwitchSchema) });
 export const AlertListSchema = z.object({ alerts: z.array(AlertSchema) });
 export const CreatedRunSchema = z.object({ runId: z.string() });
+
+/** One gate's decision history (`GET /api/governance/patterns`): analysis only, never a decision. */
+export const GatePatternSchema = z.object({
+  gateKey: z.string(),
+  decided: z.number().int(),
+  approved: z.number().int(),
+  denied: z.number().int(),
+  edited: z.number().int(),
+  escalated: z.number().int(),
+  medianLatencyMs: z.number().nullable(),
+  pattern: z.enum(['always-approved', 'always-denied', 'mixed', 'too-few']),
+  note: z.string(),
+});
+export type GatePattern = z.infer<typeof GatePatternSchema>;
+export const GovernancePatternsSchema = z.object({
+  decisionsRead: z.number().int(),
+  patterns: z.array(GatePatternSchema),
+});
+export type GovernancePatterns = z.infer<typeof GovernancePatternsSchema>;

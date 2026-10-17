@@ -164,6 +164,25 @@ describe('approvals', () => {
   it('answers 404 for an unknown approval', async () => {
     expect((await decide('missing', { outcome: 'approved' })).status).toBe(404);
   });
+
+  it('reports each gate’s decision history as analysis, and only to a signed-in operator', async () => {
+    for (let index = 0; index < 10; index += 1) {
+      plane.approvalRecords.set(
+        `ap-${String(index)}`,
+        approval({ id: `ap-${String(index)}`, gateKey: 'deploy.staging', decidedAt: 1, outcome: 'approved', latencyMs: 100 }),
+      );
+    }
+    plane.approvalRecords.set('ap-pending', approval({ id: 'ap-pending', gateKey: 'deploy.prod' }));
+
+    expect((await app.request('/api/governance/patterns')).status).toBe(401);
+    const response = await app.request('/api/governance/patterns', { headers: auth });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { decisionsRead: number; patterns: { gateKey: string; pattern: string }[] };
+    expect(body.decisionsRead).toBe(10);
+    expect(body.patterns).toEqual([
+      expect.objectContaining({ gateKey: 'deploy.staging', pattern: 'always-approved', approved: 10 }),
+    ]);
+  });
 });
 
 describe('kill switch', () => {

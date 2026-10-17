@@ -7,6 +7,7 @@ import type {
   CreateRunBody,
   DecisionBody,
   Event,
+  GovernancePatterns,
   KillSwitch,
   Run,
   SetKillSwitchBody,
@@ -61,6 +62,7 @@ class FakeClient implements ControlPlaneClient {
   switchCalls: SetKillSwitchBody[] = [];
   created: CreateRunBody[] = [];
   events: Event[] = [];
+  gateHistory: GovernancePatterns = { decisionsRead: 0, patterns: [] };
 
   constructor(private readonly token: string) {}
 
@@ -110,6 +112,9 @@ class FakeClient implements ControlPlaneClient {
     };
     this.approvals[index] = decided;
     return Promise.resolve(decided);
+  }
+  governancePatterns(): Promise<GovernancePatterns> {
+    return Promise.resolve(this.gateHistory);
   }
   killSwitches(): Promise<KillSwitch[]> {
     return Promise.resolve(this.switches);
@@ -299,6 +304,33 @@ describe('control UI', () => {
     ]);
   });
 
+  it('adds the specify stage only when a build specification is asked for', async () => {
+    const fake = new FakeClient(TOKEN);
+    mount(fake, { path: '/runs/new' });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Research' }));
+    fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'Find invoicing pains' } });
+    fireEvent.change(screen.getByLabelText('Market'), { target: { value: 'invoicing' } });
+    fireEvent.change(screen.getByLabelText('Sources (one per line)'), {
+      target: { value: 'community https://forum.example/a' },
+    });
+    fireEvent.click(
+      screen.getByLabelText('Draft a build specification from the top problem, for my approval'),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Start run' }));
+
+    await waitFor(() => expect(fake.created).toHaveLength(1));
+    const stages = fake.created[0]!.stages;
+    expect(stages.map((entry) => entry.key)).toEqual([
+      'scope',
+      'collect',
+      'normalize',
+      'score',
+      'specify',
+    ]);
+    expect(stages[4]).toMatchObject({ action: 'generate', resource: 'research:specification' });
+  });
+
   it('names a source line it cannot read instead of dropping it', async () => {
     const fake = new FakeClient(TOKEN);
     mount(fake, { path: '/runs/new' });
@@ -346,6 +378,77 @@ describe('control UI', () => {
     const detail = await screen.findByText(/1\. Write it/, { selector: 'pre.detail' });
     expect(detail.textContent).toBe('1. Write it\n2. Test it');
     expect(screen.getByText(/"key": "plan"/).textContent).not.toContain('detail');
+  });
+
+  it('sums a run’s model usage by stage, and names calls whose cost was not reported', async () => {
+    const fake = new FakeClient(TOKEN);
+    fake.runs = [run('run-m', 'succeeded')];
+    const usage = (seq: number, stage: string, costUsd: number | null) => ({
+      seq,
+      actor: 'agent-path:run-m',
+      type: 'model.usage',
+      payload: {
+        runId: 'run-m',
+        stage,
+        role: 'coder',
+        tokensIn: costUsd === null ? null : 1000,
+        cachedTokensIn: costUsd === null ? null : 800,
+        tokensOut: costUsd === null ? null : 200,
+        costUsd,
+      },
+      at: '2026-10-16T10:00:00.000Z',
+    });
+    fake.events = [usage(1, 'plan', 0.0015), usage(2, 'code', 0.0025), usage(3, 'code', null)];
+    mount(fake, { path: '/runs/run-m' });
+
+    const panel = await screen.findByRole('region', { name: 'model usage' });
+    expect(panel.textContent).toContain('$0.0040 over 3 calls');
+    expect(panel.textContent).toContain('2,000 tokens in (1,600 cached)');
+    expect(panel.textContent).toContain('The cost of 1 call was not reported');
+    const rows = within(panel).getAllByRole('row');
+    expect(rows.map((row) => row.textContent)).toEqual([
+      'StageCallsCostTokens inTokens out',
+      'plan1$0.00151,000200',
+      'code2$0.00251,000200',
+    ]);
+  });
+
+  it('shows no usage panel for a run that recorded no model call', async () => {
+    const fake = new FakeClient(TOKEN);
+    fake.runs = [run('run-n', 'succeeded')];
+    mount(fake, { path: '/runs/run-n' });
+    await screen.findByText('run-n');
+    expect(screen.queryByRole('region', { name: 'model usage' })).toBeNull();
+  });
+
+  it('shows each gate’s decision history as analysis, naming a one-sided gate', async () => {
+    const fake = new FakeClient(TOKEN);
+    fake.gateHistory = {
+      decisionsRead: 12,
+      patterns: [
+        {
+          gateKey: 'deploy.staging',
+          decided: 12,
+          approved: 12,
+          denied: 0,
+          edited: 0,
+          escalated: 0,
+          medianLatencyMs: 42_000,
+          pattern: 'always-approved',
+          note: 'approved in all 12 decisions: worth asking whether this gate still earns its interruption',
+        },
+      ],
+    };
+    mount(fake, { path: '/approvals' });
+
+    const panel = await screen.findByRole('region', { name: 'gate history' });
+    expect(panel.textContent).toContain('From the last 12 decisions. Analysis only');
+    expect(within(panel).getAllByRole('row')[1]?.textContent).toBe(
+      'deploy.staging1212042 salways-approved',
+    );
+    expect(panel.textContent).toContain(
+      'worth asking whether this gate still earns its interruption',
+    );
   });
 
   it('warns that an unresolved run has an unknown outcome', async () => {

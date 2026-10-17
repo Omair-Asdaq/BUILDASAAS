@@ -177,14 +177,19 @@ three are.
   reviewer rejected a change whose code passed the hidden suite.
 - **Memory is read, not only written.** Before plan and code the path retrieves validated lessons and
   failed approaches relevant to the spec and shows them as fenced, advisory data with their source.
+- **Every model call is on the run's record.** The worker wraps each run's coder and reviewer in
+  `usageRecordingModel`, which appends a `model.usage` event — the stage, the role, tokens (cached and
+  reasoning apart) and cost — to the run's event log, so a run's spend outlives the process; the console's
+  run page sums it per stage. A failed append is reported and never fails the call it describes.
 - **A failed attempt says what failed.** Each failing check's own output (bounded) goes back to the
   coder as a finding and, at exhaustion, to the operator as approval evidence — never only the count.
 - **Dependencies are declared, then installed — never written.** A candidate touching `node_modules/`
   or `.git/` is written not at all and scored as a failed `protected-paths` check. When
   `AGENT_PATH_INSTALL` is configured and the candidate has a `package.json`, that fixed command runs
   before the checks with registry-only egress (each host authorised as `egress`); its result is an
-  `install` check, so a package that does not exist comes back to the coder as the registry's 404. See
-  `docs/POLICY-AND-GOVERNANCE.md` §7.
+  `install` check, so a package that does not exist comes back to the coder as the registry's 404. With
+  `AGENT_PATH_INSTALL_ALLOWLIST`, a package the project did not already declare must be on the list, and
+  any non-registry source is refused — before anything is fetched. See `docs/POLICY-AND-GOVERNANCE.md` §7.
 
 The four ports are injected — model, workspace, sandbox runner, acceptance — so the path is testable
 without a container or a provider. `apps/worker/src/agent-path.ts` wires them into the worker's

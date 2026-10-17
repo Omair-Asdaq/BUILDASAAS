@@ -444,3 +444,15 @@ textarea {
     gap: 2px;
   }
 }
+
+label.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-direction: row;
+}
+
+label.check input {
+  width: auto;
+  margin: 0;
+}

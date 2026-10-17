@@ -6,6 +6,8 @@ import { Link, useParams } from 'react-router-dom';
 import { ApiError } from '../api/client';
 import { useClient } from '../api/context';
 import { ApprovalCard, ErrorNote, StatusChip, Time } from '../components';
+import { formatUsd, summarizeUsage } from '../usage';
+import type { RunUsage } from '../usage';
 
 type Tab = 'timeline' | 'approvals';
 
@@ -28,6 +30,49 @@ function EventPayload({ payload }: { payload: unknown }): ReactElement {
     );
   }
   return <pre>{JSON.stringify(payload, null, 2)}</pre>;
+}
+
+/** What the run spent on models, in total and per stage, from its `model.usage` events. */
+function UsagePanel({ usage }: { usage: RunUsage }): ReactElement {
+  const count = (value: number): string => value.toLocaleString('en-US');
+  return (
+    <section className="card" aria-label="model usage" style={{ marginTop: 20 }}>
+      <h2>Model usage</h2>
+      <p>
+        <strong>{formatUsd(usage.costUsd)}</strong> over {usage.calls} call
+        {usage.calls === 1 ? '' : 's'} · {count(usage.tokensIn)} tokens in (
+        {count(usage.cachedTokensIn)} cached) · {count(usage.tokensOut)} out
+      </p>
+      {usage.unknownCalls > 0 ? (
+        <p className="muted">
+          The cost of {usage.unknownCalls} call{usage.unknownCalls === 1 ? ' was' : 's was'} not
+          reported, so the total above leaves {usage.unknownCalls === 1 ? 'it' : 'them'} out.
+        </p>
+      ) : null}
+      <table>
+        <thead>
+          <tr>
+            <th>Stage</th>
+            <th>Calls</th>
+            <th>Cost</th>
+            <th>Tokens in</th>
+            <th>Tokens out</th>
+          </tr>
+        </thead>
+        <tbody>
+          {usage.byStage.map((stage) => (
+            <tr key={stage.stage}>
+              <td>{stage.stage}</td>
+              <td>{stage.calls}</td>
+              <td>{formatUsd(stage.costUsd)}</td>
+              <td>{count(stage.tokensIn)}</td>
+              <td>{count(stage.tokensOut)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
 }
 
 export function RunDetailPage(): ReactElement {
@@ -59,6 +104,7 @@ export function RunDetailPage(): ReactElement {
   }
   const data = run.data;
   const pending = (approvals.data ?? []).filter((approval) => approval.decidedAt === null).length;
+  const usage = summarizeUsage(events.data ?? []);
 
   return (
     <>
@@ -117,6 +163,7 @@ export function RunDetailPage(): ReactElement {
           <dd>{data.reason ?? '—'}</dd>
         </div>
       </dl>
+      {usage === null ? null : <UsagePanel usage={usage} />}
 
       <div className="tabs" role="group" aria-label="run sections" style={{ marginTop: 20 }}>
         <button

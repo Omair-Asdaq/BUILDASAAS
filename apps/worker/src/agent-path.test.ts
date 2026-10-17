@@ -30,9 +30,15 @@ import {
   egressRunnerConfig,
   loadAgentPathWorkerConfig,
   loadReviewModelConfig,
+  MODEL_USAGE_EVENT,
   runWorkspaceSegment,
 } from './agent-path.js';
-import type { AgentPathPorts, AgentPathWorkerConfig, ModelEnv } from './agent-path.js';
+import type {
+  AgentPathPorts,
+  AgentPathWorkerConfig,
+  ModelEnv,
+  ModelUsagePayload,
+} from './agent-path.js';
 
 const dirs: string[] = [];
 
@@ -266,6 +272,26 @@ describe('agent-path worker configuration', () => {
         }),
       ).toThrow(/AGENT_PATH_INSTALL \(the command\) is not/);
     });
+
+    it('carries a package allowlist into the install, and refuses one that names no package', () => {
+      const install = {
+        ...minimal,
+        ...proxy,
+        AGENT_PATH_INSTALL: '["npm","install","--ignore-scripts"]',
+        AGENT_PATH_INSTALL_EGRESS: 'registry.npmjs.org',
+      };
+      expect(loadAgentPathWorkerConfig(install)?.install?.allowedPackages).toBeUndefined();
+      expect(
+        loadAgentPathWorkerConfig({ ...install, AGENT_PATH_INSTALL_ALLOWLIST: 'zod, @types/node' })
+          ?.install?.allowedPackages,
+      ).toEqual(['zod', '@types/node']);
+      expect(() =>
+        loadAgentPathWorkerConfig({ ...install, AGENT_PATH_INSTALL_ALLOWLIST: 'zod,Left Pad' }),
+      ).toThrow(/names what is not a package: Left Pad/);
+      expect(() =>
+        loadAgentPathWorkerConfig({ ...minimal, AGENT_PATH_INSTALL_ALLOWLIST: 'zod' }),
+      ).toThrow(/AGENT_PATH_INSTALL_ALLOWLIST is set but AGENT_PATH_INSTALL/);
+    });
   });
 
   it('gives a model request the configured timeout, refusing a nonsense one', () => {
@@ -368,6 +394,75 @@ describe('a run through the wired stages', () => {
     await expect(handlers.plan.run(context('run-1', ''))).rejects.toThrow(
       /must carry a non-empty 'spec'/,
     );
+  });
+});
+
+describe('a run’s model usage is recorded on its own event log', () => {
+  /** A model port that reports usage the way the gateway's `CompletionResult` does. */
+  const metered = (inner: FakeModel): PathModel => ({
+    complete: async (request) => ({
+      ...(await inner.complete(request)),
+      tokensIn: 1000,
+      tokensOut: 200,
+      cachedTokensIn: 800,
+      reasoningTokens: 150,
+      costUsd: 0.0004,
+      latencyMs: 12,
+    }),
+  });
+  const stage = (runId: string, stageKey: string) => ({ ...context(runId), stageKey });
+
+  it('appends one model.usage event per call, naming the stage and the role', async () => {
+    const appended: { type: string; payload: unknown }[] = [];
+    const usage = {
+      append: (input: { actor: string; type: string; payload: unknown }) => {
+        appended.push({ type: input.type, payload: input.payload });
+        return Promise.resolve({ seq: appended.length, hash: 'h' });
+      },
+    };
+    const base = ports();
+    const handlers = createAgentPathHandlers(
+      config(),
+      ports({
+        coder: { ...base.coder, model: metered(base.coder.model as FakeModel) },
+        usage,
+      }),
+    );
+
+    await handlers.plan.run(stage('run-u', 'plan'));
+    await handlers.code.run(stage('run-u', 'code'));
+
+    expect(appended.every((event) => event.type === MODEL_USAGE_EVENT)).toBe(true);
+    const payloads = appended.map((event) => event.payload as ModelUsagePayload);
+    expect(
+      payloads.map((payload) => [payload.stage, payload.role, payload.specialist]),
+    ).toEqual([
+      ['plan', 'coder', 'planner'],
+      ['code', 'coder', 'coder'],
+      ['code', 'reviewer', 'reviewer'],
+    ]);
+    expect(payloads[0]?.promptVersion).toMatch(/^agent-path\/plan@/);
+    expect(payloads[0]).toMatchObject({
+      runId: 'run-u',
+      tokensIn: 1000,
+      tokensOut: 200,
+      cachedTokensIn: 800,
+      reasoningTokens: 150,
+      costUsd: 0.0004,
+    });
+    // The reviewer's port reported no usage: unknown is recorded as unknown, never as zero.
+    expect(payloads[2]).toMatchObject({ tokensIn: null, costUsd: null });
+  });
+
+  it('never fails a run because the usage record could not be written', async () => {
+    const handlers = createAgentPathHandlers(
+      config(),
+      ports({ usage: { append: () => Promise.reject(new Error('database unavailable')) } }),
+    );
+    await handlers.plan.run(stage('run-v', 'plan'));
+    await expect(handlers.code.run(stage('run-v', 'code'))).resolves.toMatchObject({
+      detail: expect.stringContaining('review accepted') as unknown,
+    });
   });
 });
 

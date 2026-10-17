@@ -6,7 +6,7 @@ import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
 import type { z } from 'zod';
 
-import { authorizeDecision } from '@buildasaas/approvals';
+import { approvalPatterns, authorizeDecision } from '@buildasaas/approvals';
 import {
   CreateRunBodySchema,
   DecisionBodySchema,
@@ -191,6 +191,13 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
   app.get('/api/runs/:id/approvals', async (c) => {
     const approvals = await deps.approvals.listByRun(c.req.param('id'));
     return c.json({ approvals });
+  });
+
+  // Learned governance, as analysis only: what humans decided at each gate. It reports; it never
+  // changes a gate, grants a permission or decides an approval.
+  app.get('/api/governance/patterns', async (c) => {
+    const decided = await deps.approvals.listDecided(1000);
+    return c.json({ decisionsRead: decided.length, patterns: approvalPatterns(decided) });
   });
 
   app.get('/api/approvals', async (c) => {

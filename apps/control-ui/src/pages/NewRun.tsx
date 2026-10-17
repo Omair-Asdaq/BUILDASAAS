@@ -76,6 +76,7 @@ export function NewRunPage(): ReactElement {
   const [market, setMarket] = useState('');
   const [geography, setGeography] = useState('');
   const [sourceLines, setSourceLines] = useState('');
+  const [draftSpec, setDraftSpec] = useState(false);
   const [kind, setKind] = useState<string>('build');
   const [productId, setProductId] = useState('');
   const [stages, setStages] = useState(EXAMPLE_STAGES);
@@ -125,7 +126,7 @@ export function NewRunPage(): ReactElement {
         );
         return undefined;
       }
-      return researchStages(request.data);
+      return researchStages(request.data, { draftSpec });
     }
     try {
       return JSON.parse(stages) as unknown;
@@ -247,6 +248,18 @@ export function NewRunPage(): ReactElement {
               Each page is read only if its robots.txt allows it, and the extractor keeps a piece of
               evidence only when it can quote the page word for word. Categories:{' '}
               {SOURCE_CATEGORIES.join(', ')}.
+            </p>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={draftSpec}
+                onChange={(event) => setDraftSpec(event.target.checked)}
+              />
+              Draft a build specification from the top problem, for my approval
+            </label>
+            <p className="muted">
+              Every requirement must cite a quote the research verified; the brief then waits in
+              Approvals, and nothing is built from it unless you approve it.
             </p>
           </>
         ) : (

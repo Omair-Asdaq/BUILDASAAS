@@ -53,6 +53,17 @@ export interface PathCompletion {
    * incomplete answer, never a malformed-but-complete one.
    */
   finishReason: string | null;
+  /**
+   * What the call used and cost, when the model port reports it (the gateway's `CompletionResult` does).
+   * Optional, so a port that knows nothing of usage still satisfies the type; a recorder must then say
+   * the usage is unknown rather than record a zero.
+   */
+  tokensIn?: number;
+  tokensOut?: number;
+  cachedTokensIn?: number;
+  reasoningTokens?: number | null;
+  costUsd?: number;
+  latencyMs?: number;
 }
 
 export interface PathModel {
@@ -188,6 +199,80 @@ export interface AgentPathInstall {
   timeoutMs?: number;
   /** The writable `/tmp` the install gets; a package manager's cache needs more than the default. */
   tmpMb?: number;
+  /**
+   * The packages a candidate may add. A dependency the baseline's `package.json` did not already declare
+   * must be named here, or nothing is installed and the attempt fails with the names. Absent means any
+   * registry package — the typosquat residual `docs/POLICY-AND-GOVERNANCE.md` §7 names.
+   */
+  allowedPackages?: readonly string[];
+}
+
+const DEPENDENCY_FIELDS = [
+  'dependencies',
+  'devDependencies',
+  'optionalDependencies',
+  'peerDependencies',
+] as const;
+
+/** Every `name → version` a `package.json` declares, over the four dependency fields. */
+function declaredDependencies(json: string | null): Map<string, string> | null {
+  if (json === null) {
+    return new Map();
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch {
+    return null;
+  }
+  const declared = new Map<string, string>();
+  if (parsed === null || typeof parsed !== 'object') {
+    return declared;
+  }
+  for (const field of DEPENDENCY_FIELDS) {
+    const entries: unknown = (parsed as Record<string, unknown>)[field];
+    if (entries === null || typeof entries !== 'object') {
+      continue;
+    }
+    for (const [name, spec] of Object.entries(entries as Record<string, unknown>)) {
+      declared.set(name, typeof spec === 'string' ? spec : JSON.stringify(spec));
+    }
+  }
+  return declared;
+}
+
+/**
+ * Why each dependency the candidate added or changed may not be installed; empty when all may. A version
+ * must be a registry range (`^1.2.0`, `~1`, `>=2 <3`, `latest`) — never a git, file, link, tarball or
+ * `user/repo` source, which would reach past the registry-only egress or the allowlist. With an allowlist,
+ * a package the baseline did not declare must be on it; one the project already had stays allowed.
+ */
+export function refusedDependencies(
+  candidateJson: string | null,
+  baselineJson: string | null,
+  allowedPackages?: readonly string[],
+): string[] {
+  const candidate = declaredDependencies(candidateJson);
+  if (candidate === null) {
+    return ['package.json is not valid JSON'];
+  }
+  const baseline = declaredDependencies(baselineJson) ?? new Map<string, string>();
+  const refused: string[] = [];
+  for (const [name, spec] of [...candidate].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    if (baseline.get(name) === spec) {
+      continue;
+    }
+    if (/[:/\\]|^\./.test(spec.trim())) {
+      refused.push(`${name}@${spec} is not a registry version`);
+    } else if (
+      allowedPackages !== undefined &&
+      !baseline.has(name) &&
+      !allowedPackages.includes(name)
+    ) {
+      refused.push(`${name} is not on the package allowlist`);
+    }
+  }
+  return refused;
 }
 
 /** How long an install may take before it is a failed check rather than a hung stage. */
@@ -265,7 +350,17 @@ function dependencyInstructions(install: AgentPathInstall | undefined): string {
     ? 'There is no network and nothing new can be installed: use only the language standard library ' +
         'and the packages the project already has.'
     : 'Declare any third-party package in package.json "dependencies"; it is installed from the ' +
-        'package registry before the tests run. The tests themselves run with no network.';
+        'package registry before the tests run. The tests themselves run with no network.' +
+        allowlistInstructions(install.allowedPackages);
+}
+
+function allowlistInstructions(allowed: readonly string[] | undefined): string {
+  if (allowed === undefined) {
+    return '';
+  }
+  return allowed.length === 0
+    ? ' No new package may be added: use the packages the project already declares and the standard library.'
+    : ` Only these packages may be added: ${allowed.join(', ')}; any other is refused before installation.`;
 }
 
 /**
@@ -916,8 +1011,22 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
    */
   const runInstall = async (): Promise<CheckResult | null> => {
     const install = deps.config.install;
-    if (install === undefined || (await deps.workspace.read('package.json')) === null) {
+    const manifest = install === undefined ? null : await deps.workspace.read('package.json');
+    if (install === undefined || manifest === null) {
       return null;
+    }
+    // Checked before anything is authorised or fetched: a refused package never reaches the network.
+    const refused = refusedDependencies(
+      manifest,
+      sessions.get(deps.runId)?.baseline?.get('package.json') ?? null,
+      install.allowedPackages,
+    );
+    if (refused.length > 0) {
+      return {
+        name: 'install',
+        status: 'failed',
+        detail: `nothing was installed: ${refused.join('; ')}.${allowlistInstructions(install.allowedPackages)}`,
+      };
     }
     authorize('sandbox_exec', 'sandbox:install');
     for (const host of install.egressAllowlist) {

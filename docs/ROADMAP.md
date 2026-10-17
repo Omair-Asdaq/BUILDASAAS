@@ -188,8 +188,15 @@ bounded and must be text. Each host is authorised as the deny-by-default `web_fe
 model-backed (`extractWithModel`) and **cites or drops**: a record is kept only when its quote is found
 verbatim in the page, and the dropped count is reported. The score stage names the URLs behind every ranked
 problem and reports the 1.8 gate. **Still not done:** no source discovery (no search API — the operator
-names the pages), no human approval of the scope before collection, results live in the run's event log
-rather than the research tables (whose fixed ids would collide across runs). Problems are grouped by the
+names the pages), no human approval of the scope before collection, and the research tables are not written
+(their fixed ids would collide across runs). Since 2026-10-17 the top ten ranked problems are also recorded
+in memory (`ResearchPorts.knowledge`, the worker's `MemoryGovernor`) as **unverified** `discovery` items —
+each with its quotes and source URLs as untrusted evidence and the run as provenance — so a later stage can
+cite what research found; a failed write is named in the stage's detail and never fails the research. An
+optional fifth stage, `specify` (the console's "Draft a build specification" box), drafts a build brief from
+the top problem (`draftSpecification`): every requirement must cite a quote the research verified, by number,
+or it is dropped and counted; the brief is then raised as the `research.scope` approval, and only an
+operator's approval adopts it — without an inbox it ends `unresolved`, and a decline ends it `failed`. Problems are grouped by the
 model (`clusterComplaints`) over verified complaints only — a member must name a real, unplaced complaint —
 because the bag-of-words clustering merged unrelated complaints into one "8 mentions" headline on a live run;
 it remains as a stated fallback.
