@@ -982,6 +982,49 @@ describe('reasoning tokens are recorded apart from tokensOut (Phase L fix)', () 
   });
 });
 
+describe('the repository tests are fixed for every configuration', () => {
+  /** A coder that writes a test of its own beside the code; every request body is kept. */
+  function testWritingModel(bodies: string[]): Transport {
+    return (_url, init) => {
+      const body = init.body ?? '';
+      bodies.push(body);
+      const content = body.includes('You are the implementation agent')
+        ? JSON.stringify({
+            summary: 'done',
+            files: [
+              { path: 'src/a.ts', content: 'export const a = 1;\n' },
+              { path: 'src/a.test.ts', content: 'a test of its own\n' },
+            ],
+          })
+        : '1. implement it';
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () =>
+          Promise.resolve({
+            choices: [{ message: { content } }],
+            usage: { prompt_tokens: 10, completion_tokens: 5 },
+          }),
+        text: () => Promise.resolve(content),
+      });
+    };
+  }
+
+  it('tells the reduced path the tests are fixed, and drops the test it writes', async () => {
+    const { task } = corpus();
+    const bodies: string[] = [];
+    const settings = options({ transport: testWritingModel(bodies) });
+    await run(settings, task, configuration('A'));
+
+    const workspace = workspaceFor(settings.root, task.manifest.id, 'A', 0);
+    expect(existsSync(join(workspace, 'src', 'a.ts'))).toBe(true);
+    expect(existsSync(join(workspace, 'src', 'a.test.ts'))).toBe(false);
+    expect(bodies.some((body) => body.includes('test files (*.test.* and *.spec.*) are fixed'))).toBe(
+      true,
+    );
+  });
+});
+
 describe('a during-run check runs in the run’s own workspace (Phase L fix)', () => {
   it('mounts the run’s workspace for the reduced path (B), not the image’s directory', async () => {
     const { root, task } = corpus();

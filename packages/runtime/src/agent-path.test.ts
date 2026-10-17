@@ -16,6 +16,7 @@ import {
   checkFailureReason,
   diffAgainst,
   isProtectedPath,
+  isTestPath,
   parseVerdict,
   refusedDependencies,
   repositoryRules,
@@ -1377,6 +1378,117 @@ describe('the QA specialist writes the tests first', () => {
     );
     expect(workspace.content('qa/spec.test.ts')).toContain('spec-derived');
     expect(workspace.content('src/a.ts')).toBe('honest');
+  });
+
+  /** A coder whose revision is cut off at the token ceiling: the first reply is whole, the next is not. */
+  function truncatingRevision(): PathModel & { prompts: string[] } {
+    const prompts: string[] = [];
+    return {
+      prompts,
+      complete(request: PathCompletionRequest): Promise<PathCompletion> {
+        prompts.push(request.prompt);
+        const revising = request.prompt.includes('Findings to address');
+        return Promise.resolve({
+          text: revising ? '{"summary": "cut off' : patch('first'),
+          provider: 'fake',
+          model: 'fake-1',
+          cached: false,
+          finishReason: revising ? 'length' : null,
+        });
+      },
+    };
+  }
+
+  it('reviews the candidate QA sent back when the revision returns none', async () => {
+    const workspace = new FakeWorkspace();
+    const result = await code(
+      base({
+        workspace,
+        coder: { family: 'family-a', tier: 'L', model: truncatingRevision() },
+        reviewer: { family: 'family-b', tier: 'L', model: reviewerModel() },
+        runner: scriptedRunner([1]),
+        config: {
+          image: 'node:22',
+          checks: [{ name: 'build', command: ['tsc'] }],
+          maxRevisions: 2,
+          qa: QA,
+        },
+      }),
+    );
+    expect(result.detail).toContain('review accepted');
+    expect(workspace.content('src/a.ts')).toBe('first');
+  });
+
+  it('still fails a revision without a candidate when nothing passed the checks before it', async () => {
+    const coder = truncatingRevision();
+    await expect(
+      code(
+        base({
+          coder: { family: 'family-a', tier: 'L', model: coder },
+          reviewer: { family: 'family-b', tier: 'L', model: reviewerModel() },
+          runner: new FakeRunner(() => 1),
+          config: {
+            image: 'node:22',
+            checks: [{ name: 'build', command: ['tsc'] }],
+            maxRevisions: 2,
+            qa: QA,
+          },
+        }),
+      ),
+    ).rejects.toThrow(/truncated/);
+  });
+});
+
+describe('fixed tests', () => {
+  const withTest = JSON.stringify({
+    summary: 'code and a test',
+    files: [
+      { path: 'src/a.ts', content: 'code' },
+      { path: 'src/a.test.ts', content: 'a test that contradicts the spec' },
+    ],
+  });
+
+  async function code(fixedTests: boolean): Promise<{ workspace: FakeWorkspace; prompt: string }> {
+    const workspace = new FakeWorkspace();
+    workspace.seed({ 'src/a.test.ts': 'the repository test' });
+    const coder = new FakeModel(() => withTest);
+    const { handlers } = buildAgentPath(
+      base({
+        workspace,
+        coder: { family: 'family-a', tier: 'L', model: coder },
+        config: {
+          image: 'node:22',
+          checks: [{ name: 'build', command: ['tsc'] }],
+          maxRevisions: 1,
+          ...(fixedTests ? { fixedTests } : {}),
+        },
+      }),
+    );
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+    await handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() });
+    return { workspace, prompt: coder.prompts[1] ?? '' };
+  }
+
+  it('names test files by the runner conventions, whatever the directory', () => {
+    for (const path of ['src/a.test.ts', 'a.spec.tsx', 'lib\\b.test.mjs', 'x/y.SPEC.js']) {
+      expect(isTestPath(path)).toBe(true);
+    }
+    for (const path of ['src/a.ts', 'src/test.ts', 'test/helpers.ts', 'a.acceptance.ts', 'a.test.md']) {
+      expect(isTestPath(path)).toBe(false);
+    }
+  });
+
+  it('tells the coder, drops its test writes, and writes the rest of the candidate', async () => {
+    const { workspace, prompt } = await code(true);
+    expect(prompt).toContain("The repository's test files (*.test.* and *.spec.*) are fixed");
+    expect(workspace.content('src/a.ts')).toBe('code');
+    expect(workspace.content('src/a.test.ts')).toBe('the repository test');
+  });
+
+  it('leaves the prompt and the writes as they were when the tests are not fixed', async () => {
+    const { workspace, prompt } = await code(false);
+    expect(prompt).not.toContain('are fixed');
+    expect(workspace.content('src/a.test.ts')).toBe('a test that contradicts the spec');
   });
 });
 

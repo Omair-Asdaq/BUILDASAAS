@@ -172,6 +172,13 @@ export interface AgentPathConfig {
   install?: AgentPathInstall;
   /** The QA specialist (test-first), when the path has one. */
   qa?: AgentPathQa;
+  /**
+   * The repository's tests (`isTestPath`) are fixed: they run as the repository has them, the coder is
+   * told so, and a write it makes to one is dropped rather than applied. Measured on the multi-file dev
+   * set (L27, L28): coders added tests that contradicted the specification, and those tests failed the
+   * checks for code the hidden suite accepted — a candidate graded by tests it wrote itself.
+   */
+  fixedTests?: boolean;
   /** The bounded revision loop's limit — a validated integer, never a literal in the loop. */
   maxRevisions: number;
 }
@@ -300,6 +307,12 @@ export function isProtectedPath(path: string): boolean {
     .some((segment) => PROTECTED_PATH_SEGMENTS.includes(segment.toLowerCase()));
 }
 
+/** A file a test runner picks up by its name: `*.test.*` or `*.spec.*` (`.ts`, `.tsx`, `.js`, `.mjs`, …). */
+export function isTestPath(path: string): boolean {
+  const name = path.split(/[\\/]+/).pop() ?? '';
+  return /\.(test|spec)\.[cm]?[jt]sx?$/i.test(name);
+}
+
 export interface AgentPathDeps {
   coder: PathModelSlot;
   reviewer: PathModelSlot;
@@ -334,7 +347,7 @@ export interface AgentPathRun {
  */
 export const AGENT_PATH_PROMPT_VERSIONS = {
   plan: 'agent-path/plan@4',
-  code: 'agent-path/code@4',
+  code: 'agent-path/code@5',
   review: 'agent-path/review@3',
   qa: 'agent-path/qa@2',
 } as const;
@@ -351,6 +364,11 @@ const CODE_INSTRUCTIONS = [
   'Change the existing files in place: never add a parallel copy of a file in another language or module format.',
   'Never write anything under node_modules/ or .git/: such a candidate is rejected unwritten.',
 ].join('\n');
+
+/** What the coder is told when the repository's tests are fixed (`AgentPathConfig.fixedTests`). */
+const FIXED_TESTS_INSTRUCTION =
+  "The repository's test files (*.test.* and *.spec.*) are fixed: they run as they are, and a change you " +
+  'make to one is discarded. Make the code meet the specification; do not add or change tests.';
 
 /** What the coder is told about third-party packages: true to how this path is configured. */
 function dependencyInstructions(install: AgentPathInstall | undefined): string {
@@ -376,8 +394,12 @@ function allowlistInstructions(allowed: readonly string[] | undefined): string {
  * comparison that drives the coder outside this path (the benchmark's reduced path for A and B) gives it
  * the **same** words: a difference in the prompt would otherwise be measured as a difference in the system.
  */
-export function agentPathCodeInstructions(install?: AgentPathInstall): string {
-  return `${CODE_INSTRUCTIONS}\n${dependencyInstructions(install)}`;
+export function agentPathCodeInstructions(install?: AgentPathInstall, fixedTests = false): string {
+  return [
+    CODE_INSTRUCTIONS,
+    ...(fixedTests ? [FIXED_TESTS_INSTRUCTION] : []),
+    dependencyInstructions(install),
+  ].join('\n');
 }
 
 /** The most characters of one file the planner and the coder are shown. */
@@ -542,12 +564,14 @@ export function agentPathCodePrompt(input: {
   install?: AgentPathInstall;
   fenceId?: string;
   lessons?: string;
+  /** The repository's tests are fixed (`AgentPathConfig.fixedTests`), and the coder is told so. */
+  fixedTests?: boolean;
 }): string {
   const findings = input.findings ?? [];
   return [
     ...sharedPreamble(input.spec, input.files, input.fenceId ?? randomUUID(), input.lessons),
     '',
-    agentPathCodeInstructions(input.install),
+    agentPathCodeInstructions(input.install, input.fixedTests ?? false),
     '',
     'Plan:',
     input.plan,
@@ -622,6 +646,20 @@ export function agentPathQaPrompt(input: {
 interface Candidate {
   summary: string;
   files: WorkspaceChange[];
+}
+
+/** A candidate as the loop handles it: what was written, what was refused, what was dropped. */
+type CodedCandidate = Candidate & {
+  /** Protected paths it named; when any is set, nothing of the candidate was written. */
+  blocked: readonly string[];
+  /** Test files it wrote while the tests are fixed: dropped, the rest of the candidate written. */
+  dropped: readonly string[];
+};
+
+/** A candidate and the evidence its checks produced. */
+interface CheckedCandidate {
+  candidate: CodedCandidate;
+  evidence: TestEvidence;
 }
 
 /** How much of a failing QA run's output the reviewer is shown. */
@@ -1019,6 +1057,7 @@ export const AGENT_PATH_STAGE_SPECS: readonly StageSpec[] = [
  */
 export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
   const maxRevisions = assertRevisions(deps.config.maxRevisions);
+  const fixedTests = deps.config.fixedTests === true;
   const now = deps.now ?? ((): number => Date.now());
   const sessions = new Map<string, Session>();
   // One fence id for every planner and coder prompt of this path, so their shared prefix caches.
@@ -1383,15 +1422,19 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     }
   };
 
+  /** Writes files, each authorised before it is written, not recorded beside it. */
+  const writeFiles = async (files: readonly WorkspaceChange[]): Promise<void> => {
+    for (const change of files) {
+      authorize('write', `workspace:${change.path}`);
+      await deps.workspace.write(change.path, change.content);
+    }
+  };
+
   /**
-   * One attempt. A candidate that touches a protected path is written **not at all** — not even its
-   * other files — and comes back with `blocked` set, so the loop scores it as a failed attempt and
-   * tells the coder why, instead of half-applying it or silently dropping the offending files.
+   * One attempt's reply, parsed. A reply that holds no candidate (truncated, empty, unparseable) throws
+   * a `StageOutcome` here, before anything is written.
    */
-  const codeOnce = async (
-    session: Session,
-    findings: readonly string[],
-  ): Promise<Candidate & { blocked: readonly string[] }> => {
+  const draftCandidate = async (session: Session, findings: readonly string[]): Promise<Candidate> => {
     const lessons = await lessonsFor(session);
     const completion = await deps.coder.model.complete({
       tier: deps.coder.tier,
@@ -1410,9 +1453,26 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         fenceId: repositoryFence,
         ...(lessons === undefined ? {} : { lessons }),
         ...(deps.config.install === undefined ? {} : { install: deps.config.install }),
+        ...(fixedTests ? { fixedTests } : {}),
       }),
     });
-    const candidate = parseCandidate(completion);
+    return parseCandidate(completion);
+  };
+
+  /**
+   * One attempt's candidate, applied. A candidate that touches a protected path is written **not at
+   * all** — not even its other files — and comes back with `blocked` set, so the loop scores it as a
+   * failed attempt and tells the coder why, instead of half-applying it or silently dropping the
+   * offending files. A test file written while the tests are fixed is different: the coder was told
+   * they are fixed and the rest of the candidate stands on its own, so that write alone is dropped.
+   */
+  const applyCandidate = async (drafted: Candidate): Promise<CodedCandidate> => {
+    const dropping = drafted.files.filter((change) => fixedTests && isTestPath(change.path));
+    const candidate = {
+      ...drafted,
+      files: drafted.files.filter((change) => !dropping.includes(change)),
+    };
+    const dropped = dropping.map((change) => change.path);
     const qaPath = deps.config.qa === undefined ? undefined : normalisePath(deps.config.qa.path);
     // The QA specialist's tests are not the coder's to change: a coder that edits the test it is judged
     // by has graded itself.
@@ -1422,14 +1482,10 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         (path) => isProtectedPath(path) || (qaPath !== undefined && normalisePath(path) === qaPath),
       );
     if (blocked.length > 0) {
-      return { ...candidate, blocked };
+      return { ...candidate, blocked, dropped };
     }
-    for (const change of candidate.files) {
-      // Authorised before the write, not recorded beside it.
-      authorize('write', `workspace:${change.path}`);
-      await deps.workspace.write(change.path, change.content);
-    }
-    return { ...candidate, blocked };
+    await writeFiles(candidate.files);
+    return { ...candidate, blocked, dropped };
   };
 
   const planHandler: StageHandler = {
@@ -1498,12 +1554,32 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         );
       }
 
-      let findings: string[] = [];
-      for (let attempt = 1; attempt <= maxRevisions; attempt += 1) {
-        if (attempt > 1) {
+      /**
+       * The attempt's candidate and its evidence. `sentBack` is a candidate that passed the checks and
+       * that QA sent back before any review: if the revision QA asked for comes back with no candidate
+       * at all (truncated, empty, unparseable), that one goes to the reviewer instead of the run failing
+       * on the reply. Measured (L28, multi-file 046): the revision after a QA failure was cut off at the
+       * token ceiling, and the run failed with a check-passing candidate nobody had reviewed.
+       */
+      const nextCandidate = async (
+        findings: readonly string[],
+        sentBack: CheckedCandidate | null,
+      ): Promise<CheckedCandidate & { fellBack: boolean }> => {
+        let drafted: Candidate;
+        try {
+          drafted = await draftCandidate(session, findings);
+        } catch (error) {
+          if (sentBack === null || !(error instanceof StageOutcome)) {
+            throw error;
+          }
+          context.span.setAttribute('agent_path.revision_without_candidate', error.message);
+          // Every attempt starts from the baseline, so its files reproduce the sent-back candidate
+          // exactly as it was checked.
           await deps.workspace.restore();
+          await writeFiles(sentBack.candidate.files);
+          return { ...sentBack, fellBack: true };
         }
-        const candidate = await codeOnce(session, findings);
+        const candidate = await applyCandidate(drafted);
         const evidence =
           candidate.blocked.length === 0
             ? await runChecks()
@@ -1517,11 +1593,31 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
                     `by hand. ${dependencyInstructions(deps.config.install)}`,
                 },
               ]);
+        return { candidate, evidence, fellBack: false };
+      };
+
+      let findings: string[] = [];
+      let sentBack: CheckedCandidate | null = null;
+      for (let attempt = 1; attempt <= maxRevisions; attempt += 1) {
+        if (attempt > 1) {
+          await deps.workspace.restore();
+        }
+        const { candidate, evidence, fellBack } = await nextCandidate(findings, sentBack);
+        sentBack = null;
+        if (candidate.dropped.length > 0) {
+          context.span.setAttribute('agent_path.dropped_test_writes', candidate.dropped.join(', '));
+        }
         session.evidence = evidence;
-        if (evidence.passed && evidence.qa?.status === 'failed' && attempt < maxRevisions) {
+        if (
+          !fellBack &&
+          evidence.passed &&
+          evidence.qa?.status === 'failed' &&
+          attempt < maxRevisions
+        ) {
           // The spec-derived tests failed and a revision remains: the coder fixes the code against their
           // output before anyone spends a review on it.
           findings = [`QA test failed: ${clipText(evidence.qa.detail, FINDING_DETAIL_MAX_CHARS)}`];
+          sentBack = { candidate, evidence };
           await recordFailure(candidate, evidence, null);
           continue;
         }

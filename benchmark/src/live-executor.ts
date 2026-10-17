@@ -38,6 +38,7 @@ import {
   agentPathPlanPrompt,
   buildAgentPath,
   checkFailureReason,
+  isTestPath,
   readWorkspace,
   truncatedReply,
 } from '@buildasaas/runtime';
@@ -699,6 +700,13 @@ interface ReducedFile {
   content: string;
 }
 
+/**
+ * Every configuration runs with the repository's tests fixed (`AgentPathConfig.fixedTests`): the same
+ * instruction in the shared code prompt, and the same writes dropped, for A, B and C. A's score never
+ * reads its tests; B's and C's checks run the repository's own, not ones the coder wrote to pass.
+ */
+const FIXED_TESTS = true;
+
 function parseReducedCandidate(text: string, finishReason: string | null): ReducedFile[] {
   if (truncatedReply(finishReason)) {
     // Truncated is neither empty nor malformed: the model produced a real answer and the ceiling cut it
@@ -788,15 +796,25 @@ async function runReducedPath(deps: {
   const coded = await deps.coder.complete({
     tier: 'L',
     temperature: 0,
-    promptVersion: 'benchmark/reduced-code@4',
+    promptVersion: 'benchmark/reduced-code@5',
     // The instruction asks for a JSON object and nothing else — which is what the provider's JSON mode
     // enforces, and what the prompt's own word "JSON" is there for.
     responseFormat: { type: 'json_object' },
-    prompt: agentPathCodePrompt({ spec: deps.spec, plan: plan.text, files, fenceId }),
+    prompt: agentPathCodePrompt({
+      spec: deps.spec,
+      plan: plan.text,
+      files,
+      fenceId,
+      fixedTests: FIXED_TESTS,
+    }),
   });
   // Parsing and writing the files the coder named is this stage's work too, so the stage's time spans
   // both the call and the writes rather than only the first request.
   for (const file of parseReducedCandidate(coded.text, coded.finishReason)) {
+    if (FIXED_TESTS && isTestPath(file.path)) {
+      // Dropped as the agent path drops it: the tests run as the repository has them.
+      continue;
+    }
     // Authorised before the write, not recorded beside it.
     authorize('write', `workspace:${file.path}`);
     await deps.workspace.write(file.path, file.content);
@@ -1229,6 +1247,7 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
             image: options.image,
             checks: [...options.checks],
             maxRevisions: options.maxRevisions,
+            fixedTests: FIXED_TESTS,
             // The tester's checks run inside the run's own tree: the agent path mounts this at
             // `/workspace` rather than leaving a check to scan the image's directory.
             workspacePath: workspaceDir,

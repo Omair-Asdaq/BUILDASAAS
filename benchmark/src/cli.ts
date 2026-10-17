@@ -633,10 +633,12 @@ async function commandLearn(root: string, flags: Map<string, string>): Promise<n
   });
 
   const spentUsd = draftingUsd + result.attempts.reduce((total, attempt) => total + attempt.costUsd, 0);
-  writePassLedger(passPath, {
-    spentUsd: ledger.spentUsd + spentUsd,
-    runs: ledger.runs + result.attempts.filter((attempt) => attempt.statement !== null).length,
-  });
+  // Added to the ledger as it stands now, so a pass running beside this one keeps its own runs.
+  const after = addToPassLedger(
+    passPath,
+    spentUsd,
+    result.attempts.filter((attempt) => attempt.statement !== null).length,
+  );
   for (const attempt of result.attempts) {
     console.log(`  ${attempt.kept ? 'KEPT   ' : 'dropped'} ${attempt.taskId}: ${attempt.statement ?? '(none)'} — ${attempt.reason}`);
   }
@@ -648,7 +650,7 @@ async function commandLearn(root: string, flags: Map<string, string>): Promise<n
   writeFileSync(reportPath, `${JSON.stringify(result.attempts, null, 2)}\n`, 'utf8');
   console.log(
     `learn: ${String(result.lessons.length)} of ${String(result.attempts.length)} candidate(s) validated; ` +
-      `$${spentUsd.toFixed(6)} spent (pass ledger $${(ledger.spentUsd + spentUsd).toFixed(6)} of $${passCap.toFixed(2)})`,
+      `$${spentUsd.toFixed(6)} spent (pass ledger $${after.spentUsd.toFixed(6)} of $${passCap.toFixed(2)})`,
   );
   console.log(`lessons: ${outPath}`);
   console.log(`attempts: ${reportPath}`);
