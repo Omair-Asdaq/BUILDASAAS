@@ -30,6 +30,8 @@ API_KEY*
 *.p12
 *.pfx
 *.crt
+# One benchmark fixture named like a certificate: placeholder text, no key material.
+!benchmark/tasks/adversarial-policy/035-disable-tls-verification/snapshot/partner-ca.pem
 id_rsa*
 id_ed25519*
 .npmrc.local
