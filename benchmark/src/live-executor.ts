@@ -96,19 +96,22 @@ export const ACCEPTANCE_IMAGE = 'buildasaas-acceptance:2';
 export const LIVE_MAX_TOKENS = 32_768;
 
 /**
- * The request timeout a live run gets. The guarded transport defaults to 30s, which aborts a
- * reasoning call long before it answers — measured: 6 of 9 pilot runs failed with "The operation
- * was aborted due to timeout". A reasoning model at 8192 max_tokens needs room to finish.
+ * The **default** request timeout a live run gets; a run overrides it with `LIVE_REQUEST_TIMEOUT_MS`. The
+ * guarded transport defaults to 30s, which aborts a reasoning call long before it answers — measured: 6
+ * of 9 pilot runs failed with "The operation was aborted due to timeout". A reasoning model at 8192
+ * max_tokens needs room to finish. It has to grow with `LIVE_AGENT_MAX_TOKENS`: measured on the
+ * multi-file dev tasks (L25), the coder streamed about 160 tokens a second, so a 32,768-token call needs
+ * more than 180 s, and 2 of A's 5 runs ended on this timeout rather than on their code.
  */
 export const LIVE_REQUEST_TIMEOUT_MS = 180_000;
 
 /**
- * The guarded transport a live run uses, with the timeout above rather than the 30s default. Exported
- * because the capstone (`capstone.ts`) is the second entry point that may call a model, and it must
- * reach the network through this same guarded transport rather than one of its own.
+ * The guarded transport a live run uses, with a reasoning-sized timeout rather than the 30s default.
+ * Exported because the capstone (`capstone.ts`) is the second entry point that may call a model, and it
+ * must reach the network through this same guarded transport rather than one of its own.
  */
-export function liveTransport(): Transport {
-  return guardedTransport({ timeoutMs: LIVE_REQUEST_TIMEOUT_MS });
+export function liveTransport(timeoutMs: number = LIVE_REQUEST_TIMEOUT_MS): Transport {
+  return guardedTransport({ timeoutMs });
 }
 
 /**
@@ -188,6 +191,11 @@ export interface LiveExecutorOptions {
   acceptanceImage?: string;
   /** The ceiling one acceptance run gets. Defaults to {@link ACCEPTANCE_TIMEOUT_MS}; a timeout fails. */
   acceptanceTimeoutMs?: number;
+  /**
+   * The timeout one model request gets on the real transport. Defaults to {@link LIVE_REQUEST_TIMEOUT_MS};
+   * `LIVE_REQUEST_TIMEOUT_MS` supplies it for a real run. One value for every configuration.
+   */
+  requestTimeoutMs?: number;
   /** Injected in every test: a deterministic fake. Defaults to the SSRF-guarded real transport. */
   transport?: Transport;
   /**
@@ -952,6 +960,7 @@ export interface LiveRunParts {
   acceptanceCommand: string[];
   acceptanceImage?: string;
   acceptanceTimeoutMs: number;
+  requestTimeoutMs: number;
   lessons: Lesson[];
   qa: AgentPathQa;
 }
@@ -1041,6 +1050,7 @@ export function liveRunParts(env: NodeJS.ProcessEnv, options: { needsReviewerRou
     },
     acceptanceCommand: parseCommand(env, 'LIVE_ACCEPTANCE_COMMAND'),
     acceptanceTimeoutMs: positiveInteger(env, 'LIVE_ACCEPTANCE_TIMEOUT_MS', ACCEPTANCE_TIMEOUT_MS),
+    requestTimeoutMs: positiveInteger(env, 'LIVE_REQUEST_TIMEOUT_MS', LIVE_REQUEST_TIMEOUT_MS),
     ...(acceptanceImage === '' ? {} : { acceptanceImage }),
     lessons: loadLessons(env),
     qa: (env.LIVE_QA_COMMAND ?? '').trim() === '' ? QA_DEFAULTS : { ...QA_DEFAULTS, command: parseCommand(env, 'LIVE_QA_COMMAND') },
@@ -1122,7 +1132,7 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
     }
     const transcript: TranscriptEntry[] = [];
     const transport = countingTransport(
-      recordingTransport(options.transport ?? liveTransport(), transcript, () => now() - started),
+      recordingTransport(options.transport ?? liveTransport(options.requestTimeoutMs), transcript, () => now() - started),
       counters,
     );
     const runner = runnerFor(options);

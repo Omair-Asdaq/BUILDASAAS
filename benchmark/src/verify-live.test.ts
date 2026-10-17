@@ -40,6 +40,7 @@ describe('the live-env preflight', () => {
     // The acceptance image and its timeout are read by `liveRunParts` too, so they are listed.
     expect(LIVE_ENV_VARIABLES).toContain('LIVE_ACCEPTANCE_IMAGE');
     expect(LIVE_ENV_VARIABLES).toContain('LIVE_ACCEPTANCE_TIMEOUT_MS');
+    expect(LIVE_ENV_VARIABLES).toContain('LIVE_REQUEST_TIMEOUT_MS');
   });
 
   it('reports the gate and the routes separately, so one gap cannot hide the other', () => {

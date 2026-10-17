@@ -17,6 +17,8 @@ import {
   TRANSCRIPT_FILE,
   countingTransport,
   createLiveExecutor,
+  LIVE_REQUEST_TIMEOUT_MS,
+  liveRunParts,
   loadLiveRun,
   needsReviewerRoute,
   runBudget,
@@ -1128,6 +1130,15 @@ describe('truncation, JSON mode and a reason that is never empty (Phase L)', () 
     // An unset variable is not an error: the documented default applies.
     expect(load({ ...coderOnlyEnv, LIVE_AGENT_MAX_TOKENS: '' }).ok).toBe(true);
     expect(load(coderOnlyEnv).ok).toBe(true);
+
+    // The request timeout is read the same way, so it can grow with the token ceiling.
+    for (const value of ['0', '-1', '1.5', 'x']) {
+      const result = load({ ...coderOnlyEnv, LIVE_REQUEST_TIMEOUT_MS: value });
+      expect(result.ok ? '' : result.reason).toMatch(/LIVE_REQUEST_TIMEOUT_MS must be an integer >= 1/);
+    }
+    const parts = (env: NodeJS.ProcessEnv): number => liveRunParts(env, { needsReviewerRoute: false }).requestTimeoutMs;
+    expect(parts(coderOnlyEnv)).toBe(LIVE_REQUEST_TIMEOUT_MS);
+    expect(parts({ ...coderOnlyEnv, LIVE_REQUEST_TIMEOUT_MS: '600000' })).toBe(600_000);
   });
 });
 

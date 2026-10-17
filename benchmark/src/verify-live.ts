@@ -59,6 +59,8 @@ export const LIVE_ENV_VARIABLES = [
   // Read by `liveRunParts`: the image the hidden suite runs in, and the ceiling one acceptance run gets.
   'LIVE_ACCEPTANCE_IMAGE',
   'LIVE_ACCEPTANCE_TIMEOUT_MS',
+  // Read by `liveRunParts`: the timeout one model request gets.
+  'LIVE_REQUEST_TIMEOUT_MS',
   'LIVE_BUDGET_TOKENS',
   'LIVE_BUDGET_CAP_USD',
   'LIVE_PASS_CAP_USD',
