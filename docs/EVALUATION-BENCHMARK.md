@@ -837,6 +837,9 @@ bullets above are left as they were written:
 - `LIVE_BUDGET_TOKENS=1500000`, not 400000.
 - The repository's tests are fixed (`fixedTests`). The shared code prompt is `agent-path/code@5` (A and B:
   `benchmark/reduced-code@5`).
+- A sandbox command the host failed to launch (an exit status outside 0–255, which no container produces) is
+  retried up to 4 times. A run whose checks or hidden suite still could not be launched has measured nothing.
+  It is treated like a run the harness recorded nothing for: reported, and run again once.
 
 ## The corpus at 42 tasks (2026-10-17)
 
@@ -1106,6 +1109,25 @@ is a candidate graded by tests it wrote. A runs no checks, so this never touched
   revision. If the revision's reply then holds no candidate (truncated, empty or unparseable), the sent-back
   candidate goes to the reviewer instead of the run failing on the reply. A policy refusal or a cap stop still
   ends the run.
+
+### L29: C on the `multi-file` dev tasks, after `a641294`
+
+| Task | Outcome | Hidden suite | Cost | Why |
+|---|---|---|---|---|
+| `046` | succeeded | yes | $0.125 | QA sent the first candidate back, and the revision spent all 65,536 tokens reasoning. The sent-back candidate went to the reviewer, which accepted it. This is the new fallback, measured. |
+| `047` | succeeded | yes | $0.051 | |
+| `049` | failed | not measured | $0.084 | The coder's first reply was all reasoning, at 32,768 and again at 65,536 tokens. There was no candidate, and the run failed with a revision unspent. |
+| `051` | unresolved | not measured | $0.119 | Every `docker` launch exited 3221225794 (0xC0000142: a Windows process that failed to initialise, here under memory pressure). The checks and the hidden suite measured nothing, and the coder was sent back with findings that said nothing about its code. |
+| `053` | unresolved | not measured | $0.071 | The same. |
+
+**Two more changes (commits `f36927c`, `eb53631`):**
+
+- **C only: a reply with no candidate costs an attempt, not the run, while a revision remains.** The coder is
+  sent back with what went wrong, and told to keep its reasoning short. QA's sent-back candidate still takes
+  precedence. On the last attempt, the reply fails the run as before.
+- **For A, B and C: a sandbox command the host failed to launch is retried** up to 4 times, with a growing
+  wait. A container that ran and failed, or timed out, is never retried. A failure that persists says so in
+  its output.
 
 ## Calibration: can this harness record a pass at all?
 
