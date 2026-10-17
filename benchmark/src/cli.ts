@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -37,7 +37,7 @@ import {
 import { loadTasks } from './manifest.js';
 import { cleanOut, renderClean } from './housekeeping.js';
 import { lintCorpus, renderLint } from './lint.js';
-import { PASS_LEDGER_FILE, passPreflight, readPassLedger, writePassLedger } from './pass-budget.js';
+import { PASS_LEDGER_FILE, addToPassLedger, passPreflight, readPassLedger, writePassLedger } from './pass-budget.js';
 import { renderReport, writeReports } from './reporter.js';
 import { applyScore, runSplit } from './runner.js';
 import type { TaskRunRecord } from './types.js';
@@ -106,6 +106,9 @@ function requiredPositive(env: NodeJS.ProcessEnv, name: string): number {
   }
   return value;
 }
+
+/** Beside `results.json`: each record of a run as it lands, so a pass cut short keeps what it measured. */
+const PARTIAL_RESULTS_FILE = 'results.partial.jsonl';
 
 function usage(): string {
   return [
@@ -340,6 +343,13 @@ async function commandRun(root: string, flags: Map<string, string>): Promise<num
     return 1;
   }
 
+  const outDir = flags.get('out') ?? join(root, '.out', `${label.replace(/[:\\/]/g, '-')}-${splitName}-${configuration.id}`);
+  // Each record as it lands, one JSON object per line: a pass cut short keeps what it measured.
+  const partialPath = join(outDir, PARTIAL_RESULTS_FILE);
+  mkdirSync(outDir, { recursive: true });
+  rmSync(partialPath, { force: true });
+  const ledgerPath = pass?.path;
+
   const result = await runSplit({
     benchmarkRoot: root,
     tasks,
@@ -354,24 +364,27 @@ async function commandRun(root: string, flags: Map<string, string>): Promise<num
     checksums,
     now: () => new Date().toISOString(),
     ...(onlySets === undefined ? {} : { sets: onlySets }),
+    onRecord: (entry) => {
+      appendFileSync(partialPath, `${JSON.stringify(entry)}\n`, 'utf8');
+      // The ceiling is only real if what a run was *measured* to cost is on the ledger before the next
+      // invocation reads it. It is added per run, to the ledger as it stands, so a killed pass keeps
+      // its earlier runs and invocations running side by side keep each other's. `LiveBudget`'s
+      // per-route cap remains the bound on a run that throws mid-way, which records nothing here.
+      if (ledgerPath !== undefined) {
+        addToPassLedger(ledgerPath, entry.efficiency.costUsd, 1);
+      }
+    },
   });
 
   if (pass !== null) {
-    // The ceiling is only real if the spend it saw last time is still on the ledger: what this run was
-    // *measured* to cost is written after the run, so the next invocation refuses if this one used the
-    // room. `LiveBudget`'s per-route cap remains the bound on the run that throws mid-way, which
-    // records nothing here — that gap is stated, not papered over.
     const measuredUsd = result.records.reduce((total, entry) => total + entry.efficiency.costUsd, 0);
-    const spentUsd = pass.spentUsd + measuredUsd;
-    const runs = pass.runs + result.records.length;
-    writePassLedger(pass.path, { spentUsd, runs });
+    const now = readPassLedger(pass.path);
     console.log(
-      `live pass ledger: $${measuredUsd.toFixed(6)} measured this run, $${spentUsd.toFixed(6)} of ` +
-        `$${pass.ceilingUsd.toFixed(6)} (LIVE_PASS_CAP_USD) over ${String(runs)} run(s)`,
+      `live pass ledger: $${measuredUsd.toFixed(6)} measured this run, $${now.spentUsd.toFixed(6)} of ` +
+        `$${pass.ceilingUsd.toFixed(6)} (LIVE_PASS_CAP_USD) over ${String(now.runs)} run(s)`,
     );
   }
 
-  const outDir = flags.get('out') ?? join(root, '.out', `${label.replace(/[:\\/]/g, '-')}-${splitName}-${configuration.id}`);
   const written = writeReports(outDir, result.records, result.report);
   console.log(renderReport(result.report));
   console.log(`results: ${written.resultsPath}`);

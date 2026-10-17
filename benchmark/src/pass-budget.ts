@@ -61,6 +61,19 @@ export function writePassLedger(path: string, ledger: PassLedger): void {
   writeFileSync(path, `${JSON.stringify(ledger, null, 2)}\n`, 'utf8');
 }
 
+/**
+ * Adds one run's measured spend to the ledger **as it stands now**, re-read rather than remembered. A
+ * live run records each run as it lands, so a pass that is killed keeps every earlier run's spend, and
+ * two invocations running at once (A and C side by side) both reach the ledger instead of the last one
+ * to finish overwriting the other.
+ */
+export function addToPassLedger(path: string, spentUsd: number, runs: number): PassLedger {
+  const current = readPassLedger(path);
+  const next = { spentUsd: current.spentUsd + spentUsd, runs: current.runs + runs };
+  writePassLedger(path, next);
+  return next;
+}
+
 export interface PassPreflightInput {
   /** Tasks the pass will run. */
   tasks: number;

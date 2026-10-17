@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { afterAll, describe, expect, it } from 'vitest';
 
-import { passPreflight, readPassLedger, writePassLedger } from './pass-budget.js';
+import { addToPassLedger, passPreflight, readPassLedger, writePassLedger } from './pass-budget.js';
 
 const dirs: string[] = [];
 
@@ -146,6 +146,15 @@ describe('the pass ledger', () => {
     const path = join(tempDir('pass-'), 'nested', 'live-pass.json');
     writePassLedger(path, { spentUsd: 0.1234, runs: 4 });
     expect(readPassLedger(path)).toEqual({ spentUsd: 0.1234, runs: 4 });
+  });
+
+  it('adds a run to the ledger as it stands, so the runs of another invocation are kept', () => {
+    const path = join(tempDir('pass-'), 'live-pass.json');
+    expect(addToPassLedger(path, 0.25, 1)).toEqual({ spentUsd: 0.25, runs: 1 });
+    // Another invocation records its run in between: it is on the file, so it is not lost.
+    writePassLedger(path, { spentUsd: 0.75, runs: 2 });
+    expect(addToPassLedger(path, 0.5, 1)).toEqual({ spentUsd: 1.25, runs: 3 });
+    expect(readPassLedger(path)).toEqual({ spentUsd: 1.25, runs: 3 });
   });
 
   it('reads a corrupt ledger as an empty pass rather than trusting it', () => {

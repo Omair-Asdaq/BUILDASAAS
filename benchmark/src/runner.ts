@@ -42,6 +42,11 @@ export interface RunOptions {
    * corpus, so a test run over one set cannot hide an edit to another.
    */
   sets?: readonly TaskSet[];
+  /**
+   * Told of each record as soon as it is scored, so a pass that is cut short (a crash, a provider that
+   * stops answering) keeps what it measured rather than losing it with the process.
+   */
+  onRecord?: (record: TaskRunRecord) => void;
 }
 
 export interface RunResult {
@@ -80,6 +85,9 @@ export function applyScore(record: TaskRunRecord, score: AcceptanceScore): TaskR
  * The authorisation check happens **before the first task**, so a refused test run costs nothing and
  * leaves no partial results behind. Nothing here reads the test split: the selection is
  * `split[splitName]`, and a test selection is refused unless it is frozen and confirmed.
+ *
+ * Every task gets its first repeat before any task gets its second, so a pass cut short leaves whole
+ * repeats behind, and configurations stopped at different points still compare task for task.
  */
 export async function runSplit(options: RunOptions): Promise<RunResult> {
   if (!SPLIT_NAMES.includes(options.splitName as SplitName)) {
@@ -127,8 +135,8 @@ export async function runSplit(options: RunOptions): Promise<RunResult> {
     throw new CorpusSplitMismatchError(`no task of the ${splitName} split is in the set(s) ${options.sets.join(', ')}`);
   }
   const records: TaskRunRecord[] = [];
-  for (const task of tasks) {
-    for (let repeat = 0; repeat < options.repeats; repeat += 1) {
+  for (let repeat = 0; repeat < options.repeats; repeat += 1) {
+    for (const task of tasks) {
       const record = await options.executor({
         task,
         configuration: options.configuration,
@@ -142,11 +150,9 @@ export async function runSplit(options: RunOptions): Promise<RunResult> {
             `${String(record.repeat)} when asked for ${task.manifest.id} / ${options.configuration.id} / repeat ${String(repeat)}`,
         );
       }
-      records.push(
-        options.scorer === undefined
-          ? record
-          : applyScore(record, await options.scorer({ task, record })),
-      );
+      const scored = options.scorer === undefined ? record : applyScore(record, await options.scorer({ task, record }));
+      records.push(scored);
+      options.onRecord?.(scored);
     }
   }
 

@@ -160,6 +160,18 @@ describe('a dev run', () => {
     expect(variance?.value).not.toBeNull();
   });
 
+  it('runs a whole repeat before the next, and hands each record over as it lands', async () => {
+    const tasks = corpus(FIXTURES);
+    const seen: string[] = [];
+    const result = await runSplit(
+      options(tasks, { repeats: 2, onRecord: (entry) => seen.push(`${entry.taskId}#${String(entry.repeat)}`) }),
+    );
+    const dev = options(tasks).split.dev;
+    const expected = [0, 1].flatMap((repeat) => dev.map((id) => `${id}#${String(repeat)}`));
+    expect(seen).toEqual(expected);
+    expect(result.records.map((entry) => `${entry.taskId}#${String(entry.repeat)}`)).toEqual(expected);
+  });
+
   it('reports the executor as synthetic, not as a model result', async () => {
     const result = await runSplit(options(corpus(FIXTURES)));
     expect(result.report.findings.join(' ')).toContain('not live model results');
