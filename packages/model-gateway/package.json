@@ -19,7 +19,8 @@
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\""
   },
   "dependencies": {
-    "@buildasaas/shared-types": "workspace:*"
+    "@buildasaas/shared-types": "workspace:*",
+    "undici": "8.12.1"
   },
   "devDependencies": {
     "@types/node": "^22.10.0"

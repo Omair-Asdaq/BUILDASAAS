@@ -1,7 +1,11 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+
 import { describe, expect, it } from 'vitest';
 import {
   TokenBudget,
   assertSafeOutboundUrl,
+  dispatcherTimeouts,
   estimateTokens,
   guardedTransport,
   toFiniteInt,
@@ -49,6 +53,33 @@ describe('outbound request guard (SSRF defense)', () => {
   it('rejects a non-positive or non-finite guard timeout up front', () => {
     expect(() => guardedTransport({ timeoutMs: 0 })).toThrow(/timeoutMs/);
     expect(() => guardedTransport({ timeoutMs: Number.NaN })).toThrow(/timeoutMs/);
+  });
+
+  it('lets the HTTP client wait as long as the guard does, not 300 s', () => {
+    expect(dispatcherTimeouts(600_000)).toEqual({ headersTimeout: 600_000, bodyTimeout: 600_000 });
+  });
+
+  it('answers through its own client, and aborts a slow answer at the guard timeout', async () => {
+    const server = createServer((request, response) => {
+      const delayMs = request.url === '/slow' ? 1_500 : 50;
+      setTimeout(() => {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end('{"ok":true}');
+      }, delayMs);
+    });
+    await new Promise<void>((resolve) => server.listen(0, 'localhost', resolve));
+    const { port } = server.address() as AddressInfo;
+    const transport = guardedTransport({ allowInsecureLocalhost: true, timeoutMs: 500 });
+    try {
+      const fast = await transport(`http://localhost:${String(port)}/fast`, { method: 'GET', headers: {} });
+      expect([fast.status, await fast.json()]).toEqual([200, { ok: true }]);
+      await expect(
+        transport(`http://localhost:${String(port)}/slow`, { method: 'GET', headers: {} }),
+      ).rejects.toThrow(/aborted|timeout/i);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });
 

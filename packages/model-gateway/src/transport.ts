@@ -1,8 +1,10 @@
 /**
  * Minimal HTTP surface so adapters are testable without a network and without depending on
- * DOM/undici globals. `defaultTransport` wraps the global `fetch` **and guards the outbound
- * request** (scheme, host, credentials) — the classic SSRF hole in AI-written code.
+ * DOM/undici globals. `defaultTransport` wraps `fetch` **and guards the outbound request** (scheme,
+ * host, credentials) — the classic SSRF hole in AI-written code.
  */
+import { Agent, fetch as undiciFetch } from 'undici';
+
 export interface HttpRequestInit {
   method: string;
   headers: Record<string, string>;
@@ -101,6 +103,17 @@ export function toFiniteInt(value: unknown, fallback = 0): number {
   return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : fallback;
 }
 
+/**
+ * The waits the HTTP client allows, from the guard's one timeout. Node's built-in `fetch` waits at most
+ * 300 s for a response to start (undici's default `headersTimeout`) and 300 s between body chunks,
+ * whatever the abort signal allows. Measured in a live pass (L27, 2026-10-17): every reasoning call that
+ * ran past that failed at about 307 s with `fetch failed`, under a 600 s request timeout. Those calls were
+ * retried, and whatever the provider billed for them was never reported.
+ */
+export function dispatcherTimeouts(timeoutMs: number): { headersTimeout: number; bodyTimeout: number } {
+  return { headersTimeout: timeoutMs, bodyTimeout: timeoutMs };
+}
+
 export function guardedTransport(guard: OutboundGuard = {}): Transport {
   const timeoutMs = guard.timeoutMs ?? 30_000;
   // A non-finite or non-positive timeout would make `AbortSignal.timeout` throw per request (or fire
@@ -110,9 +123,14 @@ export function guardedTransport(guard: OutboundGuard = {}): Transport {
       `outbound guard: timeoutMs must be a positive finite number (got ${String(guard.timeoutMs)})`,
     );
   }
+  const dispatcher = new Agent(dispatcherTimeouts(timeoutMs));
   return async (url, init) => {
     const safe = assertSafeOutboundUrl(url, guard);
-    const response = await fetch(safe, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+    const response = await undiciFetch(safe, {
+      ...init,
+      signal: AbortSignal.timeout(timeoutMs),
+      dispatcher,
+    });
     return {
       ok: response.ok,
       status: response.status,
