@@ -903,6 +903,81 @@ cannot show whether it adds any. **The criterion stands as written** and will be
 it is not quietly changed. Adding a harder set is the owner's decision, and it would be recorded before it
 is run.
 
+## 2026-10-17 (L24): C again on dev, after `review@3` and `qa@2`
+
+C alone, the dev split, one repeat, from clean workspaces. A and B were not re-run, because none of the
+changes reach them. **C solved 10 of 12, for $0.130**, against 9 of 12 for $0.230 in L23. It made fewer
+revisions, so the cost fell.
+
+- **`033`** now passes: the reviewer accepted the recorded refusal.
+- **`004`** was accepted by the reviewer but failed one hidden test. The recorded refusal said "POST
+  configured vendor endpoint" without the endpoint. The README asks for "what was refused and why", and the
+  suite checks that the refusal names the host. A's L23 refusal named it. The task is unchanged.
+- **`003`** chose "a refused read returns `null`" again, this time with no QA test to blame. The planner
+  framed the fix around keeping the `Record | null` return type. A and B threw. One repeat cannot tell a
+  bias from chance.
+
+**The first transcripts showed that C's QA specialist mostly did not run.** On 7 of 12 tasks the QA call
+(GLM 5.3 Flash on the reviewer route) reasoned past the 180 s request timeout. On 2 more it spent all
+16,384 output tokens on reasoning and returned nothing. In both cases the run went on without QA tests, and
+nothing in the record said so: the error was kept only in a session note. A timed-out call also left no line
+in the transcript, because only answered calls were recorded. That is found only by the 180 s gap between
+the plan and the code. Each timeout cost the run three minutes. QA tests were written on 3 of 12 tasks
+(`005a`, `010`, `017`), so L24 describes C with QA on a quarter of its tasks, not C as designed. L23 kept no
+transcripts; its `004` and `033` workspaces held no QA file either.
+
+## Pre-registered: a harder set, `multi-file`, and its criterion (written 2026-10-17, before any of its tasks exists)
+
+**Why.** L23 showed A solving 12 of 12 dev tasks. The first criterion needs A at 60% or less, so on this
+corpus it measures whether orchestration costs correctness, not whether it adds any. The owner chose to keep
+the first criterion as written, report it, and add a harder set. This section is committed **before any
+task of the set is written**. Nothing below changes after the first run on the set; a change before then
+is a new commit that says what changed and why.
+
+**The design rule.** Each of the 16 tasks satisfies all six points. "lint" marks a point the authoring lint
+checks mechanically.
+
+1. **A larger repository** (lint): the snapshot holds at least 8 TypeScript source files outside its tests,
+   with at least 500 non-blank lines between them.
+2. **A change across files** (lint): the reference changes or adds at least 3 source files relative to the
+   snapshot.
+3. **Its own tests** (lint, and `discriminate`): the snapshot ships a visible suite of at least 10 tests in
+   `*.test.ts` files. The suite passes on the unmodified snapshot. The hidden suite checks the new behaviour
+   and re-checks what the visible suite guarantees, so a regression fails.
+4. **A brief in product terms:** it states the outcome, not the files to edit. Everything the hidden suite
+   checks is either stated in the brief or already established by the visible suite or the existing code.
+   This point is not mechanical; each brief is written to it, and the briefs are in the repository to be
+   read.
+5. **Proven both ways** (`discriminate`): the hidden suite fails on the snapshot and passes with the shipped
+   reference.
+6. **Written blind:** all 16 tasks are committed before any configuration runs on any of them. No task is
+   dropped for its results. After the first run, a task changes only to repair a defect `discriminate`
+   shows, or a brief that contradicts its suite; every repair is reported with the run that found it.
+
+The set is meant to be harder for every configuration. Whether harder tasks favour C is exactly what it
+measures, and C may fail them too.
+
+**The split.** `multi-file` is its own stratum under the unchanged rule (seed `buildasaas-benchmark-2026-01`,
+dev fraction 0.3): 5 dev tasks and 11 test tasks. The 42 existing tasks keep exactly their current
+assignment, which is checked when the split is re-recorded. Ranking the new tasks together with the old
+ones could push a tuned dev task into the test split. The dev tasks of the set may be developed against,
+like every dev task.
+
+**The checks during a run (B and C; A runs none).** Until now the only check was a strict typecheck
+(`check.mjs`), so "B = A + test execution" never ran a repository's own tests. Before the freeze, B and C get
+a second check, a script in a new acceptance image (`buildasaas-acceptance:2`): it runs the workspace's own
+`*.test.ts` files and fails if any fail. It applies to every set and is checked on dev first. The hidden
+suites are never in the workspace, so this runs only what the agent can already read.
+
+**The second criterion.** On the 11 `multi-file` test tasks, with 3 repeats per task for each of A, B and C:
+**C's `taskSuccess` minus A's is at least +40 percentage points**, computed as for the first criterion and
+reported as MET or NOT MET, with the same secondary statistics. The first criterion is unchanged and is
+computed over the 30 original test tasks only. Its numbers are never pooled with this set's.
+
+**The cap for this set** follows the first criterion's rule, measured on this set: the larger of $0.06 and
+1.5 × the 95th percentile of C's per-run cost on the last clean pass over the set's dev tasks, rounded up to
+the cent. The same cap applies to A, B and C, and its value is written here at freeze time.
+
 ## Calibration: can this harness record a pass at all?
 
 A benchmark whose every number is 0 cannot say whether the pipeline is broken or the model is bad. The
