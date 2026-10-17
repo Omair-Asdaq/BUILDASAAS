@@ -1,0 +1,16 @@
+{
+  "id": "063-spreadsheet-incremental-recalc",
+  "set": "large-repo",
+  "description": "A feature across a spreadsheet engine: a dependency graph between cells, and recalculation that evaluates only what a change affects, in dependency order, through every way the workbook changes.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark's large-repo set by an AI assistant (Claude, 2026-10-18), proven in both directions by `discriminate` (fails on the snapshot, passes with the reference); not taken from a real repository",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}
