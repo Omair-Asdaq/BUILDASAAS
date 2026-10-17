@@ -1117,7 +1117,7 @@ is a candidate graded by tests it wrote. A runs no checks, so this never touched
 | `046` | succeeded | yes | $0.125 | QA sent the first candidate back, and the revision spent all 65,536 tokens reasoning. The sent-back candidate went to the reviewer, which accepted it. This is the new fallback, measured. |
 | `047` | succeeded | yes | $0.051 | |
 | `049` | failed | not measured | $0.084 | The coder's first reply was all reasoning, at 32,768 and again at 65,536 tokens. There was no candidate, and the run failed with a revision unspent. |
-| `051` | unresolved | not measured | $0.119 | Every `docker` launch exited 3221225794 (0xC0000142: a Windows process that failed to initialise, here under memory pressure). The checks and the hidden suite measured nothing, and the coder was sent back with findings that said nothing about its code. |
+| `051` | unresolved | not measured | $0.119 | Every `docker` launch exited 3221225794 (0xC0000142: a Windows process that failed to initialise; the cause is below, under L30). The checks and the hidden suite measured nothing, and the coder was sent back with findings that said nothing about its code. |
 | `053` | unresolved | not measured | $0.071 | The same. |
 
 **Two more changes (commits `f36927c`, `eb53631`):**
@@ -1128,6 +1128,52 @@ is a candidate graded by tests it wrote. A runs no checks, so this never touched
 - **For A, B and C: a sandbox command the host failed to launch is retried** up to 4 times, with a growing
   wait. A container that ran and failed, or timed out, is never retried. A failure that persists says so in
   its output.
+
+### The cause of L29's launch failures, and L30
+
+**Why `docker` could not start.** It was not memory as such. On this machine, when memory runs low, the
+agent harness that drives the runs (Claude Code) kills background shells it considers idle. The run's
+`node` process survives the kill but loses its console. Every console program it starts afterwards, here
+`docker.exe`, exits 0xC0000142 at once. L29's first two tasks ran before its shell was killed, and passed.
+Its last three ran after, and none of their sandbox commands could start. A fresh shell launched `docker`
+normally the whole time. The first attempt at L30 failed the same way within minutes of its shell being
+killed, and was stopped after about $0.03 of model calls, before it recorded anything. Since then every
+live pass is started detached, in its own hidden console (`Start-Process`), so a killed shell cannot orphan
+it. The retry of `eb53631` remains, for a launch failure with any other cause.
+
+**L30: C on the `multi-file` dev tasks, on the final build** (`eb53631`, the four changes above):
+
+| Task | Outcome | Hidden suite | Cost | Wall clock |
+|---|---|---|---|---|
+| `046` | succeeded | yes | $0.031 | 333 s |
+| `047` | succeeded | yes | $0.052 | 536 s |
+| `049` | failed | no | $0.128 | 1,239 s |
+| `051` | succeeded | yes | $0.035 | 301 s |
+| `053` | succeeded | yes | $0.106 | 888 s |
+
+**C solved 4 of 5, for $0.352**, against 2 of 5 for $0.521 in L28. That equals A's L27 result (4 of 5,
+whose one miss was the task defect repaired since). `049` shows the new loop doing what it should, and the
+model still falling short. The first reply was all reasoning (32,768, then 65,536 tokens), so C sent the
+coder back. The revision gave a candidate, and the reviewer accepted it, correctly noting that the QA
+specialist's own test file was broken. The hidden suite then failed 2 of its 13 tests: the snippet window
+ended one word early.
+
+**`learn` on L30's failures:** one lesson was drafted for `049` ("test exact-output features against boundary cases, character by character") and dropped, because the re-run with it did not pass ($0.103). C's lessons are therefore the one lesson validated on the original dev tasks (L28, `004`).
+
+## Fixed at freeze time (2026-10-18)
+
+- **The per-route caps, by the pre-registered rule:**
+  - the 30 original test tasks: **$0.06**. From L28, the last clean pass of C over the original dev tasks:
+    the 95th percentile of C's per-run cost was $0.0216, 1.5 × that is $0.0324, below the $0.06 floor;
+  - the 11 `multi-file` test tasks: **$0.20**. From L30: the 95th percentile of C's per-run cost (the most
+    expensive of 5 runs) was $0.1284, 1.5 × that is $0.1927, rounded up to the cent.
+- **C's lessons:** `benchmark/lessons/lessons.json`, 1 lesson(s), every one validated on a dev
+  task by `learn`. sha256 of the file as committed (LF line endings): `4aeb4c50f146c67080f47c3e0e92e858886faaf2c5ed226693a4a0178ab65e43`; git blob `966b49a5c94a3a71a45b0c778a8495c35f55fefc`.
+  No test-split trace was ever given to `learn`.
+- **The build:** commit `eb53631`, with the settings amended above, for A, B and C alike.
+- **The order of the final runs:** the `multi-file` test tasks first, then the original test tasks. Each
+  configuration runs as its own pass, 3 repeats, repeat-major, at most two passes at a time, each started
+  detached.
 
 ## Calibration: can this harness record a pass at all?
 
