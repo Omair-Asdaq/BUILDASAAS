@@ -100,17 +100,31 @@ export interface RetryPolicy {
 
 export const DEFAULT_RETRY_POLICY: RetryPolicy = { maxAttempts: 3, baseDelayMs: 250 };
 
-/**
- * A 429 or a 5xx is worth another attempt — the provider is briefly unable, not wrong. A malformed
- * body and every other status are **failed steps**: retrying them would only spend twice.
- */
 function canStream(
   adapter: ProviderAdapter,
 ): adapter is ProviderAdapter & { stream: NonNullable<ProviderAdapter['stream']> } {
   return adapter.stream !== undefined;
 }
 
+/**
+ * A connection that dropped before any response arrived: Node's `fetch` rejects with
+ * `TypeError('fetch failed')`. Measured in one live pass (L26, 2026-10-17): 3 of 5 runs ended on it after
+ * 61 to 124 s, while calls of up to 201 s around them answered. A timeout is a different error (a
+ * `TimeoutError`) and is not this: it has already waited the whole ceiling.
+ */
+export function isDroppedConnection(error: unknown): boolean {
+  return error instanceof TypeError && error.message === 'fetch failed';
+}
+
+/**
+ * A 429, a 5xx or a dropped connection is worth another attempt — the provider is briefly unable or
+ * unreachable, not wrong. A malformed body, a timeout and every other status are **failed steps**:
+ * retrying them would only spend twice.
+ */
 function isRetryable(error: unknown): boolean {
+  if (isDroppedConnection(error)) {
+    return true;
+  }
   return (
     error instanceof ProviderError &&
     !error.malformed &&

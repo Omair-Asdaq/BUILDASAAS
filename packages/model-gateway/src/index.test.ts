@@ -690,6 +690,36 @@ describe('429/5xx retry with backoff (Phase L1)', () => {
     expect(sleeps).toEqual([10]);
   });
 
+  it('retries a dropped connection, and not a timeout', async () => {
+    const { sleeps, sleep } = background();
+    let calls = 0;
+    const dropping: Transport = () => {
+      calls += 1;
+      return calls === 1 ? Promise.reject(new TypeError('fetch failed')) : Promise.resolve(ok(10, 5));
+    };
+    const gateway = (transport: Transport): DefaultModelGateway =>
+      new DefaultModelGateway({
+        providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport }) },
+        routes: { M: [{ provider: 'openai', model: 'gpt-4.1' }] },
+        pricing: PRICING,
+        retry: { maxAttempts: 2, baseDelayMs: 10 },
+        sleep,
+      });
+
+    const result = await gateway(dropping).complete({ tier: 'M', prompt: 'hi' });
+    expect(result.text).toBe('hello');
+    expect(calls).toBe(2);
+    expect(sleeps).toEqual([10]);
+
+    let timedOut = 0;
+    const timingOut: Transport = () => {
+      timedOut += 1;
+      return Promise.reject(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+    };
+    await expect(gateway(timingOut).complete({ tier: 'M', prompt: 'hi' })).rejects.toThrow(/aborted due to timeout/);
+    expect(timedOut).toBe(1);
+  });
+
   it('refuses an invalid retry policy at construction', () => {
     expect(
       () =>

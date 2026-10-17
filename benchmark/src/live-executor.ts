@@ -13,6 +13,7 @@ import {
   ProviderCostCaps,
   TokenBudget,
   guardedTransport,
+  isDroppedConnection,
   routeKey,
 } from '@buildasaas/model-gateway';
 import type {
@@ -265,7 +266,14 @@ export function countingTransport(inner: Transport, counters: CallCounters): Tra
       counters.retries += 1;
     }
     counters.calls += 1;
-    const response = await inner(url, init);
+    let response: HttpResponse;
+    try {
+      response = await inner(url, init);
+    } catch (error) {
+      // The gateway retries a dropped connection like a 5xx, so the next call is that retry.
+      previousWasRetryable = isDroppedConnection(error);
+      throw error;
+    }
     let parsed: Promise<unknown> | undefined;
     const parse = (): Promise<unknown> => (parsed ??= response.json());
     previousWasRetryable = response.status === 429 || response.status >= 500;

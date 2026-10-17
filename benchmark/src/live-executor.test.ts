@@ -670,6 +670,30 @@ describe('retries and malformed output are measured at the transport', () => {
     expect(counters.malformedOutputs).toBe(1);
   });
 
+  it('counts the retry of a dropped connection, and not the call after a timeout', async () => {
+    const counters: CallCounters = { calls: 0, retries: 0, malformedOutputs: 0 };
+    const errors = [new TypeError('fetch failed'), undefined, new DOMException('timed out', 'TimeoutError'), undefined];
+    let calls = 0;
+    const inner: Transport = () => {
+      const error = errors[calls];
+      calls += 1;
+      return error === undefined
+        ? Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}), text: () => Promise.resolve('') })
+        : Promise.reject(error);
+    };
+    const transport = countingTransport(inner, counters);
+    const call = (): Promise<unknown> =>
+      transport('https://api.example.com/v1/chat/completions', { method: 'POST', headers: {} });
+
+    await expect(call()).rejects.toThrow('fetch failed');
+    await call();
+    await expect(call()).rejects.toThrow('timed out');
+    await call();
+
+    expect(counters.calls).toBe(4);
+    expect(counters.retries).toBe(1);
+  });
+
   it('records both counters on a real run, zero when nothing went wrong', async () => {
     const { task } = corpus();
     const record = await run(options({ transport: fakeModel([]) }), task, configuration('B'));
