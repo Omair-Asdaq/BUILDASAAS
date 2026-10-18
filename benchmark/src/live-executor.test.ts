@@ -339,18 +339,29 @@ describe('the hidden acceptance suite is unreachable to the agent', () => {
     expect(entries[1]).toMatchObject({ status: null, error: 'Error: request timed out after 180000 ms' });
   });
 
-  it('asks the QA model for a bounded reasoning effort, and only the QA model', async () => {
-    const { task } = corpus();
-    const seen: Seen[] = [];
+  it('asks the planner and the coder of A and C alike for the shared effort, QA for low, the rest for none', async () => {
     // The reviewer's route on the OpenAI wire, as the live benchmark's is: the Anthropic adapter does not
     // send the setting.
     const reviewer = { ...REVIEWER, provider: 'openai' as const, baseUrl: 'https://api.commandcode.ai/provider' };
-    await run(options({ transport: fakeModel(seen), reviewer }), task, configuration('C'));
-    const qa = seen.filter((request) => request.body.includes('You are the QA specialist'));
-    expect(qa.length).toBeGreaterThan(0);
-    for (const request of seen) {
-      const effort = (JSON.parse(request.body) as { reasoning_effort?: string }).reasoning_effort;
-      expect(effort).toBe(request.body.includes('You are the QA specialist') ? 'low' : undefined);
+    const expected = (body: string): string | undefined =>
+      body.includes('You are the QA specialist')
+        ? 'low'
+        : body.includes('You are the implementation agent') || body.includes('Decompose this specification')
+          ? 'medium'
+          : undefined;
+    for (const id of ['A', 'C'] as const) {
+      const { task } = corpus();
+      const seen: Seen[] = [];
+      await run(options({ transport: fakeModel(seen), reviewer }), task, configuration(id));
+      expect(seen.some((request) => request.body.includes('Decompose this specification'))).toBe(true);
+      expect(seen.some((request) => request.body.includes('You are the implementation agent'))).toBe(true);
+      if (id === 'C') {
+        expect(seen.some((request) => request.body.includes('You are the QA specialist'))).toBe(true);
+      }
+      for (const request of seen) {
+        const effort = (JSON.parse(request.body) as { reasoning_effort?: string }).reasoning_effort;
+        expect(effort).toBe(expected(request.body));
+      }
     }
   });
 
@@ -1298,9 +1309,11 @@ describe('a reply cut off at the ceiling is retried once at twice the ceiling (P
     expect(record.retries).toBe(1);
     const codeBodies = seen.filter((request) => request.body.includes('You are the implementation agent'));
     expect(codeBodies).toHaveLength(2);
-    // The first call uses the configured ceiling; the retry doubles it.
+    // The first call uses the configured ceiling and effort; the retry doubles the one and lowers the other.
     expect(codeBodies[0]?.body).toContain('"max_tokens":32768');
+    expect(codeBodies[0]?.body).toContain('"reasoning_effort":"medium"');
     expect(codeBodies[1]?.body).toContain('"max_tokens":65536');
+    expect(codeBodies[1]?.body).toContain('"reasoning_effort":"low"');
   });
 
   it('gives up after one retry: a second truncation is a reported failure, not another attempt', async () => {

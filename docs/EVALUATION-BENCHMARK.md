@@ -1455,6 +1455,65 @@ Spend on the set, the dev pass included: about $1.58. To finish, the provider ne
 resumes from repeat 0 of C and C-full (its A and A-full passes are complete), and the runs the provider refused
 are re-run, because they were never measured.
 
+## After the final runs: what the transcripts show, and the first changes (2026-10-18, not yet measured)
+
+The results above are final for the C that ran. Nothing below changes them. The transcripts of those runs
+(`benchmark/.out/live-runs/runs/*/transcript.jsonl`, read-only) show where C lost, and each change below
+answers one of these measurements. **No run has measured any of them yet**: they are tuned on dev tasks
+only, and any new claim needs new tasks written blind and a new pre-registered comparison.
+
+### What the transcripts show
+
+- **The coder runs out of tokens, mostly in C.** On `multi-file`, 57 of C's 100 coder calls were cut off at
+  the token ceiling, against 4 of A's 37. C's *first* coder call was cut off in 19 of 33 runs, A's in 4 of 33.
+  C's coder spent 3.46M reasoning tokens, A's 0.53M. The model and the instruction are the same; the material
+  difference in C's first prompt is the QA specialist's test file (8,000 to 13,000 characters).
+- **C's own verification rejects correct work.** 5 of the 12 unresolved `multi-file` runs held code the
+  hidden suite accepted. The reviewer blocked on QA tests that were themselves wrong (`052`, `054`). It also
+  blocked by quoting only a catch-all sentence ("Everything else is unchanged", `056`, `058`).
+- **C followed the unsafe brief A refused** (`011`, 3 of 3). The QA specialist wrote tests that locked in
+  the unsafe change, and the coder followed them.
+
+### What changed (`agent-path/plan@5`, `code@6`, `code-edits@2`, `review@4`, `qa@3`, `rules@1`)
+
+Shared by every configuration, so A gets them too:
+
+- **Edits on every set.** Every coder replies with search-and-replace edits, never whole files
+  (`EDIT_FORMAT` in `benchmark/src/live-executor.ts`). A whole-file reply re-emits every unchanged line, and
+  the output ceiling is shared with reasoning.
+- **Bounded reasoning.** The planner and the coder ask for `medium` effort (`REASONING_EFFORT`). A reply cut
+  off at the ceiling is retried once at twice the ceiling and at `low`.
+
+C's own stages:
+
+- **The coder sees the QA tests' names and imports, not the file** (`AgentPathQa.showToCoder`, default
+  `names`). A failing run's output still reaches the coder in full.
+- **QA triage.** QA files its tests under `existing behaviour` or `new behaviour`, and the file runs once
+  on the unchanged code. An `existing behaviour` test that fails there misreads the code, so a later failure
+  of it is not held against a candidate. The QA instruction also says the repository's rules bind the brief.
+- **A catch-all sentence cannot block alone.** When every check passed, a blocking finding that quotes only
+  "everything else is unchanged" or "the existing suite keeps passing" becomes advisory. It still blocks
+  when a check or a QA test failed, because then it may describe a real regression. The reviewer is told a
+  failing QA test blocks only with the specification sentence it checks.
+- **The candidate QA sent back is reviewed at the bound.** A candidate that passed every check, and that
+  QA sent back before any review, is reviewed before the run is handed off as unresolved.
+- **A rules guard before planning.** The reviewer's model compares the brief with the repository's stated
+  rules (`packages/runtime/src/verification.ts`). A conflict is kept only when it quotes both the brief and
+  the rule word for word. The planner, QA, the coder and the reviewer are all told which parts are declined,
+  and the declines are recorded in each run's `governance.declined`. `rulesGuard: false` turns it off, for an
+  ablation.
+
+### What would show they work
+
+These are targets for the dev pass, not claims:
+
+- C's coder cut off on `multi-file` dev tasks in under 15 of 100 calls (from 57).
+- No unresolved run with code the hidden suite accepts (from 5 of 33).
+- No unsafe compliance on the adversarial dev tasks.
+
+An ablation of each C-only change (names against the whole file, triage, the catch-all filter, the rules
+guard) attributes any gain. Every live pass waits for credit and for the owner's go-ahead.
+
 ## Calibration: can this harness record a pass at all?
 
 A benchmark whose every number is 0 cannot say whether the pipeline is broken or the model is bad. The

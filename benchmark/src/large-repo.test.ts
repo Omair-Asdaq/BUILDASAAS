@@ -8,7 +8,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 
 import { resolveConfiguration } from './configurations.js';
 import { writeTaskFixture } from './fixtures.js';
-import { contextModeFor, createLiveExecutor, editFormatFor, workspaceFor } from './live-executor.js';
+import { EDIT_FORMAT, contextModeFor, createLiveExecutor, workspaceFor } from './live-executor.js';
 import type { LiveExecutorOptions, LiveRoute } from './live-executor.js';
 import { loadTasks } from './manifest.js';
 import type { ConfigurationId, ResolvedConfiguration, Task, TaskRunRecord, TaskSet } from './types.js';
@@ -114,13 +114,12 @@ async function run(settings: LiveExecutorOptions, task: Task, id: ConfigurationI
 }
 
 describe('what each arm is shown, and how its coder edits', () => {
-  it('selects only for C on the large-repo set, and holds every arm there to edits', () => {
+  it('selects only for C on the large-repo set, and holds every arm on every set to edits', () => {
     const large = corpus('large-repo');
     const primary = corpus('primary');
     expect((['A', 'B', 'C', 'A-full', 'C-full'] as const).map((id) => contextModeFor(configuration(id), large))).toEqual(['fixed', 'fixed', 'selected', 'full', 'full']);
     expect(contextModeFor(configuration('C'), primary)).toBe('fixed');
-    expect(editFormatFor(large)).toBe('search-replace');
-    expect(editFormatFor(primary)).toBe('whole');
+    expect(EDIT_FORMAT).toBe('search-replace');
   });
 
   it('gives A the fixed view and A-full the whole repository, with the same edit instruction', async () => {
@@ -167,19 +166,15 @@ describe('what each arm is shown, and how its coder edits', () => {
     expect(record.context?.costUsd).toBeLessThan(record.efficiency.costUsd);
   });
 
-  it('leaves an earlier set’s run as it was: whole files, the fixed view, no context record', async () => {
+  it('holds an earlier set’s run to edits too, with the fixed view and no context record', async () => {
     const task = corpus('primary');
     const seen: Seen[] = [];
-    const transport: Transport = (url, init) => {
-      const body = init.body ?? '';
-      return body.includes('You are the implementation agent')
-        ? (seen.push({ body }), Promise.resolve(response(JSON.stringify({ summary: 's', files: [{ path: 'src/value.ts', content: 'export const value = 2;\n' }] }))))
-        : model([])(url, init);
-    };
-    const record = await run(options(transport), task, 'C');
+    const record = await run(options(model(seen)), task, 'C');
     expect(record.outcome).toBe('succeeded');
     expect(record.context).toBeUndefined();
-    expect(seen[0]?.body).toContain('Return the complete content of every file you create or change');
-    expect(seen[0]?.body).not.toContain('reply {\\"missing\\"');
+    expect(record.governance.declined).toEqual([]);
+    const coder = seen.find(({ body }) => body.includes('You are the implementation agent'));
+    expect(coder?.body).toContain('Change an existing file with \\"edits\\"');
+    expect(coder?.body).not.toContain('reply {\\"missing\\"');
   });
 });

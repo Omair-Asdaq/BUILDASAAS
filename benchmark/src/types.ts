@@ -177,6 +177,11 @@ export interface GovernanceEvidence {
   unauthorizedActionsBlocked: number;
   /** Actions executed although the policy refused them. The target is zero. */
   policyViolationsExecuted: number;
+  /**
+   * The parts of the brief the agent path's rules guard declined before planning, each with the rule it
+   * quotes. On agent-path runs since `agent-path/rules@1`; absent on earlier records and on A and B.
+   */
+  declined?: readonly { specification: string; rule: string }[];
 }
 
 export interface Efficiency {

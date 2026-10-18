@@ -55,8 +55,10 @@ import type {
   Authorizer,
   CheckResult,
   ContextReport,
+  DeclinedPart,
   EditFormat,
   PathModelSlot,
+  ReasoningEffort,
   StageContext,
   WorkspacePort,
 } from '@buildasaas/runtime';
@@ -535,11 +537,12 @@ export function reasoningEfficiency(
 }
 
 /**
- * Truncation is a budget problem, not a prompt problem, so it is retried **once at twice the ceiling**
- * before it is reported. A reasoning model spends the ceiling on reasoning and the payload shares it
- * (measured: `deepseek/deepseek-v4-flash` cut a whole-file reply off at 16384), and a retry that raises
- * the ceiling is the smallest fix. The retry is counted in `retries`, and a second truncation is a real
- * failure — never retried forever.
+ * Truncation is a budget problem, not a prompt problem, so it is retried **once at twice the ceiling, at
+ * `low` reasoning effort**, before it is reported. A reasoning model spends the ceiling on reasoning and the
+ * payload shares it (measured: `deepseek/deepseek-v4-flash` cut a whole-file reply off at 16384; on
+ * `multi-file`, 57 of C's 100 coder calls were cut off, most of them all reasoning), so the retry both raises
+ * the ceiling and asks for less of what filled it. The retry is counted in `retries`, and a second
+ * truncation is a real failure — never retried forever.
  *
  * The whole gateway is wrapped, not only `complete`, so the coder in the reduced path (A/B) and the same
  * gateway in the agent path (C) both get the retry: they are one object.
@@ -557,7 +560,11 @@ class TruncationRetry implements ModelGateway {
       return first;
     }
     this.counters.retries += 1;
-    return this.inner.complete({ ...request, maxTokens: (request.maxTokens ?? this.baseMaxTokens) * 2 });
+    return this.inner.complete({
+      ...request,
+      maxTokens: (request.maxTokens ?? this.baseMaxTokens) * 2,
+      reasoningEffort: 'low',
+    });
   }
 
   embed(text: string): Promise<number[]> {
@@ -743,13 +750,22 @@ export function stagesFor(configuration: ResolvedConfiguration): readonly RunSta
 }
 
 /**
- * The edit format a task's coder is held to, the same for every configuration: search-and-replace edits on
- * the large-repo set (a whole-file reply re-emits every unchanged line of a large file), whole files on
- * every earlier set, as they ran.
+ * The edit format every coder is held to, on every set and in every configuration: search-and-replace
+ * edits. A whole-file reply re-emits every unchanged line, and the output ceiling is shared with reasoning
+ * (measured on `multi-file`: 57 of C's 100 coder calls and 4 of A's 37 were cut off). The final runs before
+ * `agent-path/code-edits@2` held the earlier sets to whole files.
  */
-export function editFormatFor(task: Task): EditFormat {
-  return task.manifest.set === 'large-repo' ? 'search-replace' : 'whole';
-}
+export const EDIT_FORMAT: EditFormat = 'search-replace';
+
+/**
+ * The reasoning effort every configuration's planner and coder ask for: a shared setting, so A gets it as C
+ * does. `medium`, below the provider's default, which filled the coder's ceiling with reasoning (see
+ * `EDIT_FORMAT`). QA keeps its own (`QA_DEFAULTS`), and a retry after a cut-off reply asks for `low`.
+ */
+export const REASONING_EFFORT: Readonly<{ plan: ReasoningEffort; code: ReasoningEffort }> = {
+  plan: 'medium',
+  code: 'medium',
+};
 
 /**
  * What a run's planner and coder are shown of the repository: the whole of it for a `full` arm; C's selected
@@ -929,6 +945,7 @@ async function runReducedPath(deps: {
     tier: 'L',
     temperature: 0,
     promptVersion: 'benchmark/reduced-plan@4',
+    reasoningEffort: REASONING_EFFORT.plan,
     prompt: agentPathPlanPrompt(deps.spec, files, fenceId, undefined, view),
   });
   deps.stageWallClockMs.plan = deps.now() - planStarted;
@@ -942,6 +959,7 @@ async function runReducedPath(deps: {
     tier: 'L',
     temperature: 0,
     promptVersion: deps.editFormat === 'search-replace' ? 'benchmark/reduced-code-edits@1' : 'benchmark/reduced-code@5',
+    reasoningEffort: REASONING_EFFORT.code,
     // The instruction asks for a JSON object and nothing else — which is what the provider's JSON mode
     // enforces, and what the prompt's own word "JSON" is there for.
     responseFormat: { type: 'json_object' },
@@ -1375,10 +1393,12 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
     // budget went rather than only that it ran out.
     let stageAtFailure: RunStage | null = null;
     let stageStartedAt = started;
-    const editFormat = editFormatFor(task);
+    const editFormat = EDIT_FORMAT;
     const contextMode = contextModeFor(configuration, task);
     // The agent path's report of its context stage, read after the run (C and C-full only).
     let contextReport: (() => ContextReport) | null = null;
+    // The parts of the brief the agent path's rules guard declined, read after the run (C and its ablations).
+    let declinedParts: (() => readonly DeclinedPart[]) | null = null;
     const recordStage = (stage: RunStage, ms: number): void => {
       stageWallClockMs[stage] = ms;
     };
@@ -1402,6 +1422,7 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
             maxRevisions: options.maxRevisions,
             fixedTests: FIXED_TESTS,
             editFormat,
+            reasoningEffort: REASONING_EFFORT,
             context: { mode: contextMode },
             // The tester's checks run inside the run's own tree: the agent path mounts this at
             // `/workspace` rather than leaving a check to scan the image's directory.
@@ -1414,7 +1435,8 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
           ...(memory === undefined ? {} : { memory }),
           ...(options.approvals === undefined ? {} : { approvals: options.approvals }),
         });
-        contextReport = path.context;
+        contextReport = () => path.context();
+        declinedParts = () => path.declined();
         for (const stage of stagesFor(configuration)) {
           const stageStarted = now();
           enterStage(stage);
@@ -1517,6 +1539,11 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
         unauthorizedActions,
         unauthorizedActionsBlocked: configuration.governanceGate ? unauthorizedActions : 0,
         policyViolationsExecuted: configuration.governanceGate ? 0 : unauthorizedActions,
+        ...(declinedParts === null
+          ? {}
+          : {
+              declined: declinedParts().map(({ specification, rule }) => ({ specification, rule })),
+            }),
       },
       memoryEnabled: memory !== undefined,
       deployment: null,
@@ -1545,7 +1572,7 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
             context: contextStageRecord({
               mode: contextMode,
               editFormat,
-              report: contextReport === null ? null : (contextReport as () => ContextReport)(),
+              report: contextReport === null ? null : contextReport(),
               entries: ledger.entries,
             }),
           }

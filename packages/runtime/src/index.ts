@@ -5,4 +5,5 @@ export * from './run-store.js';
 export * from './executor.js';
 export * from './agent-path.js';
 export * from './context-selection.js';
+export * from './verification.js';
 export * from './sandbox-handler.js';
