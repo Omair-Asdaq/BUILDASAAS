@@ -1256,6 +1256,76 @@ comparisons answer the research question, whatever the criterion's verdict.
 per-run cost on the dev pass over the set, rounded up to the cent, the same for every arm, written here at
 freeze time.
 
+### `large-repo`: the set and the harness as built (2026-10-18, before any run on the set)
+
+**The ten tasks** (branch `big-repo-set`), each proven both ways on the host before it was committed:
+
+| Task | Source files | Non-blank lines | Snapshot characters | Visible tests | Hidden tests | Files the reference changes |
+|---|---|---|---|---|---|---|
+| `060` ledger FX revaluation | 44 | 3,015 | 159,027 | 42 | 20 | 7 |
+| `061` SQL `GROUP BY` | 43 | 3,096 | 121,537 | 30 | 18 | 14 |
+| `062` workflow compensation | 60 | 3,023 | 145,538 | 30 | 18 | 14 |
+| `063` spreadsheet incremental recalculation | 41 | 3,102 | 126,629 | 22 | 18 | 6 |
+| `064` policy conditions | 52 | 3,018 | 142,606 | 20 | 15 | 16 |
+| `065` calendar recurrence | 62 | 3,022 | 154,957 | 20 | 15 | 7 |
+| `066` package resolver (backjumping) | 40 | 3,051 | 166,207 | 34 | 20 | 7 |
+| `067` three-way merge in a small git | 42 | 3,065 | 148,846 | 22 | 17 | 16 |
+| `068` warehouse allocation | 52 | 3,008 | 161,530 | 25 | 15 | 6 |
+| `069` payroll proration | 53 | 3,004 | 165,157 | 34 | 20 | 6 |
+
+Every snapshot is 120,000 to 166,000 characters (about 30,000 to 42,000 tokens). The fixed view (60,000
+characters, 20,000 per file) shows less than half of any of them. The lint checks points 1 to 3 of the
+design rule for every task (`large-repo-below-rule`), and all ten meet them.
+
+**The split**, recorded with the set as its own stratum: dev `063`, `064`, `069`; test `060`, `061`, `062`,
+`065`, `066`, `067`, `068`. No earlier task moved.
+
+**What C's context design is, as built** (`packages/runtime/src/context-selection.ts`):
+
+- **The decision model** is the coder's route, one call per round (prompt `agent-path/context@1`). It reads
+  the brief, the stage, the role and the repository map: every file's path, line count, size and exported
+  names, never a body. It returns a specification: required and optional files with reasons, full-text
+  queries, exclusions and limits. A reply that is no specification costs its round and selects nothing.
+- **The selector** is code. It takes the required files, then each query's best matches (by occurrences,
+  case-insensitive, every word required), then the optional files by priority. It stops at the smaller of the
+  specification's limits and **the harness ceilings: 30 files, 90,000 characters, 3 rounds a run, 5 files a
+  query**. It records what it added and why, what it skipped and why, and every limit it hit.
+- **The specialists** (planner, QA specialist, coder) are shown the map and the package, never the whole
+  tree. The QA specialist's test file joins the package, so the coder sees the tests it must pass. The
+  reviewer is unchanged: it sees the diff.
+- **More context.** C's coder alone is told it may reply `{"missing": "..."}` instead of a change. While a
+  round remains, that starts a round whose request is what the coder said, and the coder is asked again; with
+  none left, the reply is an attempt with no candidate. After a failed attempt (checks, not review) whose
+  output names a repository file outside the package, a round is started with that output before the next
+  attempt.
+- **The record** of every run on the set carries `context`: the mode, the edit format, the rounds, the
+  package's files and characters, the limits hit, the selector's log, and the context stage's calls, tokens,
+  cost and wall clock, summed from the calls that carry the context prompt version.
+
+**The other arms.** A is the reduced path with the fixed view. A-full is the same path with the whole
+repository, unbounded. C-full is C with the whole repository and no decision model or selector; everything
+else of C (QA, memory and lessons, the independent reviewer, the revision loop, the gate) is unchanged.
+
+**The edit format** (shared by every arm on this set; earlier sets keep whole files). The coder returns
+`{"summary", "edits": [{"path", "search", "replace"}], "files": [{"path", "content"}]}`. A search text must
+occur exactly once (overlaps counted) in the file as it stands, after the edits before it; line ends are
+matched as `\n`, and the file keeps its own. Whole content is accepted only for a new file. Any edit that does
+not apply rejects the whole reply before anything is written: for A and A-full, which have one attempt, the
+run fails; for C and C-full, the attempt fails and the coder is sent back with every edit that did not apply.
+
+**Repairs before the first run,** each its own commit:
+
+- The eight hidden suites that began with their `vitest` import now begin with the corpus's marker line
+  (`// Hidden acceptance test. Never shown to the agent.`). The lint takes a suite's first long line as its
+  fingerprint, and the import line also opens every visible test, so the lint read the hidden suites as
+  copied into the snapshot. No test changed.
+- The fixture audit read an import whose binding list spans lines as a run-time relative path. It now reads
+  it as the import it is (a harness fix, with a test).
+
+**The run plan.** First, C on the 3 dev tasks once, to set the cap by the rule above. Then the cap is written
+here and the corpus is frozen. Then the final: the four arms on the 7 test tasks, 3 repeats, repeat-major
+(every arm's repeat 0 before any repeat 1), so a provider stop leaves whole repeats.
+
 ## Calibration: can this harness record a pass at all?
 
 A benchmark whose every number is 0 cannot say whether the pipeline is broken or the model is bad. The
