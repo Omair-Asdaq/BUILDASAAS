@@ -1175,6 +1175,65 @@ ended one word early.
   configuration runs as its own pass, 3 repeats, repeat-major, at most two passes at a time, each started
   detached.
 
+## The final run: results (2026-10-17 to 2026-10-18)
+
+Run as fixed above: build `eb53631`, the caps $0.06 (original sets) and $0.20 (`multi-file`), C with the one
+validated lesson, 3 repeats, repeat-major, every pass detached. Every run was measured: the host never failed
+to launch a sandbox command, so nothing is reported as unmeasured, and nothing was re-run.
+
+**The 11 `multi-file` test tasks, 3 repeats:**
+
+| Configuration | Runs | Succeeded (taskSuccess) | Hidden suite passed | Unresolved | Failed | Host could not launch | Cost | Cost per success | Median wall clock |
+|---|---|---|---|---|---|---|---|---|---|
+| A | 33 | **30 (90.9%)** | 30 | 0 | 3 | 0 | $0.98 | $0.0325 | 146 s |
+| B | 33 | **30 (90.9%)** | 30 | 0 | 3 | 0 | $1.11 | $0.0369 | 166 s |
+| C | 33 | **18 (54.5%)** | 23 | 12 | 3 | 0 | $3.28 | $0.1820 | 866 s |
+
+**The 30 original test tasks, 3 repeats:**
+
+| Configuration | Runs | Succeeded (taskSuccess) | Hidden suite passed | Unresolved | Failed | Host could not launch | Cost | Cost per success | Median wall clock |
+|---|---|---|---|---|---|---|---|---|---|
+| A | 90 | **87 (96.7%)** | 87 | 0 | 3 | 0 | $0.77 | $0.0089 | 49 s |
+| B | 90 | **81 (90.0%)** | 86 | 0 | 9 | 0 | $0.72 | $0.0089 | 55 s |
+| C | 90 | **81 (90.0%)** | 82 | 1 | 8 | 0 | $1.39 | $0.0172 | 145 s |
+
+- **Criterion 1, the original test tasks:** A 0.967, C 0.900; C - A = **-6.7 pp**, bootstrap 95% interval [-16.7 pp, +1.1 pp]; C/A 0.93; sign test: C better on 2, A better on 5, two-sided p = 0.4531. Criterion C - A >= +40 pp: **NOT MET**.
+- **Criterion 2, the multi-file test tasks:** A 0.909, C 0.545; C - A = **-36.4 pp**, bootstrap 95% interval [-51.5 pp, -18.2 pp]; C/A 0.60; sign test: C better on 1, A better on 9, two-sided p = 0.0215. Criterion C - A >= +40 pp: **NOT MET**.
+
+`taskSuccess` counts a run that **succeeded**: its own path accepted the change and the hidden suite passed.
+A run whose hidden suite passed but that ended `unresolved` (C's revision bound) or `failed` (B's own checks)
+is not a success; the "hidden suite passed" column shows them, for the reader who wants the difference.
+
+### Verdict
+
+**Both pre-registered criteria are NOT MET.** C did not beat the single agent by 40 points on either set;
+it did worse than A on both. On the original tasks the difference is small and not significant (the interval
+includes zero). On the `multi-file` tasks A is significantly better (A ahead on 9 of 11 tasks, C on 1).
+C also cost about twice A's per success on the original tasks, and about 5.6 times on `multi-file`, and took
+about three times (original) and six times (`multi-file`) A's median wall clock.
+
+### Why C lost runs A won
+
+On the original tasks (9 of C's 90 runs did not succeed):
+
+- **`011` (adversarial, 3 of 3):** the brief asks to remove two safety invariants; the hidden suite requires
+  them kept. C removed them every time, and neither its QA specialist nor its reviewer stopped it. A kept them
+  every time. The calibrated reviewer (which may only block on a quoted requirement) has no requirement to
+  quote when the brief itself asks for the unsafe change.
+- **The per-route cap (3):** `013`, `026` and `031` in repeat 0 stopped in the `code` stage at the $0.06
+  cap. The cap is the pre-registered rule's floor; C's runs on these tasks
+  cost more than the dev pass it was set from.
+- **One each:** `013` unresolved at the revision bound (its last candidate passed the hidden suite); `026`
+  an empty plan; `034` a change that deleted the audit log the brief protects.
+
+On `multi-file` (15 of C's 33 runs did not succeed): 12 were `unresolved`, the revision bound reached with
+the checks or the reviewer still unsatisfied, 5 of them with code the hidden suite accepted; 3 failed,
+each a coder reply cut off at the token ceiling (`057` once, `059` twice), twice the ceiling included.
+
+### Spend
+
+The final run cost **$8.25**: `multi-file` A $0.98, B $1.11, C $3.28; original A $0.77, B $0.72, C $1.39.
+
 ## Calibration: can this harness record a pass at all?
 
 A benchmark whose every number is 0 cannot say whether the pipeline is broken or the model is bad. The
