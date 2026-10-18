@@ -79,7 +79,7 @@ These always require a human decision (irreversible, sensitive, or costly):
 - Disabling or overruling a safety control.
 - Committing to or discontinuing a product in the portfolio.
 - Adopting a scope drafted from research (`research.scope`): the brief cites its evidence, and only an
-  operator's approval makes it a build's specification.
+  operator's approval makes it a build's specification and starts that build.
 
 **Learning from these decisions is analysis, never automation.** `approvalPatterns`
 (`packages/approvals/src/patterns.ts`, served as `GET /api/governance/patterns` and shown as *Gate history*

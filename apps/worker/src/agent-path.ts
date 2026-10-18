@@ -24,11 +24,15 @@ import type {
 } from '@buildasaas/model-gateway';
 import { isEgressAllowed } from '@buildasaas/sandbox';
 import type { DockerRunnerConfig, SandboxRunner } from '@buildasaas/sandbox';
-import { FileWorkspace, buildAgentPath, checkFailureReason } from '@buildasaas/runtime';
+import { FileWorkspace, MAX_WORK_STEPS, buildAgentPath, checkFailureReason } from '@buildasaas/runtime';
 import type {
   AcceptancePort,
   AgentPathCheck,
   AgentPathInstall,
+  AgentPathQa,
+  ContextMode,
+  EditFormat,
+  ReasoningEffort,
   ApprovalHandoff,
   Authorizer,
   CheckResult,
@@ -80,6 +84,64 @@ export interface AgentPathWorkerConfig {
   maxTokens?: number;
   coderFamily: string;
   reviewerFamily: string;
+  /**
+   * C's stages, as the benchmark measures them. `loadAgentPathWorkerConfig` sets each to C's default; a
+   * configuration built without them runs the path as before they existed (whole files, one reply, the
+   * provider's reasoning effort, the fixed view, no QA).
+   */
+  /** The QA specialist's tests: written before the coder starts, run after each candidate. */
+  qa?: AgentPathQa;
+  editFormat?: EditFormat;
+  /** The decomposed implementation's step bound; 0 or absent is one reply. */
+  maxSteps?: number;
+  /** The planner's and the coder's reasoning effort; absent is the provider's default. */
+  reasoningEffort?: ReasoningEffort;
+  contextMode?: ContextMode;
+}
+
+/** The QA specialist's instruction when `AGENT_PATH_QA_GUIDANCE` gives none. */
+export const DEFAULT_QA_GUIDANCE =
+  "Write the tests in the repository's own test framework and language, importing the code under test by " +
+  'its relative path. Use only what the repository already declares.';
+
+/** One of `allowed` from the environment, `fallback` when unset; anything else is refused at boot. */
+function readChoice<T extends string>(
+  env: NodeJS.ProcessEnv,
+  name: string,
+  allowed: readonly T[],
+  fallback: T,
+): T {
+  const raw = (env[name] ?? '').trim();
+  if (raw === '') {
+    return fallback;
+  }
+  if (!(allowed as readonly string[]).includes(raw)) {
+    throw new Error(`${name} must be one of ${allowed.join(', ')} (got '${raw}')`);
+  }
+  return raw as T;
+}
+
+/**
+ * The QA specialist from the environment: the command that runs its tests and the path they are written
+ * to, both or neither. A path with no command is a QA file nothing runs; a command with no path runs tests
+ * the specialist did not write.
+ */
+function readQa(env: NodeJS.ProcessEnv): AgentPathQa | undefined {
+  const command = parseCommand(env.AGENT_PATH_QA_COMMAND, 'AGENT_PATH_QA_COMMAND');
+  const path = (env.AGENT_PATH_QA_PATH ?? '').trim();
+  if (command === undefined && path === '') {
+    return undefined;
+  }
+  if (command === undefined || path === '') {
+    throw new Error('AGENT_PATH_QA_COMMAND and AGENT_PATH_QA_PATH are set together or not at all');
+  }
+  return {
+    path,
+    command,
+    guidance: (env.AGENT_PATH_QA_GUIDANCE ?? '').trim() || DEFAULT_QA_GUIDANCE,
+    // Measured in the benchmark (L24): at its default effort the QA model reasoned past its timeout.
+    reasoningEffort: 'low',
+  };
 }
 
 export interface AgentPathPorts {
@@ -136,14 +198,18 @@ export interface ModelUsagePayload {
 
 const SPECIALIST_OF: Readonly<Record<string, string>> = {
   plan: 'planner',
+  breakdown: 'planner',
   code: 'coder',
+  'code-edits': 'coder',
   qa: 'qa',
   review: 'reviewer',
+  rules: 'governance',
+  context: 'context',
 };
 
-/** `agent-path/qa@2` → `qa`; anything else → `null`. */
+/** `agent-path/qa@2` → `qa`, `agent-path/code-edits@2` → `coder`; anything else → `null`. */
 export function specialistOf(promptVersion: string | undefined): string | null {
-  const stage = /^agent-path\/(\w+)@/.exec(promptVersion ?? '')?.[1];
+  const stage = /^agent-path\/([\w-]+)@/.exec(promptVersion ?? '')?.[1];
   return stage === undefined ? null : (SPECIALIST_OF[stage] ?? stage);
 }
 
@@ -157,6 +223,8 @@ export function usageRecordingModel(
   input: { sink: EventSink; runId: string; role: 'coder' | 'reviewer'; stage: () => string },
 ): PathModel {
   return {
+    // The budget the path asks about is the wrapped model's: recording usage must not hide it.
+    ...(model.headroom === undefined ? {} : { headroom: (request) => model.headroom?.(request) }),
     complete: async (request) => {
       const result = await model.complete(request);
       const payload: ModelUsagePayload = {
@@ -392,6 +460,14 @@ export function loadAgentPathWorkerConfig(
   assertGranted(installEgress, egress, 'AGENT_PATH_INSTALL_EGRESS');
   // The packages a candidate may add; unset means any registry package. A name that is not an npm
   // package name is a typo in the operator's list, refused at boot rather than never matching.
+  const qa = readQa(env);
+  // `provider` leaves the effort to the provider's default.
+  const effort = readChoice(
+    env,
+    'AGENT_PATH_REASONING_EFFORT',
+    ['low', 'medium', 'high', 'provider'],
+    'medium',
+  );
   const installAllowlist = readList(env.AGENT_PATH_INSTALL_ALLOWLIST);
   if (installCommand === undefined && installAllowlist.length > 0) {
     throw new Error(
@@ -427,6 +503,12 @@ export function loadAgentPathWorkerConfig(
     // Declared configuration, never inferred from the provider, the base URL or the model name.
     coderFamily: required(env, 'AGENT_PATH_CODER_FAMILY'),
     reviewerFamily: required(env, 'AGENT_PATH_REVIEWER_FAMILY'),
+    // C's stages, each at C's default unless the environment says otherwise.
+    ...(qa === undefined ? {} : { qa }),
+    editFormat: readChoice(env, 'AGENT_PATH_EDIT_FORMAT', ['search-replace', 'whole'], 'search-replace'),
+    maxSteps: readInt(env, 'AGENT_PATH_MAX_STEPS', MAX_WORK_STEPS, 0),
+    ...(effort === 'provider' ? {} : { reasoningEffort: effort }),
+    contextMode: readChoice(env, 'AGENT_PATH_CONTEXT', ['fixed', 'full', 'selected'], 'fixed'),
   };
 }
 
@@ -511,6 +593,15 @@ export function createAgentPathHandlers(
         ...(config.egressAllowlist.length === 0 ? {} : { egressAllowlist: config.egressAllowlist }),
         ...(config.install === undefined ? {} : { install: config.install }),
         maxRevisions: config.maxRevisions,
+        ...(config.qa === undefined ? {} : { qa: config.qa }),
+        ...(config.editFormat === undefined ? {} : { editFormat: config.editFormat }),
+        ...(config.maxSteps === undefined || config.maxSteps === 0
+          ? {}
+          : { decompose: { maxSteps: config.maxSteps } }),
+        ...(config.reasoningEffort === undefined
+          ? {}
+          : { reasoningEffort: { plan: config.reasoningEffort, code: config.reasoningEffort } }),
+        ...(config.contextMode === undefined ? {} : { context: { mode: config.contextMode } }),
       },
       runId,
       actor: `agent-path:${runId}`,

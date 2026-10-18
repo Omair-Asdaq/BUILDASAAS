@@ -29,14 +29,15 @@ delivery; the per-stage text below remains the design of record.
 | Operations | Scheduled memory maintenance under an advisory lock; retrieval-log retention (migration `0010`) | `docs/MEMORY.md` §8 |
 | Verification | Tiered runbook; `pnpm verify:db` fails when a service-gated suite skipped, covers by discovery, and is falsified on every build | `docs/VERIFYING.md` |
 | Run dispatch | The producer→queue→worker path is wired; the request travels in the job payload so the worker reads nothing the producer wrote (ADR 0010) | `docs/adr/0010-run-dispatch.md` |
+| Running service | `pnpm serve` boots the API and the worker together; `pnpm serve:smoke` runs one request through API, queue and worker, and exits 0 only when it succeeded and recorded its events | `scripts/serve.mjs` |
 | Effect idempotency | Claim-based stage-effect ledger (migration `0011`); at-most-once, with an incomplete claim refused and reported rather than re-applied | `docs/SYSTEM-RISKS.md` R6/R7 |
 | Retries, breaker, alerts | Configurable attempts/backoff, a Redis-backed consecutive-failure breaker that pauses the worker and reports once, and the `AlertSink` that gives the alert rules their first reader | `docs/SYSTEM-RISKS.md` R1, R39/R40 |
 | Injection control | Policy refuses a live-system action from untrusted lineage (before the breakers); artifacts carry provenance; privileged mesh handoffs are blocked by red-team findings | `docs/SECURITY-REVIEW.md` A3, `docs/AGENTIC-MESH.md` §5 |
 
 Not yet delivered: an async embedding provider, SSE streaming, Redis-backed caches and the
 evidence-write amplification fix (none of them is itemised in `docs/ARCHITECTURE-IMPROVEMENTS.md`, which
-is a proposal, not a backlog); a *running* service —
-nothing yet boots a producer and a worker together, so the path is executable but not deployed; and the
+is a proposal, not a backlog); a *deployed* service — `pnpm serve` runs the producer and the worker on
+one machine, and nothing yet deploys them; and the
 open risks in `docs/SYSTEM-RISKS.md` (R3's loop half, R23's approval threshold, R48's roster
 justification). The injection-defense layer is delivered for privileged actions; screening at the fetch
 boundary is not.
@@ -196,7 +197,11 @@ cite what research found; a failed write is named in the stage's detail and neve
 optional fifth stage, `specify` (the console's "Draft a build specification" box), drafts a build brief from
 the top problem (`draftSpecification`): every requirement must cite a quote the research verified, by number,
 or it is dropped and counted; the brief is then raised as the `research.scope` approval, and only an
-operator's approval adopts it — without an inbox it ends `unresolved`, and a decline ends it `failed`. Problems are grouped by the
+operator's approval adopts it — without an inbox it ends `unresolved`, and a decline ends it `failed`. An
+approval, on a worker with the agent path configured, starts the build: run `build-<research run>`, the
+agent path's four stages with the approved brief and its cited evidence as their `spec`, under the approver
+as its actor (`ResearchPorts.builds`); the run id is fixed per research run, so a redelivered stage queues
+the same build again rather than a second one. Problems are grouped by the
 model (`clusterComplaints`) over verified complaints only — a member must name a real, unplaced complaint —
 because the bag-of-words clustering merged unrelated complaints into one "8 mentions" headline on a live run;
 it remains as a stated fallback.

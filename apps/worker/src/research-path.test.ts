@@ -5,16 +5,18 @@ import { PolicyEngine } from '@buildasaas/policy';
 import type { KnowledgeItem, Observation } from '@buildasaas/memory';
 import type { ExtractionModel, WebFetcher, WebFetchResult } from '@buildasaas/research';
 import type { StageOutcome } from '@buildasaas/runtime';
-import type { StageContext } from '@buildasaas/runtime';
+import type { RunRequest, StageContext } from '@buildasaas/runtime';
 
 import {
   RESEARCH_SCOPE_GATE,
   RESEARCH_SPEC_STAGE,
   RESEARCH_STAGES,
+  buildRunIdFor,
   createResearchHandlers,
   loadResearchConfig,
   parseResearchParams,
 } from './research-path.js';
+import type { BuildQueue } from './research-path.js';
 
 const PAGES: Record<string, string> = {
   'https://forum.example/invoicing':
@@ -332,15 +334,30 @@ describe('a build scope drafted from the research (Phase 4)', () => {
     outOfScope: ['payroll'],
   };
   type Raised = { gateKey: string; stageId: string; operations: string[]; evidence?: string[] };
-  const inbox = (outcome: 'approved' | 'denied') => {
+  const inbox = (outcome: 'approved' | 'denied', actor: string | null = null) => {
     const raised: Raised[] = [];
     return {
       raised,
       raise: (input: Raised) => {
         raised.push(input);
-        return Promise.resolve({ record: { outcome } });
+        return Promise.resolve({ record: { outcome, actor } });
       },
     };
+  };
+  /** The build queue: what was asked of it, in order. */
+  const queue = () => {
+    const calls: { step: 'request' | 'start'; input: unknown }[] = [];
+    const builds: BuildQueue = {
+      request: (input) => {
+        calls.push({ step: 'request', input });
+        return Promise.resolve();
+      },
+      start: (input) => {
+        calls.push({ step: 'start', input });
+        return Promise.resolve();
+      },
+    };
+    return { calls, builds };
   };
   const specify = (handlers: ReturnType<typeof createResearchHandlers>, runId: string) =>
     handlers[RESEARCH_SPEC_STAGE].run(context(runId, RESEARCH_SPEC_STAGE));
@@ -363,6 +380,54 @@ describe('a build scope drafted from the research (Phase 4)', () => {
     expect(approvals.raised[0]).toMatchObject({ gateKey: RESEARCH_SCOPE_GATE, stageId: 'specify' });
     expect(approvals.raised[0]?.operations[0]).toContain('adopt "Quick invoices"');
     expect(approvals.raised[0]?.evidence?.[0]).toContain('# Quick invoices');
+  });
+
+  it('starts the build the operator approved: the agent path, with the cited brief as its spec', async () => {
+    const { calls, builds } = queue();
+    const handlers = createResearchHandlers(
+      { maxSources: 12 },
+      {
+        fetcher: fetcher(),
+        model: drafting(draft),
+        policy: allowWeb,
+        approvals: inbox('approved', 'operator:ada'),
+        builds,
+      },
+    );
+    const { detail } = await specify(handlers, 'run-b');
+
+    expect(detail).toContain('Scope approved by an operator; build run build-run-b started from it.');
+    // The intent row first (R55), then the immutable request.
+    expect(calls.map((call) => call.step)).toEqual(['request', 'start']);
+    expect(calls[0]?.input).toEqual({ runId: 'build-run-b', kind: 'build', actor: 'operator:ada' });
+    const started = calls[1]?.input as { runId: string; request: RunRequest };
+    expect(started.runId).toBe('build-run-b');
+    expect(started.request).toMatchObject({ runId: 'build-run-b', actor: 'operator:ada', kind: 'build' });
+    expect(started.request.stages.map((stage) => stage.key)).toEqual(['plan', 'code', 'test', 'review']);
+    for (const stage of started.request.stages) {
+      expect(stage.params?.researchRunId).toBe('run-b');
+      // The evidence travels with the brief: every requirement still names the words it rests on.
+      expect(String(stage.params?.spec)).toContain('1. Create an invoice from a saved client in one step.');
+      expect(String(stage.params?.spec)).toMatch(/Evidence: \u201c[^\u201d]*slow and manual/);
+    }
+    expect(buildRunIdFor('run-b')).toBe('build-run-b');
+  });
+
+  it('starts no build when the scope is declined, or when no build queue is configured', async () => {
+    const { calls, builds } = queue();
+    const declined = createResearchHandlers(
+      { maxSources: 12 },
+      { fetcher: fetcher(), model: drafting(draft), policy: allowWeb, approvals: inbox('denied'), builds },
+    );
+    await specify(declined, 'run-q').catch(() => undefined);
+    expect(calls).toEqual([]);
+
+    const unwired = createResearchHandlers(
+      { maxSources: 12 },
+      { fetcher: fetcher(), model: drafting(draft), policy: allowWeb, approvals: inbox('approved') },
+    );
+    const { detail } = await specify(unwired, 'run-u');
+    expect(detail).toContain('No build was started: the agent path is not configured on this worker.');
   });
 
   it('leaves the scope unapproved without an inbox, and failed when an operator declines it', async () => {

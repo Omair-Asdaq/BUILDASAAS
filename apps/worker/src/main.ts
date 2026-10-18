@@ -40,7 +40,7 @@ import {
 } from './agent-path.js';
 import type { WorkerModelGateways } from './agent-path.js';
 import { createResearchHandlers, loadResearchConfig } from './research-path.js';
-import type { ResearchWorkerConfig } from './research-path.js';
+import type { BuildQueue, ResearchWorkerConfig } from './research-path.js';
 import { coveringApproval } from './approval-covers.js';
 import { DEFAULT_APPROVAL_TIMEOUT_MS, DurableApprovalHandoff } from './approval-handoff.js';
 import { buildProcessor, eventLogAlertSink } from './index.js';
@@ -196,7 +196,24 @@ export async function bootstrapWorker(
       gateways,
       eventLog,
     );
-    const research = buildResearchWiring(researchConfig, policy, gateways, knowledge, handoff);
+    // One producer connection for the runs the worker itself starts — a build from an approved research
+    // scope, a repair from an alert — each enqueued on the same queue, under the invariant that the
+    // intent row is written first (R55) and the request travels in the payload (ADR 0010).
+    const producer = new BullMqEngine<RunRequest>(redisUrl, queueName);
+    cleanups.push(() => producer.close());
+    const runQueue: RepairQueue & BuildQueue = {
+      request: (input) => runs.request(input),
+      start: (input) => producer.start(input),
+    };
+    // A build starts from an approved scope only where the agent path can run it.
+    const research = buildResearchWiring(
+      researchConfig,
+      policy,
+      gateways,
+      knowledge,
+      handoff,
+      agentPath === undefined ? undefined : runQueue,
+    );
     for (const [stage, handler] of [...Object.entries(agentPath ?? {}), ...Object.entries(research ?? {})]) {
       if (Object.hasOwn(handlers, stage)) {
         throw new Error(
@@ -220,15 +237,8 @@ export async function bootstrapWorker(
       resolveProvenance: (provenanceId) => provenance.taintOf(provenanceId),
     });
 
-    // The alert consumer (R26/R40). A producer connection of its own, because a repair task is a new
-    // run: it is enqueued on the same queue, under the invariant that the intent row is written first
-    // (R55) and the request travels in the payload (ADR 0010).
-    const remediationEngine = new BullMqEngine<RunRequest>(redisUrl, queueName);
-    cleanups.push(() => remediationEngine.close());
-    const repairQueue: RepairQueue = {
-      request: (input) => runs.request(input),
-      start: (input) => remediationEngine.start(input),
-    };
+    // The alert consumer (R26/R40): a repair task is a new run, queued through the same producer.
+    const repairQueue: RepairQueue = runQueue;
     const remediationDeps: RemediationJobDeps = {
       eventLog,
       policy,
@@ -248,7 +258,8 @@ export async function bootstrapWorker(
                 : { provenanceId: deployment.provenanceId }),
             },
           }),
-      ...(agentPath === undefined ? {} : { repair: repairQueue }),
+      // A repair is settled from its run's status once the run has ended (B4).
+      ...(agentPath === undefined ? {} : { repair: repairQueue, runs }),
     };
 
     const namedJobs: Record<string, () => Promise<void>> = {
@@ -380,6 +391,7 @@ function buildResearchWiring(
   gateways: WorkerModelGateways | undefined,
   knowledge: MemoryGovernor,
   approvals: DurableApprovalHandoff,
+  builds: BuildQueue | undefined,
 ): Record<string, StageHandler> | undefined {
   if (config === undefined || gateways === undefined) {
     return undefined;
@@ -393,6 +405,8 @@ function buildResearchWiring(
     knowledge,
     // A scope drafted from the research waits in the same durable inbox as every other approval.
     approvals,
+    // An approved scope becomes a build run (Phase 4 → Phase 3), where the agent path can run one.
+    ...(builds === undefined ? {} : { builds }),
   });
 }
 

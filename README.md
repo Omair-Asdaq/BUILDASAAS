@@ -87,6 +87,17 @@ cp .env.example .env
 With `DATABASE_URL` set, the Postgres-backed integration tests in `@buildasaas/memory`
 (migrations, hash-chained event log, similarity recall) run; they are skipped otherwise.
 
+The running system: with `DATABASE_URL`, `REDIS_URL` and `API_TOKEN` set and the apps built,
+
+```bash
+pnpm serve          # the API (producer) and the worker (consumer) together, until Ctrl-C
+pnpm serve:smoke    # boot both, run one request end to end with no model call, shut down
+```
+
+`pnpm serve:smoke` exits 0 only when the run went through the API, the queue and the worker, succeeded,
+and recorded its events (`scripts/serve.mjs`). The worker schedules its maintenance, reconciliation and
+remediation sweeps on boot, so run the smoke against a database you can spare, not one holding work.
+
 Workspace layout:
 
 - `apps/` — `orchestrator` (control-loop driver), `worker` (BullMQ worker host), `api` (the

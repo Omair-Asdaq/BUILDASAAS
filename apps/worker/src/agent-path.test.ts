@@ -32,6 +32,8 @@ import {
   loadReviewModelConfig,
   MODEL_USAGE_EVENT,
   runWorkspaceSegment,
+  specialistOf,
+  usageRecordingModel,
 } from './agent-path.js';
 import type {
   AgentPathPorts,
@@ -57,10 +59,12 @@ afterAll(() => {
 /** A deterministic model: the reply is a pure function of the prompt. */
 class FakeModel implements PathModel {
   readonly prompts: string[] = [];
+  readonly requests: PathCompletionRequest[] = [];
   constructor(private readonly reply: (prompt: string) => string) {}
 
   complete(request: PathCompletionRequest): Promise<PathCompletion> {
     this.prompts.push(request.prompt);
+    this.requests.push(request);
     return Promise.resolve({
       text: this.reply(request.prompt),
       provider: 'fake',
@@ -200,6 +204,73 @@ describe('agent-path worker configuration', () => {
     });
     expect(parsed?.maxRevisions).toBe(3);
     expect(parsed?.checks).toEqual([{ name: 'build', command: ['pnpm', 'build'] }]);
+  });
+
+  describe("C's stages", () => {
+    const minimal = {
+      AGENT_PATH_ROOT: '.',
+      AGENT_PATH_IMAGE: 'node:22',
+      AGENT_PATH_CHECKS: '[{"name":"build","command":["node","--test"]}]',
+      AGENT_PATH_CODER_FAMILY: 'a',
+      AGENT_PATH_REVIEWER_FAMILY: 'b',
+    };
+
+    it("defaults each to C's: edits, a decomposed change, medium effort, the fixed view, no QA without a command", () => {
+      expect(loadAgentPathWorkerConfig(minimal)).toMatchObject({
+        editFormat: 'search-replace',
+        maxSteps: 6,
+        reasoningEffort: 'medium',
+        contextMode: 'fixed',
+      });
+      expect(loadAgentPathWorkerConfig(minimal)?.qa).toBeUndefined();
+    });
+
+    it('reads each from the environment, and refuses what it does not know', () => {
+      const parsed = loadAgentPathWorkerConfig({
+        ...minimal,
+        AGENT_PATH_QA_COMMAND: '["node","--test","qa/spec.test.mjs"]',
+        AGENT_PATH_QA_PATH: 'qa/spec.test.mjs',
+        AGENT_PATH_EDIT_FORMAT: 'whole',
+        AGENT_PATH_MAX_STEPS: '0',
+        AGENT_PATH_REASONING_EFFORT: 'provider',
+        AGENT_PATH_CONTEXT: 'selected',
+      });
+      expect(parsed).toMatchObject({ editFormat: 'whole', maxSteps: 0, contextMode: 'selected' });
+      expect(parsed?.reasoningEffort).toBeUndefined();
+      expect(parsed?.qa).toMatchObject({
+        path: 'qa/spec.test.mjs',
+        command: ['node', '--test', 'qa/spec.test.mjs'],
+        reasoningEffort: 'low',
+      });
+      expect(() => loadAgentPathWorkerConfig({ ...minimal, AGENT_PATH_EDIT_FORMAT: 'diff' })).toThrow(
+        /AGENT_PATH_EDIT_FORMAT must be one of search-replace, whole/,
+      );
+      expect(() => loadAgentPathWorkerConfig({ ...minimal, AGENT_PATH_MAX_STEPS: '-1' })).toThrow(
+        /AGENT_PATH_MAX_STEPS must be an integer >= 0/,
+      );
+      expect(() => loadAgentPathWorkerConfig({ ...minimal, AGENT_PATH_QA_PATH: 'qa/x.test.mjs' })).toThrow(
+        /set together or not at all/,
+      );
+      expect(() =>
+        loadAgentPathWorkerConfig({ ...minimal, AGENT_PATH_QA_COMMAND: '["node","--test"]' }),
+      ).toThrow(/set together or not at all/);
+    });
+
+    it("runs the path with them: a breakdown from the planner, at the configured effort", async () => {
+      const coder = new FakeModel((prompt) =>
+        prompt.includes('implementation steps, for a coder')
+          ? JSON.stringify({ steps: [{ title: 'all of it', changes: ['src/a.ts'] }] })
+          : patch('first'),
+      );
+      const handlers = createAgentPathHandlers(
+        config({ editFormat: 'whole', maxSteps: 6, reasoningEffort: 'medium', contextMode: 'fixed' }),
+        ports({ coder: { family: 'family-a', tier: 'L', model: coder } }),
+      );
+      await handlers.plan.run({ ...context('run-c'), stageKey: 'plan' });
+      await handlers.code.run({ ...context('run-c'), stageKey: 'code' });
+      expect(coder.requests[0]).toMatchObject({ promptVersion: 'agent-path/breakdown@1', reasoningEffort: 'medium' });
+      expect(coder.requests[1]?.reasoningEffort).toBe('medium');
+    });
   });
 
   describe('installs and the egress proxy', () => {
@@ -843,5 +914,41 @@ describe('the acceptance leg', () => {
       workspace,
     );
     expect((await acceptance.results())[0]?.detail).toContain('4 !== 5');
+  });
+});
+
+describe('the usage record of a model call', () => {
+  it('names the specialist of every agent-path prompt version', () => {
+    expect(
+      [
+        'agent-path/plan@5',
+        'agent-path/breakdown@1',
+        'agent-path/code@6',
+        'agent-path/code-edits@2',
+        'agent-path/qa@3',
+        'agent-path/review@4',
+        'agent-path/rules@1',
+        'agent-path/context@2',
+        'benchmark/reduced-plan@4',
+        undefined,
+      ].map(specialistOf),
+    ).toEqual(['planner', 'planner', 'coder', 'coder', 'qa', 'reviewer', 'governance', 'context', null, null]);
+  });
+
+  it('keeps the budget of the model it records, so the path still sees it', () => {
+    const headroom = { worstCaseUsd: 0.02, remainingUsd: 0.05 };
+    const budgeted: PathModel = {
+      complete: () => Promise.reject(new Error('not called')),
+      headroom: () => headroom,
+    };
+    const sink = { append: () => Promise.reject(new Error('not called')) };
+    const request: PathCompletionRequest = { tier: 'L', prompt: 'p' };
+    const recorded = usageRecordingModel(budgeted, { sink, runId: 'r', role: 'coder', stage: () => 'code' });
+    expect(recorded.headroom?.(request)).toEqual(headroom);
+    const plain = usageRecordingModel(
+      { complete: (asked) => budgeted.complete(asked) },
+      { sink, runId: 'r', role: 'coder', stage: () => 'code' },
+    );
+    expect('headroom' in plain).toBe(false);
   });
 });

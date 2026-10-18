@@ -464,9 +464,13 @@ consulted** by `decide()` (`packages/policy/src/engine.ts:77`) — the policy de
   authorizes its own action through policy (deny-by-default, so an absent allowlist means *recommend
   only*), requires a recorded approval before a rollback, acts through `DeploymentService.rollback` or by
   queueing a Phase 3 repair run, and verifies the result — an applied action that cannot be confirmed is
-  recorded `unresolved`, never as success. Bounded attempts and a consecutive-failure breaker stop a
-  broken remediation from being re-run, a kill switch stops the loop outright, and the outcome is recorded
-  as knowledge.
+  recorded `unresolved`, never as success. A queued repair is settled on a later pass, from its run's
+  status (`settleRepairs`, `remediation.settled`): `remediated` when the run succeeded (its checks passed
+  and an independent review accepted it), `failed` when it failed or could not converge. The breaker counts
+  the settled verdict in place of the `unresolved`. A settled repair claims nothing about the alert's
+  condition in a running system, because nothing deploys the repair. Bounded attempts and a
+  consecutive-failure breaker stop a broken remediation from being re-run, a kill switch stops the loop
+  outright, and the outcome is recorded as knowledge.
   **Proof:** `packages/operations/src/remediation.test.ts` and `apps/worker/src/remediation-job.test.ts`
   (unit: detection, rules-first diagnosis, the allowlist gate, approval, act/verify, the attempt bound,
   the breaker, the kill switch, knowledge); `apps/worker/src/remediation.integration.test.ts` (gated on

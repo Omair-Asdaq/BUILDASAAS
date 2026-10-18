@@ -19,13 +19,15 @@ import type {
   WebFetchResult,
 } from '@buildasaas/research';
 import type { KnowledgeItem, Observation } from '@buildasaas/memory';
-import { StageOutcome } from '@buildasaas/runtime';
+import { AGENT_PATH_STAGE_SPECS, StageOutcome } from '@buildasaas/runtime';
 import type {
   ApprovalHandoff,
   Authorizer,
+  RunRequest,
   StageContext,
   StageHandler,
 } from '@buildasaas/runtime';
+import type { RunKind } from '@buildasaas/shared-types';
 
 /**
  * The research path: Phase 1 (`docs/ROADMAP.md`) as four stages a running worker executes —
@@ -156,6 +158,26 @@ export interface ResearchPorts {
   knowledge?: { observe(input: Observation): Promise<KnowledgeItem> };
   /** Where a drafted scope is raised for a human to approve; without it, no scope is ever approved. */
   approvals?: ApprovalHandoff;
+  /**
+   * Where an approved scope's build is queued: the agent path's four stages, with the approved brief as
+   * their `spec`. Present only when the agent path is configured on the worker; without it an approved
+   * scope is recorded and no build starts.
+   */
+  builds?: BuildQueue;
+}
+
+/** The producer steps a build run needs: the intent row first (R55), then the immutable request. */
+export interface BuildQueue {
+  request(input: { runId: string; kind: RunKind; actor: string }): Promise<void>;
+  start(input: { runId: string; request: RunRequest }): Promise<void>;
+}
+
+/**
+ * The build run an approved scope starts: one per research run, so a redelivered `specify` stage queues
+ * the same run again (the queue keys a job by its run id) rather than a second build.
+ */
+export function buildRunIdFor(researchRunId: string): string {
+  return `build-${researchRunId}`;
 }
 
 /** How many ranked problems a research run records as knowledge. */
@@ -629,7 +651,31 @@ export function createResearchHandlers(
             `The scope was not approved (${raised.record.outcome}); no build may start from it.${dropped}\n\n${spec}`,
           );
         }
-        return { detail: `Scope approved by an operator.${dropped}\n\n${spec}` };
+        if (ports.builds === undefined) {
+          return {
+            detail: `Scope approved by an operator. No build was started: the agent path is not configured on this worker.${dropped}\n\n${spec}`,
+          };
+        }
+        // What the operator approved is exactly this: the brief, with its cited evidence, as a build's
+        // specification. The build is the agent path's four stages, authorized as any build is.
+        const buildRunId = buildRunIdFor(context.runId);
+        const actor = raised.record.actor ?? `research:${context.runId}`;
+        await ports.builds.request({ runId: buildRunId, kind: 'build', actor });
+        await ports.builds.start({
+          runId: buildRunId,
+          request: {
+            runId: buildRunId,
+            actor,
+            kind: 'build',
+            stages: AGENT_PATH_STAGE_SPECS.map((stage) => ({
+              ...stage,
+              params: { spec, researchRunId: context.runId },
+            })),
+          },
+        });
+        return {
+          detail: `Scope approved by an operator; build run ${buildRunId} started from it.${dropped}\n\n${spec}`,
+        };
       },
     },
   };
