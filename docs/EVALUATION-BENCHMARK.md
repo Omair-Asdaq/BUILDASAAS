@@ -1385,6 +1385,47 @@ run fails; for C and C-full, the attempt fails and the coder is sent back with e
 here and the corpus is frozen. Then the final: the four arms on the 7 test tasks, 3 repeats, repeat-major
 (every arm's repeat 0 before any repeat 1), so a provider stop leaves whole repeats.
 
+### `large-repo`: the dev pass, and what is fixed at freeze time (2026-10-18)
+
+**LR-dev-C: C on the 3 dev tasks once**, the route cap set at $0.50 so that it could not bind while C's
+cost was being measured:
+
+| Task | Outcome | Hidden suite | Cost | Wall clock | Context rounds | Package |
+|---|---|---|---|---|---|---|
+| `063` | unresolved | no | $0.134 | 1,090 s | 1 | 27 files, 77,238 chars |
+| `064` | failed | no | $0.159 | 1,243 s | 1 | 30 files, 84,929 chars |
+| `069` | failed | no | $0.153 | 1,245 s | 3 | 23 files, 92,406 chars |
+
+**C solved none of the 3, for $0.446.** What happened, from the transcripts:
+
+- `063`: the decision model selected 27 of 46 files in one round. The planner's first reply was all
+  reasoning and cut off at the token ceiling; the retry at twice the ceiling planned. The coder's first reply
+  was cut off the same way; its retry returned edits that all applied. The checks passed and the QA
+  specialist's tests failed 5 times; the second attempt did not converge, so the run was left unresolved at the
+  revision bound. One call in it was a dropped connection, retried by the transport.
+- `064`: the coder's reply on the last attempt was cut off at the token ceiling, at twice it too.
+- `069`: the coder asked for more context, and the selector added what fit under the 90,000-character
+  ceiling, three rounds in all, recording 45 files it could not add. With no round left, the next request
+  failed the run. (The QA specialist's file joins the package after selection, so a package can pass the
+  ceiling by that one file.)
+- The context stage itself cost $0.003 to $0.006 a run (2% to 4% of the run) and 25 to 49 seconds.
+
+Nothing about C changed after these runs: the design is fixed from the first run on the set.
+
+**Fixed at freeze time:**
+
+- **The per-route cap, for every arm on the 7 `large-repo` test tasks: $0.24.** By the rule above: the 95th
+  percentile of C's per-run cost on the dev pass (the most expensive of 3 runs) is $0.1591, 1.5 × that is
+  $0.2386, rounded up to the cent; above the $0.06 floor.
+- **C's lessons:** the earlier sets' frozen file, `benchmark/lessons/lessons.json` (sha256 with LF line ends
+  `4aeb4c50f146c67080f47c3e0e92e858886faaf2c5ed226693a4a0178ab65e43`).
+- **The build:** the commit that adds this section, for every arm.
+- **One option added for the order of the final run, before it:** `run --repeat k` runs only repeat `k` of
+  the 3 a test run is authorised for, so that the four arms run repeat-major across them. It changes nothing
+  a run does.
+- **The order:** repeat 0 of A, A-full, C and C-full, then repeat 1, then repeat 2; at most two passes at a
+  time, each started detached. A provider that stops answering then leaves whole repeats of every arm.
+
 ## Calibration: can this harness record a pass at all?
 
 A benchmark whose every number is 0 cannot say whether the pipeline is broken or the model is bad. The

@@ -25,6 +25,12 @@ export interface RunOptions {
   splitName: string;
   configuration: ResolvedConfiguration;
   repeats: number;
+  /**
+   * Run only this repeat (0-based) of the `repeats` the run is authorised for. A final run over several
+   * configurations is ordered repeat-major across them (every configuration's repeat 0 before any repeat 1)
+   * by passes of one repeat each; the authorisation still counts the repeats the protocol requires.
+   */
+  onlyRepeat?: number;
   executor: Executor;
   /** Named in the report, so a synthetic run can never be mistaken for a model result. */
   executorLabel: string;
@@ -97,6 +103,12 @@ export async function runSplit(options: RunOptions): Promise<RunResult> {
   if (!Number.isInteger(options.repeats) || options.repeats < 1) {
     throw new CorpusSplitMismatchError(`repeats must be an integer >= 1, got ${String(options.repeats)}`);
   }
+  const only = options.onlyRepeat;
+  if (only !== undefined && (!Number.isInteger(only) || only < 0 || only >= options.repeats)) {
+    throw new CorpusSplitMismatchError(
+      `the repeat to run must be an integer from 0 to ${String(options.repeats - 1)}, got ${String(only)}`,
+    );
+  }
 
   // A test run is authorised from the *recorded* checksum manifest, so an edited held-out task with an
   // untouched `checksums.json`/`FREEZE.json` would otherwise still run as "frozen". The corpus on disk is
@@ -136,6 +148,9 @@ export async function runSplit(options: RunOptions): Promise<RunResult> {
   }
   const records: TaskRunRecord[] = [];
   for (let repeat = 0; repeat < options.repeats; repeat += 1) {
+    if (only !== undefined && repeat !== only) {
+      continue;
+    }
     for (const task of tasks) {
       const record = await options.executor({
         task,
