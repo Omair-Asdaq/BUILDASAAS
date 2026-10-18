@@ -265,6 +265,9 @@ export async function bootstrapWorker(
       // table, so an unsubstantiated claim reads as untrusted and a live-system action is refused
       // (R18–R20). Required on the executor, so the running system cannot omit it.
       resolveProvenance: (provenanceId) => provenance.taintOf(provenanceId),
+      // A stage the policy holds for a human (human-only mode, POLICY_APPROVAL_THRESHOLD, an
+      // irreversible action) is asked in the same inbox, instead of ending the run with nothing to approve.
+      approvals: handoff,
     });
 
     // The alert consumer (R26/R40): a repair task is a new run, queued through the same producer.

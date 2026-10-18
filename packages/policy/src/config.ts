@@ -1,5 +1,7 @@
 import { PolicyEngine } from './engine.js';
 import type { PolicyEngineOptions } from './engine.js';
+import { APPROVAL_THRESHOLDS } from './types.js';
+import type { ApprovalThreshold } from './types.js';
 
 /**
  * The action allowlist, from `POLICY_ALLOWED_ACTIONS` (comma-separated).
@@ -19,5 +21,16 @@ export function loadPolicyEngine(
           .split(',')
           .map((action) => action.trim())
           .filter((action) => action !== '');
-  return new PolicyEngine({ allowedActions, ...runtime });
+  const threshold = (env.POLICY_APPROVAL_THRESHOLD ?? '').trim();
+  if (threshold !== '' && !(APPROVAL_THRESHOLDS as readonly string[]).includes(threshold)) {
+    // A misspelt threshold must not boot as "no threshold": that would relax a control the operator asked for.
+    throw new Error(
+      `POLICY_APPROVAL_THRESHOLD must be one of ${APPROVAL_THRESHOLDS.join(', ')} (got '${threshold}')`,
+    );
+  }
+  return new PolicyEngine({
+    allowedActions,
+    ...(threshold === '' ? {} : { approvalThreshold: threshold as ApprovalThreshold }),
+    ...runtime,
+  });
 }

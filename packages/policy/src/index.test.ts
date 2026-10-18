@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { InMemoryDecisionSink, PolicyEngine, authorize } from './index.js';
+import { InMemoryDecisionSink, PolicyEngine, authorize, loadPolicyEngine } from './index.js';
 
 const base = { actor: 'agent:backend', action: 'read', resource: 'repo:x' };
 
@@ -50,6 +50,64 @@ describe('policy engine', () => {
         context: { trustLabel: 'trusted', irreversibleConfirmed: true },
       }).result,
     ).toBe('allow');
+  });
+
+  it('asks a human for an allowed action at or above the approval threshold, and an approval answers it', () => {
+    const engine = new PolicyEngine({
+      allowedActions: ['read', 'write', 'deploy'],
+      approvalThreshold: 'write',
+    });
+    expect(engine.authorize(base).result).toBe('allow');
+    const write = engine.authorize({ ...base, action: 'write' });
+    expect(write.result).toBe('require_approval');
+    expect(write.reason).toBe("write action 'write' is at or above the approval threshold (write)");
+    const approved = engine.authorize({ ...base, action: 'write', context: { approved: true } });
+    expect(approved.result).toBe('allow');
+    expect(approved.reason).toMatch(/a recorded approval covers it/);
+
+    const liveOnly = new PolicyEngine({
+      allowedActions: ['write', 'deploy'],
+      approvalThreshold: 'live-system',
+    });
+    expect(liveOnly.authorize({ ...base, action: 'write' }).result).toBe('allow');
+    // A confirmed deploy is still at the threshold: the confirmation answers the irreversible guard only.
+    const deploy = liveOnly.authorize({
+      ...base,
+      action: 'deploy',
+      context: { trustLabel: 'trusted', irreversibleConfirmed: true },
+    });
+    expect(deploy.result).toBe('require_approval');
+    expect(deploy.reason).toMatch(/approval threshold \(live-system\)/);
+  });
+
+  it('never lets an approval unlock a refusal', () => {
+    const engine = new PolicyEngine({
+      allowedActions: ['write', 'deploy'],
+      approvalThreshold: 'write',
+      killSwitches: [{ scope: 'product', scopeRef: 'p1', enabled: true, reason: 'incident' }],
+    });
+    const approved = { approved: true } as const;
+    // Not allowlisted, untrusted, or switched off: an approval changes none of them.
+    expect(engine.authorize({ ...base, action: 'migrate', context: approved }).result).toBe('deny');
+    expect(engine.authorize({ ...base, action: 'deploy', context: approved }).result).toBe('deny');
+    expect(
+      engine.authorize({ ...base, action: 'write', context: { ...approved, productId: 'p1' } }).result,
+    ).toBe('deny');
+  });
+
+  it('reads the threshold from the environment, and refuses one it does not know', () => {
+    expect(
+      loadPolicyEngine({ POLICY_ALLOWED_ACTIONS: 'write', POLICY_APPROVAL_THRESHOLD: 'write' }).authorize({
+        ...base,
+        action: 'write',
+      }).result,
+    ).toBe('require_approval');
+    expect(loadPolicyEngine({ POLICY_ALLOWED_ACTIONS: 'write' }).authorize({ ...base, action: 'write' }).result).toBe(
+      'allow',
+    );
+    expect(() => loadPolicyEngine({ POLICY_APPROVAL_THRESHOLD: 'everything' })).toThrow(
+      /POLICY_APPROVAL_THRESHOLD must be one of write, live-system/,
+    );
   });
 
   it('blocks over-budget actions', () => {

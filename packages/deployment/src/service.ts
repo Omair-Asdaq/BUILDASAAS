@@ -599,8 +599,8 @@ function authorizeRequestOf(
     productId: request.target.projectId,
     trustLabel,
     // The confirmation the policy asks for is the approval record, resolved by the caller — not a flag
-    // the request carries about itself.
-    ...(confirmed ? { irreversibleConfirmed: true } : {}),
+    // the request carries about itself. The same record answers an approval threshold (R23).
+    ...(confirmed ? { irreversibleConfirmed: true, approved: true } : {}),
     ...(request.provenanceId === undefined ? {} : { provenanceId: request.provenanceId }),
   };
   return {

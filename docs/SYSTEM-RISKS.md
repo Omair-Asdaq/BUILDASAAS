@@ -47,8 +47,10 @@ not the queue's), R61 (a guard's error is a rejection, not an uncaught throw —
 the sandbox job), and — **for deployments, and only to the extent each entry states** — R25 (a redeploy is
 recorded as a redeploy, not as a rollback), R28 (success requires the environment to confirm the release
 digest), R29 (the audit correlates the approval with the effect) and R30 (by reusing the existing kill
-switch rather than adding a toggle system), and R62 (knowledge retrieval is scoped to a project, and the
-unscoped read fails closed). Partially closed and marked as such: R22, R23, R26, R27, R39, R40.
+switch rather than adding a toggle system), R23 (blast radius is an approval threshold the operator sets,
+and a stage held for a human is asked in the inbox rather than ended), and R62 (knowledge retrieval is
+scoped to a project, and the unscoped read fails closed). Partially closed and marked as such: R22, R26,
+R27, R39, R40.
 Everything else in this table is open. Each closure lands with its proof pointer on the risk itself.
 
 ---
@@ -416,15 +418,22 @@ consulted** by `decide()` (`packages/policy/src/engine.ts:77`) — the policy de
 - **Signal:** a card whose tools cross two planes (e.g. `devops` holding `deploy` + `read`).
 - **Mitigated?** Partially.
 
-### R23 — Blast radius is not yet a policy input · high · [book]
+### R23 — Blast radius was not a policy input · high · [book]
 - **Evidence:** `An agent that sends emails, processes payments, or changes live systems has a large blast radius. Errors can reach customers before anyone notices.` — Playbook p.54
 - **Applies to:** `packages/policy/src/engine.ts`, `packages/approvals`
 - **Suggestion:** classify each action read-only / write / live-system and require approval above a threshold, independent of the allowlist.
 - **Signal:** a live-system action authorized by allowlist alone.
 - **Mitigated?** **Partially** (2026-10-03): `PolicyEngine.classify(action)` now derives
   `read-only | write | live-system` from the same sets the decision already used, and the untrusted
-  rule is keyed on it — one definition instead of a second list. Still open: blast radius is not yet
-  an approval *threshold*; an irreversible action still requires confirmation regardless of class.
+  rule is keyed on it — one definition instead of a second list. **Closed** (2026-10-19): blast radius
+  is an approval threshold. `POLICY_APPROVAL_THRESHOLD=write|live-system` makes every action at or above
+  that class ask a human even when it is allowlisted, and a recorded approval (`PolicyContext.approved`)
+  answers it — after every refusal, so it never unlocks one. The run executor raises a held stage in the
+  durable inbox and authorizes it again once approved, so a gate that asks is a question an operator can
+  answer rather than a run that ends `unresolved`.
+  **Proof:** `packages/policy/src/index.test.ts` (the threshold, an approval answering it, an approval
+  never unlocking a refusal, the environment), `packages/runtime/src/executor.test.ts` (approved, denied,
+  undecided, and a refusal never asked).
 
 ### R24 — Containment beats Byzantine tolerance · medium · [book]
 - **Evidence:** `in most systems, if an attacker can compromise one node, they can probably compromise all of them, because they are probably running the same software.` — DDIA p.328

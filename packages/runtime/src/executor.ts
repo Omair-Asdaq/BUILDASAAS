@@ -131,10 +131,39 @@ export class RunExecutor {
         // `Object.keys(context).length === 0` guard was dead (the key set is never empty).
         context,
       };
-      const decision = this.deps.policy.authorize(authorizeRequest);
+      let decision = this.deps.policy.authorize(authorizeRequest);
+      let deniedBy: string | null = null;
+      if (decision.result === 'require_approval' && this.deps.approvals !== undefined) {
+        // The operation names exactly what approving does, so the inbox never asks a vaguer question
+        // than the one it answers; the same wording on a redelivery resumes the same pending row.
+        const raised = await this.deps.approvals.raise({
+          runId: request.runId,
+          stageId: spec.key,
+          gateKey: 'policy',
+          operations: [`run ${request.runId}: ${spec.action} on ${spec.resource} (stage ${spec.key})`],
+          evidence: [decision.reason],
+        });
+        if (raised.record.outcome === 'approved') {
+          // Authorized again, not waved through: the approval answers a gate that asks for a human and
+          // nothing else, so a switch engaged while it waited still refuses the stage.
+          decision = this.deps.policy.authorize({
+            ...authorizeRequest,
+            context: { ...context, approved: true },
+          });
+        } else if (raised.record.outcome === 'denied') {
+          deniedBy = raised.record.actor ?? 'an operator';
+        }
+      }
 
       if (decision.result !== 'allow') {
-        const status = decision.result === 'require_approval' ? 'blocked' : 'denied';
+        const status = decision.result === 'require_approval' && deniedBy === null ? 'blocked' : 'denied';
+        if (deniedBy !== null) {
+          decision = {
+            ...decision,
+            result: 'deny',
+            reason: `${deniedBy} denied the approval this stage needed: ${decision.reason}`,
+          };
+        }
         stageSpan.setError(decision.reason);
         stageSpan.end();
         await this.deps.eventLog.append({
