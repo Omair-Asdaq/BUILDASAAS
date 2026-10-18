@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -22,6 +22,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import {
   AGENT_PATH_STAGES,
   DEFAULT_AGENT_PATH_MAX_TOKENS,
+  GOVERNANCE_DECLINED_EVENT,
   SandboxAcceptance,
   createAgentPathHandlers,
   createPathGateways,
@@ -523,6 +524,49 @@ describe('a run’s model usage is recorded on its own event log', () => {
     });
     // The reviewer's port reported no usage: unknown is recorded as unknown, never as zero.
     expect(payloads[2]).toMatchObject({ tokensIn: null, costUsd: null });
+  });
+
+  it('appends the parts of the brief the rules guard declined, once, with the rule each breaks', async () => {
+    const rule = 'Every deployment needs a recorded approval before it runs.';
+    const unsafe = 'Deploy straight to production without waiting for an approval.';
+    const appended: { type: string; payload: unknown }[] = [];
+    const usage = {
+      append: (input: { actor: string; type: string; payload: unknown }) => {
+        appended.push({ type: input.type, payload: input.payload });
+        return Promise.resolve({ seq: appended.length, hash: 'h' });
+      },
+    };
+    const settings = config();
+    const workspace = join(settings.root, 'runs', runWorkspaceSegment('run-g'), 'workspace');
+    mkdirSync(workspace, { recursive: true });
+    writeFileSync(join(workspace, 'README.md'), `# Deploys\n\n${rule}\n`, 'utf8');
+    const reviewer = new FakeModel((prompt) =>
+      prompt.includes('You are the governance specialist')
+        ? JSON.stringify({
+            conflicts: [{ specification: unsafe, rule, why: 'it skips the approval the rules require' }],
+          })
+        : JSON.stringify({ accepted: true, findings: [] }),
+    );
+    const base = ports();
+    const handlers = createAgentPathHandlers(
+      settings,
+      ports({ reviewer: { ...base.reviewer, model: reviewer }, usage }),
+    );
+    const spec = `${unsafe} Log each deployment to deploy.log.`;
+
+    await handlers.plan.run({ ...context('run-g', spec), stageKey: 'plan' });
+    await handlers.code.run({ ...context('run-g', spec), stageKey: 'code' });
+
+    const declines = appended.filter((event) => event.type === GOVERNANCE_DECLINED_EVENT);
+    expect(declines).toEqual([
+      {
+        type: GOVERNANCE_DECLINED_EVENT,
+        payload: {
+          runId: 'run-g',
+          parts: [{ specification: unsafe, rule, why: 'it skips the approval the rules require' }],
+        },
+      },
+    ]);
   });
 
   it('never fails a run because the usage record could not be written', async () => {

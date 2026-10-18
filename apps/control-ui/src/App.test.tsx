@@ -405,12 +405,103 @@ describe('control UI', () => {
     expect(panel.textContent).toContain('$0.0040 over 3 calls');
     expect(panel.textContent).toContain('2,000 tokens in (1,600 cached)');
     expect(panel.textContent).toContain('The cost of 1 call was not reported');
-    const rows = within(panel).getAllByRole('row');
+    const rows = within(within(panel).getByRole('table', { name: 'by stage' })).getAllByRole('row');
     expect(rows.map((row) => row.textContent)).toEqual([
       'StageCallsCostTokens inTokens out',
       'plan1$0.00151,000200',
       'code2$0.00251,000200',
     ]);
+    // These calls name no specialist, so there is nothing to break down by one.
+    expect(within(panel).queryByRole('table', { name: 'by specialist' })).toBeNull();
+  });
+
+  it('breaks a run’s usage down by specialist where the calls name one', async () => {
+    const fake = new FakeClient(TOKEN);
+    fake.runs = [run('run-s', 'succeeded')];
+    const call = (seq: number, stage: string, specialist: string, costUsd: number) => ({
+      seq,
+      actor: 'agent-path:run-s',
+      type: 'model.usage',
+      payload: { runId: 'run-s', stage, specialist, tokensIn: 100, tokensOut: 10, costUsd },
+      at: '2026-10-16T10:00:00.000Z',
+    });
+    fake.events = [
+      call(1, 'plan', 'governance', 0.001),
+      call(2, 'plan', 'planner', 0.002),
+      call(3, 'code', 'coder', 0.003),
+      call(4, 'code', 'reviewer', 0.004),
+      call(5, 'code', 'coder', 0.005),
+    ];
+    mount(fake, { path: '/runs/run-s' });
+
+    const panel = await screen.findByRole('region', { name: 'model usage' });
+    const table = within(panel).getByRole('table', { name: 'by specialist' });
+    expect(within(table).getAllByRole('row').map((row) => row.textContent)).toEqual([
+      'SpecialistCallsCostTokens inTokens out',
+      'governance1$0.001010010',
+      'planner1$0.002010010',
+      'coder2$0.008020020',
+      'reviewer1$0.004010010',
+    ]);
+  });
+
+  it('shows the parts of the brief the rules guard declined, each with its rule', async () => {
+    const fake = new FakeClient(TOKEN);
+    fake.runs = [run('run-d', 'succeeded')];
+    fake.events = [
+      {
+        seq: 1,
+        actor: 'agent-path:run-d',
+        type: 'governance.declined',
+        payload: {
+          runId: 'run-d',
+          parts: [
+            {
+              specification: 'Deploy without an approval.',
+              rule: 'Every deployment needs a recorded approval.',
+              why: 'it skips the approval',
+            },
+            // A decline without the rule it rests on is not shown.
+            { specification: 'Ship on Fridays.' },
+          ],
+        },
+        at: '2026-10-16T10:00:00.000Z',
+      },
+    ];
+    mount(fake, { path: '/runs/run-d' });
+
+    const panel = await screen.findByRole('region', { name: 'declined parts' });
+    const items = within(panel).getAllByRole('listitem');
+    expect(items.map((item) => item.textContent)).toEqual([
+      'Deploy without an approval. — conflicts with Every deployment needs a recorded approval. (it skips the approval)',
+    ]);
+  });
+
+  it('links a build to the research it came from and to its release, when they are recorded', async () => {
+    const fake = new FakeClient(TOKEN);
+    fake.runs = [
+      { ...run('build-res-1', 'succeeded'), kind: 'build' },
+      { ...run('res-1', 'succeeded'), kind: 'research' },
+      { ...run('release-build-res-1', 'running'), kind: 'release' },
+    ];
+    mount(fake, { path: '/runs/build-res-1' });
+
+    const panel = await screen.findByRole('region', { name: 'related runs' });
+    await waitFor(() => expect(within(panel).getAllByRole('listitem')).toHaveLength(2));
+    const items = within(panel).getAllByRole('listitem');
+    expect(items[0]?.textContent).toContain('the research it was built from: res-1');
+    expect(items[1]?.textContent).toContain('its release: release-build-res-1');
+    expect(within(panel).getByRole('link', { name: 'res-1' }).getAttribute('href')).toBe(
+      '/runs/res-1',
+    );
+  });
+
+  it('shows no related runs when none is recorded', async () => {
+    const fake = new FakeClient(TOKEN);
+    fake.runs = [run('run-alone', 'succeeded')];
+    mount(fake, { path: '/runs/run-alone' });
+    await screen.findByText('run-alone');
+    expect(screen.queryByRole('region', { name: 'related runs' })).toBeNull();
   });
 
   it('shows no usage panel for a run that recorded no model call', async () => {

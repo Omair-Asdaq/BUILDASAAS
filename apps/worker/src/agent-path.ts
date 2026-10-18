@@ -31,6 +31,7 @@ import type {
   AgentPathInstall,
   AgentPathQa,
   ContextMode,
+  DeclinedPart,
   EditFormat,
   ReasoningEffort,
   ApprovalHandoff,
@@ -164,9 +165,22 @@ export interface AgentPathPorts {
   /**
    * When present, every model call a run makes is appended here as a `model.usage` event — the run's
    * own, durable cost record. The worker's gateway ledger is process-wide and in memory, so without
-   * this a run's spend is visible nowhere after the process exits.
+   * this a run's spend is visible nowhere after the process exits. The rules guard's declines are
+   * appended to the same log, as one `governance.declined` event.
    */
   usage?: EventSink;
+}
+
+/**
+ * The event type of the parts of a run's brief the rules guard declined: appended once, when the guard
+ * has declined anything, so an operator sees what the run was asked and did not do, and the rule why.
+ */
+export const GOVERNANCE_DECLINED_EVENT = 'governance.declined';
+
+export interface GovernanceDeclinedPayload {
+  runId: string;
+  /** Each declined part: the brief's sentence and the rule it conflicts with, both quoted verbatim. */
+  parts: readonly DeclinedPart[];
 }
 
 /** The event type of one model call's usage, appended to the run's event log. */
@@ -542,6 +556,8 @@ export function createAgentPathHandlers(
   const paths = new Map<string, ReturnType<typeof buildAgentPath>>();
   // The stage each run is in, so a recorded model call says which stage spent it.
   const stages = new Map<string, string>();
+  // The runs whose declines are on their log, so a later stage does not append them again.
+  const declinesRecorded = new Set<string>();
   const slotFor = (
     slot: PathModelSlot,
     runId: string,
@@ -619,19 +635,49 @@ export function createAgentPathHandlers(
       if (oldest !== undefined) {
         paths.delete(oldest);
         stages.delete(oldest);
+        declinesRecorded.delete(oldest);
       }
     }
     paths.set(runId, built);
     return built;
   };
 
+  /**
+   * Appends the run's declines once the guard has declined anything. Like the usage record, this is
+   * observability: an append that fails is reported on stderr and never fails the stage.
+   */
+  const recordDeclines = async (runId: string): Promise<void> => {
+    const parts = paths.get(runId)?.declined() ?? [];
+    if (ports.usage === undefined || parts.length === 0 || declinesRecorded.has(runId)) {
+      return;
+    }
+    declinesRecorded.add(runId);
+    const payload: GovernanceDeclinedPayload = { runId, parts };
+    try {
+      await ports.usage.append({
+        actor: `agent-path:${runId}`,
+        type: GOVERNANCE_DECLINED_EVENT,
+        payload,
+      });
+    } catch (error) {
+      console.error(
+        `agent path: could not record the declines of run ${runId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  };
+
   /** Runs one stage with the run's current stage recorded, so its model calls are attributed to it. */
-  const inStage = (
+  const inStage = async (
     context: StageContext,
     handler: () => StageHandler,
   ): Promise<{ detail: string }> => {
     stages.set(context.runId, context.stageKey);
-    return handler().run(context);
+    try {
+      return await handler().run(context);
+    } finally {
+      // The guard runs before planning, so its declines are known once the first stage settles.
+      await recordDeclines(context.runId);
+    }
   };
 
   // Each `run` is async so a synchronous failure inside `pathFor` (a missing spec, a bad run id)
