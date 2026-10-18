@@ -1440,8 +1440,8 @@ A refused run is **unmeasured**, never a failure: it says nothing about the arm.
 | C | 0 of 7 | - | - | 7: `060` was in progress when the provider stopped; nothing was recorded |
 | C-full | 1 of 7 (`060`, failed: 1 of 20 hidden tests) | **0** | $0.152 | 6: `061` stopped in its code stage, `062`, `065`, `066`, `067` at their first call, `068` never started |
 
-**The third criterion is undecided, not met and not missed:** no C run on the test split was measured, so C
-- A cannot be computed. What was measured, on one repeat:
+**The third criterion is undecided, not met and not missed:** no C run on the test split was measured, so the
+difference C − A cannot be computed. What was measured, on one repeat:
 
 - **A solved none of the 7.** Its failures: three replies cut off at the token ceiling or with no change (the
   coder said it needed files the fixed view did not show), and four candidates the hidden suite rejected
