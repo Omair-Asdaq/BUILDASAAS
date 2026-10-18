@@ -222,12 +222,15 @@ gaining any authority to deploy:
 | `RELEASE_ENVIRONMENT` | `staging` by default; `DEPLOYMENT_ENVIRONMENTS` still decides whether it is allowed |
 | `RELEASE_IMAGE_REPOSITORY` | the repository images are tagged in; default `buildasaas/app` |
 | `RELEASE_DOCKERFILE` | a Dockerfile for workspaces that bring none; read at boot, a missing file is refused |
+| `RELEASE_PUSH` | `1` pushes each image to the registry its repository names; refused for a bare name like `app` |
 
 The worker refuses to boot with `RELEASE_PROJECT_ID` but without `DEPLOYMENT_PROVIDER` and
 `AGENT_PATH_ROOT`. The policy must allow `package` and `request_deploy` as well as `deploy`.
 
-What this is not: the image lives in the worker host's Docker and is never pushed, so the Compose target
-must run on that same host. A remote target needs a registry push step, which does not exist yet.
+Without `RELEASE_PUSH` the image lives in the worker host's Docker, so the Compose target must run on that
+same host. With it, the image is pushed after it is built (the host's Docker must already be logged in to
+the registry) and a target elsewhere pulls it by tag. The release's digest is the image id, which a push
+and a pull preserve, so the provider's identity check holds on the other host too.
 
 ## 8. Tests
 

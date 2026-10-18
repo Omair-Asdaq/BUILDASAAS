@@ -46,6 +46,8 @@ export interface ReleaseConfig {
   deployStage: string;
   /** The Dockerfile used when a workspace brings none (read from `RELEASE_DOCKERFILE` at boot). */
   dockerfile?: string;
+  /** Push each image to the registry its repository names (`RELEASE_PUSH=1`), for a target on another host. */
+  push?: boolean;
 }
 
 /** The producer steps a release run needs: the intent row first (R55), then the immutable request. */
@@ -96,6 +98,16 @@ export function loadReleaseConfig(env: NodeJS.ProcessEnv): ReleaseConfig | undef
   if (dockerfilePath !== '' && !existsSync(dockerfilePath)) {
     throw new Error(`RELEASE_DOCKERFILE names no file: ${dockerfilePath}`);
   }
+  const push = (env.RELEASE_PUSH ?? '').trim();
+  if (push !== '' && push !== '0' && push !== '1') {
+    throw new Error(`RELEASE_PUSH must be 0 or 1 (got '${push}')`);
+  }
+  if (push === '1' && !repository.includes('/')) {
+    // `app` alone would push to Docker Hub's library namespace, which is never what a release means.
+    throw new Error(
+      `RELEASE_PUSH=1 needs RELEASE_IMAGE_REPOSITORY to name a registry or namespace (got '${repository}')`,
+    );
+  }
   const deployStage =
     (env.DEPLOYMENT_STAGES ?? '')
       .split(',')
@@ -108,6 +120,7 @@ export function loadReleaseConfig(env: NodeJS.ProcessEnv): ReleaseConfig | undef
     repository,
     deployStage,
     ...(dockerfilePath === '' ? {} : { dockerfile: readFileSync(dockerfilePath, 'utf8') }),
+    ...(push === '1' ? { push: true } : {}),
   };
 }
 
@@ -135,11 +148,12 @@ export function createPackageHandler(config: ReleaseConfig, ports: ReleasePorts)
           contextDir: ports.workspaceOf(buildRunId),
           tag: imageTag(config.repository, buildRunId),
           ...(config.dockerfile === undefined ? {} : { dockerfile: config.dockerfile }),
+          ...(config.push === true ? { push: true } : {}),
         });
       } catch (error) {
         throw new StageOutcome(
           'failed',
-          `release: the image could not be built — ${error instanceof Error ? error.message : String(error)}`,
+          `release: the image could not be ${config.push === true ? 'built and pushed' : 'built'} — ${error instanceof Error ? error.message : String(error)}`,
         );
       }
       const release: ReleaseIdentity = {
@@ -176,7 +190,8 @@ export function createPackageHandler(config: ReleaseConfig, ports: ReleasePorts)
       return {
         detail:
           `Built ${built.reference} (sha256:${built.digest.slice(0, 12)}…, from ` +
-          `${built.dockerfile === 'workspace' ? "the workspace's own Dockerfile" : 'the configured Dockerfile'}); ` +
+          `${built.dockerfile === 'workspace' ? "the workspace's own Dockerfile" : 'the configured Dockerfile'}` +
+          `${built.pushed ? ', pushed to its registry' : ''}); ` +
           `release run ${releaseRunId} queued to deploy it to ${target}.`,
       };
     },

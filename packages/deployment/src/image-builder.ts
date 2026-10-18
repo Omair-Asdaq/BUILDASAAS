@@ -25,6 +25,12 @@ export interface ImageBuildInput {
    * workspace, {@link DEFAULT_NODE_DOCKERFILE} is used.
    */
   dockerfile?: string;
+  /**
+   * Push the built image to the registry its tag names, so a target on another host can pull it. The
+   * image id is the config digest, which a push and a pull preserve, so the digest a release carries is
+   * still what the target's container reports. Absent, the image stays in this host's Docker.
+   */
+  push?: boolean;
 }
 
 export interface BuiltImage {
@@ -34,6 +40,8 @@ export interface BuiltImage {
   digest: string;
   /** Whether the workspace's own Dockerfile was used, or the configured or default one. */
   dockerfile: 'workspace' | 'configured';
+  /** Whether the image was pushed to its registry. */
+  pushed: boolean;
 }
 
 export interface ImageBuilder {
@@ -123,10 +131,20 @@ export class DockerImageBuilder implements ImageBuilder {
           `docker image inspect did not name the built image (exit ${String(inspected.exitCode)}): ${lastLine(inspected.stderr) || id}`,
         );
       }
+      if (input.push === true) {
+        // The build had no network; the push is the host daemon's, to the registry the tag names.
+        const pushed = await this.run([this.docker, 'push', input.tag]);
+        if (pushed.exitCode !== 0) {
+          throw new Error(
+            `docker push failed (exit ${String(pushed.exitCode)}): ${lastLine(pushed.stderr) || lastLine(pushed.stdout)}`,
+          );
+        }
+      }
       return {
         reference: input.tag,
         digest: id.replace(/^sha256:/, ''),
         dockerfile: own ? 'workspace' : 'configured',
+        pushed: input.push === true,
       };
     } finally {
       if (scratch !== undefined) {

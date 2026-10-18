@@ -44,7 +44,12 @@ describe('building an image from a workspace', () => {
     const docker = fakeDocker();
     const built = await new DockerImageBuilder({ run: docker.run }).build({ contextDir: dir, tag: 'buildasaas/app:run-1' });
 
-    expect(built).toEqual({ reference: 'buildasaas/app:run-1', digest: ID, dockerfile: 'configured' });
+    expect(built).toEqual({
+      reference: 'buildasaas/app:run-1',
+      digest: ID,
+      dockerfile: 'configured',
+      pushed: false,
+    });
     const build = docker.calls[0] ?? [];
     expect(build.slice(0, 6)).toEqual(['docker', 'build', '--network', 'none', '-t', 'buildasaas/app:run-1']);
     expect(build.at(-1)).toBe(dir);
@@ -52,6 +57,28 @@ describe('building an image from a workspace', () => {
     expect(build[build.indexOf('-f') + 1]?.startsWith(dir)).toBe(false);
     expect(docker.dockerfiles[0]).toBe(DEFAULT_NODE_DOCKERFILE);
     expect(docker.calls[1]).toEqual(['docker', 'image', 'inspect', '--format', '{{.Id}}', 'buildasaas/app:run-1']);
+    // Not asked to push, it never touches a registry.
+    expect(docker.calls).toHaveLength(2);
+  });
+
+  it('pushes the image to its registry when asked, after it is built and named', async () => {
+    const docker = fakeDocker();
+    const built = await new DockerImageBuilder({ run: docker.run }).build({
+      contextDir: workspace(),
+      tag: 'registry.local/app:run-2',
+      push: true,
+    });
+    expect(built.pushed).toBe(true);
+    expect(docker.calls.map((call) => call[1])).toEqual(['build', 'image', 'push']);
+    expect(docker.calls[2]).toEqual(['docker', 'push', 'registry.local/app:run-2']);
+
+    const refused = (argv: readonly string[]): Promise<CommandResult> =>
+      argv[1] === 'push'
+        ? Promise.resolve({ exitCode: 1, stdout: '', stderr: 'denied: requested access to the resource is denied\n' })
+        : docker.run(argv);
+    await expect(
+      new DockerImageBuilder({ run: refused }).build({ contextDir: workspace(), tag: 'registry.local/app:x', push: true }),
+    ).rejects.toThrow('docker push failed (exit 1): denied: requested access to the resource is denied');
   });
 
   it("uses the workspace's own Dockerfile, or the configured one", async () => {

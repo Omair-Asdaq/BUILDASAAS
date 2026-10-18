@@ -2,8 +2,15 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { Tracer } from '@buildasaas/observability';
+import {
+  InMemoryDeploymentStore,
+  SimulatedDeploymentProvider,
+  createDeploymentHandler,
+} from '@buildasaas/deployment';
 import type { ImageBuildInput } from '@buildasaas/deployment';
+import { Tracer } from '@buildasaas/observability';
+import { PolicyEngine } from '@buildasaas/policy';
+import { InMemoryEventSink } from '@buildasaas/runtime';
 import type { RunRequest, StageContext, StageOutcome } from '@buildasaas/runtime';
 import { afterAll, describe, expect, it } from 'vitest';
 
@@ -44,7 +51,12 @@ function harness(events: { type: string; payload: unknown }[], fail?: Error) {
       build: (input) => {
         builds.push(input);
         return fail === undefined
-          ? Promise.resolve({ reference: input.tag, digest: DIGEST, dockerfile: 'configured' as const })
+          ? Promise.resolve({
+              reference: input.tag,
+              digest: DIGEST,
+              dockerfile: 'configured' as const,
+              pushed: input.push === true,
+            })
           : Promise.reject(fail);
       },
     },
@@ -104,6 +116,50 @@ describe('releasing a reviewed build', () => {
     expect(PACKAGE_STAGE_SPEC).toMatchObject({ key: 'package', action: 'package', retrySafe: true });
   });
 
+  it('queues a stage the deployment handler deploys, once an operator approves it', async () => {
+    const { queued, handler } = harness(REVIEWED);
+    await handler.run(context('build-1'));
+    const { request } = queued[1]?.input as { request: RunRequest };
+    const stage = request.stages[0];
+    if (stage === undefined) {
+      throw new Error('the release run has no stage');
+    }
+
+    // The deployment's own boundary, as the worker registers it: a human-only policy on `deploy`.
+    let approved = false;
+    const raised: string[][] = [];
+    const deploy = createDeploymentHandler(
+      {
+        provider: new SimulatedDeploymentProvider(),
+        policy: new PolicyEngine({ allowedActions: ['deploy'], breakers: { humanOnly: true } }),
+        store: new InMemoryDeploymentStore(),
+        events: new InMemoryEventSink(),
+        environments: () => Promise.resolve(['staging']),
+        resolveProvenance: (id) => Promise.resolve(id === 'prov-1' ? 'trusted' : null),
+        approvals: () => Promise.resolve({ approved, by: approved ? 'ops' : null }),
+      },
+      {
+        actor: 'deployer',
+        provenanceId: 'prov-1',
+        approvals: {
+          raise: (input) => {
+            raised.push(input.operations);
+            approved = true;
+            return Promise.resolve({ record: { outcome: 'approved' as const } });
+          },
+        },
+      },
+    );
+    const result = await deploy.run({
+      ...context(request.runId),
+      stageKey: stage.key,
+      params: stage.params ?? {},
+    });
+
+    expect(raised).toEqual([['deploy web to staging']]);
+    expect(result.detail).toMatch(/succeeded/);
+  });
+
   it('refuses a run whose review did not succeed, and builds nothing', async () => {
     const { builds, queued, handler } = harness([{ type: 'stage.failed', payload: { runId: 'build-2', key: 'review' } }]);
     const refused = await handler.run(context('build-2')).catch((error: unknown) => error);
@@ -147,5 +203,17 @@ describe('release configuration', () => {
     expect(() => loadReleaseConfig({ ...base, RELEASE_DOCKERFILE: join(scratch, 'missing') })).toThrow(/names no file/);
     expect(() => loadReleaseConfig({ ...base, RELEASE_ENVIRONMENT: 'moon' })).toThrow(/RELEASE_ENVIRONMENT must be one of/);
     expect(() => loadReleaseConfig({ ...base, RELEASE_IMAGE_REPOSITORY: 'Not Valid' })).toThrow(/not a valid repository/);
+  });
+
+  it('pushes only when asked, and only to a named registry or namespace', () => {
+    const base = { RELEASE_PROJECT_ID: 'p', RELEASE_SERVICE: 'web' };
+    expect(loadReleaseConfig(base)?.push).toBeUndefined();
+    expect(
+      loadReleaseConfig({ ...base, RELEASE_PUSH: '1', RELEASE_IMAGE_REPOSITORY: 'registry.local/app' })?.push,
+    ).toBe(true);
+    expect(() => loadReleaseConfig({ ...base, RELEASE_PUSH: '1', RELEASE_IMAGE_REPOSITORY: 'app' })).toThrow(
+      /needs RELEASE_IMAGE_REPOSITORY to name a registry/,
+    );
+    expect(() => loadReleaseConfig({ ...base, RELEASE_PUSH: 'yes' })).toThrow(/RELEASE_PUSH must be 0 or 1/);
   });
 });

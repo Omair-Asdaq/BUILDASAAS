@@ -98,12 +98,29 @@ pnpm serve:smoke    # boot both, run one request end to end with no model call, 
 and recorded its events (`scripts/serve.mjs`). The worker schedules its maintenance, reconciliation and
 remediation sweeps on boot, so run the smoke against a database you can spare, not one holding work.
 
+From the console, one run can carry a product from research to a running release:
+
+1. **Research** (`New run` → research): sources are read where robots.txt allows, evidence is kept only
+   when it quotes the page, and problems are ranked. With "Draft a build specification", the top problem
+   becomes a brief whose every requirement cites verified evidence, and it waits in Approvals.
+2. **Build**: an approved brief starts run `build-<research run>` through the agent path (plan, QA, code
+   with revisions, sandboxed tests, independent review), with the repository's stated rules guarding the
+   brief. A task can also be submitted directly (`New run` → task).
+3. **Release** (`RELEASE_PROJECT_ID`, [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) §7.3): a reviewed build is
+   built into an image with no network and queued as `release-<build run>`; the deployment needs its own
+   policy, approval and verification.
+4. **Maintain**: an alert queues a repair run through the same agent path, and a later sweep settles it.
+
+Each run's page shows its timeline, what it spent by stage and by specialist, the parts of its brief the
+rules guard declined, and the research, build and release runs it is linked to.
+
 Workspace layout:
 
 - `apps/` — `orchestrator` (control-loop driver), `worker` (BullMQ worker host), `api` (the
   operator's HTTP control plane: runs, approvals, kill switch, alerts, live event stream — `docs/API.md`),
-  `control-ui` (the operator's console over `api`: runs and their timelines, the approvals inbox, the kill
-  switch, alerts, and live updates — `pnpm --filter @buildasaas/control-ui dev`, proxying `/api`).
+  `control-ui` (the operator's console over `api`: runs and their timelines with cost and declines, the
+  approvals inbox, the kill switch, alerts, and live updates — `pnpm --filter @buildasaas/control-ui dev`,
+  proxying `/api`).
 - `packages/` — `shared-types`, `contracts` (the zod wire contract shared by `api` and `control-ui`), `workflow`, `model-gateway`, `memory`, `policy`,
   `sandbox`, `observability`, `agent-runtime`, `approvals`, `evaluation`, `runtime`,
   `research`, `concepts`, `spec`, `architecture`, `implementation`, `verification`,
