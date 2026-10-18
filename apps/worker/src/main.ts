@@ -47,6 +47,7 @@ import type { BuildQueue, ResearchWorkerConfig } from './research-path.js';
 import { coveringApproval } from './approval-covers.js';
 import { DEFAULT_APPROVAL_TIMEOUT_MS, DurableApprovalHandoff } from './approval-handoff.js';
 import { buildProcessor, eventLogAlertSink } from './index.js';
+import { WebhookNotifier, breakerTripAlert, loadNotifyConfig, notifyingSink } from './notifier.js';
 import { KILL_SWITCH_REFRESH_MS, KillSwitchSnapshot } from './kill-switches.js';
 import { loadStageHandlers } from './handlers.js';
 import { MAINTENANCE_JOB, runScheduledMaintenance, scheduleMaintenance } from './maintenance.js';
@@ -156,11 +157,18 @@ export async function bootstrapWorker(
     // One governor for both the remediation knowledge sink and the maintenance sweep.
     const knowledge = new MemoryGovernor({ store: new PostgresKnowledgeStore(pool) });
 
+    // What a human must see — a raised approval, an alert — is recorded on the event log and, where a
+    // webhook is configured, also posted to a channel someone watches (R26, R39/R40).
+    const notifyConfig = loadNotifyConfig(env);
+    const watched =
+      notifyConfig === undefined ? eventLog : notifyingSink(eventLog, new WebhookNotifier(notifyConfig));
+    const alertSink = eventLogAlertSink(watched);
+
     // Human decisions go through the durable inbox the operator console reads: a gate writes a
     // pending approval row, announces it on the event log and waits for the decision.
     const handoff = new DurableApprovalHandoff({
       records: approvalStore,
-      announce: eventLog,
+      announce: watched,
       timeoutMs: readApprovalTimeoutMs(env),
     });
 
@@ -260,7 +268,7 @@ export async function bootstrapWorker(
       effects,
       runs,
       handlers,
-      alerts: eventLogAlertSink(eventLog),
+      alerts: alertSink,
       // Resolved, never declared: a stage's `trusted` claim is substantiated against the provenance
       // table, so an unsubstantiated claim reads as untrusted and a live-system action is refused
       // (R18–R20). Required on the executor, so the running system cannot omit it.
@@ -323,6 +331,9 @@ export async function bootstrapWorker(
       buildProcessor(executor, namedJobs, { beforeRun: () => liveSwitches.refresh() }),
       {
         queueName,
+        // A job name failing over and over is held by the breaker; the trip is an alert, so it reaches
+        // the log, the remediation loop and the watched channel instead of only the queue's state.
+        breaker: { onTrip: (trip) => alertSink.raise(breakerTripAlert(trip)) },
       },
     );
     cleanups.push(() => worker.close());

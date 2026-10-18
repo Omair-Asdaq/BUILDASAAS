@@ -486,7 +486,9 @@ consulted** by `decide()` (`packages/policy/src/engine.ts:77`) — the policy de
   `DATABASE_URL`) reads a real `alert.raised` row, rolls back through the real `DeploymentService` against
   real Postgres, and asserts the new `rolled_back` record, its `rollback_of`, the `remediation.*` events
   and the knowledge row.
-  **Still open:** there is no notification channel a human actually watches, and no run has been driven by
+  **Still open:** a channel exists but is the operator's to configure: with `NOTIFY_WEBHOOK_URL` the worker posts every
+  recorded `approval.raised` and `alert.raised` (a tripped worker breaker included) to a Slack-compatible
+  webhook (`apps/worker/src/notifier.ts`, proof `notifier.test.ts`); nothing proves anyone reads it, and no run has been driven by
   a machine-generated alert outside a test — the loop is proven against seeded state, not a real incident.
 
 ### R27 — Automate the manual deploy steps, in order · medium · [book]
@@ -646,8 +648,10 @@ consulted** by `decide()` (`packages/policy/src/engine.ts:77`) — the policy de
 - **Mitigated?** **Partially** (2026-10-03): the rules have a reader at last. `AlertSink`
   (`packages/observability/src/alerts.ts`) is called once per fired alert at the end of every run
   (`RunExecutor.raiseAlerts`), and `apps/worker`'s `eventLogAlertSink` records each as `alert.raised`.
-  What is still missing is the part this risk is really about: nobody has *reviewed* the rules, and
-  there is no notification channel — an alert is now durable, not delivered.
+  What is still missing is the part this risk is really about: nobody has *reviewed* the rules. Delivery
+  exists since 2026-10-19 where it is configured — `NOTIFY_WEBHOOK_URL` posts each recorded alert to a
+  webhook (`apps/worker/src/notifier.ts`) — and the worker's consecutive-failure breaker now raises its
+  trip as an `alert.raised` (`worker.breaker_tripped`) instead of reporting to no one.
 
 ### R40 — Telemetry without a reader is not monitoring · medium · [book]
 - **Evidence:** `Worse, the way the breach was detected was not an internal monitoring control, but was far more likely someone outside of the organization` — DevOps ch.37 part 7
@@ -662,7 +666,9 @@ consulted** by `decide()` (`packages/policy/src/engine.ts:77`) — the policy de
   `apps/worker/src/remediation-job.ts`) reads the log, decides, acts and records what it did as an
   auditable event and as knowledge. **Proof:** `packages/operations/src/remediation.test.ts`,
   `apps/worker/src/remediation-job.test.ts` and the gated `apps/worker/src/remediation.integration.test.ts`.
-  **Still open:** no channel a human actually watches, and no scheduled *review* of the rules themselves —
+  **Still open:** a channel exists but is the operator's to configure: with `NOTIFY_WEBHOOK_URL` the worker posts every
+  recorded `approval.raised` and `alert.raised` (a tripped worker breaker included) to a Slack-compatible
+  webhook (`apps/worker/src/notifier.ts`, proof `notifier.test.ts`); nothing proves anyone reads it, and no scheduled *review* of the rules themselves —
   the loop triages each alert, which is not the same thing as someone reading the register, and it only
   reads what its own diagnosis rules match (an unmatched alert becomes a recorded recommendation).
 

@@ -107,7 +107,8 @@ verified. `rollback` is a `live-system` action in policy, so it needs its own au
   `packages/operations/src/remediation.ts`), so an alert is read and a **rollback can be attempted** —
   but only when the loop's own action is allowlisted, the kill switch is off, the breaker is closed, and
   a recorded approval names both the alert and the operation. Nothing here *proves* an operator sees the
-  alert: there is still no notification channel (R26, R40 partially closed; see `docs/SYSTEM-RISKS.md`).
+  alert: `NOTIFY_WEBHOOK_URL` posts each alert to a webhook, but whether anyone reads it is the
+  deployment's to arrange (R26, R40 partially closed; see `docs/SYSTEM-RISKS.md`).
 - **No feature-toggle system.** R30 is answered by reusing the existing kill switch: a kill switch
   scoped to product or global makes the policy decision a denial before the provider is reached.
 - **No canary or progressive rollout.** `strategy` is recorded from the release plan and never
