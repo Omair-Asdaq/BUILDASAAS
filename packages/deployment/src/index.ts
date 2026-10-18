@@ -12,3 +12,4 @@ export * from './in-memory-store.js';
 export * from './simulated-provider.js';
 export * from './config.js';
 export * from './handler.js';
+export * from './image-builder.js';

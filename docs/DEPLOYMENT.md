@@ -193,6 +193,42 @@ RELEASE_IMAGE=<previous-image> docker compose -f "$DEPLOYMENT_COMPOSE_FILE" \
 docker compose -f "$DEPLOYMENT_COMPOSE_FILE" -p "$DEPLOYMENT_COMPOSE_PROJECT" down -v --remove-orphans
 ```
 
+### 7.3 From a build to a release
+
+A reviewed build becomes a running service without anyone copying files by hand, and without the build
+gaining any authority to deploy:
+
+1. **The build asks to be released.** A build run carries a fifth stage, `package`, after `review`: the
+   console adds it when "Release it after the review passes" is ticked (`agentPathStages(task, { release:
+   true })`), and every build an approved research scope starts carries it where the worker releases.
+2. **Only a reviewed build is packaged.** The `package` stage (`apps/worker/src/release.ts`) reads the
+   run's own event log and refuses unless its `review` stage succeeded. That record is the release's
+   `verification`, consumed rather than re-run.
+3. **The image is built offline.** `DockerImageBuilder` (`packages/deployment/src/image-builder.ts`) runs
+   `docker build --network none` on the run's workspace, using the workspace's own `Dockerfile` or
+   `RELEASE_DOCKERFILE` or the default Node image, written **outside** the workspace so the reviewed tree
+   is the build context unchanged. The tag is `<RELEASE_IMAGE_REPOSITORY>:<build run id>` and the digest is
+   the image id: the two things the Compose provider checks a running container against.
+4. **A release run asks to deploy it.** The stage queues run `release-<build run id>` (a fixed id, so a
+   redelivered stage cannot queue a second deployment) with one stage whose action is `request_deploy`:
+   a request, not a deploy. Its handler is the ordinary deployment stage, so `DeploymentService` asks the
+   four authorization questions on `deploy` — policy, the environment authority, a recorded approval,
+   substantiated trust — then verifies the running release and keeps the record a rollback returns to.
+
+| Variable | Meaning |
+|---|---|
+| `RELEASE_PROJECT_ID` | the deployment project builds are released to; unset, no `package` stage is registered |
+| `RELEASE_SERVICE` | the service in that project — required with the project |
+| `RELEASE_ENVIRONMENT` | `staging` by default; `DEPLOYMENT_ENVIRONMENTS` still decides whether it is allowed |
+| `RELEASE_IMAGE_REPOSITORY` | the repository images are tagged in; default `buildasaas/app` |
+| `RELEASE_DOCKERFILE` | a Dockerfile for workspaces that bring none; read at boot, a missing file is refused |
+
+The worker refuses to boot with `RELEASE_PROJECT_ID` but without `DEPLOYMENT_PROVIDER` and
+`AGENT_PATH_ROOT`. The policy must allow `package` and `request_deploy` as well as `deploy`.
+
+What this is not: the image lives in the worker host's Docker and is never pushed, so the Compose target
+must run on that same host. A remote target needs a registry push step, which does not exist yet.
+
 ## 8. Tests
 
 ```bash

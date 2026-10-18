@@ -76,8 +76,16 @@ export const AgentTaskSchema = z.string().trim().min(10).max(20_000);
  * to run on a redelivered job). Keys, actions, resources and `retrySafe` mirror the runtime's
  * `AGENT_PATH_STAGE_SPECS`: `code` may already have written files, so it is the one stage that is not
  * retry-safe.
+ *
+ * With `release`, a fifth stage, `package`, follows the review: a worker configured to release builds
+ * (`RELEASE_PROJECT_ID`) builds the reviewed workspace into an image and queues a release run that asks the
+ * deployment subsystem to deploy it. A worker that does not release has no handler for it, so the run fails
+ * there rather than pretending to ship.
  */
-export function agentPathStages(task: string): z.infer<typeof StageSpecSchema>[] {
+export function agentPathStages(
+  task: string,
+  options: { release?: boolean } = {},
+): z.infer<typeof StageSpecSchema>[] {
   const spec = AgentTaskSchema.parse(task);
   return [
     { key: 'plan', action: 'read', resource: 'model:planner', retrySafe: true, params: { spec } },
@@ -96,6 +104,17 @@ export function agentPathStages(task: string): z.infer<typeof StageSpecSchema>[]
       retrySafe: true,
       params: { spec },
     },
+    ...(options.release === true
+      ? [
+          {
+            key: 'package',
+            action: 'package',
+            resource: 'image:workspace',
+            retrySafe: true,
+            params: { spec },
+          },
+        ]
+      : []),
   ];
 }
 

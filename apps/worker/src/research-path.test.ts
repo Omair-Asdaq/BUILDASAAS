@@ -413,6 +413,24 @@ describe('a build scope drafted from the research (Phase 4)', () => {
     expect(buildRunIdFor('run-b')).toBe('build-run-b');
   });
 
+  it('adds the release stage to the build where the worker releases builds', async () => {
+    const { calls, builds } = queue();
+    const handlers = createResearchHandlers(
+      { maxSources: 12 },
+      {
+        fetcher: fetcher(),
+        model: drafting(draft),
+        policy: allowWeb,
+        approvals: inbox('approved'),
+        builds,
+        buildStages: [{ key: 'package', action: 'package', resource: 'image:workspace', retrySafe: true }],
+      },
+    );
+    await specify(handlers, 'run-r');
+    const started = calls[1]?.input as { request: RunRequest };
+    expect(started.request.stages.map((stage) => stage.key)).toEqual(['plan', 'code', 'test', 'review', 'package']);
+  });
+
   it('starts no build when the scope is declined, or when no build queue is configured', async () => {
     const { calls, builds } = queue();
     const declined = createResearchHandlers(

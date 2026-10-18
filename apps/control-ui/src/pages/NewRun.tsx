@@ -77,6 +77,7 @@ export function NewRunPage(): ReactElement {
   const [geography, setGeography] = useState('');
   const [sourceLines, setSourceLines] = useState('');
   const [draftSpec, setDraftSpec] = useState(false);
+  const [release, setRelease] = useState(false);
   const [kind, setKind] = useState<string>('build');
   const [productId, setProductId] = useState('');
   const [stages, setStages] = useState(EXAMPLE_STAGES);
@@ -97,7 +98,7 @@ export function NewRunPage(): ReactElement {
         setProblem('Describe the task in at least 10 characters (at most 20,000).');
         return undefined;
       }
-      return agentPathStages(checked.data);
+      return agentPathStages(checked.data, { release });
     }
     if (mode === 'research') {
       const parsed = parseSourceLines(sourceLines);
@@ -209,6 +210,19 @@ export function NewRunPage(): ReactElement {
               Product id (optional)
               <input value={productId} onChange={(event) => setProductId(event.target.value)} />
             </label>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={release}
+                onChange={(event) => setRelease(event.target.checked)}
+              />
+              Release it after the review passes
+            </label>
+            <p className="muted">
+              Only a build whose review succeeded is packaged: the worker builds its workspace into an
+              image offline and queues a release run, and the deployment still needs its own policy,
+              approval and health check before anything runs.
+            </p>
           </>
         ) : mode === 'research' ? (
           <>

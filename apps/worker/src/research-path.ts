@@ -26,6 +26,7 @@ import type {
   RunRequest,
   StageContext,
   StageHandler,
+  StageSpec,
 } from '@buildasaas/runtime';
 import type { RunKind } from '@buildasaas/shared-types';
 
@@ -164,6 +165,8 @@ export interface ResearchPorts {
    * scope is recorded and no build starts.
    */
   builds?: BuildQueue;
+  /** Stages a started build carries after the agent path's four — the release stage, where configured. */
+  buildStages?: readonly StageSpec[];
 }
 
 /** The producer steps a build run needs: the intent row first (R55), then the immutable request. */
@@ -667,7 +670,7 @@ export function createResearchHandlers(
             runId: buildRunId,
             actor,
             kind: 'build',
-            stages: AGENT_PATH_STAGE_SPECS.map((stage) => ({
+            stages: [...AGENT_PATH_STAGE_SPECS, ...(ports.buildStages ?? [])].map((stage) => ({
               ...stage,
               params: { spec, researchRunId: context.runId },
             })),

@@ -1,8 +1,9 @@
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
   DeploymentService,
+  DockerImageBuilder,
   ENVIRONMENTS,
   createDeploymentProvider,
   deploymentStageHandlers,
@@ -27,7 +28,7 @@ import { Tracer, describeError } from '@buildasaas/observability';
 import { loadPolicyEngine } from '@buildasaas/policy';
 import { HttpSourceFetcher, PoliteFetcher } from '@buildasaas/research';
 import { RunExecutor } from '@buildasaas/runtime';
-import type { RunRequest, StageHandler } from '@buildasaas/runtime';
+import type { RunRequest, StageHandler, StageSpec } from '@buildasaas/runtime';
 import { BullMqEngine, WORKFLOW_QUEUE, createWorker, loadRedisUrl } from '@buildasaas/workflow';
 
 import {
@@ -36,8 +37,10 @@ import {
   defaultAgentPathPorts,
   loadAgentPathWorkerConfig,
   readList,
+  runWorkspaceSegment,
   validateAgentPathModelEnv,
 } from './agent-path.js';
+import { PACKAGE_STAGE, PACKAGE_STAGE_SPEC, createPackageHandler, loadReleaseConfig } from './release.js';
 import type { WorkerModelGateways } from './agent-path.js';
 import { createResearchHandlers, loadResearchConfig } from './research-path.js';
 import type { BuildQueue, ResearchWorkerConfig } from './research-path.js';
@@ -112,6 +115,12 @@ export async function bootstrapWorker(
   const deploymentConfig = loadDeploymentConfigIfConfigured(env);
   const agentPathConfig = loadAgentPathWorkerConfig(env);
   const researchConfig = loadResearchConfig(env);
+  const releaseConfig = loadReleaseConfig(env);
+  if (releaseConfig !== undefined && (deploymentConfig === undefined || agentPathConfig === undefined)) {
+    // A release builds an agent-path workspace and hands it to the deployment subsystem: without either,
+    // a `package` stage could do nothing but fail, so the combination is refused at boot.
+    throw new Error('RELEASE_PROJECT_ID needs both DEPLOYMENT_PROVIDER and AGENT_PATH_ROOT configured');
+  }
   if (agentPathConfig !== undefined || researchConfig !== undefined) {
     // The MODEL_*/REVIEW_MODEL_* group both paths call through is validated here too, so a malformed
     // group does not surface only after the pool is open.
@@ -205,7 +214,8 @@ export async function bootstrapWorker(
       request: (input) => runs.request(input),
       start: (input) => producer.start(input),
     };
-    // A build starts from an approved scope only where the agent path can run it.
+    // A build starts from an approved scope only where the agent path can run it, and is released where
+    // this worker releases builds.
     const research = buildResearchWiring(
       researchConfig,
       policy,
@@ -213,8 +223,28 @@ export async function bootstrapWorker(
       knowledge,
       handoff,
       agentPath === undefined ? undefined : runQueue,
+      releaseConfig === undefined ? [] : [PACKAGE_STAGE_SPEC],
     );
-    for (const [stage, handler] of [...Object.entries(agentPath ?? {}), ...Object.entries(research ?? {})]) {
+    // From a reviewed build to a release run (B3): the image is built offline from the run's workspace,
+    // and the deployment subsystem decides, deploys and verifies.
+    const release =
+      releaseConfig === undefined || agentPathConfig === undefined || deploymentConfig === undefined
+        ? undefined
+        : {
+            [PACKAGE_STAGE]: createPackageHandler(releaseConfig, {
+              builder: new DockerImageBuilder(),
+              workspaceOf: (runId) =>
+                join(agentPathConfig.root, 'runs', runWorkspaceSegment(runId), 'workspace'),
+              events: eventLog,
+              queue: runQueue,
+              actor: deploymentConfig.actor,
+            }),
+          };
+    for (const [stage, handler] of [
+      ...Object.entries(agentPath ?? {}),
+      ...Object.entries(research ?? {}),
+      ...Object.entries(release ?? {}),
+    ]) {
       if (Object.hasOwn(handlers, stage)) {
         throw new Error(
           `worker: stage '${stage}' is registered by more than one subsystem or handler module`,
@@ -392,6 +422,7 @@ function buildResearchWiring(
   knowledge: MemoryGovernor,
   approvals: DurableApprovalHandoff,
   builds: BuildQueue | undefined,
+  buildStages: readonly StageSpec[],
 ): Record<string, StageHandler> | undefined {
   if (config === undefined || gateways === undefined) {
     return undefined;
@@ -407,6 +438,7 @@ function buildResearchWiring(
     approvals,
     // An approved scope becomes a build run (Phase 4 → Phase 3), where the agent path can run one.
     ...(builds === undefined ? {} : { builds }),
+    ...(buildStages.length === 0 ? {} : { buildStages }),
   });
 }
 
