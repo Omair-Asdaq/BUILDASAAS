@@ -46,8 +46,8 @@ strong the outcome can be:
 7. Otherwise → `allow`
 
 The run executor asks those questions instead of stopping at them. With an inbox wired (the worker's
-`DurableApprovalHandoff`), a stage held at step 6 raises `run <id>: <action> on <resource> (stage
-<key>)` in Approvals with the policy's reason as evidence, waits, and on approval authorizes the stage
+`DurableApprovalHandoff`), a stage held at step 6 raises `<action> on <resource> (stage <key>)` for
+its run in Approvals with the policy's reason as evidence, waits, and on approval authorizes the stage
 again with `approved` on its context — so a kill switch engaged while it waited still refuses it. A
 denial makes the stage `denied` (the run fails); no decision in time leaves it `blocked` (the run is
 `unresolved`).

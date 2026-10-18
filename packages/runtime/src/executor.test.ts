@@ -143,7 +143,7 @@ describe('run executor', () => {
       {
         stageId: 'scaffold',
         gateKey: 'policy',
-        operations: ['run run-1: sandbox_exec on repo:x (stage scaffold)'],
+        operations: ['sandbox_exec on repo:x (stage scaffold)'],
         evidence: ["write action 'sandbox_exec' is at or above the approval threshold (write)"],
       },
     ]);

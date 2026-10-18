@@ -135,12 +135,13 @@ export class RunExecutor {
       let deniedBy: string | null = null;
       if (decision.result === 'require_approval' && this.deps.approvals !== undefined) {
         // The operation names exactly what approving does, so the inbox never asks a vaguer question
-        // than the one it answers; the same wording on a redelivery resumes the same pending row.
+        // than the one it answers; the same wording on a redelivery resumes the same pending row. The
+        // run is the approval's own field, so it is not repeated here.
         const raised = await this.deps.approvals.raise({
           runId: request.runId,
           stageId: spec.key,
           gateKey: 'policy',
-          operations: [`run ${request.runId}: ${spec.action} on ${spec.resource} (stage ${spec.key})`],
+          operations: [`${spec.action} on ${spec.resource} (stage ${spec.key})`],
           evidence: [decision.reason],
         });
         if (raised.record.outcome === 'approved') {
