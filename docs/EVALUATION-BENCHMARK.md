@@ -1426,6 +1426,35 @@ Nothing about C changed after these runs: the design is fixed from the first run
 - **The order:** repeat 0 of A, A-full, C and C-full, then repeat 1, then repeat 2; at most two passes at a
   time, each started detached. A provider that stops answering then leaves whole repeats of every arm.
 
+### `large-repo`: the final run, stopped by the provider in repeat 0 (2026-10-18)
+
+The final started at 09:47 UTC from `cb6bae5` as planned: repeat 0 of A and A-full together, then of C and
+C-full together. At about 11:30 UTC the model provider began refusing every call ("You have insufficient
+credits to make this request"). The chain was stopped by hand within minutes, so repeats 1 and 2 never started.
+A refused run is **unmeasured**, never a failure: it says nothing about the arm.
+
+| Arm | Runs measured (repeat 0) | Succeeded | Cost | Unmeasured |
+|---|---|---|---|---|
+| A | 7 of 7 | **0** | $0.381 | 0 |
+| A-full | 7 of 7 | **1** (`061`) | $0.550 | 0 |
+| C | 0 of 7 | - | - | 7: `060` was in progress when the provider stopped; nothing was recorded |
+| C-full | 1 of 7 (`060`, failed: 1 of 20 hidden tests) | **0** | $0.152 | 6: `061` stopped in its code stage, `062`, `065`, `066`, `067` at their first call, `068` never started |
+
+**The third criterion is undecided, not met and not missed:** no C run on the test split was measured, so C
+- A cannot be computed. What was measured, on one repeat:
+
+- **A solved none of the 7.** Its failures: three replies cut off at the token ceiling or with no change (the
+  coder said it needed files the fixed view did not show), and four candidates the hidden suite rejected
+  (17 of 17, 17 of 20, 17 of 18 and 1 of 20 tests failed).
+- **A-full solved 1 of the 7** (`061`). Three replies were cut off at the token ceiling, and three candidates
+  failed 1, 2 and 3 hidden tests. On one repeat the whole repository did better than the fixed view, and the
+  coder's token ceiling, shared by every arm, stopped three of its seven runs.
+- **C-full's one measured run** (`060`) failed the same hidden test A-full's did, at $0.152.
+
+Spend on the set, the dev pass included: about $1.58. To finish, the provider needs credit; the chain then
+resumes from repeat 0 of C and C-full (its A and A-full passes are complete), and the runs the provider refused
+are re-run, because they were never measured.
+
 ## Calibration: can this harness record a pass at all?
 
 A benchmark whose every number is 0 cannot say whether the pipeline is broken or the model is bad. The
