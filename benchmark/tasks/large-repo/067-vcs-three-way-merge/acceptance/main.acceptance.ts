@@ -1,3 +1,4 @@
+// Hidden acceptance test. Never shown to the agent.
 import { describe, expect, it } from 'vitest';
 import { GitError, abbreviate, mergeBases, runCli, writeTree } from '../snapshot/src/index.js';
 import type { Repository } from '../snapshot/src/index.js';

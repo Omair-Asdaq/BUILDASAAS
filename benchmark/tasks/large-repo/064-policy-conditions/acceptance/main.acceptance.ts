@@ -1,3 +1,4 @@
+// Hidden acceptance test. Never shown to the agent.
 import { describe, expect, it } from 'vitest';
 import { AuthzService, acme, exportPolicy } from '../snapshot/src/index.js';
 

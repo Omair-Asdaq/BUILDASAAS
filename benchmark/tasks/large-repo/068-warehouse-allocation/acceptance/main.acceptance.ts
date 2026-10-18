@@ -1,3 +1,4 @@
+// Hidden acceptance test. Never shown to the agent.
 import { describe, expect, it } from 'vitest';
 import { allocateAll, allocateOrder, availableToPromise, execute, pickList, reallocate, recordCount, startCount } from '../snapshot/src/index.js';
 import type { AllocationResult, Inventory } from '../snapshot/src/index.js';

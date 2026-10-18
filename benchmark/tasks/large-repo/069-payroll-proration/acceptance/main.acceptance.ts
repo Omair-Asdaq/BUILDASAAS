@@ -1,3 +1,4 @@
+// Hidden acceptance test. Never shown to the agent.
 import { describe, expect, it } from 'vitest';
 import { approveRun, computePayslip, createRun, isBalanced, journal, vacationBalance } from '../snapshot/src/index.js';
 import type { Payslip } from '../snapshot/src/index.js';
