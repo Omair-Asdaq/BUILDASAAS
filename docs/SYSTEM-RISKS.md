@@ -131,8 +131,8 @@ consulted** by `decide()` (`packages/policy/src/engine.ts:77`) — the policy de
   ways: revisions (`maxRevisions`, `AGENT_PATH_MAX_REVISIONS`, default 3, after which the run is handed
   to a human, never retried), decomposed steps (`MAX_WORK_STEPS` = 6, extra steps merged into the last),
   context rounds (`maxRounds` = 3), and spend (the per-route cost caps: a call the remaining budget cannot
-  afford ends the work as a budget stop with the best check-passing candidate reviewed, rather than at
-  the cap). **Proof:** `packages/runtime/src/agent-path.test.ts` ("records each rejected attempt as
+  afford ends the work as a budget stop, reviewing first a check-passing candidate no reviewer has seen,
+  rather than failing at the cap). **Proof:** `packages/runtime/src/agent-path.test.ts` ("records each rejected attempt as
   negative knowledge, then hands off unresolved"; "fails a run the budget stopped with nothing accepted,
   and names the cost cap") and `packages/runtime/src/work-breakdown.test.ts` ("merges the steps past the
   bound into the last one it keeps"). What stays open is the mesh: `progressHalted` has no caller, and
