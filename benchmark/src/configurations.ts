@@ -27,6 +27,11 @@ const A: Omit<ResolvedConfiguration, 'ablations' | 'log'> = {
   independentReviewer: false,
   governanceGate: false,
   qa: false,
+  decompose: false,
+  rulesGuard: false,
+  qaView: 'names',
+  qaTriage: false,
+  catchAllFilter: false,
   context: 'fixed',
 };
 
@@ -40,6 +45,11 @@ const C: Omit<ResolvedConfiguration, 'ablations' | 'log'> = {
   independentReviewer: true,
   governanceGate: true,
   qa: true,
+  decompose: true,
+  rulesGuard: true,
+  qaView: 'names',
+  qaTriage: true,
+  catchAllFilter: true,
   context: 'selected',
 };
 
@@ -65,7 +75,12 @@ function describe(config: Omit<ResolvedConfiguration, 'ablations' | 'log'>): str
   return (
     `configuration ${config.id}: ${config.agents} agents, verification ${config.verification}, ` +
     `memory ${config.memory ? 'on' : 'off'}, independent reviewer ${config.independentReviewer ? 'on' : 'off'}, ` +
-    `governance gate ${config.governanceGate ? 'on' : 'off'}, QA ${config.qa ? 'on' : 'off'}, context ${config.context}`
+    `governance gate ${config.governanceGate ? 'on' : 'off'}, QA ${config.qa ? 'on' : 'off'}, context ${config.context}` +
+    (config.verification === 'full'
+      ? `, decomposition ${config.decompose ? 'on' : 'off'}, rules guard ${config.rulesGuard ? 'on' : 'off'}, ` +
+        `QA shown as ${config.qaView}, QA triage ${config.qaTriage ? 'on' : 'off'}, ` +
+        `catch-all filter ${config.catchAllFilter ? 'on' : 'off'}`
+      : '')
   );
 }
 
@@ -121,6 +136,26 @@ export function resolveConfiguration(request: ResolveRequest): ResolvedConfigura
     if (ablation === 'no-governance-gate') {
       resolved.governanceGate = false;
       log.push('ablation applied: no-governance-gate (actions are executed without authorisation)');
+    }
+    if (ablation === 'no-decompose') {
+      resolved.decompose = false;
+      log.push('ablation applied: no-decompose (the planner writes prose; the coder makes the change in one reply)');
+    }
+    if (ablation === 'no-rules-guard') {
+      resolved.rulesGuard = false;
+      log.push("ablation applied: no-rules-guard (nothing of the brief is declined before planning)");
+    }
+    if (ablation === 'qa-file') {
+      resolved.qaView = 'file';
+      log.push("ablation applied: qa-file (the coder is shown the whole QA file, not its test names)");
+    }
+    if (ablation === 'no-qa-triage') {
+      resolved.qaTriage = false;
+      log.push('ablation applied: no-qa-triage (every QA failure counts, even one the unchanged code shares)');
+    }
+    if (ablation === 'no-catch-all-filter') {
+      resolved.catchAllFilter = false;
+      log.push('ablation applied: no-catch-all-filter (a block quoting only a catch-all sentence still blocks)');
     }
   }
 

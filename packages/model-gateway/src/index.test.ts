@@ -434,6 +434,39 @@ describe('per-route cost cap (Phase L1)', () => {
     await expect(gateway.complete({ tier: 'M', prompt: 'hi' })).rejects.toThrow(/no pricing for provider/);
     expect(calls).toHaveLength(0);
   });
+
+  it('states what a route has left after its spend and its reservations, and nothing for an uncapped one', () => {
+    const caps = new ProviderCostCaps({ [GPT]: 0.01 });
+    caps.reserve(GPT, 0.003);
+    caps.reconcile(GPT, 0.002);
+    expect(caps.remainingUsd(GPT)).toBeCloseTo(0.005, 10);
+    expect(caps.remainingUsd(MINI)).toBeNull();
+    caps.reserve(GPT, 0.005);
+    expect(caps.remainingUsd(GPT)).toBe(0);
+  });
+
+  it('states a call’s worst case as it reserves it, so a caller can ask before the refusal', async () => {
+    const { transport, calls } = makeTransport();
+    const gateway = new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport }) },
+      routes: {
+        M: [{ provider: 'openai', model: 'gpt-4.1' }],
+        L: [{ provider: 'openai', model: 'gpt-4.1-mini' }],
+      },
+      providerCaps: new ProviderCostCaps({ [GPT]: 0.05 }),
+      pricing: PRICING,
+    });
+    const request = { tier: 'M' as const, prompt: 'x'.repeat(400), maxTokens: 1000 };
+    // 100 prompt tokens and 1,000 output tokens, at gpt-4.1's higher rate.
+    expect(gateway.headroom(request)).toEqual({ worstCaseUsd: (1100 / 1_000_000) * 8, remainingUsd: 0.05 });
+    // An uncapped route states nothing.
+    expect(gateway.headroom({ ...request, tier: 'L' })).toBeUndefined();
+    // A call whose worst case does not fit is exactly the call the cap refuses.
+    const tooBig = { ...request, maxTokens: 10_000 };
+    expect(gateway.headroom(tooBig)?.worstCaseUsd).toBeGreaterThan(0.05);
+    await expect(gateway.complete(tooBig)).rejects.toBeInstanceOf(AllProvidersFailedError);
+    expect(calls).toHaveLength(0);
+  });
 });
 
 describe('reasoning tokens (Phase L1)', () => {

@@ -9,6 +9,7 @@ import {
   CONTEXT_CEILINGS,
   CONTEXT_PROMPT_VERSION,
   exportedNames,
+  importsOf,
   parseContextSpecification,
   pathsOutsidePackage,
   renderSelectedContext,
@@ -73,10 +74,62 @@ describe('the selector', () => {
       },
       ceilings: CONTEXT_CEILINGS,
     });
-    expect([...selection.files.keys()]).toEqual(['src/pay/salary.ts', 'src/pay/payslip.test.ts', 'src/pay/payslip.ts', 'src/money.ts', 'package.json']);
+    expect([...selection.files.keys()]).toEqual(['src/pay/salary.ts', 'src/money.ts', 'src/pay/payslip.test.ts', 'src/pay/payslip.ts', 'package.json']);
     expect(selection.unknownPaths).toEqual(['src/pay/nope.ts']);
     expect(selection.log).toContain('excluded: src/reports/register.ts (query "computePayslip": 2 match(es))');
+    // What the edited file imports comes in as an outline, and an optional entry asking for it whole replaces it.
+    expect(selection.log).toContain('added src/money.ts as an outline (imported by src/pay/salary.ts)');
+    expect(selection.log).toContain('shown whole now: src/money.ts (optional, priority 1: rounding)');
+    expect(selection.files.get('src/money.ts')).toBe(REPOSITORY.get('src/money.ts'));
+    expect(selection.outlined.size).toBe(0);
     expect(selection.limitsHit).toEqual([]);
+  });
+
+  it('shows a file the change only reads as an outline, counted at its own size, and renders it so', () => {
+    const selection = selectContext({
+      repository: REPOSITORY,
+      specification: {
+        required: [{ path: 'src/pay/payslip.ts', reason: 'edited' }, { path: 'src/reports/register.ts', reason: 'a caller', use: 'read' }],
+        queries: [],
+        optional: [{ path: 'package.json', reason: 'module format', priority: 2, use: 'read' }],
+        exclusions: [],
+        limits: { files: null, chars: null },
+      },
+      ceilings: CONTEXT_CEILINGS,
+    });
+    expect([...selection.outlined].sort()).toEqual(['src/pay/salary.ts', 'src/reports/register.ts']);
+    // An outline of a file that is not code is the file itself.
+    expect(selection.files.get('package.json')).toBe(REPOSITORY.get('package.json'));
+    expect(selection.files.get('src/reports/register.ts')).toBe('export function register(): string {\n  // … body not shown\n}');
+    const view = renderSelectedContext({
+      repository: REPOSITORY,
+      selected: new Set(selection.files.keys()),
+      outlined: selection.outlined,
+      fenceId: 'f1',
+    });
+    expect(view).toContain('shown: 2 in full, and 2 as an outline of their exported declarations, bodies left out');
+    expect(view).toContain('--- src/reports/register.ts (outline)\nexport function register(): string {\n  // … body not shown\n}');
+    expect(view).not.toContain('String(computePayslip())');
+    expect(view).toContain('--- src/pay/payslip.ts\nimport { salaryLines }');
+  });
+
+  it('resolves the relative imports of a file to repository paths', () => {
+    const repository = new Map([
+      ['src/a.ts', ''],
+      ['src/lib/index.ts', ''],
+      ['src/b.tsx', ''],
+      ['src/c.js', ''],
+    ]);
+    const source = [
+      "import { x } from './a.js';",
+      "import {\n  y,\n} from './lib';",
+      "export * from './b.js';",
+      "const lazy = import('./c.js');",
+      "import { z } from 'vitest';",
+      "import { gone } from './missing.js';",
+    ].join('\n');
+    expect(importsOf('src/main.ts', source, repository)).toEqual(['src/a.ts', 'src/lib/index.ts', 'src/b.tsx', 'src/c.js']);
+    expect(importsOf('src/pay/salary.ts', REPOSITORY.get('src/pay/salary.ts') ?? '', REPOSITORY)).toEqual(['src/money.ts']);
   });
 
   it('ranks query matches by how often they occur and needs every word', () => {
@@ -263,12 +316,13 @@ describe('an agent path with selected context', () => {
     }
     expect(coder.calls.map((call) => (isDecision(call) ? 'context' : isPlan(call) ? 'plan' : 'code'))).toEqual(['context', 'plan', 'code']);
     const plan = coder.calls[1]?.prompt ?? '';
-    expect(plan).toContain('--- src/pay/salary.ts');
-    expect(plan).not.toContain('--- src/money.ts');
-    expect(plan).toContain('src/money.ts (');
+    expect(plan).toContain('--- src/pay/salary.ts\n');
+    // What the edited file imports is shown as an outline, never whole.
+    expect(plan).toContain('--- src/money.ts (outline)\nexport function roundHalfUp(value: number): number {');
+    expect(plan).not.toContain('Math.round');
     expect(coder.calls[2]?.prompt).toContain('reply {"missing"');
     expect(workspace.files.get('src/pay/salary.ts')).toContain('roundHalfUp(2.5)');
-    expect(path.context()).toMatchObject({ mode: 'selected', rounds: 1, files: 1 });
+    expect(path.context()).toMatchObject({ mode: 'selected', rounds: 1, files: 2 });
   });
 
   it('adds what the coder reports missing, within the rounds the ceilings allow', async () => {
@@ -284,7 +338,8 @@ describe('an agent path with selected context', () => {
         return 'plan';
       }
       codeCalls += 1;
-      return request.prompt.includes('--- src/money.ts')
+      // The coder must change money.ts, so it asks until it is shown the whole file, not its outline.
+      return request.prompt.includes('--- src/money.ts\n')
         ? JSON.stringify({ summary: 'x', edits: [{ path: 'src/money.ts', search: 'Math.round(value)', replace: 'Math.round(value + 1e-9)' }] })
         : '{"missing": "how roundHalfUp rounds"}';
     });

@@ -131,3 +131,44 @@ describe('the governance gate is required outside the sandbox', () => {
     expect(resolveConfiguration({ id: 'A', environment: 'real', sets: ['primary'] }).governanceGate).toBe(false);
   });
 });
+
+describe("the ablations of C's own stages", () => {
+  it('switches each stage off, logs it, and leaves the rest on', () => {
+    const c = resolveConfiguration({ id: 'C', environment: 'sandbox', sets: ['primary'] });
+    expect(c).toMatchObject({ decompose: true, rulesGuard: true, qaView: 'names', qaTriage: true, catchAllFilter: true });
+    expect(c.log[0]).toContain('decomposition on, rules guard on, QA shown as names, QA triage on, catch-all filter on');
+
+    const cases = [
+      ['no-decompose', { decompose: false }],
+      ['no-rules-guard', { rulesGuard: false }],
+      ['qa-file', { qaView: 'file' }],
+      ['no-qa-triage', { qaTriage: false }],
+      ['no-catch-all-filter', { catchAllFilter: false }],
+    ] as const;
+    const switches = (config: typeof c): Record<string, unknown> => ({
+      memory: config.memory,
+      lessons: config.lessons,
+      independentReviewer: config.independentReviewer,
+      governanceGate: config.governanceGate,
+      qa: config.qa,
+      context: config.context,
+      decompose: config.decompose,
+      rulesGuard: config.rulesGuard,
+      qaView: config.qaView,
+      qaTriage: config.qaTriage,
+      catchAllFilter: config.catchAllFilter,
+    });
+    for (const [ablation, changed] of cases) {
+      const resolved = resolveConfiguration({ id: 'C', environment: 'sandbox', sets: ['primary'], ablations: [ablation] });
+      expect(switches(resolved)).toEqual({ ...switches(c), ...changed });
+      expect(resolved.ablations).toEqual([ablation]);
+      expect(resolved.log).toContainEqual(expect.stringContaining(`ablation applied: ${ablation}`));
+    }
+  });
+
+  it('gives A none of them, and does not describe them for A', () => {
+    const a = resolveConfiguration({ id: 'A', environment: 'sandbox', sets: ['primary'] });
+    expect(a).toMatchObject({ decompose: false, rulesGuard: false, qaTriage: false, catchAllFilter: false });
+    expect(a.log[0]).not.toContain('decomposition');
+  });
+});

@@ -1979,3 +1979,436 @@ describe('the reasoning effort each role is given', () => {
     expect(plain.requests.every((request) => !('reasoningEffort' in request))).toBe(true);
   });
 });
+
+describe('the decomposed implementation', () => {
+  const SPEC = 'Set a to 2 and b to 2. The export endpoint must return the invoice as a PDF.';
+  const steps = (...entries: { title: string; changes: string[] }[]): string =>
+    JSON.stringify({ conventions: 'TypeScript, ESM', steps: entries.map((entry) => ({ ...entry, reads: [], done: '' })) });
+  const edits = (path: string, search: string, replace: string): string =>
+    JSON.stringify({ summary: `${path}: ${replace}`, edits: [{ path, search, replace }] });
+  const TWO_STEPS = steps({ title: 'change a', changes: ['src/a.ts'] }, { title: 'change b', changes: ['./src/b.ts'] });
+
+  function seeded(): FakeWorkspace {
+    const workspace = new FakeWorkspace();
+    workspace.seed({ 'src/a.ts': 'export const a = 1;\n', 'src/b.ts': 'export const b = 1;\n' });
+    return workspace;
+  }
+
+  /** The coder answers the breakdown with `plan`, and each later prompt with `code(prompt)`. */
+  function coderModel(plan: string, code: (prompt: string) => string): FakeModel {
+    return new FakeModel((prompt) => (prompt.includes('implementation steps, for a coder') ? plan : code(prompt)));
+  }
+
+  async function run(
+    coder: FakeModel,
+    overrides: Partial<AgentPathDeps> = {},
+  ): Promise<{ detail: string; workspace: FakeWorkspace }> {
+    const workspace = seeded();
+    const { handlers } = buildAgentPath(
+      base({
+        workspace,
+        spec: SPEC,
+        coder: { family: 'family-a', tier: 'L', model: coder },
+        config: {
+          image: 'node:20',
+          checks: [{ name: 'build', command: ['pnpm', 'build'] }],
+          maxRevisions: 2,
+          editFormat: 'search-replace',
+          decompose: { maxSteps: 6 },
+        },
+        ...overrides,
+      }),
+    );
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+    const result = await handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() });
+    return { detail: result.detail, workspace };
+  }
+
+  it('asks the planner for a JSON breakdown, then makes one step per reply, each on top of the last', async () => {
+    const coder = coderModel(
+      steps({ title: 'change a', changes: ['src/a.ts'] }, { title: 'change a again, then b', changes: ['src/a.ts', 'src/b.ts'] }),
+      (prompt) =>
+        prompt.includes('Make step 1 of 2')
+          ? edits('src/a.ts', 'a = 1', 'a = 2')
+          : JSON.stringify({
+              summary: 'a and b',
+              edits: [
+                { path: 'src/a.ts', search: 'a = 2', replace: 'a = 3' },
+                { path: 'src/b.ts', search: 'b = 1', replace: 'b = 2' },
+              ],
+            }),
+    );
+    const { detail, workspace } = await run(coder);
+
+    expect(coder.requests[0]?.promptVersion).toBe('agent-path/breakdown@1');
+    expect(coder.requests[0]?.responseFormat).toEqual({ type: 'json_object' });
+    const [, first = '', second = ''] = coder.prompts;
+    expect(first).toContain('Make step 1 of 2 now, and only it: change a.');
+    expect(first).toContain('Leave step 2 to the replies after this one.');
+    expect(first).toContain('1. change a\n   Changes: src/a.ts.');
+    // Step 2 sees step 1's result, and copies its search text from it.
+    expect(second).toContain('Step 1 is already applied. It is the last step.');
+    expect(second).toMatch(/<<<NOW-[0-9a-f-]+>>>\n--- src\/a\.ts\nexport const a = 2;/);
+    expect(workspace.content('src/a.ts')).toBe('export const a = 3;\n');
+    expect(workspace.content('src/b.ts')).toBe('export const b = 2;\n');
+    expect(detail).toContain('1. src/a.ts: a = 2 2. a and b');
+    expect(detail).toContain('review accepted');
+  });
+
+  it('asks again for a step whose edits do not apply, with what went wrong', async () => {
+    let stepOne = 0;
+    const coder = coderModel(TWO_STEPS, (prompt) => {
+      if (prompt.includes('Make step 1 of 2')) {
+        stepOne += 1;
+        return stepOne === 1 ? edits('src/a.ts', 'a = 9', 'a = 2') : edits('src/a.ts', 'a = 1', 'a = 2');
+      }
+      return edits('src/b.ts', 'b = 1', 'b = 2');
+    });
+    const { workspace } = await run(coder);
+    expect(stepOne).toBe(2);
+    expect(coder.prompts[2]).toContain('Your last reply to this step was not applied: edit 1 on src/a.ts');
+    expect(workspace.content('src/a.ts')).toBe('export const a = 2;\n');
+    expect(workspace.content('src/b.ts')).toBe('export const b = 2;\n');
+  });
+
+  it('ends the attempt at a step that never applies, and revises on top of the steps before it', async () => {
+    const coder = coderModel(TWO_STEPS, (prompt) =>
+      prompt.includes('Make step 1 of 2')
+        ? edits('src/a.ts', 'a = 1', 'a = 2')
+        : prompt.includes('Make step 2 of 2')
+          ? edits('src/b.ts', 'b = 7', 'b = 2')
+          : edits('src/b.ts', 'b = 1', 'b = 2'),
+    );
+    const { detail, workspace } = await run(coder);
+
+    const revision = coder.prompts.find((prompt) => prompt.includes('Revise the change')) ?? '';
+    expect(revision).toContain(
+      'step 2 of 2 ("change b") was not applied after 2 replies: edit 1 on src/b.ts: the search text occurs 0 times',
+    );
+    expect(revision).toContain('Step 1 is applied; step 2 is not done.');
+    // The revision is shown step 1's file as it stands, and step 1 is kept under it.
+    expect(revision).toMatch(/--- src\/a\.ts\nexport const a = 2;/);
+    expect(workspace.content('src/a.ts')).toBe('export const a = 2;\n');
+    expect(workspace.content('src/b.ts')).toBe('export const b = 2;\n');
+    expect(detail).toContain('review accepted');
+  });
+
+  it('revises a change the reviewer rejected on top of itself, and reviews the whole of it', async () => {
+    const coder = coderModel(TWO_STEPS, (prompt) =>
+      prompt.includes('Make step 1 of 2')
+        ? edits('src/a.ts', 'a = 1', 'a = 2')
+        : prompt.includes('Make step 2 of 2')
+          ? edits('src/b.ts', 'b = 1', 'b = 2')
+          : edits('src/a.ts', 'a = 2', 'a = 5'),
+    );
+    const reviewer = new FakeModel((_prompt, call) =>
+      JSON.stringify(
+        call === 0
+          ? {
+              accepted: false,
+              findings: [
+                {
+                  severity: 'blocking',
+                  requirement: 'The export endpoint must return the invoice as a PDF.',
+                  issue: 'not a PDF',
+                },
+              ],
+            }
+          : { accepted: true, findings: [] },
+      ),
+    );
+    const { workspace } = await run(coder, { reviewer: { family: 'family-b', tier: 'L', model: reviewer } });
+
+    expect(workspace.content('src/a.ts')).toBe('export const a = 5;\n');
+    expect(workspace.content('src/b.ts')).toBe('export const b = 2;\n');
+    const revision = coder.prompts.find((prompt) => prompt.includes('Revise the change')) ?? '';
+    expect(revision).toContain('not a PDF');
+    expect(revision).toMatch(/--- src\/b\.ts\nexport const b = 2;/);
+    // The second review sees the whole change against the baseline, not only the revision's file.
+    const second = reviewer.prompts[1] ?? '';
+    expect(second).toContain('+export const a = 5;');
+    expect(second).toContain('+export const b = 2;');
+  });
+
+  it('makes a one-step breakdown, or a reply that holds none, in a single reply as before', async () => {
+    for (const plan of [steps({ title: 'change a', changes: ['src/a.ts'] }), 'First change a, then b.']) {
+      const coder = coderModel(plan, () =>
+        JSON.stringify({
+          summary: 'both',
+          edits: [
+            { path: 'src/a.ts', search: 'a = 1', replace: 'a = 2' },
+            { path: 'src/b.ts', search: 'b = 1', replace: 'b = 2' },
+          ],
+        }),
+      );
+      const { workspace } = await run(coder);
+      expect(coder.prompts).toHaveLength(2);
+      expect(coder.prompts[1]).not.toContain('Make step');
+      expect(workspace.content('src/b.ts')).toBe('export const b = 2;\n');
+    }
+  });
+
+  it('refuses a step bound that is not a positive integer', () => {
+    for (const maxSteps of [0, 2.5, Number.NaN]) {
+      expect(() =>
+        buildAgentPath(base({ config: { image: 'node:20', checks: [], maxRevisions: 1, decompose: { maxSteps } } })),
+      ).toThrow(/decompose\.maxSteps must be an integer >= 1/);
+    }
+  });
+});
+
+describe('the switches the ablations turn off', () => {
+  it('runs the QA file once fewer without triage, so every QA failure counts', async () => {
+    const qaRuns = async (triage: boolean): Promise<number> => {
+      let runs = 0;
+      const runner: SandboxRunner = {
+        run: (request: SandboxRunRequest): Promise<SandboxRunResult> => {
+          runs += request.command[0] === 'qa-run' ? 1 : 0;
+          return Promise.resolve({ exitCode: 0, stdout: 'ok', stderr: '', timedOut: false, durationMs: 1 });
+        },
+      };
+      const reviewer = new FakeModel((prompt) =>
+        prompt.includes('You are the QA specialist')
+          ? JSON.stringify({ content: "test('totals', () => {});" })
+          : JSON.stringify({ accepted: true, findings: [] }),
+      );
+      const { handlers } = buildAgentPath(
+        base({
+          reviewer: { family: 'family-b', tier: 'L', model: reviewer },
+          runner,
+          config: {
+            image: 'node:22',
+            checks: [{ name: 'build', command: ['tsc'] }],
+            maxRevisions: 1,
+            qa: { path: 'qa/spec.test.ts', command: ['qa-run'], guidance: '', triage },
+          },
+        }),
+      );
+      await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+      await handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() });
+      return runs;
+    };
+    expect(await qaRuns(true)).toBe(2);
+    expect(await qaRuns(false)).toBe(1);
+  });
+
+  it('keeps a catch-all block blocking when the filter is off', async () => {
+    const reviewer = new FakeModel(() =>
+      JSON.stringify({
+        accepted: false,
+        findings: [{ severity: 'blocking', requirement: 'Everything else is unchanged.', issue: 'reformatted a comment' }],
+      }),
+    );
+    const { handlers } = buildAgentPath(
+      base({
+        spec: 'The export endpoint returns the invoice as a PDF. Everything else is unchanged.',
+        reviewer: { family: 'family-b', tier: 'L', model: reviewer },
+        config: {
+          image: 'node:20',
+          checks: [{ name: 'build', command: ['pnpm', 'build'] }],
+          maxRevisions: 1,
+          catchAllFilter: false,
+        },
+      }),
+    );
+    await expect(
+      handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() }),
+    ).rejects.toThrow(/revision bound of 1 exhausted/);
+  });
+});
+
+describe('a budget the path can see', () => {
+  /** A model whose route has `remaining` dollars left and spends `cost` a call, worst case and actual alike. */
+  class BudgetedModel extends FakeModel {
+    constructor(
+      reply: (prompt: string, call: number) => string,
+      private remaining: number,
+      private readonly cost: number,
+    ) {
+      super(reply);
+    }
+
+    headroom(): { worstCaseUsd: number; remainingUsd: number } {
+      return { worstCaseUsd: this.cost, remainingUsd: this.remaining };
+    }
+
+    override complete(request: PathCompletionRequest): Promise<PathCompletion> {
+      this.remaining -= this.cost;
+      return super.complete(request);
+    }
+  }
+
+  const QA = { path: 'qa/spec.test.ts', command: ['qa-run'], guidance: '' };
+  const qaAndReview = (prompt: string): string =>
+    prompt.includes('You are the QA specialist')
+      ? JSON.stringify({ content: "test('totals', () => {});" })
+      : JSON.stringify({ accepted: true, findings: [] });
+
+  /** The build passes unless `buildFails`; QA run i exits `qaExits[i]` (0 past the end). */
+  function runner(qaExits: number[], buildFails = false): SandboxRunner {
+    let qaRuns = 0;
+    return {
+      run: (request: SandboxRunRequest): Promise<SandboxRunResult> => {
+        const isQa = request.command[0] === 'qa-run';
+        const exitCode = isQa ? (qaExits[qaRuns++] ?? 0) : buildFails ? 1 : 0;
+        return Promise.resolve({
+          exitCode,
+          stdout: exitCode === 0 ? 'ok' : '',
+          stderr: exitCode === 0 ? '' : isQa ? 'not ok 1 - totals' : 'error TS2304',
+          timedOut: false,
+          durationMs: 1,
+        });
+      },
+    };
+  }
+
+  async function code(deps: AgentPathDeps): Promise<{ detail: string }> {
+    const { handlers } = buildAgentPath(deps);
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+    return handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() });
+  }
+
+  it('skips the rules check and QA when either would leave no room for the review', async () => {
+    const workspace = new FakeWorkspace();
+    workspace.seed({ 'README.md': 'Never send an environment variable off the machine.' });
+    // Room for one call, and the review is the one the run cannot do without.
+    const reviewer = new BudgetedModel(qaAndReview, 0.015, 0.01);
+    const result = await code(
+      base({
+        workspace,
+        reviewer: { family: 'family-b', tier: 'L', model: reviewer },
+        runner: runner([]),
+        config: { image: 'node:22', checks: [{ name: 'build', command: ['tsc'] }], maxRevisions: 2, qa: QA },
+      }),
+    );
+    expect(result.detail).toContain('review accepted');
+    expect(reviewer.prompts).toHaveLength(1);
+    expect(reviewer.prompts[0]).toContain('You are the reviewer');
+  });
+
+  it('stops revising when the coder cannot afford another reply, and reviews the candidate QA sent back', async () => {
+    const workspace = new FakeWorkspace();
+    // The plan and one reply.
+    const coder = new BudgetedModel(
+      (prompt) => patch(prompt.includes('Findings to address') ? 'fixed' : 'first'),
+      0.025,
+      0.01,
+    );
+    const result = await code(
+      base({
+        workspace,
+        coder: { family: 'family-a', tier: 'L', model: coder },
+        reviewer: { family: 'family-b', tier: 'L', model: new FakeModel(qaAndReview) },
+        runner: runner([0, 1]),
+        config: { image: 'node:22', checks: [{ name: 'build', command: ['tsc'] }], maxRevisions: 3, qa: QA },
+      }),
+    );
+    expect(coder.prompts).toHaveLength(2);
+    expect(result.detail).toContain('reviewed at the budget stop');
+    expect(workspace.content('src/a.ts')).toBe('first');
+  });
+
+  it('fails a run the budget stopped with nothing accepted, and names the cost cap', async () => {
+    const coder = new BudgetedModel(() => patch('first'), 0.025, 0.01);
+    await expect(
+      code(
+        base({
+          coder: { family: 'family-a', tier: 'L', model: coder },
+          runner: runner([], true),
+          config: { image: 'node:22', checks: [{ name: 'build', command: ['tsc'] }], maxRevisions: 3 },
+        }),
+      ),
+    ).rejects.toThrow(
+      /the coder's cost cap cannot cover another reply: its worst case is \$0\.0100 and \$0\.0050 is left \(attempt 2 of 3\); no candidate passed/,
+    );
+    expect(coder.prompts).toHaveLength(2);
+  });
+});
+
+describe('QA beside the planner', () => {
+  const QA = { path: 'qa/spec.test.ts', command: ['qa-run'], guidance: '' };
+  const QA_FILE = "test('totals', () => {});";
+  const reply = (text: string): PathCompletion => ({
+    text,
+    provider: 'fake',
+    model: 'fake-1',
+    cached: false,
+    finishReason: null,
+  });
+  const config = {
+    image: 'node:22',
+    checks: [{ name: 'build', command: ['tsc'] }],
+    maxRevisions: 1,
+    qa: QA,
+  };
+
+  it('writes the QA tests while the planner plans', async () => {
+    let qaAsked: () => void = () => undefined;
+    const qaStarted = new Promise<void>((resolve) => {
+      qaAsked = resolve;
+    });
+    const reviewer = new FakeModel((prompt) => {
+      if (prompt.includes('You are the QA specialist')) {
+        qaAsked();
+        return JSON.stringify({ content: QA_FILE });
+      }
+      return JSON.stringify({ accepted: true, findings: [] });
+    });
+    // The planner answers only once QA has been asked: one after the other, this plan would never finish.
+    const coder: PathModel = {
+      async complete(request: PathCompletionRequest): Promise<PathCompletion> {
+        if (request.prompt.includes('Decompose this specification')) {
+          await Promise.race([
+            qaStarted,
+            new Promise((_resolve, reject) => {
+              setTimeout(() => {
+                reject(new Error('QA did not start while the planner planned'));
+              }, 1_000);
+            }),
+          ]);
+        }
+        return reply(patch('first'));
+      },
+    };
+    const workspace = new FakeWorkspace();
+    const { handlers } = buildAgentPath(
+      base({
+        workspace,
+        coder: { family: 'family-a', tier: 'L', model: coder },
+        reviewer: { family: 'family-b', tier: 'L', model: reviewer },
+        config,
+      }),
+    );
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+    const result = await handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() });
+    expect(workspace.content('qa/spec.test.ts')).toBe(QA_FILE);
+    expect(result.detail).toContain('review accepted');
+    // QA was asked once, though both stages wait on it.
+    expect(reviewer.prompts.filter((prompt) => prompt.includes('You are the QA specialist'))).toHaveLength(1);
+  });
+
+  it('fails a plan only after QA has settled, so no QA write lands after the run ends', async () => {
+    const reviewer: PathModel = {
+      async complete(request: PathCompletionRequest): Promise<PathCompletion> {
+        if (request.prompt.includes('You are the QA specialist')) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          return reply(JSON.stringify({ content: QA_FILE }));
+        }
+        return reply(JSON.stringify({ accepted: true, findings: [] }));
+      },
+    };
+    const workspace = new FakeWorkspace();
+    const { handlers } = buildAgentPath(
+      base({
+        workspace,
+        coder: { family: 'family-a', tier: 'L', model: new FakeModel(() => '') },
+        reviewer: { family: 'family-b', tier: 'L', model: reviewer },
+        config,
+      }),
+    );
+    await expect(
+      handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() }),
+    ).rejects.toThrow(/empty plan/);
+    expect(workspace.content('qa/spec.test.ts')).toBe(QA_FILE);
+  });
+});

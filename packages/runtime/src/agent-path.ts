@@ -20,8 +20,9 @@ import {
   selectContext,
 } from './context-selection.js';
 import type { ContextCeilings, ContextMode } from './context-selection.js';
+import { outline } from './outline.js';
 import { StageOutcome } from './stage-outcome.js';
-import type { Authorizer, StageHandler, StageSpec } from './types.js';
+import type { Authorizer, StageContext, StageHandler, StageSpec } from './types.js';
 import {
   EXISTING_BEHAVIOUR,
   failingTestNames,
@@ -34,6 +35,17 @@ import {
   wrongQaTests,
   type DeclinedPart,
 } from './verification.js';
+import {
+  REVISE_INSTRUCTION,
+  breakdownInstructions,
+  currentFiles,
+  parseWorkBreakdown,
+  renderBreakdown,
+  renderCurrentFiles,
+  stepInstruction,
+  stepRange,
+  type WorkBreakdown,
+} from './work-breakdown.js';
 
 /**
  * The real agent path — plan → code → test → review — on the existing `StageHandler` seam, so the
@@ -93,6 +105,11 @@ export interface PathCompletion {
 
 export interface PathModel {
   complete(request: PathCompletionRequest): Promise<PathCompletion>;
+  /**
+   * The call's worst-case cost against what the model's route may still spend, when the port knows it (a
+   * gateway with a cost cap); `undefined` otherwise. The path asks before a call it can do without.
+   */
+  headroom?(request: PathCompletionRequest): { worstCaseUsd: number; remainingUsd: number } | undefined;
 }
 
 /**
@@ -165,7 +182,13 @@ export interface ApprovalHandoff {
     operations: string[];
     evidence?: string[];
     timeoutMs?: number;
-  }): Promise<{ record: { outcome: 'approved' | 'denied' | 'edited' | 'escalated' } }>;
+  }): Promise<{
+    record: {
+      outcome: 'approved' | 'denied' | 'edited' | 'escalated';
+      /** Who decided, when the inbox records it. */
+      actor?: string | null;
+    };
+  }>;
 }
 
 export interface AgentPathCheck {
@@ -227,6 +250,18 @@ export interface AgentPathConfig {
    * a brief's unsafe change and the coder followed them, 3 runs of 3.
    */
   rulesGuard?: boolean;
+  /**
+   * The decomposed implementation: the planner returns a work breakdown of at most `maxSteps` steps, the
+   * coder makes one step per reply, each applied on top of the steps before it, and a revision continues
+   * from the last candidate instead of the baseline. A breakdown of one step, or a reply that holds none,
+   * runs the single reply as before. Absent: the single reply.
+   */
+  decompose?: { maxSteps: number };
+  /**
+   * A blocking finding that quotes only a catch-all sentence ("everything else is unchanged") is advisory
+   * when every check passed. On by default; `false` is the `no-catch-all-filter` ablation.
+   */
+  catchAllFilter?: boolean;
   /** The bounded revision loop's limit — a validated integer, never a literal in the loop. */
   maxRevisions: number;
 }
@@ -256,6 +291,11 @@ export interface AgentPathQa {
    * in 19 of 33 runs, A's (no QA file) in 4 of 33. A failing run's output still reaches the coder in full.
    */
   showToCoder?: 'names' | 'file';
+  /**
+   * QA triage: the QA file runs once on the unchanged code, and an "existing behaviour" test that fails
+   * there is not held against a candidate. On by default; `false` is the `no-qa-triage` ablation.
+   */
+  triage?: boolean;
 }
 
 /** How hard a reasoning model may think (`reasoning_effort`). */
@@ -426,6 +466,7 @@ export const AGENT_PATH_PROMPT_VERSIONS = {
   codeEdits: 'agent-path/code-edits@2',
   context: CONTEXT_PROMPT_VERSION,
   rules: 'agent-path/rules@1',
+  breakdown: 'agent-path/breakdown@1',
 } as const;
 const CODE_PROMPT_VERSION = AGENT_PATH_PROMPT_VERSIONS.code;
 const CODE_EDITS_PROMPT_VERSION = AGENT_PATH_PROMPT_VERSIONS.codeEdits;
@@ -461,9 +502,10 @@ const EDIT_INSTRUCTIONS = [
 
 /** What a coder working from a selected package is told it may do (`context.mode` `selected`). */
 const MORE_CONTEXT_INSTRUCTION =
-  'You are shown the repository map and a selection of its files, not all of them. If the change needs a ' +
-  'file you were not shown, reply {"missing": "<the files or facts you need, and why>"} instead of a change, ' +
-  'and they are added before you are asked again.';
+  'You are shown the repository map and a selection of its files, not all of them, some as outlines of their ' +
+  'exported declarations. If the change needs a file you were not shown, or must change a file shown as an ' +
+  'outline (an outline holds no search text to copy), reply {"missing": "<the files or facts you need, and ' +
+  'why>"} instead of a change, and they are added before you are asked again.';
 
 /** What the coder is told when the repository's tests are fixed (`AgentPathConfig.fixedTests`). */
 const FIXED_TESTS_INSTRUCTION =
@@ -687,6 +729,40 @@ export function agentPathPlanPrompt(
   ].join('\n');
 }
 
+/**
+ * The planner's prompt when the implementation is decomposed (`AgentPathConfig.decompose`): the same prefix
+ * as the plan prompt, then the breakdown's JSON instruction. C's only: A and B plan in prose.
+ */
+export function agentPathBreakdownPrompt(input: {
+  spec: string;
+  files: ReadonlyMap<string, string>;
+  maxSteps: number;
+  fenceId?: string;
+  lessons?: string;
+  view?: string;
+  declined?: string;
+}): string {
+  return [
+    ...sharedPreamble(
+      input.spec,
+      input.files,
+      input.fenceId ?? randomUUID(),
+      input.lessons,
+      input.view,
+      input.declined,
+    ),
+    '',
+    breakdownInstructions(input.maxSteps),
+  ].join('\n');
+}
+
+/** One reply of a decomposed change: what to do now, and the files it works on as they stand. */
+export interface CodeStep {
+  instruction: string;
+  /** The current files, rendered (`renderCurrentFiles`); empty when the reply only creates files. */
+  current: string;
+}
+
 /** The coder's prompt — repository, brief, instruction, plan and any findings — shared the same way. */
 export function agentPathCodePrompt(input: {
   spec: string;
@@ -707,6 +783,8 @@ export function agentPathCodePrompt(input: {
   declined?: string;
   /** The QA file the coder is not shown: its imports and its test names. */
   qaTests?: { path: string; imports: readonly string[]; titles: readonly string[] };
+  /** The step of a decomposed change this reply makes, or its revision. */
+  step?: CodeStep;
 }): string {
   const findings = input.findings ?? [];
   const qaTests = input.qaTests;
@@ -739,6 +817,9 @@ export function agentPathCodePrompt(input: {
           'Their names:',
           ...qaTests.titles.map((title) => `- ${title}`),
         ]),
+    ...(input.step === undefined
+      ? []
+      : ['', input.step.instruction, ...(input.step.current === '' ? [] : ['', input.step.current])]),
     ...(findings.length === 0 ? [] : ['', 'Findings to address:', ...findings]),
   ].join('\n');
 }
@@ -908,6 +989,39 @@ interface Session {
   qaNote?: string;
   /** QA tests the baseline showed wrong ("existing behaviour" tests failing on the unchanged code). */
   qaWrong?: readonly string[];
+  /** The planner's work breakdown (`decompose`); `null` when its reply held none. */
+  breakdown?: WorkBreakdown | null;
+  /** A decomposed change as it stands, file by file against the baseline: what a revision continues from. */
+  changed?: WorkspaceChange[];
+}
+
+/** How many replies one step of a decomposed change gets before the attempt ends at it. */
+const STEP_REPLIES = 2;
+
+/**
+ * The coder's route cannot cover another reply. The revisions stop there, rather than crash at the cost
+ * cap with a candidate in hand (measured: 3 of C's 90 original-set runs stopped in the code stage at the
+ * $0.06 per-route cap).
+ */
+class BudgetStop extends Error {}
+
+/** A call's worst case against what is left, for a reason a reader can check. */
+function headroomText(headroom: { worstCaseUsd: number; remainingUsd: number } | undefined): string {
+  return headroom === undefined
+    ? 'no budget was stated'
+    : `its worst case is $${headroom.worstCaseUsd.toFixed(4)} and $${headroom.remainingUsd.toFixed(4)} is left`;
+}
+
+/** `previous` with `revised` written over it, path by path. */
+function mergeChanges(
+  previous: readonly WorkspaceChange[],
+  revised: readonly WorkspaceChange[],
+): WorkspaceChange[] {
+  const merged = new Map(previous.map((file) => [file.path, file.content]));
+  for (const file of revised) {
+    merged.set(file.path, file.content);
+  }
+  return [...merged].map(([path, content]) => ({ path, content }));
 }
 
 function assertRevisions(value: number): number {
@@ -1372,6 +1486,10 @@ export const AGENT_PATH_STAGE_SPECS: readonly StageSpec[] = [
  */
 export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
   const maxRevisions = assertRevisions(deps.config.maxRevisions);
+  const decompose = deps.config.decompose;
+  if (decompose !== undefined && (!Number.isInteger(decompose.maxSteps) || decompose.maxSteps < 1)) {
+    throw new Error(`agent path: decompose.maxSteps must be an integer >= 1 (got ${String(decompose.maxSteps)})`);
+  }
   const fixedTests = deps.config.fixedTests === true;
   const now = deps.now ?? ((): number => Date.now());
   const sessions = new Map<string, Session>();
@@ -1389,8 +1507,14 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     log: [],
     wallClockMs: 0,
   };
-  // The selected package's paths, over every round (`context.mode` `selected`).
+  // The selected package's paths, over every round (`context.mode` `selected`), and those of them shown as
+  // outlines.
   let selected = new Set<string>();
+  let outlined = new Set<string>();
+  // The package's characters as shown, outlines at their own size.
+  let held = 0;
+  // The QA specialist's work, started while the planner plans (it needs the brief, not the plan).
+  let qaWriting: Promise<void> | null = null;
   // The rules guard's declines, decided once before planning; every specialist after it reads them.
   let rulesChecked = false;
   let declined: DeclinedPart[] = [];
@@ -1410,14 +1534,19 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     if (deps.config.rulesGuard === false || rules === '') {
       return;
     }
+    const request: PathCompletionRequest = {
+      tier: deps.reviewer.tier,
+      temperature: 0,
+      promptVersion: AGENT_PATH_PROMPT_VERSIONS.rules,
+      responseFormat: { type: 'json_object' },
+      prompt: rulesCheckPrompt(deps.spec, rules, randomUUID()),
+    };
+    // On the reviewer's route, and advisory: it never takes the room the review needs.
+    if (!affords(deps.reviewer.model, request, 1)) {
+      return;
+    }
     try {
-      const completion = await deps.reviewer.model.complete({
-        tier: deps.reviewer.tier,
-        temperature: 0,
-        promptVersion: AGENT_PATH_PROMPT_VERSIONS.rules,
-        responseFormat: { type: 'json_object' },
-        prompt: rulesCheckPrompt(deps.spec, rules, randomUUID()),
-      });
+      const completion = await deps.reviewer.model.complete(request);
       if (truncatedReply(completion.finishReason)) {
         return;
       }
@@ -1433,7 +1562,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     contextMode === 'full'
       ? renderWorkspaceContext(files, repositoryFence, FULL_CONTEXT)
       : contextMode === 'selected'
-        ? renderSelectedContext({ repository: files, selected, fenceId: repositoryFence })
+        ? renderSelectedContext({ repository: files, selected, outlined, fenceId: repositoryFence })
         : undefined;
 
   /**
@@ -1477,9 +1606,16 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
           repository: files,
           specification: parseContextSpecification(completion.text),
           ceilings,
-          already: new Map([...selected].filter((path) => files.has(path)).map((path) => [path, files.get(path) ?? ''])),
+          already: new Map(
+            [...selected]
+              .filter((path) => files.has(path))
+              .map((path) => [path, outlined.has(path) ? outline(files.get(path) ?? '') : (files.get(path) ?? '')]),
+          ),
+          alreadyOutlined: outlined,
         });
         selected = new Set(selection.files.keys());
+        outlined = selection.outlined;
+        held = [...selection.files.values()].reduce((total, content) => total + content.length, 0);
         contextReport.limitsHit.push(...selection.limitsHit);
         contextReport.log.push(`round ${String(round)}: ${selection.log.join('; ')}`);
       } catch (error) {
@@ -1488,9 +1624,18 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     } finally {
       contextReport.wallClockMs += now() - started;
       contextReport.files = selected.size;
-      contextReport.chars = [...selected].reduce((total, path) => total + (files.get(path)?.length ?? 0), 0);
+      contextReport.chars = held;
     }
     return true;
+  };
+
+  /**
+   * Whether `model` can make this call and still have `spare` more like it left, by the gateway's own worst
+   * case. A model that states no budget always can.
+   */
+  const affords = (model: PathModel, request: PathCompletionRequest, spare = 0): boolean => {
+    const headroom = model.headroom?.(request);
+    return headroom === undefined || headroom.worstCaseUsd * (1 + spare) <= headroom.remainingUsd;
   };
 
   /** Trust is resolved, never declared: model output and workspace writes are untrusted input. */
@@ -1701,25 +1846,29 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       return;
     }
     try {
-      const completion = await deps.reviewer.model.complete({
+      const files = await readCurrent();
+      const view = viewOf(files);
+      const request: PathCompletionRequest = {
         tier: deps.reviewer.tier,
         temperature: 0,
         promptVersion: AGENT_PATH_PROMPT_VERSIONS.qa,
         responseFormat: { type: 'json_object' },
         ...(qa.reasoningEffort === undefined ? {} : { reasoningEffort: qa.reasoningEffort }),
-        prompt: await (async () => {
-          const files = await readCurrent();
-          const view = viewOf(files);
-          return agentPathQaPrompt({
-            spec: deps.spec,
-            files,
-            qa,
-            fenceId: repositoryFence,
-            ...(view === undefined ? {} : { view }),
-            ...(declinedText === undefined ? {} : { declined: declinedText }),
-          });
-        })(),
-      });
+        prompt: agentPathQaPrompt({
+          spec: deps.spec,
+          files,
+          qa,
+          fenceId: repositoryFence,
+          ...(view === undefined ? {} : { view }),
+          ...(declinedText === undefined ? {} : { declined: declinedText }),
+        }),
+      };
+      // QA shares the reviewer's route, and the review is the call the run cannot do without.
+      if (!affords(deps.reviewer.model, request, 1)) {
+        session.qaNote = `no QA tests: the reviewer's route keeps room for the review, not for QA (${headroomText(deps.reviewer.model.headroom?.(request))})`;
+        return;
+      }
+      const completion = await deps.reviewer.model.complete(request);
       const parsed = parseJsonObject(completion.text, completion.finishReason, 'the QA specialist');
       if (typeof parsed.content !== 'string' || parsed.content.trim() === '') {
         session.qaNote = 'the QA specialist returned no test file';
@@ -1732,7 +1881,9 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         // The coder must see the tests it has to pass, whatever the decision model selected.
         selected.add(cleanPath(qa.path));
       }
-      await triageQaTests(session, qa);
+      if (qa.triage !== false) {
+        await triageQaTests(session, qa);
+      }
     } catch (error) {
       if (error instanceof StageOutcome && /policy/.test(error.message)) {
         throw error;
@@ -1855,7 +2006,11 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       ].join('\n'),
     });
     // A QA failure the baseline did not excuse may be a regression, which a catch-all sentence describes.
-    const parsed = parseVerdict(completion, deps.spec, evidence.passed && evidence.qa?.status !== 'failed');
+    const parsed = parseVerdict(
+      completion,
+      deps.spec,
+      deps.config.catchAllFilter !== false && evidence.passed && evidence.qa?.status !== 'failed',
+    );
     const notes = [
       ...(parsed.advisory.length === 0
         ? []
@@ -1940,7 +2095,11 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
    * One attempt's reply, parsed. A reply that holds no candidate (truncated, empty, unparseable) throws
    * a `StageOutcome` here, before anything is written.
    */
-  const draftCandidate = async (session: Session, findings: readonly string[]): Promise<CodeReply> => {
+  const draftCandidate = async (
+    session: Session,
+    findings: readonly string[],
+    step?: CodeStep,
+  ): Promise<CodeReply> => {
     const lessons = await lessonsFor(session);
     const baseline = session.baseline ?? new Map<string, string>();
     const qa = deps.config.qa;
@@ -1957,7 +2116,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         : new Map([...baseline].filter(([path]) => normalisePath(path) !== qaPath));
     const view = viewOf(shown);
     const effort = deps.config.reasoningEffort?.code;
-    const completion = await deps.coder.model.complete({
+    const request: PathCompletionRequest = {
       tier: deps.coder.tier,
       temperature: 0,
       promptVersion: editFormat === 'search-replace' ? CODE_EDITS_PROMPT_VERSION : CODE_PROMPT_VERSION,
@@ -1981,8 +2140,15 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         ...(contextMode === 'selected' ? { moreContext: true } : {}),
         ...(declinedText === undefined ? {} : { declined: declinedText }),
         ...(qaTests === undefined ? {} : { qaTests }),
+        ...(step === undefined ? {} : { step }),
       }),
-    });
+    };
+    if (!affords(deps.coder.model, request)) {
+      throw new BudgetStop(
+        `the coder's cost cap cannot cover another reply: ${headroomText(deps.coder.model.headroom?.(request))}`,
+      );
+    }
+    const completion = await deps.coder.model.complete(request);
     return parseCodeReply(completion, editFormat, contextMode === 'selected');
   };
 
@@ -1993,14 +2159,19 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
    * offending files. A test file written while the tests are fixed is different: the coder was told
    * they are fixed and the rest of the candidate stands on its own, so that write alone is dropped.
    */
-  const applyCandidate = async (session: Session, reply: CodeReply): Promise<CodedCandidate> => {
+  const applyCandidate = async (
+    session: Session,
+    reply: CodeReply,
+    base?: ReadonlyMap<string, string>,
+  ): Promise<CodedCandidate> => {
     const testWrite = (path: string): boolean => fixedTests && isTestPath(path);
     const dropped = [
       ...new Set([...reply.files, ...reply.edits].map((change) => change.path).filter(testWrite)),
     ];
-    // Edits are resolved against the baseline: every attempt starts from it (a rejected one is restored).
+    // Edits are resolved against the baseline, where every attempt starts (a rejected one is restored), or
+    // against a decomposed change as it stands.
     const resolved = resolveReply(
-      session.baseline ?? new Map<string, string>(),
+      base ?? session.baseline ?? new Map<string, string>(),
       {
         files: reply.files.filter((change) => !testWrite(change.path)),
         edits: reply.edits.filter((change) => !testWrite(change.path)),
@@ -2026,48 +2197,87 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     return { ...candidate, blocked, dropped, unapplied: [] };
   };
 
+  /** The planner's call: a plan, or a work breakdown when the implementation is decomposed. */
+  const writePlan = async (
+    context: StageContext,
+    session: Session,
+    files: ReadonlyMap<string, string>,
+  ): Promise<{ detail: string }> => {
+    const effort = deps.config.reasoningEffort?.plan;
+    const lessons = await lessonsFor(session);
+    const view = viewOf(files);
+    const completion = await deps.coder.model.complete({
+      tier: deps.coder.tier,
+      temperature: 0,
+      promptVersion: decompose === undefined ? PLAN_PROMPT_VERSION : AGENT_PATH_PROMPT_VERSIONS.breakdown,
+      ...(effort === undefined ? {} : { reasoningEffort: effort }),
+      ...(decompose === undefined ? {} : { responseFormat: { type: 'json_object' as const } }),
+      prompt:
+        decompose === undefined
+          ? agentPathPlanPrompt(deps.spec, files, repositoryFence, lessons, view, declinedText)
+          : agentPathBreakdownPrompt({
+              spec: deps.spec,
+              files,
+              maxSteps: decompose.maxSteps,
+              fenceId: repositoryFence,
+              ...(lessons === undefined ? {} : { lessons }),
+              ...(view === undefined ? {} : { view }),
+              ...(declinedText === undefined ? {} : { declined: declinedText }),
+            }),
+    });
+    const reply = completion.text.trim();
+    if (truncatedReply(completion.finishReason)) {
+      // A reasoning model can spend the whole ceiling before it writes a word: that is an
+      // unfinished answer (fixed with a bigger ceiling), not an empty one, and is never planned from.
+      throw new StageOutcome(
+        'failed',
+        `the planner's reply was truncated (finish_reason: ${String(completion.finishReason)}) — the plan is incomplete, not empty`,
+      );
+    }
+    if (reply === '') {
+      throw new StageOutcome('failed', 'the planner returned an empty plan');
+    }
+    // A reply that holds no breakdown is still a plan: the coder works from it in one reply.
+    const breakdown = decompose === undefined ? null : parseWorkBreakdown(reply, decompose.maxSteps);
+    session.plan = breakdown === null ? reply : renderBreakdown(breakdown);
+    session.breakdown = breakdown;
+    context.span.setAttribute('agent_path.plan_chars', session.plan.length);
+    if (decompose !== undefined) {
+      context.span.setAttribute('agent_path.plan_steps', breakdown?.steps.length ?? 0);
+    }
+    return { detail: session.plan };
+  };
+
+  /**
+   * The plan, and the QA specialist's tests beside it: QA's inputs are the brief, the repository and the
+   * declines, never the plan, so it works while the planner plans. A failed plan waits for QA to settle
+   * before it fails the stage, so no QA write lands after the run has ended.
+   */
   const planHandler: StageHandler = {
     async run(context) {
-      const files = await readCurrent();
-      await rulesCheck(files);
-      // The context stage's first round: the planner already works from the selected package.
-      await selectRound(files, undefined, undefined);
-      const effort = deps.config.reasoningEffort?.plan;
-      const completion = await deps.coder.model.complete({
-        tier: deps.coder.tier,
-        temperature: 0,
-        promptVersion: PLAN_PROMPT_VERSION,
-        ...(effort === undefined ? {} : { reasoningEffort: effort }),
-        prompt: agentPathPlanPrompt(
-          deps.spec,
-          files,
-          repositoryFence,
-          await lessonsFor(sessions.get(deps.runId)),
-          viewOf(files),
-          declinedText,
-        ),
-      });
-      const plan = completion.text.trim();
-      if (truncatedReply(completion.finishReason)) {
-        // A reasoning model can spend the whole ceiling before it writes a word: that is an
-        // unfinished answer (fixed with a bigger ceiling), not an empty one, and is never planned from.
-        throw new StageOutcome(
-          'failed',
-          `the planner's reply was truncated (finish_reason: ${String(completion.finishReason)}) — the plan is incomplete, not empty`,
-        );
-      }
-      if (plan === '') {
-        throw new StageOutcome('failed', 'the planner returned an empty plan');
-      }
-      sessions.set(deps.runId, {
-        plan,
+      const session = sessions.get(deps.runId) ?? {
+        plan: '',
         baseline: null,
         evidence: null,
         verdict: null,
         accepted: false,
-      });
-      context.span.setAttribute('agent_path.plan_chars', plan.length);
-      return { detail: plan };
+      };
+      sessions.set(deps.runId, session);
+      const files = await readCurrent();
+      await rulesCheck(files);
+      // The context stage's first round: the planner and QA already work from the selected package.
+      await selectRound(files, undefined, undefined);
+      if (qaWriting === null) {
+        qaWriting = writeQaTests(session);
+        // Settled by the code stage; a rejection here is never left unhandled in between.
+        qaWriting.catch(() => undefined);
+      }
+      try {
+        return await writePlan(context, session, files);
+      } catch (error) {
+        await qaWriting.catch(() => undefined);
+        throw error;
+      }
     },
   };
 
@@ -2083,8 +2293,8 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       sessions.set(deps.runId, session);
 
       // Test-first: the QA specialist's file goes in before the baseline, so the coder sees the tests it
-      // must pass and a restored revision keeps them.
-      await writeQaTests(session);
+      // must pass and a restored revision keeps them. Usually started in the plan stage, and awaited here.
+      await (qaWriting ?? writeQaTests(session));
       // The baseline is what the reviewer's diff is measured from, and what a rejected revision is
       // reverted to — so a revision starts from the specification's state, not the last attempt's.
       session.baseline = await readCurrent();
@@ -2113,26 +2323,151 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
        *
        * On the last attempt with nothing to fall back to, the reply still fails the run.
        */
+      /** One reply. A coder working from a selected package may ask for what it is missing first. */
+      const draft = async (findings: readonly string[], step?: CodeStep): Promise<CodeReply> => {
+        let drafted = await draftCandidate(session, findings, step);
+        // The context stage adds what the coder asked for while rounds remain, and the coder is asked again.
+        while (drafted.missing !== null) {
+          const request = `The coder asked for: ${clipText(drafted.missing, FINDING_DETAIL_MAX_CHARS)}`;
+          if (!(await selectRound(session.baseline ?? new Map<string, string>(), session.plan, request))) {
+            throw new StageOutcome(
+              'failed',
+              `the coder asked for more context and no selection round remains: ${clipText(drafted.missing, 300)}`,
+            );
+          }
+          drafted = await draftCandidate(session, findings, step);
+        }
+        return drafted;
+      };
+
+      /**
+       * A decomposed attempt: one reply per step of the breakdown, each applied on top of the steps before
+       * it and shown the files it changes as they stand. A step whose reply does not apply is asked again
+       * with what went wrong; a step that still does not apply ends the attempt there, with the steps
+       * before it applied, and the revision continues from them.
+       */
+      const stepwise = async (breakdown: WorkBreakdown): Promise<CheckedCandidate> => {
+        const state = new Map(session.baseline ?? new Map<string, string>());
+        const changed = new Map<string, string>();
+        const summaries: string[] = [];
+        const dropped = new Set<string>();
+        const total = breakdown.steps.length;
+        const candidate = (): CodedCandidate => ({
+          summary: summaries.length === 0 ? 'no step applied' : summaries.join(' '),
+          files: [...changed].map(([path, content]) => ({ path, content })),
+          blocked: [],
+          dropped: [...dropped],
+          unapplied: [],
+        });
+        for (const [index, step] of breakdown.steps.entries()) {
+          // A selected package may not hold a file the step reads; it is shown with the files it changes.
+          const shown =
+            contextMode === 'selected'
+              ? [...step.changes, ...step.reads.filter((path) => !selected.has(path))]
+              : step.changes;
+          let problems: string[] = [];
+          let applied = false;
+          for (let reply = 1; reply <= STEP_REPLIES && !applied; reply += 1) {
+            let drafted: CodeReply;
+            try {
+              drafted = await draft(
+                problems.length === 0 ? [] : [`Your last reply to this step was not applied: ${problems.join('; ')}`],
+                {
+                  instruction: stepInstruction(breakdown, index),
+                  current: renderCurrentFiles(currentFiles(state, shown), randomUUID()),
+                },
+              );
+            } catch (error) {
+              if (!(error instanceof StageOutcome)) {
+                throw error;
+              }
+              problems = [`${error.message}. ${NO_CANDIDATE_GUIDANCE}`];
+              continue;
+            }
+            const coded = await applyCandidate(session, drafted, state);
+            for (const path of coded.dropped) {
+              dropped.add(path);
+            }
+            if (coded.unapplied.length > 0) {
+              problems = [...coded.unapplied];
+              continue;
+            }
+            if (coded.blocked.length > 0) {
+              problems = [
+                `nothing was written: ${coded.blocked.join(', ')} is under a protected directory or is the QA specialist's tests`,
+              ];
+              continue;
+            }
+            for (const file of coded.files) {
+              state.set(file.path, file.content);
+              changed.set(file.path, file.content);
+            }
+            summaries.push(`${String(index + 1)}. ${drafted.summary}`);
+            applied = true;
+          }
+          if (!applied) {
+            const partial = candidate();
+            session.changed = partial.files;
+            context.span.setAttribute('agent_path.step_not_applied', index + 1);
+            return {
+              candidate: partial,
+              evidence: summarize([
+                {
+                  name: 'edits',
+                  status: 'failed',
+                  detail:
+                    `step ${String(index + 1)} of ${String(total)} ("${step.title}") was not applied after ` +
+                    `${String(STEP_REPLIES)} replies: ${problems.join('; ')}. ` +
+                    (index === 0
+                      ? 'No step is done yet.'
+                      : `${stepRange(1, index, true)} ${index === 1 ? 'is' : 'are'} applied; ` +
+                        `${stepRange(index + 1, total)} ${index + 1 === total ? 'is' : 'are'} not done.`),
+                },
+              ]),
+            };
+          }
+        }
+        const whole = candidate();
+        session.changed = whole.files;
+        context.span.setAttribute('agent_path.steps', total);
+        return { candidate: whole, evidence: await runChecks() };
+      };
+
       const nextCandidate = async (
         attempt: number,
         findings: readonly string[],
         sentBack: CheckedCandidate | null,
       ): Promise<CheckedCandidate & { fellBack: boolean }> => {
+        const breakdown = session.breakdown ?? null;
+        const decomposed = breakdown !== null && breakdown.steps.length > 1;
+        const previous = session.changed ?? [];
+        if (decomposed && previous.length === 0) {
+          return { ...(await stepwise(breakdown)), fellBack: false };
+        }
+        // A decomposed change is revised on top of itself: its files are written back over the restored
+        // baseline, and the coder edits them as they stand.
+        let base: Map<string, string> | undefined;
+        let step: CodeStep | undefined;
+        if (decomposed) {
+          await writeFiles(previous);
+          base = new Map(session.baseline ?? new Map<string, string>());
+          for (const file of previous) {
+            base.set(file.path, file.content);
+          }
+          step = {
+            instruction: REVISE_INSTRUCTION,
+            current: renderCurrentFiles(
+              currentFiles(
+                base,
+                previous.map((file) => file.path),
+              ),
+              randomUUID(),
+            ),
+          };
+        }
         let drafted: CodeReply;
         try {
-          drafted = await draftCandidate(session, findings);
-          // A coder working from a selected package may say what it is missing instead of a change: the
-          // context stage adds it while rounds remain, and the coder is asked again.
-          while (drafted.missing !== null) {
-            const request = `The coder asked for: ${clipText(drafted.missing, FINDING_DETAIL_MAX_CHARS)}`;
-            if (!(await selectRound(session.baseline ?? new Map<string, string>(), session.plan, request))) {
-              throw new StageOutcome(
-                'failed',
-                `the coder asked for more context and no selection round remains: ${clipText(drafted.missing, 300)}`,
-              );
-            }
-            drafted = await draftCandidate(session, findings);
-          }
+          drafted = await draft(findings, step);
         } catch (error) {
           if (!(error instanceof StageOutcome)) {
             throw error;
@@ -2161,7 +2496,13 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
             fellBack: false,
           };
         }
-        const candidate = await applyCandidate(session, drafted);
+        const coded = await applyCandidate(session, drafted, base);
+        const revised = base !== undefined && coded.unapplied.length === 0 && coded.blocked.length === 0;
+        // A revision of a decomposed change is the change as it now stands, not only the files it touched.
+        const candidate = revised ? { ...coded, files: mergeChanges(previous, coded.files) } : coded;
+        if (revised) {
+          session.changed = candidate.files;
+        }
         if (candidate.unapplied.length > 0) {
           return {
             candidate,
@@ -2197,11 +2538,24 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       let sentBack: CheckedCandidate | null = null;
       // The last candidate QA sent back that no reviewer has seen: it passed every repository check.
       let unreviewed: CheckedCandidate | null = null;
+      // Why the coder's route stopped the revisions early, when it did.
+      let budgetStop: string | null = null;
       for (let attempt = 1; attempt <= maxRevisions; attempt += 1) {
         if (attempt > 1) {
           await deps.workspace.restore();
         }
-        const { candidate, evidence, fellBack } = await nextCandidate(attempt, findings, sentBack);
+        let next: CheckedCandidate & { fellBack: boolean };
+        try {
+          next = await nextCandidate(attempt, findings, sentBack);
+        } catch (error) {
+          if (!(error instanceof BudgetStop)) {
+            throw error;
+          }
+          budgetStop = `${error.message} (attempt ${String(attempt)} of ${String(maxRevisions)})`;
+          context.span.setAttribute('agent_path.budget_stop', budgetStop);
+          break;
+        }
+        const { candidate, evidence, fellBack } = next;
         sentBack = null;
         if (fellBack) {
           unreviewed = null;
@@ -2243,7 +2597,12 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
           // A check that failed on a file the package does not hold is a gap in the context, not only in
           // the code: the context stage is asked for it before the next attempt.
           const baseline = session.baseline ?? new Map<string, string>();
-          const outside = pathsOutsidePackage(findings.join('\n'), baseline, selected);
+          // An outlined file is not held whole: a check failing in it needs the whole of it.
+          const outside = pathsOutsidePackage(
+            findings.join('\n'),
+            baseline,
+            new Set([...selected].filter((path) => !outlined.has(path))),
+          );
           if (outside.length > 0) {
             await selectRound(
               baseline,
@@ -2268,12 +2627,17 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
           context.span.setAttribute('agent_path.reviewed_at_bound', true);
           context.span.setAttribute('agent_path.reviewer_family', verdict.family);
           return {
-            detail: `${unreviewed.candidate.summary} — ${unreviewed.evidence.detail}; review ${verdict.detail} (QA had sent it back; reviewed at the revision bound)`,
+            detail: `${unreviewed.candidate.summary} — ${unreviewed.evidence.detail}; review ${verdict.detail} (QA had sent it back; reviewed at ${budgetStop === null ? 'the revision bound' : 'the budget stop'})`,
           };
         }
       }
 
       await reportToMemory(false);
+      if (budgetStop !== null) {
+        // Not a revision bound: the budget ended the work, and the run is recorded as stopped by it, the
+        // way a refusal at the cap was.
+        throw new StageOutcome('failed', `${budgetStop}; no candidate passed every check and the review`);
+      }
       // The operation names what approving actually does — accept the last candidate although it did
       // not pass — never a summary that reads as the opposite (Lies-in-the-Loop). Declining leaves the
       // run unresolved.

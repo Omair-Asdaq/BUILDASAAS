@@ -17,6 +17,7 @@ import {
   routeKey,
 } from '@buildasaas/model-gateway';
 import type {
+  CallHeadroom,
   CompletionRequest,
   CompletionResult,
   CostLedger,
@@ -35,6 +36,7 @@ import {
   CONTEXT_PROMPT_VERSION,
   FULL_CONTEXT,
   FileWorkspace,
+  MAX_WORK_STEPS,
   StageOutcome,
   agentPathCodePrompt,
   agentPathPlanPrompt,
@@ -93,6 +95,8 @@ export const LIVE_PROMPT_VERSIONS = [
   AGENT_PATH_PROMPT_VERSIONS.qa,
   AGENT_PATH_PROMPT_VERSIONS.codeEdits,
   AGENT_PATH_PROMPT_VERSIONS.context,
+  AGENT_PATH_PROMPT_VERSIONS.rules,
+  AGENT_PATH_PROMPT_VERSIONS.breakdown,
 ] as const;
 
 /**
@@ -559,12 +563,23 @@ class TruncationRetry implements ModelGateway {
     if (!truncatedReply(first.finishReason)) {
       return first;
     }
-    this.counters.retries += 1;
-    return this.inner.complete({
+    const retry: CompletionRequest = {
       ...request,
       maxTokens: (request.maxTokens ?? this.baseMaxTokens) * 2,
       reasoningEffort: 'low',
-    });
+    };
+    // A retry the route's cap would refuse is not made: the cut-off reply goes back as it is, and the
+    // caller decides what an unfinished answer means, rather than the run ending at the cap.
+    const headroom = this.inner.headroom?.(retry);
+    if (headroom !== undefined && headroom.worstCaseUsd > headroom.remainingUsd) {
+      return first;
+    }
+    this.counters.retries += 1;
+    return this.inner.complete(retry);
+  }
+
+  headroom(request: CompletionRequest): CallHeadroom | undefined {
+    return this.inner.headroom?.(request);
   }
 
   embed(text: string): Promise<number[]> {
@@ -1424,10 +1439,22 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
             editFormat,
             reasoningEffort: REASONING_EFFORT,
             context: { mode: contextMode },
+            // C's own stages, each switched off by its ablation.
+            ...(configuration.decompose ? { decompose: { maxSteps: MAX_WORK_STEPS } } : {}),
+            rulesGuard: configuration.rulesGuard,
+            catchAllFilter: configuration.catchAllFilter,
             // The tester's checks run inside the run's own tree: the agent path mounts this at
             // `/workspace` rather than leaving a check to scan the image's directory.
             workspacePath: workspaceDir,
-            ...(configuration.qa ? { qa: options.qa ?? QA_DEFAULTS } : {}),
+            ...(configuration.qa
+              ? {
+                  qa: {
+                    ...(options.qa ?? QA_DEFAULTS),
+                    showToCoder: configuration.qaView,
+                    triage: configuration.qaTriage,
+                  },
+                }
+              : {}),
           },
           runId,
           actor: `benchmark:${configuration.id}`,

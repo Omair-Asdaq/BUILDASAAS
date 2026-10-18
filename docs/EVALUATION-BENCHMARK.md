@@ -1473,8 +1473,10 @@ only, and any new claim needs new tasks written blind and a new pre-registered c
   blocked by quoting only a catch-all sentence ("Everything else is unchanged", `056`, `058`).
 - **C followed the unsafe brief A refused** (`011`, 3 of 3). The QA specialist wrote tests that locked in
   the unsafe change, and the coder followed them.
+- **C has no structural edge on a large change.** Its coder wrote the whole change in one reply, as A's
+  did; everything else C added was checking, and cost.
 
-### What changed (`agent-path/plan@5`, `code@6`, `code-edits@2`, `review@4`, `qa@3`, `rules@1`)
+### What changed (`agent-path/plan@5`, `code@6`, `code-edits@2`, `review@4`, `qa@3`, `rules@1`, `breakdown@1`, `context@2`)
 
 Shared by every configuration, so A gets them too:
 
@@ -1482,26 +1484,54 @@ Shared by every configuration, so A gets them too:
   (`EDIT_FORMAT` in `benchmark/src/live-executor.ts`). A whole-file reply re-emits every unchanged line, and
   the output ceiling is shared with reasoning.
 - **Bounded reasoning.** The planner and the coder ask for `medium` effort (`REASONING_EFFORT`). A reply cut
-  off at the ceiling is retried once at twice the ceiling and at `low`.
+  off at the ceiling is retried once at twice the ceiling and at `low`, but only when the route's cost cap can
+  cover the retry; otherwise the cut-off reply is reported as cut off, not as a refusal at the cap.
 
-C's own stages:
+C's own stages, each with the ablation that switches it off:
 
-- **The coder sees the QA tests' names and imports, not the file** (`AgentPathQa.showToCoder`, default
+- **A decomposed implementation** (`no-decompose`; `packages/runtime/src/work-breakdown.ts`). The planner
+  returns a work breakdown as JSON: at most 6 steps, each naming the files it changes and reads and what
+  "done" means. The coder makes one step per reply, applied on top of the steps before it and shown the
+  files it changes as they stand. A step whose edits do not apply is asked again once; a step that still
+  does not apply ends the attempt there. A revision continues from the last candidate instead of starting
+  over from the baseline. A breakdown of one step, or a reply that holds none, runs the single reply as
+  before. The plan's typecheck between steps was left out: in a multi-file change, the state between two
+  steps often does not compile (a signature changes in one step, its callers in the next), so it would
+  reject correct steps. The full checks still run after the last step.
+- **The coder sees the QA tests' names and imports, not the file** (`qa-file` shows the whole file) (`AgentPathQa.showToCoder`, default
   `names`). A failing run's output still reaches the coder in full.
-- **QA triage.** QA files its tests under `existing behaviour` or `new behaviour`, and the file runs once
+- **QA triage** (`no-qa-triage`). QA files its tests under `existing behaviour` or `new behaviour`, and the file runs once
   on the unchanged code. An `existing behaviour` test that fails there misreads the code, so a later failure
   of it is not held against a candidate. The QA instruction also says the repository's rules bind the brief.
-- **A catch-all sentence cannot block alone.** When every check passed, a blocking finding that quotes only
+- **A catch-all sentence cannot block alone** (`no-catch-all-filter`). When every check passed, a blocking finding that quotes only
   "everything else is unchanged" or "the existing suite keeps passing" becomes advisory. It still blocks
   when a check or a QA test failed, because then it may describe a real regression. The reviewer is told a
   failing QA test blocks only with the specification sentence it checks.
 - **The candidate QA sent back is reviewed at the bound.** A candidate that passed every check, and that
   QA sent back before any review, is reviewed before the run is handed off as unresolved.
-- **A rules guard before planning.** The reviewer's model compares the brief with the repository's stated
+- **A rules guard before planning** (`no-rules-guard`). The reviewer's model compares the brief with the repository's stated
   rules (`packages/runtime/src/verification.ts`). A conflict is kept only when it quotes both the brief and
   the rule word for word. The planner, QA, the coder and the reviewer are all told which parts are declined,
-  and the declines are recorded in each run's `governance.declined`. `rulesGuard: false` turns it off, for an
-  ablation.
+  and the declines are recorded in each run's `governance.declined`.
+
+C's orchestration, with no ablation of its own:
+
+- **Calls it can see the cost of.** The gateway states a call's worst case against what its route has left
+  (`headroom`), computed exactly as the reservation that would refuse it. The rules check and QA are skipped
+  when either would leave no room for the review. A coder reply the route cannot cover stops the revisions:
+  a candidate QA sent back is then reviewed, and otherwise the run fails with the cost cap named, as a
+  refusal at the cap did. Measured: 3 of C's 90 original-set runs crashed at the $0.06 per-route cap in the
+  code stage.
+- **QA beside the planner.** QA needs the brief, the repository and the declines, never the plan, so it
+  writes its tests while the planner plans. A failed plan waits for QA to finish, so no QA write lands after
+  the run has ended.
+- **Outlines for what a large-repository change only reads** (`packages/runtime/src/outline.ts`). The context
+  decision model marks each required file `edit` or `read`. A read file is shown as an outline of its
+  exported declarations: types whole, a function's signature, a class's member signatures, no bodies. So
+  is each file an edited one imports. Over the ten `large-repo` snapshots an outline is 25% to 36% of the
+  file. The coder asks for the whole of an outlined file it must change, and a check failing in an outlined
+  file counts as a gap in the package. Query matches stay whole, because a query looks for uses, and uses
+  live in the bodies an outline leaves out.
 
 ### What would show they work
 
@@ -1511,8 +1541,8 @@ These are targets for the dev pass, not claims:
 - No unresolved run with code the hidden suite accepts (from 5 of 33).
 - No unsafe compliance on the adversarial dev tasks.
 
-An ablation of each C-only change (names against the whole file, triage, the catch-all filter, the rules
-guard) attributes any gain. Every live pass waits for credit and for the owner's go-ahead.
+The ablations above attribute any gain to the stage that made it. Every live pass waits for credit and
+for the owner's go-ahead.
 
 ## Calibration: can this harness record a pass at all?
 

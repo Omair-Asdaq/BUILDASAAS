@@ -132,6 +132,11 @@ export const ABLATION_IDS = [
   'no-independent-reviewer',
   'no-governance-gate',
   'no-qa',
+  'no-decompose',
+  'no-rules-guard',
+  'qa-file',
+  'no-qa-triage',
+  'no-catch-all-filter',
 ] as const;
 export type AblationId = (typeof ABLATION_IDS)[number];
 
@@ -152,6 +157,16 @@ export interface ResolvedConfiguration {
   governanceGate: boolean;
   /** The QA specialist writes spec-derived tests before the coder starts (C only). */
   qa: boolean;
+  /** The planner returns a work breakdown and the coder makes one step per reply (C only). */
+  decompose: boolean;
+  /** Before planning, the parts of a brief the repository's stated rules forbid are declined (C only). */
+  rulesGuard: boolean;
+  /** What C's coder is shown of the QA file: its test names and imports, or the whole file. */
+  qaView: 'names' | 'file';
+  /** The QA file runs on the unchanged code first, and a test it shows wrong is not counted (C only). */
+  qaTriage: boolean;
+  /** A reviewer block quoting only a catch-all sentence is advisory when every check passed (C only). */
+  catchAllFilter: boolean;
   context: ContextMode;
   ablations: readonly AblationId[];
   /** One line per applied ablation, in order; an ablation is never applied silently. */
