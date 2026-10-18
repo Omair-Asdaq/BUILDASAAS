@@ -127,6 +127,16 @@ consulted** by `decide()` (`packages/policy/src/engine.ts:77`) — the policy de
 - **Mitigated?** Partially (2026-10-03): the retry ceiling and breaker from R1 are in place. The
   *loop* half is not — `progressHalted` is still a signal a caller must honour, and nothing caps stage
   iterations per run.
+  **Correction (2026-10-19):** the loop that spends is the agent path's, and it is capped per run, four
+  ways: revisions (`maxRevisions`, `AGENT_PATH_MAX_REVISIONS`, default 3, after which the run is handed
+  to a human, never retried), decomposed steps (`MAX_WORK_STEPS` = 6, extra steps merged into the last),
+  context rounds (`maxRounds` = 3), and spend (the per-route cost caps: a call the remaining budget cannot
+  afford ends the work as a budget stop with the best check-passing candidate reviewed, rather than at
+  the cap). **Proof:** `packages/runtime/src/agent-path.test.ts` ("records each rejected attempt as
+  negative knowledge, then hands off unresolved"; "fails a run the budget stopped with nothing accepted,
+  and names the cost cap") and `packages/runtime/src/work-breakdown.test.ts` ("merges the steps past the
+  bound into the last one it keeps"). What stays open is the mesh: `progressHalted` has no caller, and
+  nothing stops a run whose attempts oscillate before its bound is reached.
 
 ### R4 — The 3× ceiling is a rule of thumb worth adopting literally · medium · [book]
 - **Evidence:** `First, set token budgets per task. Use a hard limit at about three times your expected usage to catch runaway cases early.` — Playbook p.115
