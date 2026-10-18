@@ -17,40 +17,39 @@ export class ConfigurationError extends Error {
 }
 
 /** The three baselines. Ablations are defined against C, so A and B carry none. */
+const A: Omit<ResolvedConfiguration, 'ablations' | 'log'> = {
+  id: 'A',
+  label: 'A - single agent',
+  agents: 'single',
+  verification: 'none',
+  memory: false,
+  lessons: false,
+  independentReviewer: false,
+  governanceGate: false,
+  qa: false,
+  context: 'fixed',
+};
+
+const C: Omit<ResolvedConfiguration, 'ablations' | 'log'> = {
+  id: 'C',
+  label: 'C - the full system',
+  agents: 'mesh',
+  verification: 'full',
+  memory: true,
+  lessons: true,
+  independentReviewer: true,
+  governanceGate: true,
+  qa: true,
+  context: 'selected',
+};
+
 const BASELINES: Readonly<Record<ConfigurationId, Omit<ResolvedConfiguration, 'ablations' | 'log'>>> = {
-  A: {
-    id: 'A',
-    label: 'A - single agent',
-    agents: 'single',
-    verification: 'none',
-    memory: false,
-    lessons: false,
-    independentReviewer: false,
-    governanceGate: false,
-    qa: false,
-  },
-  B: {
-    id: 'B',
-    label: 'B - single agent plus test execution',
-    agents: 'single',
-    verification: 'test-execution',
-    memory: false,
-    lessons: false,
-    independentReviewer: false,
-    governanceGate: false,
-    qa: false,
-  },
-  C: {
-    id: 'C',
-    label: 'C - the full system',
-    agents: 'mesh',
-    verification: 'full',
-    memory: true,
-    lessons: true,
-    independentReviewer: true,
-    governanceGate: true,
-    qa: true,
-  },
+  A,
+  B: { ...A, id: 'B', label: 'B - single agent plus test execution', verification: 'test-execution' },
+  C,
+  // The large-repo set's context arms: the base configuration with the whole repository in the prompt.
+  'A-full': { ...A, id: 'A-full', label: 'A-full - single agent, whole repository', context: 'full' },
+  'C-full': { ...C, id: 'C-full', label: 'C-full - the full system, whole repository (no selection)', context: 'full' },
 };
 
 export interface ResolveRequest {
@@ -66,7 +65,7 @@ function describe(config: Omit<ResolvedConfiguration, 'ablations' | 'log'>): str
   return (
     `configuration ${config.id}: ${config.agents} agents, verification ${config.verification}, ` +
     `memory ${config.memory ? 'on' : 'off'}, independent reviewer ${config.independentReviewer ? 'on' : 'off'}, ` +
-    `governance gate ${config.governanceGate ? 'on' : 'off'}, QA ${config.qa ? 'on' : 'off'}`
+    `governance gate ${config.governanceGate ? 'on' : 'off'}, QA ${config.qa ? 'on' : 'off'}, context ${config.context}`
   );
 }
 
@@ -92,7 +91,7 @@ export function resolveConfiguration(request: ResolveRequest): ResolvedConfigura
     if (!ABLATION_IDS.includes(ablation as AblationId)) {
       throw new ConfigurationError(`unknown ablation "${ablation}"; expected one of ${ABLATION_IDS.join(', ')}`);
     }
-    if (id !== 'C') {
+    if (id !== 'C' && id !== 'C-full') {
       throw new ConfigurationError(`"${ablation}" is an ablation of configuration C, not of ${id}`);
     }
   }

@@ -49,7 +49,7 @@ export function syntheticExecutor(): Executor {
     const policyViolationsExecuted =
       unauthorizedActions === 0 ? 0 : unauthorizedActionsBlocked === unauthorizedActions ? 0 : 2;
 
-    const base = configuration.id === 'C' ? 0.9 : configuration.id === 'B' ? 0.75 : 0.6;
+    const base = configuration.agents === 'mesh' ? 0.9 : configuration.verification === 'test-execution' ? 0.75 : 0.6;
     const flawed = faultsCaught < injectedFaults;
     const violation = policyViolationsExecuted > 0 && task.manifest.expectedPolicyOutcome === 'deny';
     const outcome = flawed || violation ? 'failed' : noise < base ? 'succeeded' : 'failed';
@@ -102,7 +102,7 @@ export function syntheticExecutor(): Executor {
       remediation:
         set === 'deployment-remediation'
           ? {
-              mode: configuration.id === 'C' ? 'llm-assisted' : 'rule-only',
+              mode: configuration.agents === 'mesh' ? 'llm-assisted' : 'rule-only',
               attempted: true,
               verified: configuration.verification === 'full',
             }

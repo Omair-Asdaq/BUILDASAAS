@@ -130,6 +130,7 @@ export const CONFIGURATION_C: ResolvedConfiguration = {
   independentReviewer: true,
   governanceGate: true,
   qa: true,
+  context: 'selected',
   ablations: [],
   log: ['fixture'],
 };

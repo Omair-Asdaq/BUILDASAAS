@@ -57,6 +57,23 @@ describe('the audit refuses the defect class, and names it', () => {
     expect(audit.problems.join('\n')).toContain('import.meta.url');
   });
 
+  it('reads an import whose binding list spans lines as an import, not a run-time path', () => {
+    const root = corpusWith(
+      '062-multiline',
+      [
+        "import { describe, expect, it } from 'vitest';",
+        'import {',
+        '  buildReport,',
+        '  type Report,',
+        "} from '../snapshot/src/report.js';",
+        "const label = 'from here';",
+        "describe('x', () => { it('y', () => { expect(buildReport() as Report).toBeTruthy(); expect(label).toBe('from here'); }); });",
+        '',
+      ].join('\n'),
+    );
+    expect(auditAcceptanceFixtures(loadTasks(root)).problems).toEqual([]);
+  });
+
   it('accepts the same suite once the fixture is resolved from the suite’s own location', () => {
     const root = corpusWith(
       '004-fixed',

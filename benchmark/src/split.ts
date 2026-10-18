@@ -7,7 +7,8 @@ import type { RecordedSplit, Task, TaskSet } from './types.js';
  */
 export const SPLIT_ALGORITHM =
   'group tasks by pattern-pair id (or by task id when there is no pair); split each stratum on its own ' +
-  '(the multi-file set is one stratum, every other set together is another); within a stratum, order the ' +
+  '(the multi-file set is one stratum, the large-repo set another, every other set together a third); ' +
+  'within a stratum, order the ' +
   'groups by sha256(seed + ":" + groupKey) ascending (key breaks a tie); the first round(devFraction * ' +
   'groups), at least 1 and at most groups-1, are dev; every task of a dev group is dev, and the remainder ' +
   'are test';
@@ -17,7 +18,7 @@ export const SPLIT_ALGORITHM =
  * is its own stratum, so adding it can never move an existing task: ranked together, a new task that sorts
  * ahead of a dev task could push that task — already developed against — into the held-out test split.
  */
-export const SEPARATE_STRATA: readonly TaskSet[] = ['multi-file'];
+export const SEPARATE_STRATA: readonly TaskSet[] = ['multi-file', 'large-repo'];
 
 function stratumOf(task: Task): string {
   return SEPARATE_STRATA.includes(task.manifest.set) ? task.manifest.set : 'core';

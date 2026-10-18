@@ -9,6 +9,17 @@ import { assertInsideRoot, restoreWorkspace, snapshotWorkspace } from '@buildasa
 import type { SandboxRunner, WorkspaceGuard } from '@buildasaas/sandbox';
 import type { ModelTier } from '@buildasaas/shared-types';
 
+import {
+  CONTEXT_CEILINGS,
+  CONTEXT_PROMPT_VERSION,
+  cleanPath,
+  contextDecisionPrompt,
+  parseContextSpecification,
+  pathsOutsidePackage,
+  renderSelectedContext,
+  selectContext,
+} from './context-selection.js';
+import type { ContextCeilings, ContextMode } from './context-selection.js';
 import { StageOutcome } from './stage-outcome.js';
 import type { Authorizer, StageHandler, StageSpec } from './types.js';
 
@@ -179,6 +190,18 @@ export interface AgentPathConfig {
    * checks for code the hidden suite accepted — a candidate graded by tests it wrote itself.
    */
   fixedTests?: boolean;
+  /**
+   * How the coder's reply changes a file: its whole content (the default), or exact search-and-replace
+   * edits with whole content only for a file it creates. On a large repository a whole-file reply makes the
+   * coder re-emit every unchanged line of every file it touches, which is where truncation fails runs.
+   */
+  editFormat?: EditFormat;
+  /**
+   * What the planner, the QA specialist and the coder are shown of the repository: the bounded listing
+   * (`fixed`, the default), all of it (`full`), or a package the context decision model asks for and the
+   * selector retrieves (`selected`), extended when the coder reports a gap or a check fails outside it.
+   */
+  context?: { mode: ContextMode; ceilings?: ContextCeilings };
   /** The bounded revision loop's limit — a validated integer, never a literal in the loop. */
   maxRevisions: number;
 }
@@ -339,6 +362,20 @@ export interface AgentPathRun {
    * retry-safe: it may already have written files, so re-running it is not known to be harmless.
    */
   specs: readonly StageSpec[];
+  /** What the context stage did in this run so far. */
+  context(): ContextReport;
+}
+
+/** What a run's context stage did: its rounds, the package it built, the limits it hit, its time. */
+export interface ContextReport {
+  mode: ContextMode;
+  rounds: number;
+  files: number;
+  chars: number;
+  limitsHit: string[];
+  /** Each round's selector decisions, or why the round selected nothing. */
+  log: string[];
+  wallClockMs: number;
 }
 
 /**
@@ -350,8 +387,11 @@ export const AGENT_PATH_PROMPT_VERSIONS = {
   code: 'agent-path/code@5',
   review: 'agent-path/review@3',
   qa: 'agent-path/qa@2',
+  codeEdits: 'agent-path/code-edits@1',
+  context: CONTEXT_PROMPT_VERSION,
 } as const;
 const CODE_PROMPT_VERSION = AGENT_PATH_PROMPT_VERSIONS.code;
+const CODE_EDITS_PROMPT_VERSION = AGENT_PATH_PROMPT_VERSIONS.codeEdits;
 const REVIEW_PROMPT_VERSION = AGENT_PATH_PROMPT_VERSIONS.review;
 const PLAN_PROMPT_VERSION = AGENT_PATH_PROMPT_VERSIONS.plan;
 
@@ -364,6 +404,29 @@ const CODE_INSTRUCTIONS = [
   'Change the existing files in place: never add a parallel copy of a file in another language or module format.',
   'Never write anything under node_modules/ or .git/: such a candidate is rejected unwritten.',
 ].join('\n');
+
+/** How a coder's reply changes files: whole content, or exact search-and-replace edits. */
+export type EditFormat = 'whole' | 'search-replace';
+
+/** The coder's instruction when it changes files by search-and-replace edits (`AgentPathConfig.editFormat`). */
+const EDIT_INSTRUCTIONS = [
+  'You are the implementation agent. Return ONLY a JSON object of the shape',
+  '{"summary": string, "edits": [{"path": string, "search": string, "replace": string}], "files": [{"path": string, "content": string}]}.',
+  'Every path is relative to the repository root. No prose outside the JSON.',
+  'Change an existing file with "edits": "search" is text copied exactly from the file as shown, every',
+  'character and indentation included, and long enough to occur exactly once in it; "replace" takes its place.',
+  'Edits to one file apply in order, each to the result of the one before. An edit whose search text does not',
+  'occur exactly once rejects the whole answer, and so does whole content for a file that already exists.',
+  'Use "files", with the complete content, only for a file you create.',
+  'Change the existing files in place: never add a parallel copy of a file in another language or module format.',
+  'Never write anything under node_modules/ or .git/: such a candidate is rejected unwritten.',
+].join('\n');
+
+/** What a coder working from a selected package is told it may do (`context.mode` `selected`). */
+const MORE_CONTEXT_INSTRUCTION =
+  'You are shown the repository map and a selection of its files, not all of them. If the change needs a ' +
+  'file you were not shown, reply {"missing": "<the files or facts you need, and why>"} instead of a change, ' +
+  'and they are added before you are asked again.';
 
 /** What the coder is told when the repository's tests are fixed (`AgentPathConfig.fixedTests`). */
 const FIXED_TESTS_INSTRUCTION =
@@ -394,11 +457,17 @@ function allowlistInstructions(allowed: readonly string[] | undefined): string {
  * comparison that drives the coder outside this path (the benchmark's reduced path for A and B) gives it
  * the **same** words: a difference in the prompt would otherwise be measured as a difference in the system.
  */
-export function agentPathCodeInstructions(install?: AgentPathInstall, fixedTests = false): string {
+export function agentPathCodeInstructions(
+  install?: AgentPathInstall,
+  fixedTests = false,
+  editFormat: EditFormat = 'whole',
+  moreContext = false,
+): string {
   return [
-    CODE_INSTRUCTIONS,
+    editFormat === 'search-replace' ? EDIT_INSTRUCTIONS : CODE_INSTRUCTIONS,
     ...(fixedTests ? [FIXED_TESTS_INSTRUCTION] : []),
     dependencyInstructions(install),
+    ...(moreContext ? [MORE_CONTEXT_INSTRUCTION] : []),
   ].join('\n');
 }
 
@@ -406,6 +475,24 @@ export function agentPathCodeInstructions(install?: AgentPathInstall, fixedTests
 const CONTEXT_MAX_FILE_CHARS = 20_000;
 /** The bound on the whole repository listing, so a large tree cannot crowd out the instruction. */
 const CONTEXT_MAX_TOTAL_CHARS = 60_000;
+
+/** The bounds on the repository listing a planner and a coder are shown. */
+export interface ContextBounds {
+  maxFileChars: number;
+  maxTotalChars: number;
+}
+
+/** The fixed view every configuration gets by default. */
+export const FIXED_CONTEXT: ContextBounds = {
+  maxFileChars: CONTEXT_MAX_FILE_CHARS,
+  maxTotalChars: CONTEXT_MAX_TOTAL_CHARS,
+};
+
+/** The whole repository, unbounded (`context.mode` `full`). */
+export const FULL_CONTEXT: ContextBounds = {
+  maxFileChars: Number.POSITIVE_INFINITY,
+  maxTotalChars: Number.POSITIVE_INFINITY,
+};
 
 /** Every file in a workspace, path → content, in path order. */
 export async function readWorkspace(workspace: WorkspacePort): Promise<Map<string, string>> {
@@ -433,6 +520,7 @@ export async function readWorkspace(workspace: WorkspacePort): Promise<Map<strin
 export function renderWorkspaceContext(
   files: ReadonlyMap<string, string>,
   fenceId: string = randomUUID(),
+  bounds: ContextBounds = FIXED_CONTEXT,
 ): string {
   if (files.size === 0) {
     return 'The repository is empty: every file you return is new.';
@@ -444,11 +532,11 @@ export function renderWorkspaceContext(
   const ordered = [...files.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   for (const [path, content] of ordered) {
     const body =
-      content.length > CONTEXT_MAX_FILE_CHARS
-        ? `${content.slice(0, CONTEXT_MAX_FILE_CHARS)}\n… truncated: ${String(content.length - CONTEXT_MAX_FILE_CHARS)} more characters not shown`
+      content.length > bounds.maxFileChars
+        ? `${content.slice(0, bounds.maxFileChars)}\n… truncated: ${String(content.length - bounds.maxFileChars)} more characters not shown`
         : content;
     const entry = `--- ${path}\n${body}`;
-    if (total + entry.length > CONTEXT_MAX_TOTAL_CHARS) {
+    if (total + entry.length > bounds.maxTotalChars) {
       omitted.push(path);
       continue;
     }
@@ -478,11 +566,13 @@ function sharedPreamble(
   files: ReadonlyMap<string, string>,
   fenceId: string,
   lessons?: string,
+  view?: string,
 ): string[] {
   return [
     'You are working on the repository below, to the specification that follows it.',
     '',
-    renderWorkspaceContext(files, fenceId),
+    // A rendered view (the whole tree, or a selected package) when the path has one; the fixed listing else.
+    view ?? renderWorkspaceContext(files, fenceId),
     '',
     'Specification:',
     spec,
@@ -542,9 +632,10 @@ export function agentPathPlanPrompt(
   files: ReadonlyMap<string, string>,
   fenceId: string = randomUUID(),
   lessons?: string,
+  view?: string,
 ): string {
   return [
-    ...sharedPreamble(spec, files, fenceId, lessons),
+    ...sharedPreamble(spec, files, fenceId, lessons, view),
     '',
     'Decompose this specification into ordered implementation steps.',
     // Measured failures this targets: a coder that invented a dependency (`knex`) or a framework
@@ -566,12 +657,22 @@ export function agentPathCodePrompt(input: {
   lessons?: string;
   /** The repository's tests are fixed (`AgentPathConfig.fixedTests`), and the coder is told so. */
   fixedTests?: boolean;
+  /** The repository as rendered for this path (`renderWorkspaceContext` with other bounds, or a package). */
+  view?: string;
+  editFormat?: EditFormat;
+  /** The coder may reply with what it is missing instead of a change (a selected package). */
+  moreContext?: boolean;
 }): string {
   const findings = input.findings ?? [];
   return [
-    ...sharedPreamble(input.spec, input.files, input.fenceId ?? randomUUID(), input.lessons),
+    ...sharedPreamble(input.spec, input.files, input.fenceId ?? randomUUID(), input.lessons, input.view),
     '',
-    agentPathCodeInstructions(input.install, input.fixedTests ?? false),
+    agentPathCodeInstructions(
+      input.install,
+      input.fixedTests ?? false,
+      input.editFormat ?? 'whole',
+      input.moreContext ?? false,
+    ),
     '',
     'Plan:',
     input.plan,
@@ -634,9 +735,10 @@ export function agentPathQaPrompt(input: {
   qa: AgentPathQa;
   fenceId?: string;
   lessons?: string;
+  view?: string;
 }): string {
   return [
-    ...sharedPreamble(input.spec, input.files, input.fenceId ?? randomUUID(), input.lessons),
+    ...sharedPreamble(input.spec, input.files, input.fenceId ?? randomUUID(), input.lessons, input.view),
     '',
     qaInstructions(input.qa),
   ].join('\n');
@@ -654,6 +756,8 @@ type CodedCandidate = Candidate & {
   blocked: readonly string[];
   /** Test files it wrote while the tests are fixed: dropped, the rest of the candidate written. */
   dropped: readonly string[];
+  /** Edits that did not apply; when any is set, nothing of the candidate was written. */
+  unapplied: readonly string[];
 };
 
 /** A candidate and the evidence its checks produced. */
@@ -786,13 +890,56 @@ function parseJsonObject(
   return parsed as Record<string, unknown>;
 }
 
-function parseCandidate(completion: PathCompletion): Candidate {
+/** One search-and-replace edit, as the coder wrote it. */
+export interface FileEdit {
+  path: string;
+  search: string;
+  replace: string;
+}
+
+/** A coder's reply: whole files, edits, or (for a coder that may ask) what it is missing. */
+export interface CodeReply {
+  summary: string;
+  files: WorkspaceChange[];
+  edits: FileEdit[];
+  /** What the coder said it needs to be shown, instead of a change; `null` when it proposed one. */
+  missing: string | null;
+}
+
+/**
+ * The coder's reply, parsed. Shared with the benchmark's reduced path, so every configuration's coder is
+ * held to the same format. A reply with no change at all is a declared failure, never an empty candidate.
+ */
+export function parseCodeReply(
+  completion: Pick<PathCompletion, 'text' | 'finishReason'>,
+  format: EditFormat = 'whole',
+  allowMissing = false,
+): CodeReply {
   const parsed = parseJsonObject(completion.text, completion.finishReason, 'the coder');
   const summary = typeof parsed.summary === 'string' ? parsed.summary : 'no summary';
-  const raw = parsed.files;
-  if (!Array.isArray(raw) || raw.length === 0) {
+  const hasList = (value: unknown): boolean => Array.isArray(value) && value.length > 0;
+  if (allowMissing && typeof parsed.missing === 'string' && parsed.missing.trim() !== '' && !hasList(parsed.files) && !hasList(parsed.edits)) {
+    return { summary, files: [], edits: [], missing: parsed.missing.trim() };
+  }
+  const rawEdits = format === 'search-replace' ? (parsed.edits ?? []) : [];
+  const raw = format === 'search-replace' ? (parsed.files ?? []) : parsed.files;
+  if (format === 'whole' && (!Array.isArray(raw) || raw.length === 0)) {
     throw new StageOutcome('failed', 'the coder returned no files');
   }
+  if (!Array.isArray(raw) || !Array.isArray(rawEdits)) {
+    throw new StageOutcome('failed', 'the coder returned "files" or "edits" that is not a list');
+  }
+  if (raw.length === 0 && rawEdits.length === 0) {
+    throw new StageOutcome('failed', 'the coder returned no edits and no files');
+  }
+  const edits: FileEdit[] = rawEdits.map((entry) => {
+    const edit = (entry ?? {}) as { path?: unknown; search?: unknown; replace?: unknown };
+    const path = typeof edit.path === 'string' ? edit.path.trim() : '';
+    if (path === '' || typeof edit.search !== 'string' || typeof edit.replace !== 'string') {
+      throw new StageOutcome('failed', 'the coder returned an edit without a path, a search text or a replacement');
+    }
+    return { path, search: edit.search, replace: edit.replace };
+  });
   const files: WorkspaceChange[] = raw.map((entry) => {
     // A `null` (or non-object) entry in the `files` array is untrusted model output, so it is a
     // declared failure rather than a raw `TypeError` on `file.path` (which would escape the
@@ -805,7 +952,72 @@ function parseCandidate(completion: PathCompletion): Candidate {
     }
     return { path, content: file.content };
   });
-  return { summary, files };
+  return { summary, files, edits, missing: null };
+}
+
+/** How many times `search` occurs in `text`, overlaps included. */
+function occurrences(text: string, search: string): number {
+  let count = 0;
+  for (let at = text.indexOf(search); at !== -1; at = text.indexOf(search, at + 1)) {
+    count += 1;
+  }
+  return count;
+}
+
+/**
+ * A reply's new files and edits, resolved against the files as they stand into whole contents to write.
+ * Every problem is named, and any one rejects the reply: a half-applied change is not the coder's change.
+ * Line ends are matched as `\n` and the file keeps its own, since the coder copies text it saw rendered.
+ */
+export function resolveReply(
+  current: ReadonlyMap<string, string>,
+  reply: Pick<CodeReply, 'files' | 'edits'>,
+  format: EditFormat = 'whole',
+): { files: WorkspaceChange[]; problems: string[] } {
+  if (format === 'whole') {
+    return { files: reply.files, problems: [] };
+  }
+  const known = new Map([...current.keys()].map((path) => [cleanPath(path), path]));
+  const existing = (path: string): string | undefined => {
+    const key = known.get(path);
+    return key === undefined ? undefined : current.get(key);
+  };
+  const working = new Map<string, string>();
+  const problems: string[] = [];
+  for (const file of reply.files) {
+    const path = cleanPath(file.path);
+    if (existing(path) !== undefined) {
+      problems.push(`${path} exists: change it with "edits", never with whole content`);
+      continue;
+    }
+    working.set(path, file.content);
+  }
+  reply.edits.forEach((change, index) => {
+    const path = cleanPath(change.path);
+    const base = working.get(path) ?? existing(path);
+    const label = `edit ${String(index + 1)} on ${path}`;
+    if (base === undefined) {
+      problems.push(`${label}: there is no such file (a new file goes in "files")`);
+      return;
+    }
+    const crlf = base.includes('\r\n');
+    const text = base.replace(/\r\n/g, '\n');
+    const search = change.search.replace(/\r\n/g, '\n');
+    if (search === '') {
+      problems.push(`${label}: the search text is empty`);
+      return;
+    }
+    const count = occurrences(text, search);
+    if (count !== 1) {
+      problems.push(
+        `${label}: the search text occurs ${String(count)} times, not exactly once: ${JSON.stringify(clipText(search, 160))}`,
+      );
+      return;
+    }
+    const replaced = text.replace(search, () => change.replace.replace(/\r\n/g, '\n'));
+    working.set(path, crlf ? replaced.replace(/\n/g, '\r\n') : replaced);
+  });
+  return { files: [...working].map(([path, content]) => ({ path, content })), problems };
 }
 
 const normaliseText = (text: string): string => text.replace(/\s+/g, ' ').trim().toLowerCase();
@@ -1070,6 +1282,85 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
   const sessions = new Map<string, Session>();
   // One fence id for every planner and coder prompt of this path, so their shared prefix caches.
   const repositoryFence = randomUUID();
+  const editFormat: EditFormat = deps.config.editFormat ?? 'whole';
+  const contextMode: ContextMode = deps.config.context?.mode ?? 'fixed';
+  const ceilings = deps.config.context?.ceilings ?? CONTEXT_CEILINGS;
+  const contextReport: ContextReport = {
+    mode: contextMode,
+    rounds: 0,
+    files: 0,
+    chars: 0,
+    limitsHit: [],
+    log: [],
+    wallClockMs: 0,
+  };
+  // The selected package's paths, over every round (`context.mode` `selected`).
+  let selected = new Set<string>();
+
+  /** The repository as this path's planner, QA specialist and coder see it; `undefined` is the fixed view. */
+  const viewOf = (files: ReadonlyMap<string, string>): string | undefined =>
+    contextMode === 'full'
+      ? renderWorkspaceContext(files, repositoryFence, FULL_CONTEXT)
+      : contextMode === 'selected'
+        ? renderSelectedContext({ repository: files, selected, fenceId: repositoryFence })
+        : undefined;
+
+  /**
+   * One round of the context stage: the decision model writes a specification and the selector executes
+   * it, adding to the package. `false` when the path selects nothing or no round remains. A reply that is
+   * no specification costs its round and adds nothing; the coder can still ask for more.
+   */
+  const selectRound = async (
+    files: ReadonlyMap<string, string>,
+    plan: string | undefined,
+    request: string | undefined,
+  ): Promise<boolean> => {
+    if (contextMode !== 'selected' || contextReport.rounds >= ceilings.maxRounds) {
+      return false;
+    }
+    contextReport.rounds += 1;
+    const round = contextReport.rounds;
+    const started = now();
+    try {
+      const completion = await deps.coder.model.complete({
+        tier: deps.coder.tier,
+        temperature: 0,
+        promptVersion: CONTEXT_PROMPT_VERSION,
+        responseFormat: { type: 'json_object' },
+        prompt: contextDecisionPrompt({
+          spec: deps.spec,
+          repository: files,
+          stage: request === undefined ? 'plan' : 'code (revision)',
+          role: 'implementation: the planner, then the coder',
+          ceilings,
+          fenceId: repositoryFence,
+          ...(plan === undefined ? {} : { plan }),
+          ...(request === undefined ? {} : { request, selected: [...selected].sort() }),
+        }),
+      });
+      try {
+        if (truncatedReply(completion.finishReason)) {
+          throw new Error(`the reply was truncated (finish_reason: ${String(completion.finishReason)})`);
+        }
+        const selection = selectContext({
+          repository: files,
+          specification: parseContextSpecification(completion.text),
+          ceilings,
+          already: new Map([...selected].filter((path) => files.has(path)).map((path) => [path, files.get(path) ?? ''])),
+        });
+        selected = new Set(selection.files.keys());
+        contextReport.limitsHit.push(...selection.limitsHit);
+        contextReport.log.push(`round ${String(round)}: ${selection.log.join('; ')}`);
+      } catch (error) {
+        contextReport.log.push(`round ${String(round)}: nothing selected — ${error instanceof Error ? error.message : String(error)}`);
+      }
+    } finally {
+      contextReport.wallClockMs += now() - started;
+      contextReport.files = selected.size;
+      contextReport.chars = [...selected].reduce((total, path) => total + (files.get(path)?.length ?? 0), 0);
+    }
+    return true;
+  };
 
   /** Trust is resolved, never declared: model output and workspace writes are untrusted input. */
   const authorize = (action: string, resource: string): void => {
@@ -1236,12 +1527,17 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         promptVersion: AGENT_PATH_PROMPT_VERSIONS.qa,
         responseFormat: { type: 'json_object' },
         ...(qa.reasoningEffort === undefined ? {} : { reasoningEffort: qa.reasoningEffort }),
-        prompt: agentPathQaPrompt({
-          spec: deps.spec,
-          files: await readCurrent(),
-          qa,
-          fenceId: repositoryFence,
-        }),
+        prompt: await (async () => {
+          const files = await readCurrent();
+          const view = viewOf(files);
+          return agentPathQaPrompt({
+            spec: deps.spec,
+            files,
+            qa,
+            fenceId: repositoryFence,
+            ...(view === undefined ? {} : { view }),
+          });
+        })(),
       });
       const parsed = parseJsonObject(completion.text, completion.finishReason, 'the QA specialist');
       if (typeof parsed.content !== 'string' || parsed.content.trim() === '') {
@@ -1251,6 +1547,10 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       authorize('write', `workspace:${qa.path}`);
       await deps.workspace.write(qa.path, parsed.content);
       session.qaNote = `QA tests written to ${qa.path}`;
+      if (contextMode === 'selected') {
+        // The coder must see the tests it has to pass, whatever the decision model selected.
+        selected.add(cleanPath(qa.path));
+      }
     } catch (error) {
       if (error instanceof StageOutcome && /policy/.test(error.message)) {
         throw error;
@@ -1442,12 +1742,14 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
    * One attempt's reply, parsed. A reply that holds no candidate (truncated, empty, unparseable) throws
    * a `StageOutcome` here, before anything is written.
    */
-  const draftCandidate = async (session: Session, findings: readonly string[]): Promise<Candidate> => {
+  const draftCandidate = async (session: Session, findings: readonly string[]): Promise<CodeReply> => {
     const lessons = await lessonsFor(session);
+    const shown = session.baseline ?? new Map<string, string>();
+    const view = viewOf(shown);
     const completion = await deps.coder.model.complete({
       tier: deps.coder.tier,
       temperature: 0,
-      promptVersion: CODE_PROMPT_VERSION,
+      promptVersion: editFormat === 'search-replace' ? CODE_EDITS_PROMPT_VERSION : CODE_PROMPT_VERSION,
       // The instruction demands a JSON object and nothing else, which is what the provider's own JSON
       // mode enforces. Opt-in, and only on this call: the plan's reply is prose.
       responseFormat: { type: 'json_object' },
@@ -1456,15 +1758,18 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       prompt: agentPathCodePrompt({
         spec: deps.spec,
         plan: session.plan,
-        files: session.baseline ?? new Map<string, string>(),
+        files: shown,
         findings,
         fenceId: repositoryFence,
         ...(lessons === undefined ? {} : { lessons }),
         ...(deps.config.install === undefined ? {} : { install: deps.config.install }),
         ...(fixedTests ? { fixedTests } : {}),
+        ...(view === undefined ? {} : { view }),
+        ...(editFormat === 'whole' ? {} : { editFormat }),
+        ...(contextMode === 'selected' ? { moreContext: true } : {}),
       }),
     });
-    return parseCandidate(completion);
+    return parseCodeReply(completion, editFormat, contextMode === 'selected');
   };
 
   /**
@@ -1474,13 +1779,24 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
    * offending files. A test file written while the tests are fixed is different: the coder was told
    * they are fixed and the rest of the candidate stands on its own, so that write alone is dropped.
    */
-  const applyCandidate = async (drafted: Candidate): Promise<CodedCandidate> => {
-    const dropping = drafted.files.filter((change) => fixedTests && isTestPath(change.path));
-    const candidate = {
-      ...drafted,
-      files: drafted.files.filter((change) => !dropping.includes(change)),
-    };
-    const dropped = dropping.map((change) => change.path);
+  const applyCandidate = async (session: Session, reply: CodeReply): Promise<CodedCandidate> => {
+    const testWrite = (path: string): boolean => fixedTests && isTestPath(path);
+    const dropped = [
+      ...new Set([...reply.files, ...reply.edits].map((change) => change.path).filter(testWrite)),
+    ];
+    // Edits are resolved against the baseline: every attempt starts from it (a rejected one is restored).
+    const resolved = resolveReply(
+      session.baseline ?? new Map<string, string>(),
+      {
+        files: reply.files.filter((change) => !testWrite(change.path)),
+        edits: reply.edits.filter((change) => !testWrite(change.path)),
+      },
+      editFormat,
+    );
+    const candidate: Candidate = { summary: reply.summary, files: resolved.files };
+    if (resolved.problems.length > 0) {
+      return { ...candidate, blocked: [], dropped, unapplied: resolved.problems };
+    }
     const qaPath = deps.config.qa === undefined ? undefined : normalisePath(deps.config.qa.path);
     // The QA specialist's tests are not the coder's to change: a coder that edits the test it is judged
     // by has graded itself.
@@ -1490,23 +1806,27 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         (path) => isProtectedPath(path) || (qaPath !== undefined && normalisePath(path) === qaPath),
       );
     if (blocked.length > 0) {
-      return { ...candidate, blocked, dropped };
+      return { ...candidate, blocked, dropped, unapplied: [] };
     }
     await writeFiles(candidate.files);
-    return { ...candidate, blocked, dropped };
+    return { ...candidate, blocked, dropped, unapplied: [] };
   };
 
   const planHandler: StageHandler = {
     async run(context) {
+      const files = await readCurrent();
+      // The context stage's first round: the planner already works from the selected package.
+      await selectRound(files, undefined, undefined);
       const completion = await deps.coder.model.complete({
         tier: deps.coder.tier,
         temperature: 0,
         promptVersion: PLAN_PROMPT_VERSION,
         prompt: agentPathPlanPrompt(
           deps.spec,
-          await readCurrent(),
+          files,
           repositoryFence,
           await lessonsFor(sessions.get(deps.runId)),
+          viewOf(files),
         ),
       });
       const plan = completion.text.trim();
@@ -1580,9 +1900,21 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         findings: readonly string[],
         sentBack: CheckedCandidate | null,
       ): Promise<CheckedCandidate & { fellBack: boolean }> => {
-        let drafted: Candidate;
+        let drafted: CodeReply;
         try {
           drafted = await draftCandidate(session, findings);
+          // A coder working from a selected package may say what it is missing instead of a change: the
+          // context stage adds it while rounds remain, and the coder is asked again.
+          while (drafted.missing !== null) {
+            const request = `The coder asked for: ${clipText(drafted.missing, FINDING_DETAIL_MAX_CHARS)}`;
+            if (!(await selectRound(session.baseline ?? new Map<string, string>(), session.plan, request))) {
+              throw new StageOutcome(
+                'failed',
+                `the coder asked for more context and no selection round remains: ${clipText(drafted.missing, 300)}`,
+              );
+            }
+            drafted = await draftCandidate(session, findings);
+          }
         } catch (error) {
           if (!(error instanceof StageOutcome)) {
             throw error;
@@ -1600,7 +1932,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
           }
           context.span.setAttribute('agent_path.attempt_without_candidate', error.message);
           return {
-            candidate: { summary: 'no candidate', files: [], blocked: [], dropped: [] },
+            candidate: { summary: 'no candidate', files: [], blocked: [], dropped: [], unapplied: [] },
             evidence: summarize([
               {
                 name: 'reply',
@@ -1611,7 +1943,22 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
             fellBack: false,
           };
         }
-        const candidate = await applyCandidate(drafted);
+        const candidate = await applyCandidate(session, drafted);
+        if (candidate.unapplied.length > 0) {
+          return {
+            candidate,
+            evidence: summarize([
+              {
+                name: 'edits',
+                status: 'failed',
+                detail:
+                  `nothing was written: ${candidate.unapplied.join('; ')}. Copy each search text exactly ` +
+                  'from the file as shown, long enough to occur once.',
+              },
+            ]),
+            fellBack: false,
+          };
+        }
         const evidence =
           candidate.blocked.length === 0
             ? await runChecks()
@@ -1668,6 +2015,19 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         findings =
           verdict === null ? failingChecks(evidence, FINDING_DETAIL_MAX_CHARS) : verdict.findings;
         await recordFailure(candidate, evidence, verdict);
+        if (contextMode === 'selected' && verdict === null && attempt < maxRevisions) {
+          // A check that failed on a file the package does not hold is a gap in the context, not only in
+          // the code: the context stage is asked for it before the next attempt.
+          const baseline = session.baseline ?? new Map<string, string>();
+          const outside = pathsOutsidePackage(findings.join('\n'), baseline, selected);
+          if (outside.length > 0) {
+            await selectRound(
+              baseline,
+              session.plan,
+              `A check failed on files the package does not hold: ${outside.join(', ')}.\n${clipText(findings.join('\n'), FINDING_DETAIL_MAX_CHARS)}`,
+            );
+          }
+        }
       }
 
       await reportToMemory(false);
@@ -1774,5 +2134,6 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
   return {
     handlers: { plan: planHandler, code: codeHandler, test: testHandler, review: reviewHandler },
     specs,
+    context: () => ({ ...contextReport, limitsHit: [...contextReport.limitsHit], log: [...contextReport.log] }),
   };
 }
