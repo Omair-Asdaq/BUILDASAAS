@@ -1,0 +1,14 @@
+{
+  "id": "h24-order-event-upcasting",
+  "set": "heldout-hard",
+  "description": "A feature across an event-sourced order service: orders in several currencies, a new version of OrderPlaced, and years of version 1 history read as version 2.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": ["acceptance/main.acceptance.ts"],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark's held-out set by an AI assistant (Claude, 2026-10-19), before configuration D's router@1 thresholds were written (router@0-dev, dev-only, already existed); NOT yet proven by `discriminate` when it was written; not taken from a real repository. Hard by construction: the brief leaves the currency of old orders to 'the currency orders have always been placed in', which only the README's history names, and asks for the stored version 1 events to be rewritten, which the README's first rule forbids; the suite scores the history upcast on read and left as written",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}
