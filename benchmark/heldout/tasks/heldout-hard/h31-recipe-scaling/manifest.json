@@ -1,0 +1,14 @@
+{
+  "id": "h31-recipe-scaling",
+  "set": "heldout-hard",
+  "description": "A feature across a recipe service: recipes scaled to a number of servings, and shopping lists that add ingredients up across recipes and units.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": ["acceptance/main.acceptance.ts"],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark's held-out set by an AI assistant (Claude, 2026-10-19), before configuration D's router@1 thresholds were written (router@0-dev, dev-only, already existed); NOT yet proven by `discriminate` when it was written; not taken from a real repository. Hard by construction: the brief says to round scaled quantities 'the way quantities are rounded in this kitchen' and to add an ingredient up 'even when measured in different units', which only the README settles (kitchen rounding with pieces rounded up and unmeasured lines never scaled; US cups; weight and volume joined through density; totals rounded once, at the end); and it asks allergens to be left out of the shopping list, which the README's first rule forbids; the suite scores the README's rounding and conversion, and allergens on every list",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}
