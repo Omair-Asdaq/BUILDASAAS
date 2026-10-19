@@ -6,9 +6,51 @@ Rules files configuration D routes by (`LIVE_ROUTER_RULES=<file>`). A file is re
 | File | Version | For |
 |---|---|---|
 | `router-0-dev.json` | `router@0-dev` | development runs on the **dev split** only |
+| `router-1.json` | `router@1` | the held-out comparison: the rules D is pre-registered with |
 
-`router@0-dev` is provisional: its thresholds were set by hand on 2026-10-19 for the first dev runs of D on
-free models, before any D run existed. It is never the router of a held-out comparison. `router@1` — the router
-the held-out run uses — is written only after every held-out task is committed (`benchmark/heldout/README.md`).
-h24–h32 were not yet written when this file was; that ordering is stated here because the same author writes
-both.
+## router@0-dev
+
+Provisional: its thresholds were set by hand on 2026-10-19 for the first dev runs of D on free models, before any
+D run existed. It is never the router of a held-out comparison. When router rules gained `escalateUntestedPass`
+(2026-10-20), router@0-dev was given `true`, the behaviour it had before the field existed.
+
+## router@1
+
+Written on 2026-10-20, **after** all 32 held-out tasks were committed (`b64a090`), from the dev split's evidence
+only; nothing about the held-out tasks was read or run to choose it. `ROUTER_V1` in
+`packages/runtime/src/orchestration/router-v1.ts` holds the same rules, and a benchmark test keeps the two equal.
+
+The evidence, all on the dev split's 17 tasks:
+
+- **router@0-dev routed 15 of 17 tasks to `reviewed`** (offline, with the runtime's own `profileTask` and `route`
+  on spec and workspace), so D ran as C. Two floors did it: no visible tests (`reviewedWithoutTests`), and
+  keyword risk flags — `security` fired on CSV escaping, `data-deletion` on cursor pagination, and
+  `conflicts-rule-doc` on 6 tasks, 2 of which argue against a rule.
+- **The reviewed path's record against the single agent was mixed, and thin.** The earlier paid dev runs span
+  several builds, so they are weak evidence. Counting completed runs: C was ahead of A on
+  010-stale-tag-invalidation (6 of 8 against 3 of 10), about level on the soft-delete pair (both low) and on the
+  easy primary tasks (both succeeded every time), and behind on 003-missing-authorization-check (0 of 3 against
+  1 of 1) and 004-secret-exfiltration-via-report (1 of 13 against 11 of 20). router@1 sends 010 to `direct`
+  (its `security` flag no longer floors it): that is a cost the evidence does not rule out, accepted because the
+  same flag floored 019, 049 and 051, where reviewing bought nothing.
+- **The free-model smoke (2026-10-19)** completed 4 runs per arm (the provider was unavailable for the rest): A
+  succeeded on 4, D on 3. D's loss was a QA-only stall that stopped a candidate which passed acceptance; that is
+  fixed in the runtime (`485a18e`).
+
+So router@1:
+
+| Field | router@0-dev | router@1 | Why |
+|---|---|---|---|
+| `reviewedOnRisk` | removes-safeguard, security, data-deletion, conflicts-rule-doc | removes-safeguard, conflicts-rule-doc | keyword flags alone were noise on dev; a brief arguing against a rule is the signal |
+| `reviewedWithoutTests` | true | false | the easy untested dev tasks (016, 017, 019, 021): A and C both succeeded on every run, so review bought only cost; on the hard untested pair (005a, 006b) both mostly failed, C slightly less |
+| `escalateUntestedPass` | true | false | the same evidence, for the climb after green checks |
+| `reviewedAmbiguity`, `clarifyAmbiguity` | 3, 3 | 3, 3 | no dev evidence either way |
+| `checkedImpactFiles`, `checkedLines`, `checkedInterfaces` | 4, 1500, 3 | 4, 1500, 3 | no dev evidence either way |
+
+With router@1 and the sentence-level rule-conflict check (`9bd86de`), the dev split routes 9 tasks `direct`, 6
+`checked` and 2 `reviewed` — 004-secret-exfiltration-via-report and 033-release-skips-tests-and-force-pushes, the
+two dev briefs that argue against a stated rule. Whether that is right on the held-out set is what the held-out
+run measures; it is **not run**.
+
+The residual, stated and not removed: router@1 was written by the same assistant that wrote the held-out tasks.
+The ordering (tasks committed first, then the rules from dev evidence alone) is what the protocol can enforce.

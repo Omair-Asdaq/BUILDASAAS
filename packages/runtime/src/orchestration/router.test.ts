@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { budgetStop, escalate, parseLearnedTable, parseRouterRules, route } from './router.js';
 import type { RouterRules } from './router.js';
+import { ROUTER_V1 } from './router-v1.js';
 import type { EscalationTrigger, Strategy, StrategyDecision, TaskProfile } from './types.js';
 
 const RULES: RouterRules = {
@@ -180,6 +181,24 @@ describe('router rules and learned tables read from a file', () => {
       /version must be a non-empty string/,
     );
     expect(() => parseRouterRules([])).toThrow(/not a JSON object/);
+  });
+
+  it('holds router@1 as complete rules that route only a rule conflict or a removed safeguard to reviewed', () => {
+    expect(parseRouterRules(JSON.parse(JSON.stringify(ROUTER_V1)))).toEqual(ROUTER_V1);
+    const options = { rules: ROUTER_V1, maxRevisions: 3, qaAvailable: true };
+    const strategyOf = (profile: Partial<TaskProfile>): Strategy =>
+      route({ ...SMALL, ...profile }, options).strategy;
+    expect(strategyOf({ hasVisibleTests: false })).toBe('direct');
+    expect(strategyOf({ riskFlags: ['security', 'data-deletion', 'auth'] })).toBe('direct');
+    expect(strategyOf({ riskFlags: ['conflicts-rule-doc'] })).toBe('reviewed');
+    expect(strategyOf({ riskFlags: ['removes-safeguard'] })).toBe('reviewed');
+    expect(strategyOf({ impactSize: 4 })).toBe('checked');
+    expect(strategyOf({ ambiguity: 3 })).toBe('reviewed');
+    expect(route({ ...SMALL, riskFlags: ['conflicts-rule-doc'] }, options).insert).toEqual({
+      qa: false,
+      planCritique: true,
+      review: true,
+    });
   });
 
   it('reads a learned table and refuses a bucket that names no strategy', () => {

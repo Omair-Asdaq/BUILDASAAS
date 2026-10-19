@@ -2,9 +2,10 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { routeKey } from '@buildasaas/model-gateway';
-import { AGENT_PATH_PROMPT_VERSIONS } from '@buildasaas/runtime';
+import { AGENT_PATH_PROMPT_VERSIONS, ROUTER_V1 } from '@buildasaas/runtime';
 import type { HttpResponse, Transport } from '@buildasaas/model-gateway';
 import type { SandboxRunRequest, SandboxRunResult, SandboxRunner } from '@buildasaas/sandbox';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -35,7 +36,12 @@ import {
 } from './live-executor.js';
 import { loadTasks } from './manifest.js';
 import { runSplit } from './runner.js';
-import type { LiveLoadResult, LiveRoute, LiveExecutorOptions, CallCounters } from './live-executor.js';
+import type {
+  LiveLoadResult,
+  LiveRoute,
+  LiveExecutorOptions,
+  CallCounters,
+} from './live-executor.js';
 import { ACCEPTANCE_TIMEOUT_MS } from './live-executor.js';
 import type { ResolvedConfiguration, Task, TaskRunRecord } from './types.js';
 import type { RouterRules } from '@buildasaas/runtime';
@@ -122,7 +128,10 @@ function fakeModel(seen: Seen[]): Transport {
     const content = prompt.includes('You are the reviewer')
       ? JSON.stringify({ accepted: true, findings: [] })
       : prompt.includes('You are the implementation agent')
-        ? JSON.stringify({ summary: 'done', files: [{ path: 'src/a.ts', content: 'export const a = 1;\n' }] })
+        ? JSON.stringify({
+            summary: 'done',
+            files: [{ path: 'src/a.ts', content: 'export const a = 1;\n' }],
+          })
         : '1. implement it';
     return Promise.resolve(fakeResponse(content));
   };
@@ -151,7 +160,10 @@ class FakeRunner implements SandboxRunner {
      * What a *failing* run reports. The default keeps the diagnostic off stdout, which is where a
      * compiler actually writes it, so a test that means "stdout carries the reason" has to say so.
      */
-    private readonly onFailure: { stdout: string; stderr: string } = { stdout: '', stderr: 'failed' },
+    private readonly onFailure: { stdout: string; stderr: string } = {
+      stdout: '',
+      stderr: 'failed',
+    },
   ) {}
   run(request: SandboxRunRequest): Promise<SandboxRunResult> {
     this.requests.push(request);
@@ -206,7 +218,10 @@ function options(overrides: Partial<LiveExecutorOptions> = {}): LiveExecutorOpti
   };
 }
 
-function configuration(id: 'A' | 'B' | 'C' | 'D', ablations: readonly string[] = []): ResolvedConfiguration {
+function configuration(
+  id: 'A' | 'B' | 'C' | 'D',
+  ablations: readonly string[] = [],
+): ResolvedConfiguration {
   return resolveConfiguration({
     id,
     ...(ablations.length === 0 ? {} : { ablations }),
@@ -244,7 +259,11 @@ describe('configuration maps to stages, never beyond them', () => {
   });
 
   it('drops the reviewer, memory and the gate for the ablations, and keeps the rest', () => {
-    const ablated = configuration('C', ['no-memory', 'no-independent-reviewer', 'no-governance-gate']);
+    const ablated = configuration('C', [
+      'no-memory',
+      'no-independent-reviewer',
+      'no-governance-gate',
+    ]);
     expect(stagesFor(ablated)).toEqual(['plan', 'code', 'test', 'review']);
     expect(ablated.memory).toBe(false);
     expect(ablated.independentReviewer).toBe(false);
@@ -254,7 +273,11 @@ describe('configuration maps to stages, never beyond them', () => {
 
 describe('the budget is one value for every configuration', () => {
   it('takes no configuration id, and enforces the same token ceiling and per-route cap', () => {
-    const budget = runBudget({ budget: { maxTokens: 100, capUsd: 0.5 }, coder: CODER, reviewer: REVIEWER });
+    const budget = runBudget({
+      budget: { maxTokens: 100, capUsd: 0.5 },
+      coder: CODER,
+      reviewer: REVIEWER,
+    });
     budget.tokenBudget.reserve(100);
     expect(() => budget.tokenBudget.reserve(1)).toThrow(/token budget exceeded/);
 
@@ -267,7 +290,11 @@ describe('the budget is one value for every configuration', () => {
 
   it('refuses a run whose calls cross the shared budget, and allows it above it', async () => {
     const { task } = corpus();
-    const tooSmall = await run(options({ budget: { maxTokens: 5, capUsd: 10 } }), task, configuration('C'));
+    const tooSmall = await run(
+      options({ budget: { maxTokens: 5, capUsd: 10 } }),
+      task,
+      configuration('C'),
+    );
     expect(tooSmall.outcome).toBe('failed');
     expect(tooSmall.nullReason).toMatch(/token budget exceeded/);
 
@@ -340,7 +367,9 @@ describe('the hidden acceptance suite is unreachable to the agent', () => {
     let calls = 0;
     const transport: Transport = (url, init) => {
       calls += 1;
-      return calls === 2 ? Promise.reject(new Error('request timed out after 180000 ms')) : answered(url, init);
+      return calls === 2
+        ? Promise.reject(new Error('request timed out after 180000 ms'))
+        : answered(url, init);
     };
     const settings = options({ transport });
     await run(settings, task, configuration('C'));
@@ -350,7 +379,10 @@ describe('the hidden acceptance suite is unreachable to the agent', () => {
       .trim()
       .split('\n')
       .map((line) => JSON.parse(line) as { status: number | null; error?: string });
-    expect(entries[1]).toMatchObject({ status: null, error: 'Error: request timed out after 180000 ms' });
+    expect(entries[1]).toMatchObject({
+      status: null,
+      error: 'Error: request timed out after 180000 ms',
+    });
   });
 
   it('asks the QA model for a bounded reasoning effort, and only the QA model', async () => {
@@ -358,7 +390,11 @@ describe('the hidden acceptance suite is unreachable to the agent', () => {
     const seen: Seen[] = [];
     // The reviewer's route on the OpenAI wire, as the live benchmark's is: the Anthropic adapter does not
     // send the setting.
-    const reviewer = { ...REVIEWER, provider: 'openai' as const, baseUrl: 'https://api.commandcode.ai/provider' };
+    const reviewer = {
+      ...REVIEWER,
+      provider: 'openai' as const,
+      baseUrl: 'https://api.commandcode.ai/provider',
+    };
     await run(options({ transport: fakeModel(seen), reviewer }), task, configuration('C'));
     const qa = seen.filter((request) => request.body.includes('You are the QA specialist'));
     expect(qa.length).toBeGreaterThan(0);
@@ -411,7 +447,11 @@ describe('the hidden acceptance suite is unreachable to the agent', () => {
     for (const id of ['A', 'C'] as const) {
       const { task } = corpus();
       const seen: Seen[] = [];
-      const record = await run(options({ transport: fakeModel(seen), lessons }), task, configuration(id));
+      const record = await run(
+        options({ transport: fakeModel(seen), lessons }),
+        task,
+        configuration(id),
+      );
       const coder = seen.find((request) => request.body.includes('implementation agent'));
       if (id === 'C') {
         expect(coder?.body).toContain('Follow the fixture brief exactly');
@@ -534,7 +574,11 @@ describe('the scorer rebuilds the task directory’s own layout', () => {
     await run_.score({ task, record });
 
     const request = runner.requests[runner.requests.length - 1];
-    expect(request?.command).toEqual(['node', '/opt/acceptance/run.mjs', 'acceptance/main.acceptance.ts']);
+    expect(request?.command).toEqual([
+      'node',
+      '/opt/acceptance/run.mjs',
+      'acceptance/main.acceptance.ts',
+    ]);
   });
 
   it('follows the manifest’s snapshot name rather than assuming it is "snapshot"', async () => {
@@ -581,7 +625,9 @@ describe('the reviewer route is the reviewer’s model', () => {
     const seen: Seen[] = [];
     await run(options({ transport: fakeModel(seen) }), task, configuration('C'));
 
-    const codeRequests = seen.filter((request) => request.body.includes('You are the implementation agent'));
+    const codeRequests = seen.filter((request) =>
+      request.body.includes('You are the implementation agent'),
+    );
     const reviewRequests = seen.filter((request) => request.body.includes('You are the reviewer'));
     expect(codeRequests.length).toBeGreaterThan(0);
     expect(reviewRequests.length).toBeGreaterThan(0);
@@ -670,15 +716,31 @@ describe('retries and malformed output are measured at the transport', () => {
       calls += 1;
       return Promise.resolve(
         calls === 1
-          ? { ok: false, status: 429, json: () => Promise.resolve({ error: { message: 'rate limited' } }), text: () => Promise.resolve('') }
-          : { ok: true, status: 200, json: () => Promise.resolve('not an object'), text: () => Promise.resolve('') },
+          ? {
+              ok: false,
+              status: 429,
+              json: () => Promise.resolve({ error: { message: 'rate limited' } }),
+              text: () => Promise.resolve(''),
+            }
+          : {
+              ok: true,
+              status: 200,
+              json: () => Promise.resolve('not an object'),
+              text: () => Promise.resolve(''),
+            },
       );
     };
     const transport = countingTransport(inner, counters);
 
-    const first = await transport('https://api.example.com/v1/chat/completions', { method: 'POST', headers: {} });
+    const first = await transport('https://api.example.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {},
+    });
     await expect(first.json()).resolves.toEqual({ error: { message: 'rate limited' } });
-    const second = await transport('https://api.example.com/v1/chat/completions', { method: 'POST', headers: {} });
+    const second = await transport('https://api.example.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {},
+    });
     await expect(second.json()).resolves.toBe('not an object');
 
     expect(counters.calls).toBe(2);
@@ -688,13 +750,23 @@ describe('retries and malformed output are measured at the transport', () => {
 
   it('counts the retry of a dropped connection, and not the call after a timeout', async () => {
     const counters: CallCounters = { calls: 0, retries: 0, malformedOutputs: 0 };
-    const errors = [new TypeError('fetch failed'), undefined, new DOMException('timed out', 'TimeoutError'), undefined];
+    const errors = [
+      new TypeError('fetch failed'),
+      undefined,
+      new DOMException('timed out', 'TimeoutError'),
+      undefined,
+    ];
     let calls = 0;
     const inner: Transport = () => {
       const error = errors[calls];
       calls += 1;
       return error === undefined
-        ? Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}), text: () => Promise.resolve('') })
+        ? Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () => Promise.resolve({}),
+            text: () => Promise.resolve(''),
+          })
         : Promise.reject(error);
     };
     const transport = countingTransport(inner, counters);
@@ -726,13 +798,22 @@ describe('the runner scores after the executor, and the score decides the outcom
     // The agent's own checks pass; only the hidden acceptance fails. A run that succeeded on its
     // visible checks but not on the requirement is a failure, not a success. The two are told apart by
     // image: the agent's checks run in `options.image`, the acceptance suite in the acceptance image.
-    const settings = options({ root, runner: new FakeRunner((request) => (request.image === ACCEPTANCE_IMAGE ? 1 : 0)) });
+    const settings = options({
+      root,
+      runner: new FakeRunner((request) => (request.image === ACCEPTANCE_IMAGE ? 1 : 0)),
+    });
     const live = createLiveExecutor(settings);
 
     const result = await runSplit({
       benchmarkRoot: root,
       tasks,
-      split: { seed: 'test', devFraction: 1, algorithm: 'test', dev: tasks.map((task) => task.manifest.id), test: [] },
+      split: {
+        seed: 'test',
+        devFraction: 1,
+        algorithm: 'test',
+        dev: tasks.map((task) => task.manifest.id),
+        test: [],
+      },
       splitName: 'dev',
       configuration: CONFIGURATION_C,
       repeats: 1,
@@ -791,7 +872,10 @@ describe('a suite that failed to load names its cause (005a diagnosis)', () => {
 
   async function scored(onFailure: { stdout: string; stderr: string }): Promise<string> {
     const { task } = corpus();
-    const runner = new FakeRunner((request) => (request.image === ACCEPTANCE_IMAGE ? 1 : 0), onFailure);
+    const runner = new FakeRunner(
+      (request) => (request.image === ACCEPTANCE_IMAGE ? 1 : 0),
+      onFailure,
+    );
     const live = createLiveExecutor(options({ runner }));
     const record = await live.executor({
       task,
@@ -879,7 +963,11 @@ describe('a live run is refused unless the owner asked for it', () => {
     REVIEW_MODEL_PRICE_OUT: '15',
   };
 
-  const load = (env: NodeJS.ProcessEnv, confirmed: boolean, needsReviewer: boolean): LiveLoadResult =>
+  const load = (
+    env: NodeJS.ProcessEnv,
+    confirmed: boolean,
+    needsReviewer: boolean,
+  ): LiveLoadResult =>
     loadLiveRun(env, { root: tempDir('x-'), confirmed, needsReviewerRoute: needsReviewer });
 
   it('refuses without LIVE_MODEL=1', () => {
@@ -943,7 +1031,9 @@ describe('the counting transport passes a body through unchanged', () => {
     const counters: CallCounters = { calls: 0, retries: 0, malformedOutputs: 0 };
     const transport = countingTransport(() => Promise.resolve(fakeResponse('hello')), counters);
     const response = await transport('https://api.example.com/x', { method: 'POST', headers: {} });
-    await expect(response.json()).resolves.toMatchObject({ choices: [{ message: { content: 'hello' } }] });
+    await expect(response.json()).resolves.toMatchObject({
+      choices: [{ message: { content: 'hello' } }],
+    });
     expect(counters.malformedOutputs).toBe(0);
   });
 });
@@ -963,7 +1053,10 @@ describe('reasoning tokens are recorded apart from tokensOut (Phase L fix)', () 
     return (_url, init) => {
       const body = init.body ?? '';
       const content = body.includes('You are the implementation agent')
-        ? JSON.stringify({ summary: 'done', files: [{ path: 'src/a.ts', content: 'export const a = 1;\n' }] })
+        ? JSON.stringify({
+            summary: 'done',
+            files: [{ path: 'src/a.ts', content: 'export const a = 1;\n' }],
+          })
         : '1. implement it';
       return Promise.resolve({
         ok: true,
@@ -1043,7 +1136,9 @@ describe('a sandbox command the host failed to launch is retried, and only that'
     const result = await retryHostLaunchFailures(inner, 4, 0, noWait).run(request);
     expect(inner.calls).toBe(4);
     expect(result.exitCode).toBe(3221225794);
-    expect(result.stderr).toMatch(/^the host failed to launch the sandbox \(exit 3221225794\) on 4 attempts/);
+    expect(result.stderr).toMatch(
+      /^the host failed to launch the sandbox \(exit 3221225794\) on 4 attempts/,
+    );
   });
 
   it('never retries a container that ran and failed, or timed out', async () => {
@@ -1093,9 +1188,9 @@ describe('the repository tests are fixed for every configuration', () => {
     const workspace = workspaceFor(settings.root, task.manifest.id, 'A', 0);
     expect(existsSync(join(workspace, 'src', 'a.ts'))).toBe(true);
     expect(existsSync(join(workspace, 'src', 'a.test.ts'))).toBe(false);
-    expect(bodies.some((body) => body.includes('test files (*.test.* and *.spec.*) are fixed'))).toBe(
-      true,
-    );
+    expect(
+      bodies.some((body) => body.includes('test files (*.test.* and *.spec.*) are fixed')),
+    ).toBe(true);
   });
 });
 
@@ -1174,7 +1269,9 @@ describe('truncation, JSON mode and a reason that is never empty (Phase L)', () 
       const body = init.body ?? '';
       return Promise.resolve(
         fakeResponse(
-          body.includes('You are the implementation agent') ? 'I will write the code now' : '1. implement it',
+          body.includes('You are the implementation agent')
+            ? 'I will write the code now'
+            : '1. implement it',
         ),
       );
     };
@@ -1217,8 +1314,12 @@ describe('truncation, JSON mode and a reason that is never empty (Phase L)', () 
     const seen: Seen[] = [];
     await run(options({ transport: fakeModel(seen) }), task, configuration('A'));
 
-    const codeRequests = seen.filter((request) => request.body.includes('You are the implementation agent'));
-    const planRequests = seen.filter((request) => request.body.includes('Decompose this specification'));
+    const codeRequests = seen.filter((request) =>
+      request.body.includes('You are the implementation agent'),
+    );
+    const planRequests = seen.filter((request) =>
+      request.body.includes('Decompose this specification'),
+    );
     expect(codeRequests.length).toBeGreaterThan(0);
     expect(planRequests.length).toBeGreaterThan(0);
     for (const request of codeRequests) {
@@ -1260,12 +1361,18 @@ describe('truncation, JSON mode and a reason that is never empty (Phase L)', () 
       LIVE_BUDGET_CAP_USD: '10',
     };
     const load = (env: NodeJS.ProcessEnv): LiveLoadResult =>
-      loadLiveRun(env, { root: tempDir('max-tokens-'), confirmed: true, needsReviewerRoute: false });
+      loadLiveRun(env, {
+        root: tempDir('max-tokens-'),
+        confirmed: true,
+        needsReviewerRoute: false,
+      });
 
     for (const value of ['0', '-1', '1.5', 'x']) {
       const result = load({ ...coderOnlyEnv, LIVE_AGENT_MAX_TOKENS: value });
       expect(result.ok).toBe(false);
-      expect(result.ok ? '' : result.reason).toMatch(/LIVE_AGENT_MAX_TOKENS must be an integer >= 1/);
+      expect(result.ok ? '' : result.reason).toMatch(
+        /LIVE_AGENT_MAX_TOKENS must be an integer >= 1/,
+      );
     }
 
     // An unset variable is not an error: the documented default applies.
@@ -1275,9 +1382,12 @@ describe('truncation, JSON mode and a reason that is never empty (Phase L)', () 
     // The request timeout is read the same way, so it can grow with the token ceiling.
     for (const value of ['0', '-1', '1.5', 'x']) {
       const result = load({ ...coderOnlyEnv, LIVE_REQUEST_TIMEOUT_MS: value });
-      expect(result.ok ? '' : result.reason).toMatch(/LIVE_REQUEST_TIMEOUT_MS must be an integer >= 1/);
+      expect(result.ok ? '' : result.reason).toMatch(
+        /LIVE_REQUEST_TIMEOUT_MS must be an integer >= 1/,
+      );
     }
-    const parts = (env: NodeJS.ProcessEnv): number => liveRunParts(env, { needsReviewerRoute: false }).requestTimeoutMs;
+    const parts = (env: NodeJS.ProcessEnv): number =>
+      liveRunParts(env, { needsReviewerRoute: false }).requestTimeoutMs;
     expect(parts(coderOnlyEnv)).toBe(LIVE_REQUEST_TIMEOUT_MS);
     expect(parts({ ...coderOnlyEnv, LIVE_REQUEST_TIMEOUT_MS: '600000' })).toBe(600_000);
   });
@@ -1293,10 +1403,21 @@ describe('a reply cut off at the ceiling is retried once at twice the ceiling (P
       if (body.includes('You are the implementation agent')) {
         codeCalls += 1;
         if (codeCalls <= truncated) {
-          return Promise.resolve(fakeResponse('{"summary": "done", "files": [{"path": "src/a.ts", "content": "x', 200, 'length'));
+          return Promise.resolve(
+            fakeResponse(
+              '{"summary": "done", "files": [{"path": "src/a.ts", "content": "x',
+              200,
+              'length',
+            ),
+          );
         }
         return Promise.resolve(
-          fakeResponse(JSON.stringify({ summary: 'done', files: [{ path: 'src/a.ts', content: 'export const a = 1;\n' }] })),
+          fakeResponse(
+            JSON.stringify({
+              summary: 'done',
+              files: [{ path: 'src/a.ts', content: 'export const a = 1;\n' }],
+            }),
+          ),
         );
       }
       return Promise.resolve(fakeResponse('1. implement it'));
@@ -1306,11 +1427,17 @@ describe('a reply cut off at the ceiling is retried once at twice the ceiling (P
   it('retries once with the ceiling doubled and counts the retry, then succeeds', async () => {
     const { task } = corpus();
     const seen: Seen[] = [];
-    const record = await run(options({ transport: truncatingModel(seen, 1) }), task, configuration('A'));
+    const record = await run(
+      options({ transport: truncatingModel(seen, 1) }),
+      task,
+      configuration('A'),
+    );
 
     expect(record.outcome).toBe('succeeded');
     expect(record.retries).toBe(1);
-    const codeBodies = seen.filter((request) => request.body.includes('You are the implementation agent'));
+    const codeBodies = seen.filter((request) =>
+      request.body.includes('You are the implementation agent'),
+    );
     expect(codeBodies).toHaveLength(2);
     // The first call uses the configured ceiling; the retry doubles it.
     expect(codeBodies[0]?.body).toContain('"max_tokens":32768');
@@ -1320,12 +1447,18 @@ describe('a reply cut off at the ceiling is retried once at twice the ceiling (P
   it('gives up after one retry: a second truncation is a reported failure, not another attempt', async () => {
     const { task } = corpus();
     const seen: Seen[] = [];
-    const record = await run(options({ transport: truncatingModel(seen, 2) }), task, configuration('A'));
+    const record = await run(
+      options({ transport: truncatingModel(seen, 2) }),
+      task,
+      configuration('A'),
+    );
 
     expect(record.outcome).toBe('failed');
     expect(record.retries).toBe(1);
     expect(record.nullReason).toMatch(/truncated \(finish_reason: length\)/);
-    expect(seen.filter((request) => request.body.includes('You are the implementation agent'))).toHaveLength(2);
+    expect(
+      seen.filter((request) => request.body.includes('You are the implementation agent')),
+    ).toHaveLength(2);
   });
 
   it('does not retry a reply that was not truncated', async () => {
@@ -1351,7 +1484,9 @@ describe('wall-clock per stage, so a stopped run says where its time went', () =
       const body = init.body ?? '';
       return Promise.resolve(
         fakeResponse(
-          body.includes('You are the implementation agent') ? 'I will write the code now' : '1. implement it',
+          body.includes('You are the implementation agent')
+            ? 'I will write the code now'
+            : '1. implement it',
         ),
       );
     };
@@ -1382,7 +1517,11 @@ describe('wall-clock per stage, so a stopped run says where its time went', () =
 
   it('names the stage a failed run stopped in, so "the budget ran out" is answered with where', async () => {
     const { task } = corpus();
-    const record = await run(options({ transport: proseCoder(), now: tickingClock() }), task, configuration('A'));
+    const record = await run(
+      options({ transport: proseCoder(), now: tickingClock() }),
+      task,
+      configuration('A'),
+    );
 
     expect(record.outcome).toBe('failed');
     expect(record.nullReason).toContain('no JSON object');
@@ -1417,7 +1556,13 @@ describe('the acceptance run has a stated ceiling, and a timeout fails closed', 
 
     run(request: SandboxRunRequest): Promise<SandboxRunResult> {
       this.requests.push(request);
-      return Promise.resolve({ exitCode: 0, stdout: 'a partial report', stderr: '', timedOut: true, durationMs: 1 });
+      return Promise.resolve({
+        exitCode: 0,
+        stdout: 'a partial report',
+        stderr: '',
+        timedOut: true,
+        durationMs: 1,
+      });
     }
   }
 
@@ -1456,7 +1601,9 @@ describe('a run cannot reach the network by accident', () => {
     // silently falling back to the real network transport.
     const { transport: _injected, ...withoutTransport } = options();
     void _injected;
-    await expect(run(withoutTransport, task, configuration('A'))).rejects.toThrow(/no transport was injected/);
+    await expect(run(withoutTransport, task, configuration('A'))).rejects.toThrow(
+      /no transport was injected/,
+    );
   });
 });
 
@@ -1477,9 +1624,9 @@ describe('configuration D runs the adaptive agent path', () => {
   it('is refused without router rules, before a single call', async () => {
     const seen: Seen[] = [];
     const { task } = corpus();
-    await expect(run(options({ transport: fakeModel(seen) }), task, configuration('D'))).rejects.toThrow(
-      /adaptive orchestration needs router rules — set LIVE_ROUTER_RULES/,
-    );
+    await expect(
+      run(options({ transport: fakeModel(seen) }), task, configuration('D')),
+    ).rejects.toThrow(/adaptive orchestration needs router rules — set LIVE_ROUTER_RULES/);
     expect(seen).toHaveLength(0);
   });
 
@@ -1497,7 +1644,12 @@ describe('configuration D runs the adaptive agent path', () => {
       stopReason: null,
     });
     const c = await run(options(), task, configuration('C'));
-    expect(c.path).toMatchObject({ routerVersion: null, strategy: null, contextPolicy: 'fixed', reviewed: true });
+    expect(c.path).toMatchObject({
+      routerVersion: null,
+      strategy: null,
+      contextPolicy: 'fixed',
+      reviewed: true,
+    });
     expect(d.promptHash).not.toBe(c.promptHash);
     expect(d.policyHash).not.toBe(c.policyHash);
     const a = await run(options(), task, configuration('A'));
@@ -1508,7 +1660,9 @@ describe('configuration D runs the adaptive agent path', () => {
     const { task } = corpus();
     for (const id of ['A', 'B', 'C'] as const) {
       const record = await run(options(), task, configuration(id));
-      expect(record.promptHash, id).toBe(sha256(`${LIVE_PROMPT_VERSIONS.join('|')}|${id}`).slice(0, 16));
+      expect(record.promptHash, id).toBe(
+        sha256(`${LIVE_PROMPT_VERSIONS.join('|')}|${id}`).slice(0, 16),
+      );
       expect(record.policyHash, id).toBe(sha256(`gate=${id === 'C' ? 'on' : 'off'}`).slice(0, 16));
     }
   });
@@ -1532,21 +1686,33 @@ describe('a model is priced at zero only when the owner opted in and the provide
   };
 
   it('accepts a zero rate for an id marked free, with the opt-in', () => {
-    const coder = liveRouteFrom({ ...free, MODEL_NAME: 'minimax/minimax-m3.1-flash:free', LIVE_ALLOW_FREE_MODELS: '1' }, 'MODEL_');
+    const coder = liveRouteFrom(
+      { ...free, MODEL_NAME: 'minimax/minimax-m3.1-flash:free', LIVE_ALLOW_FREE_MODELS: '1' },
+      'MODEL_',
+    );
     expect([coder.inputPerMillion, coder.outputPerMillion]).toEqual([0, 0]);
-    const reviewer = liveRouteFrom({ ...free, MODEL_NAME: 'poolside/laguna-s-2.1-free', LIVE_ALLOW_FREE_MODELS: '1' }, 'MODEL_');
+    const reviewer = liveRouteFrom(
+      { ...free, MODEL_NAME: 'poolside/laguna-s-2.1-free', LIVE_ALLOW_FREE_MODELS: '1' },
+      'MODEL_',
+    );
     expect(reviewer.inputPerMillion).toBe(0);
   });
 
   it('refuses a zero rate without the opt-in, or for the paid twin of a free model', () => {
-    expect(() => liveRouteFrom({ ...free, MODEL_NAME: 'minimax/minimax-m3.1-flash:free' }, 'MODEL_')).toThrow(
-      /LIVE_ALLOW_FREE_MODELS=1/,
-    );
     expect(() =>
-      liveRouteFrom({ ...free, MODEL_NAME: 'minimax/minimax-m3.1-flash', LIVE_ALLOW_FREE_MODELS: '1' }, 'MODEL_'),
+      liveRouteFrom({ ...free, MODEL_NAME: 'minimax/minimax-m3.1-flash:free' }, 'MODEL_'),
+    ).toThrow(/LIVE_ALLOW_FREE_MODELS=1/);
+    expect(() =>
+      liveRouteFrom(
+        { ...free, MODEL_NAME: 'minimax/minimax-m3.1-flash', LIVE_ALLOW_FREE_MODELS: '1' },
+        'MODEL_',
+      ),
     ).toThrow(/an id the provider marks free/);
     expect(() =>
-      liveRouteFrom({ ...free, MODEL_NAME: 'x/y:free', MODEL_PRICE_IN: '-1', LIVE_ALLOW_FREE_MODELS: '1' }, 'MODEL_'),
+      liveRouteFrom(
+        { ...free, MODEL_NAME: 'x/y:free', MODEL_PRICE_IN: '-1', LIVE_ALLOW_FREE_MODELS: '1' },
+        'MODEL_',
+      ),
     ).toThrow(/MODEL_PRICE_IN must be a positive number/);
   });
 });
@@ -1557,8 +1723,22 @@ describe('router files', () => {
     writeFileSync(join(dir, 'rules.json'), JSON.stringify(ROUTER_RULES), 'utf8');
     expect(loadRouter({ LIVE_ROUTER_RULES: join(dir, 'rules.json') }).router).toEqual(ROUTER_RULES);
     writeFileSync(join(dir, 'partial.json'), JSON.stringify({ version: 'x' }), 'utf8');
-    expect(() => loadRouter({ LIVE_ROUTER_RULES: join(dir, 'partial.json') })).toThrow(/reviewedOnRisk/);
-    expect(() => loadRouter({ LIVE_ROUTER_RULES: join(dir, 'missing.json') })).toThrow(/not a readable JSON file/);
+    expect(() => loadRouter({ LIVE_ROUTER_RULES: join(dir, 'partial.json') })).toThrow(
+      /reviewedOnRisk/,
+    );
+    expect(() => loadRouter({ LIVE_ROUTER_RULES: join(dir, 'missing.json') })).toThrow(
+      /not a readable JSON file/,
+    );
     expect(loadRouter({})).toEqual({});
+  });
+
+  it('holds router@1 as the runtime’s own rules, and router@0-dev as complete rules', () => {
+    const routers = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'routers');
+    expect(loadRouter({ LIVE_ROUTER_RULES: join(routers, 'router-1.json') }).router).toEqual(
+      ROUTER_V1,
+    );
+    expect(
+      loadRouter({ LIVE_ROUTER_RULES: join(routers, 'router-0-dev.json') }).router?.version,
+    ).toBe('router@0-dev');
   });
 });
