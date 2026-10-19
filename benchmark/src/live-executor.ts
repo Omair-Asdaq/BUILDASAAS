@@ -681,9 +681,9 @@ function reviewerRouteFor(configuration: ResolvedConfiguration, options: LiveExe
 
 /**
  * The router an adaptive configuration runs with, or `null` on the fixed path. Refused before a workspace
- * exists when it has none: router@1's thresholds are written only after the held-out set is
- * (`benchmark/heldout/README.md`), so until then a dev run names its rules file and the record carries
- * their version.
+ * exists when it has none: rules are always read from a file, never defaulted, so every run names the rules
+ * it routes by — `routers/router-1.json` for the held-out comparison, any rules file for a dev run — and the
+ * record carries their version.
  */
 function routerFor(
   configuration: ResolvedConfiguration,

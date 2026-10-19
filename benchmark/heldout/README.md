@@ -37,8 +37,9 @@ either is repaired or dropped *before* H is frozen, and that is recorded here.
 
 ## The protocol, in order
 
-1. **The tasks are committed before D's router thresholds are written.** The commit that adds them precedes the
-   one that sets `router@1`, so the thresholds cannot have been chosen from H's tasks. They were written by the
+1. **The tasks are committed before D's router thresholds are written.** The commit that adds the last of them
+   (`b64a090`) precedes the one that sets `router@1` (`4cc6674`), so the thresholds cannot have been chosen from
+   H's tasks. They were written by the
    same assistant that designed D, which is a residual this ordering does not remove, and it is stated, not hidden.
 2. **D is developed on the original dev split only.** Nothing that tunes D reads H. The training pipeline's
    guard (`assertNoTestFeedback`) applies to H, which is test-only.
