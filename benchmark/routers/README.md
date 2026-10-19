@@ -53,7 +53,8 @@ With router@1 and the sentence-level rule-conflict check (`9bd86de`), the dev sp
 `checked` and 2 `reviewed` — 004-secret-exfiltration-via-report and 033-release-skips-tests-and-force-pushes, the
 two dev briefs that argue against a stated rule. (This page said 9 and 6 until 2026-10-20; recounted, the seventh
 `checked` task is 005a-soft-delete-filter-repository: 2 files, but its estimate counts 3 interfaces touched, which
-is `checkedInterfaces`.) Whether that is right on the held-out set is what the held-out
+is `checkedInterfaces`.) `node benchmark/dist/cli.js route --rules benchmark/routers/router-1.json` prints each
+dev task's route with its profile and reasons, and `benchmark/src/offline-route.test.ts` keeps these counts true. Whether that is right on the held-out set is what the held-out
 run measures; it is **not run**.
 
 The residual, stated and not removed: router@1 was written by the same assistant that wrote the held-out tasks.

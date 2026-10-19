@@ -2,6 +2,8 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileS
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { parseRouterRules } from '@buildasaas/runtime';
+
 import { checksumManifest, checksumManifestHash, verifyChecksums } from './checksums.js';
 import { comparePaired } from './compare.js';
 import { renderCapstone, runCapstone } from './capstone.js';
@@ -37,6 +39,7 @@ import {
 import { loadTasks } from './manifest.js';
 import { cleanOut, renderClean } from './housekeeping.js';
 import { lintCorpus, renderLint } from './lint.js';
+import { renderOfflineRoutes, routeTasksOffline } from './offline-route.js';
 import { PASS_LEDGER_FILE, addToPassLedger, passPreflight, readPassLedger, writePassLedger } from './pass-budget.js';
 import { renderReport, writeReports } from './reporter.js';
 import { applyScore, runSplit } from './runner.js';
@@ -127,6 +130,7 @@ function usage(): string {
     '  train                    the dev-only training pipeline, over dev traces',
     '  learn --traces <a,b> --confirm-live   draft a lesson per failed dev task, keep it only if the task passes re-run with it',
     '  compare --left <a.json> --right <c.json> [--criterion 0.40] [--sets a,b] [--out <file>]   paired per-task difference, bootstrap 95% interval, sign test',
+    '  route --rules <file> [--sets a,b]   where a router rules file sends each dev task, offline: no model, no run',
     '  self-test                run the harness self-test; exit 1 on any failure',
     '  verify-live              report what a live run would do here, and prove the wiring with a fake model',
     '',
@@ -923,6 +927,32 @@ function commandCompare(flags: Map<string, string>): number {
   return 0;
 }
 
+/**
+ * `route --rules <file>`: where a router rules file sends each dev task, offline — no model, no run, nothing
+ * written (`offline-route.ts`). The dev split only: a router's rules are written from dev evidence alone, so
+ * the command offers no view of a held-out task's route before that task's run records it.
+ */
+function commandRoute(root: string, flags: Map<string, string>): number {
+  const rulesFlag = flags.get('rules');
+  if (rulesFlag === undefined || rulesFlag === 'true') {
+    console.error('route refused — pass --rules <file>, a router rules file such as benchmark/routers/router-1.json');
+    return 1;
+  }
+  const onlySets = parseSets(flags);
+  if (onlySets === null) {
+    console.error(`route refused — --sets must name sets from: ${TASK_SETS.join(', ')}`);
+    return 1;
+  }
+  const rules = parseRouterRules(readJsonFile<unknown>(resolve(rulesFlag)));
+  const split = readJsonFile<RecordedSplit>(join(root, SPLIT_FILE));
+  const tasks = loadTasks(root).filter(
+    (task) =>
+      split.dev.includes(task.manifest.id) && (onlySets === undefined || onlySets.includes(task.manifest.set)),
+  );
+  console.log(renderOfflineRoutes(rules, routeTasksOffline(tasks, rules)));
+  return 0;
+}
+
 function commandLint(root: string): number {
   const report = lintCorpus(root);
   console.log(renderLint(report));
@@ -965,6 +995,8 @@ async function main(): Promise<number> {
       return commandLearn(root, flags);
     case 'compare':
       return commandCompare(flags);
+    case 'route':
+      return commandRoute(root, flags);
     case 'train':
       return commandTrain(root, flags);
     case 'self-test':
