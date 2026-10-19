@@ -856,15 +856,6 @@ export function validateAgentPathModelEnv(env: NodeJS.ProcessEnv): void {
   ]);
 }
 
-/**
- * The default ports: two gateways (coder and reviewer, each routed at its own model), the Docker
- * sandbox, Postgres-backed memory.
- *
- * When `REVIEW_MODEL_*` is **absent** the reviewer's gateway falls back to the coder's model, so the
- * reviewer slot's declared family is forced to the coder's. A separately-declared `reviewerFamily`
- * would otherwise let a coder model pass the path's independence check and review itself; forcing the
- * family makes the path report "not independent", so the degraded case cannot pass.
- */
 /** The worker's model gateways: one per role, built once and shared by every subsystem that calls a model. */
 export interface WorkerModelGateways {
   coder: ModelGateway;
@@ -875,12 +866,6 @@ export interface WorkerModelGateways {
 }
 
 /**
- * Builds the coder and reviewer gateways **once** for the whole worker. Every subsystem that calls a
- * model (the agent path, the research path) takes these, so `MODEL_COST_CAP_USD` is one ceiling per
- * route for the process: a second subsystem building its own `ProviderCostCaps` would get a second,
- * independent ceiling on the same route, and the operator's cap would silently double.
- */
-/**
  * How long one model request may take (`MODEL_REQUEST_TIMEOUT_MS`). The transport's own default is
  * 30 s, and a reasoning model spends longer than that thinking over a large prompt — measured: every
  * research extraction of a 24k-character page was aborted at 30 s. The same figure as the benchmark's
@@ -888,6 +873,12 @@ export interface WorkerModelGateways {
  */
 export const DEFAULT_MODEL_REQUEST_TIMEOUT_MS = 180_000;
 
+/**
+ * Builds the coder and reviewer gateways **once** for the whole worker. Every subsystem that calls a
+ * model (the agent path, the research path) takes these, so `MODEL_COST_CAP_USD` is one ceiling per
+ * route for the process: a second subsystem building its own `ProviderCostCaps` would get a second,
+ * independent ceiling on the same route, and the operator's cap would silently double.
+ */
 export function createWorkerModelGateways(
   env: NodeJS.ProcessEnv,
   maxTokens?: number,
@@ -917,6 +908,15 @@ export function createWorkerModelGateways(
   return { ...gateways, reviewerConfigured: reviewerModel !== undefined, tier };
 }
 
+/**
+ * The default ports: two gateways (coder and reviewer, each routed at its own model), the Docker
+ * sandbox, Postgres-backed memory.
+ *
+ * When `REVIEW_MODEL_*` is **absent** the reviewer's gateway falls back to the coder's model, so the
+ * reviewer slot's declared family is forced to the coder's. A separately-declared `reviewerFamily`
+ * would otherwise let a coder model pass the path's independence check and review itself; forcing the
+ * family makes the path report "not independent", so the degraded case cannot pass.
+ */
 export function defaultAgentPathPorts(
   env: NodeJS.ProcessEnv,
   deps: AgentPathRuntimeDeps,
