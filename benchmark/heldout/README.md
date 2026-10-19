@@ -20,10 +20,14 @@ A task has the same layout and manifest as any other benchmark task (`benchmark/
 
 ## State
 
-**Authored, unproven, not frozen** (2026-10-19). Every task was written while the owner had no budget and no
-runs were possible, so **no H task has been through `lint` or `discriminate`**: nothing yet shows that a hidden
-suite fails on its snapshot and passes with its reference. Each manifest says so in its provenance. A task that
-fails `discriminate` is repaired or dropped *before* H is frozen, and that is recorded here.
+**Authored, proven locally, not frozen** (2026-10-19). The tasks were written while no runs were possible, and
+each manifest's provenance still says it is unproven. Since then, h01–h23 were run through the discrimination
+gate's own code (`runDiscrimination` with the repository's vitest, driven by a scratch script because the CLI's
+loader does not know the held-out corpus yet): all 23 hidden suites fail on their snapshots and pass with their
+references, and the 10 tasks with visible tests pass them on both. That is a measurement, but not yet the
+official one: `discriminate --corpus heldout` and `lint` run once R5 teaches the CLI this corpus, and the
+provenance is updated then. A task that fails either is repaired or dropped *before* H is frozen, and that is
+recorded here. h24–h32 are not written yet.
 
 ## The protocol, in order
 
