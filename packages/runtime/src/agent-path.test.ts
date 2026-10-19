@@ -31,6 +31,7 @@ import type {
   PathModel,
   WorkspacePort,
 } from './agent-path.js';
+import { InMemoryArtifactStore, untypedPlan } from './artifacts.js';
 import { StageOutcome } from './stage-outcome.js';
 import type { Span } from '@buildasaas/observability';
 
@@ -1639,5 +1640,230 @@ describe('the calibrated reviewer', () => {
     expect(parseVerdict(completion({ accepted: true, findings: ['a nit'] }), spec).accepted).toBe(
       true,
     );
+  });
+});
+
+describe('typed handoffs, the run trace and resuming a lost session (R1)', () => {
+  const stage = (stageKey: string) => ({ runId: 'run-path', stageKey, params: {}, span: span() });
+  const typedPlanReply = JSON.stringify({
+    conventions: ['TypeScript'],
+    steps: [{ text: 'Render the invoice as a PDF', files: ['src/a.ts'] }],
+    filesToChange: ['src/a.ts'],
+    acceptanceCriteria: ['the export returns a PDF'],
+    openQuestions: [],
+  });
+  const SPEC = 'the export endpoint must return the invoice as a PDF';
+
+  it('leaves the fixed path’s plan prompt as it was: no JSON shape, the prose plan as the detail', async () => {
+    const coder = new FakeModel((prompt) =>
+      prompt.includes('Decompose') ? '1. do the thing' : patch('x'),
+    );
+    const { handlers, report } = buildAgentPath(
+      base({ coder: { family: 'family-a', tier: 'L', model: coder } }),
+    );
+
+    const planned = await handlers.plan.run(stage('plan'));
+
+    expect(planned.detail).toBe('1. do the thing');
+    expect(coder.prompts[0]).not.toContain('"filesToChange"');
+    expect(report().planTyped).toBe(false);
+  });
+
+  it('asks for a typed plan when configured, and hands the coder the rendered plan', async () => {
+    const coder = new FakeModel((prompt) =>
+      prompt.includes('Decompose') ? typedPlanReply : patch('x'),
+    );
+    const { handlers, report } = buildAgentPath(
+      base({
+        coder: { family: 'family-a', tier: 'L', model: coder },
+        config: {
+          image: 'node:20',
+          checks: [{ name: 'build', command: ['pnpm', 'build'] }],
+          maxRevisions: 2,
+          typedPlan: true,
+        },
+      }),
+    );
+
+    const planned = await handlers.plan.run(stage('plan'));
+    await handlers.code.run(stage('code'));
+
+    expect(coder.prompts[0]).toContain('"filesToChange"');
+    expect(planned.detail).toContain('1. Render the invoice as a PDF (files: src/a.ts)');
+    expect(coder.prompts[1]).toContain('Plan:\nConventions:\n- TypeScript\n\nSteps:\n1. Render');
+    expect(report().planTyped).toBe(true);
+    expect(report().revisionsUsed).toBe(1);
+    expect(report().trace.map((entry) => entry.event)).toEqual([
+      'planned',
+      'candidate',
+      'review',
+      'accepted',
+    ]);
+  });
+
+  it('repairs an unreadable typed plan once, then keeps the prose and says it is untyped', async () => {
+    let planCalls = 0;
+    const coder = new FakeModel((prompt) => {
+      if (prompt.includes('Decompose')) {
+        planCalls += 1;
+        return planCalls === 1 ? 'Step one: do it' : typedPlanReply;
+      }
+      return patch('x');
+    });
+    const typedConfig = { image: 'node:20', checks: [], maxRevisions: 2, typedPlan: true };
+    const repaired = buildAgentPath(
+      base({ coder: { family: 'family-a', tier: 'L', model: coder }, config: typedConfig }),
+    );
+    await repaired.handlers.plan.run(stage('plan'));
+    expect(coder.prompts[1]).toContain(
+      'could not be read as the plan object (the reply holds no JSON object)',
+    );
+    expect(repaired.report().planTyped).toBe(true);
+
+    const neverTyped = new FakeModel((prompt) =>
+      prompt.includes('Decompose') ? 'Step one: do it' : patch('x'),
+    );
+    const untyped = buildAgentPath(
+      base({ coder: { family: 'family-a', tier: 'L', model: neverTyped }, config: typedConfig }),
+    );
+    const planned = await untyped.handlers.plan.run(stage('plan'));
+    expect(planned.detail).toBe('Step one: do it');
+    expect(neverTyped.prompts).toHaveLength(2);
+    expect(untyped.report().planTyped).toBe(false);
+    expect(untyped.trace()[0]?.detail).toMatch(
+      /could not be read as a typed plan, even after a repair/,
+    );
+  });
+
+  it('resumes the recorded plan when the code stage finds its session gone', async () => {
+    const artifacts = new InMemoryArtifactStore();
+    const workspace = new FakeWorkspace();
+    const first = buildAgentPath(
+      base({
+        workspace,
+        artifacts,
+        coder: {
+          family: 'family-a',
+          tier: 'L',
+          model: new FakeModel(() => '1. the recorded plan'),
+        },
+      }),
+    );
+    await first.handlers.plan.run(stage('plan'));
+
+    // A redelivered job builds a fresh path: its session map is empty.
+    const coder = new FakeModel(() => patch('resumed'));
+    const second = buildAgentPath(
+      base({ workspace, artifacts, coder: { family: 'family-a', tier: 'L', model: coder } }),
+    );
+    await second.handlers.code.run(stage('code'));
+
+    expect(coder.prompts[0]).toContain('Plan:\n1. the recorded plan');
+    expect(second.report().resumed).toBe(true);
+    expect(second.trace()[0]).toMatchObject({ stage: 'code', event: 'resumed' });
+  });
+
+  it('never resumes a plan made for another specification', async () => {
+    const artifacts = new InMemoryArtifactStore();
+    const workspace = new FakeWorkspace();
+    await buildAgentPath(
+      base({
+        workspace,
+        artifacts,
+        spec: 'an older brief entirely',
+        coder: { family: 'family-a', tier: 'L', model: new FakeModel(() => '1. old plan') },
+      }),
+    ).handlers.plan.run(stage('plan'));
+
+    const coder = new FakeModel(() => patch('fresh'));
+    const second = buildAgentPath(
+      base({ workspace, artifacts, coder: { family: 'family-a', tier: 'L', model: coder } }),
+    );
+    await second.handlers.code.run(stage('code'));
+
+    expect(coder.prompts[0]).not.toContain('old plan');
+    expect(second.report().resumed).toBe(false);
+  });
+
+  it('resumes a review from the recorded build and verdict, without asking the reviewer again', async () => {
+    const artifacts = new InMemoryArtifactStore();
+    const workspace = new FakeWorkspace();
+    workspace.seed({ 'src/a.ts': 'before' });
+    const first = buildAgentPath(base({ workspace, artifacts }));
+    await first.handlers.plan.run(stage('plan'));
+    await first.handlers.code.run(stage('code'));
+
+    const reviewer = new FakeModel(() => JSON.stringify({ accepted: false, findings: [] }));
+    const second = buildAgentPath(
+      base({ workspace, artifacts, reviewer: { family: 'family-b', tier: 'L', model: reviewer } }),
+    );
+    const reviewed = await second.handlers.review.run(stage('review'));
+
+    expect(reviewed.detail).toMatch(/^accepted/);
+    expect(reviewer.prompts).toHaveLength(0);
+    expect(second.report().resumed).toBe(true);
+  });
+
+  it('does not resume a build whose plan changed since, and says why', async () => {
+    const artifacts = new InMemoryArtifactStore();
+    const workspace = new FakeWorkspace();
+    const first = buildAgentPath(base({ workspace, artifacts }));
+    await first.handlers.plan.run(stage('plan'));
+    await first.handlers.code.run(stage('code'));
+    // A newer plan supersedes the one the build followed: the build no longer describes the run.
+    await artifacts.append('run-path', untypedPlan('a different plan', SPEC));
+
+    const reviewer = new FakeModel(() => JSON.stringify({ accepted: true, findings: [] }));
+    const second = buildAgentPath(
+      base({ workspace, artifacts, reviewer: { family: 'family-b', tier: 'L', model: reviewer } }),
+    );
+    await second.handlers.review.run(stage('review'));
+
+    expect(reviewer.prompts).toHaveLength(1);
+    expect(second.trace()[0]?.detail).toMatch(
+      /followed a plan that has changed since; not resumed/,
+    );
+  });
+
+  it('records a failing store in the trace and carries on', async () => {
+    const failing = {
+      append: () => Promise.reject(new Error('disk full')),
+      latest: () => Promise.resolve(null),
+    };
+    const path = buildAgentPath(base({ artifacts: failing }));
+    await path.handlers.plan.run(stage('plan'));
+    expect(path.trace().map((entry) => entry.event)).toEqual(['artifact-not-recorded', 'planned']);
+  });
+
+  it('reports the run’s cost only when every call reported one', async () => {
+    const costed = (text: string): PathModel => ({
+      complete: () =>
+        Promise.resolve({
+          text,
+          provider: 'fake',
+          model: 'fake-1',
+          cached: false,
+          finishReason: null,
+          costUsd: 0.01,
+        }),
+    });
+    const priced = buildAgentPath(
+      base({
+        coder: { family: 'family-a', tier: 'L', model: costed(patch('x')) },
+        reviewer: {
+          family: 'family-b',
+          tier: 'L',
+          model: costed(JSON.stringify({ accepted: true, findings: [] })),
+        },
+      }),
+    );
+    await priced.handlers.plan.run(stage('plan'));
+    await priced.handlers.code.run(stage('code'));
+    expect(priced.report().modelCalls).toBe(3);
+    expect(priced.report().costUsd).toBeCloseTo(0.03);
+
+    const unpriced = buildAgentPath(base());
+    await unpriced.handlers.plan.run(stage('plan'));
+    expect(unpriced.report().costUsd).toBeNull();
   });
 });
