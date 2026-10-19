@@ -56,11 +56,12 @@ function setIn(current: unknown, path: readonly string[], value: unknown): unkno
     return copy;
   }
   if (isContainer(current)) {
-    const own = Object.prototype.hasOwnProperty.call(current, token);
+    const record = current as Record<string, unknown>;
+    const own = Object.prototype.hasOwnProperty.call(record, token);
     if (rest.length > 0 && !own) {
       throw new RangeError(`no parent "${token}"`);
     }
-    return { ...current, [token]: setIn(own ? current[token] : undefined, rest, value) };
+    return { ...record, [token]: setIn(own ? record[token] : undefined, rest, value) };
   }
   throw new RangeError(`cannot step into a value that is not an object or an array at "${token}"`);
 }
