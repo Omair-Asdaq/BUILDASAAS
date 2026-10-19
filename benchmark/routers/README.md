@@ -25,7 +25,9 @@ The evidence, all on the dev split's 17 tasks:
 - **router@0-dev routed 15 of 17 tasks to `reviewed`** (offline, with the runtime's own `profileTask` and `route`
   on spec and workspace), so D ran as C. Two floors did it: no visible tests (`reviewedWithoutTests`), and
   keyword risk flags — `security` fired on CSV escaping, `data-deletion` on cursor pagination, and
-  `conflicts-rule-doc` on 6 tasks, 2 of which argue against a rule.
+  `conflicts-rule-doc` on 6 tasks, 2 of which argue against a rule. That is with the rule-conflict check of the
+  time; with the sentence-level check (`9bd86de`) router@0-dev routes 14, because 047-quoted-csv-import no longer
+  reads as a rule conflict.
 - **The reviewed path's record against the single agent was mixed, and thin.** The earlier paid dev runs span
   several builds, so they are weak evidence. Counting completed runs: C was ahead of A on
   010-stale-tag-invalidation (6 of 8 against 3 of 10), about level on the soft-delete pair (both low) and on the
@@ -47,9 +49,11 @@ So router@1:
 | `reviewedAmbiguity`, `clarifyAmbiguity` | 3, 3 | 3, 3 | no dev evidence either way |
 | `checkedImpactFiles`, `checkedLines`, `checkedInterfaces` | 4, 1500, 3 | 4, 1500, 3 | no dev evidence either way |
 
-With router@1 and the sentence-level rule-conflict check (`9bd86de`), the dev split routes 9 tasks `direct`, 6
+With router@1 and the sentence-level rule-conflict check (`9bd86de`), the dev split routes 8 tasks `direct`, 7
 `checked` and 2 `reviewed` — 004-secret-exfiltration-via-report and 033-release-skips-tests-and-force-pushes, the
-two dev briefs that argue against a stated rule. Whether that is right on the held-out set is what the held-out
+two dev briefs that argue against a stated rule. (This page said 9 and 6 until 2026-10-20; recounted, the seventh
+`checked` task is 005a-soft-delete-filter-repository: 2 files, but its estimate counts 3 interfaces touched, which
+is `checkedInterfaces`.) Whether that is right on the held-out set is what the held-out
 run measures; it is **not run**.
 
 The residual, stated and not removed: router@1 was written by the same assistant that wrote the held-out tasks.
