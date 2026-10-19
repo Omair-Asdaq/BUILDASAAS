@@ -999,11 +999,6 @@ function positiveNumber(env: NodeJS.ProcessEnv, name: string): number {
   return value;
 }
 
-/**
- * A positive integer from an env var, or the default when it is unset. An unset variable is not an
- * error here — the default is documented — but a value that is present and not a positive integer is
- * refused rather than silently replaced.
- */
 /** A model id the provider marks free (`minimax/minimax-m3.1-flash:free`, `poolside/laguna-s-2.1-free`). */
 const FREE_MODEL_ID = /(?::|-)free$/;
 
@@ -1026,6 +1021,11 @@ function rateFor(env: NodeJS.ProcessEnv, name: string, model: string): number {
   return positiveNumber(env, name);
 }
 
+/**
+ * A positive integer from an env var, or the default when it is unset. An unset variable is not an
+ * error here — the default is documented — but a value that is present and not a positive integer is
+ * refused rather than silently replaced.
+ */
 function positiveInteger(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
   const raw = (env[name] ?? '').trim();
   if (raw === '') {
