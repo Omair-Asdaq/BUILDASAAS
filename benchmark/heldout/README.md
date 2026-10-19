@@ -26,7 +26,8 @@ through the discrimination gate's own code (`runDiscrimination` with the reposit
 script because the CLI's loader does not know the held-out corpus yet): all 32 hidden suites fail on their
 snapshots and pass with their references, and the 19 tasks with visible tests pass them on both. Every snapshot,
 and every snapshot with its reference applied, passes the typecheck the acceptance image's `check.mjs` runs (the
-same `tsc --strict` flags, with the repository's TypeScript 5.9 rather than the image's 5.7); that check found
+same `tsc --strict` flags, with the repository's TypeScript 5.9 rather than the image's 5.7;
+`node benchmark/heldout/typecheck.mjs "$(pwd)/benchmark"` runs it, and passed all 32 again on 2026-10-20); that check found
 h12's reference failing it, and the reference was fixed (a cast the strict index rule needs; behaviour
 unchanged). For h24–h32, each hidden suite was also run against mutants of its reference — each one a plausible
 wrong reading of the brief, such as following the trap or guessing the ambiguity the other way — and it failed
