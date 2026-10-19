@@ -208,9 +208,6 @@ importers:
       '@buildasaas/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
-      '@buildasaas/shared-types':
-        specifier: workspace:*
-        version: link:../../packages/shared-types
       '@buildasaas/workflow':
         specifier: workspace:*
         version: link:../../packages/workflow
@@ -387,10 +384,6 @@ importers:
         version: 22.20.4
 
   packages/approvals:
-    dependencies:
-      '@buildasaas/shared-types':
-        specifier: workspace:*
-        version: link:../shared-types
     devDependencies:
       '@types/node':
         specifier: ^22.10.0
