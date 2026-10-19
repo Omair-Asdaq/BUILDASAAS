@@ -179,13 +179,34 @@ function versionOf(record: Record<string, unknown>, what: string): string {
   return version;
 }
 
+/** Every field of a rules file; typed so that a field added to `RouterRules` must be added here too. */
+const ROUTER_RULE_FIELDS: Readonly<Record<keyof RouterRules, true>> = {
+  version: true,
+  reviewedOnRisk: true,
+  reviewedAmbiguity: true,
+  clarifyAmbiguity: true,
+  reviewedWithoutTests: true,
+  escalateUntestedPass: true,
+  checkedImpactFiles: true,
+  checkedLines: true,
+  checkedInterfaces: true,
+};
+
 /**
- * Router rules read from a file: every field present and of its kind, or a refusal that names the field. Rules
- * are never partly defaulted — a missing threshold would route by a number nobody chose.
+ * Router rules read from a file: every field present and of its kind, and no other, or a refusal that names the
+ * field. Rules are never partly defaulted — a missing threshold would route by a number nobody chose — and a
+ * field the router does not read is refused rather than ignored: a misspelt or imagined threshold would
+ * otherwise sit in a pre-registered file looking as if it routed.
  */
 export function parseRouterRules(value: unknown): RouterRules {
   const what = 'router rules';
   const record = asObject(value, what);
+  const unknown = Object.keys(record).filter((key) => !Object.hasOwn(ROUTER_RULE_FIELDS, key));
+  if (unknown.length > 0) {
+    throw new Error(
+      `${what}: unknown field(s) ${unknown.join(', ')} — a rules file holds exactly ${Object.keys(ROUTER_RULE_FIELDS).join(', ')}`,
+    );
+  }
   const risk = record.reviewedOnRisk;
   if (
     !Array.isArray(risk) ||

@@ -183,6 +183,15 @@ describe('router rules and learned tables read from a file', () => {
     expect(() => parseRouterRules([])).toThrow(/not a JSON object/);
   });
 
+  it('refuses a rules file with a field the router does not read, such as a misspelt threshold', () => {
+    expect(() => parseRouterRules({ ...RULES, checkedLine: 900 })).toThrow(
+      /unknown field\(s\) checkedLine/,
+    );
+    expect(() => parseRouterRules({ ...RULES, reviewedOnAmbiguity: 2, notes: 'x' })).toThrow(
+      /unknown field\(s\) reviewedOnAmbiguity, notes/,
+    );
+  });
+
   it('holds router@1 as complete rules that route only a rule conflict or a removed safeguard to reviewed', () => {
     expect(parseRouterRules(JSON.parse(JSON.stringify(ROUTER_V1)))).toEqual(ROUTER_V1);
     const options = { rules: ROUTER_V1, maxRevisions: 3, qaAvailable: true };
