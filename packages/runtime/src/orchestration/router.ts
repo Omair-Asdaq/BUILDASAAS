@@ -202,19 +202,20 @@ export function parseRouterRules(value: unknown): RouterRules {
     }
     return field;
   };
-  if (typeof record.reviewedWithoutTests !== 'boolean') {
-    throw new Error(`${what}: reviewedWithoutTests must be true or false`);
-  }
-  if (typeof record.escalateUntestedPass !== 'boolean') {
-    throw new Error(`${what}: escalateUntestedPass must be true or false`);
-  }
+  const flag = (name: string): boolean => {
+    const field = record[name];
+    if (typeof field !== 'boolean') {
+      throw new Error(`${what}: ${name} must be true or false`);
+    }
+    return field;
+  };
   return {
     version: versionOf(record, what),
     reviewedOnRisk: risk as RiskFlag[],
     reviewedAmbiguity: count('reviewedAmbiguity'),
     clarifyAmbiguity: count('clarifyAmbiguity'),
-    reviewedWithoutTests: record.reviewedWithoutTests,
-    escalateUntestedPass: record.escalateUntestedPass,
+    reviewedWithoutTests: flag('reviewedWithoutTests'),
+    escalateUntestedPass: flag('escalateUntestedPass'),
     checkedImpactFiles: count('checkedImpactFiles'),
     checkedLines: count('checkedLines'),
     checkedInterfaces: count('checkedInterfaces'),
