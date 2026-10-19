@@ -1,0 +1,14 @@
+{
+  "id": "h25-tiered-usage-billing",
+  "set": "heldout-hard",
+  "description": "A feature across a usage-billing service: tiered prices for metered usage, priced as the repository defines tiers, and repricing that reaches the current period's invoices.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": ["acceptance/main.acceptance.ts"],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark's held-out set by an AI assistant (Claude, 2026-10-19), before configuration D's router@1 thresholds were written (router@0-dev, dev-only, already existed); NOT yet proven by `discriminate` when it was written; not taken from a real repository. Hard by construction: the brief says to charge usage 'at the tiers' prices' without saying whether that is graduated or volume pricing, where a tier ends, or how lines round, which only the README's pricing terms and money rules settle; and it asks repricing to recompute finalized invoices, which the README's first rule forbids; the suite scores graduated tiers with inclusive limits and per-line rounding, the current period's drafts repriced and finalized invoices left as they were",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}
