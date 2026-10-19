@@ -10,6 +10,7 @@ import {
   ResearchRequestSchema,
   SOURCE_CATEGORIES,
   agentPathStages,
+  productStages,
   researchStages,
 } from '@buildasaas/contracts';
 
@@ -77,6 +78,7 @@ export function NewRunPage(): ReactElement {
   const [geography, setGeography] = useState('');
   const [sourceLines, setSourceLines] = useState('');
   const [draftSpec, setDraftSpec] = useState(false);
+  const [buildScope, setBuildScope] = useState(false);
   const [kind, setKind] = useState<string>('build');
   const [productId, setProductId] = useState('');
   const [stages, setStages] = useState(EXAMPLE_STAGES);
@@ -126,7 +128,9 @@ export function NewRunPage(): ReactElement {
         );
         return undefined;
       }
-      return researchStages(request.data, { draftSpec });
+      return draftSpec && buildScope
+        ? productStages(request.data)
+        : researchStages(request.data, { draftSpec });
     }
     try {
       return JSON.parse(stages) as unknown;
@@ -143,7 +147,14 @@ export function NewRunPage(): ReactElement {
       return;
     }
     const body = CreateRunBodySchema.safeParse({
-      kind: mode === 'task' ? 'build' : mode === 'research' ? 'research' : kind,
+      kind:
+        mode === 'task'
+          ? 'build'
+          : mode === 'research'
+            ? draftSpec && buildScope
+              ? 'product'
+              : 'research'
+            : kind,
       stages: parsedStages,
       ...(productId.trim() === '' ? {} : { productId: productId.trim() }),
     });
@@ -261,6 +272,23 @@ export function NewRunPage(): ReactElement {
               Every requirement must cite a quote the research verified; the brief then waits in
               Approvals, and nothing is built from it unless you approve it.
             </p>
+            {draftSpec ? (
+              <>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={buildScope}
+                    onChange={(event) => setBuildScope(event.target.checked)}
+                  />
+                  Then build it in this run, once I approve the brief
+                </label>
+                <p className="muted">
+                  A product run: after your approval the agent path plans, codes, tests and reviews
+                  exactly the approved brief. Without this, you can still build it later from the
+                  run’s page.
+                </p>
+              </>
+            ) : null}
           </>
         ) : (
           <>

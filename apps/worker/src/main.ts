@@ -39,6 +39,7 @@ import {
   validateAgentPathModelEnv,
 } from './agent-path.js';
 import type { WorkerModelGateways } from './agent-path.js';
+import { EventLogScopes } from './adopted-scope.js';
 import { createResearchHandlers, loadResearchConfig } from './research-path.js';
 import type { ResearchWorkerConfig } from './research-path.js';
 import { coveringApproval } from './approval-covers.js';
@@ -154,6 +155,9 @@ export async function bootstrapWorker(
       announce: eventLog,
       timeoutMs: readApprovalTimeoutMs(env),
     });
+    // An approved research scope is recorded here, and a build that adopts it reads it back — checked
+    // against the approval that names it, so only an approved brief is ever built.
+    const scopes = new EventLogScopes(eventLog, approvalStore);
 
     const deployment = buildDeployment(
       deploymentConfig,
@@ -195,9 +199,20 @@ export async function bootstrapWorker(
       handoff,
       gateways,
       eventLog,
+      scopes,
     );
-    const research = buildResearchWiring(researchConfig, policy, gateways, knowledge, handoff);
-    for (const [stage, handler] of [...Object.entries(agentPath ?? {}), ...Object.entries(research ?? {})]) {
+    const research = buildResearchWiring(
+      researchConfig,
+      policy,
+      gateways,
+      knowledge,
+      handoff,
+      scopes,
+    );
+    for (const [stage, handler] of [
+      ...Object.entries(agentPath ?? {}),
+      ...Object.entries(research ?? {}),
+    ]) {
       if (Object.hasOwn(handlers, stage)) {
         throw new Error(
           `worker: stage '${stage}' is registered by more than one subsystem or handler module`,
@@ -356,6 +371,7 @@ function buildAgentPathWiring(
   handoff: DurableApprovalHandoff,
   gateways: WorkerModelGateways | undefined,
   eventLog: PostgresEventLog,
+  scopes: EventLogScopes,
 ): Record<string, StageHandler> | undefined {
   if (config === undefined) {
     return undefined;
@@ -366,6 +382,7 @@ function buildAgentPathWiring(
     // Every model call a run makes is recorded on the run's own event log, so its spend outlives the
     // process (the gateway's ledger is in memory and process-wide).
     usage: eventLog,
+    scopes,
   });
 }
 
@@ -380,6 +397,7 @@ function buildResearchWiring(
   gateways: WorkerModelGateways | undefined,
   knowledge: MemoryGovernor,
   approvals: DurableApprovalHandoff,
+  scopes: EventLogScopes,
 ): Record<string, StageHandler> | undefined {
   if (config === undefined || gateways === undefined) {
     return undefined;
@@ -393,6 +411,7 @@ function buildResearchWiring(
     knowledge,
     // A scope drafted from the research waits in the same durable inbox as every other approval.
     approvals,
+    scopes,
   });
 }
 
@@ -492,10 +511,32 @@ function isInvokedDirectly(): boolean {
   return entry !== undefined && resolve(entry) === fileURLToPath(import.meta.url);
 }
 
+/**
+ * A worker that can execute nothing is misconfigured, and a silent empty registry turns every run into
+ * a failed stage (audit F8, M40) — so it is refused before boot. Handler modules are one source of
+ * stages; the agent path, the research path and deployment are the others, and any one is enough.
+ */
+export function assertWorkerHasStages(
+  env: NodeJS.ProcessEnv,
+  handlers: Record<string, StageHandler>,
+): void {
+  if (
+    Object.keys(handlers).length > 0 ||
+    loadAgentPathWorkerConfig(env) !== undefined ||
+    loadResearchConfig(env) !== undefined ||
+    loadDeploymentConfigIfConfigured(env) !== undefined
+  ) {
+    return;
+  }
+  throw new Error(
+    'worker: no stage handlers — configure at least one of AGENT_PATH_ROOT (the agent path), ' +
+      'RESEARCH_PATH=1 (research), DEPLOYMENT_PROVIDER (deployment) or WORKER_HANDLERS (handler modules)',
+  );
+}
+
 async function main(): Promise<void> {
-  // Refuses when the registry is empty: a deployed worker must be able to execute the stages it is
-  // given, and a silent empty registry turns every run into a failed stage (audit F8).
   const handlers = await loadStageHandlers(process.env.WORKER_HANDLERS);
+  assertWorkerHasStages(process.env, handlers);
 
   // Installed before the bootstrap (migrations, scheduling), which can take long enough for a signal
   // to land mid-way — and can hang outright on an unreachable Postgres or Redis.

@@ -15,6 +15,18 @@ describe('stage sequences', () => {
     expect(plannedStages('build')).not.toContain('tampered');
   });
 
+  it('plans a product run as research, an approved scope, then the agent path on that scope', () => {
+    // Mirrors `productStages` in @buildasaas/contracts, which is what the console submits.
+    expect(plannedStages('product')).toEqual([
+      ...STAGE_SEQUENCES.research,
+      'specify',
+      'plan',
+      'code',
+      'test',
+      'review',
+    ]);
+  });
+
   it('fails loudly for an unconfigured kind instead of running a no-op', () => {
     // A kind outside the union is a programming error; it must throw, not return an empty plan.
     expect(() => plannedStages('nope' as never)).toThrow(/no stage sequence/);

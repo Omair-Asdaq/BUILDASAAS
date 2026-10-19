@@ -25,9 +25,9 @@ afterAll(() => {
 const oneHandler = `export const handlers = { charge: { run: async () => ({ detail: 'charged' }) } };\n`;
 
 describe('worker stage handler registry', () => {
-  it('refuses an empty registry: a worker that can execute nothing is misconfigured (F8)', async () => {
-    await expect(loadStageHandlers(undefined)).rejects.toThrow(/WORKER_HANDLERS is required/);
-    await expect(loadStageHandlers('   ,  ')).rejects.toThrow(/WORKER_HANDLERS is required/);
+  it('contributes nothing when unset: the subsystems register their own stages', async () => {
+    await expect(loadStageHandlers(undefined)).resolves.toEqual({});
+    await expect(loadStageHandlers('   ,  ')).resolves.toEqual({});
   });
 
   it('loads a handler from a module', async () => {
@@ -47,7 +47,10 @@ describe('worker stage handler registry', () => {
 
   it('accepts a default export as well as a named handlers export', async () => {
     const handlers = await loadStageHandlers(
-      moduleFile('default.mjs', `export default { ship: { run: async () => ({ detail: 'shipped' }) } };\n`),
+      moduleFile(
+        'default.mjs',
+        `export default { ship: { run: async () => ({ detail: 'shipped' }) } };\n`,
+      ),
     );
 
     expect(Object.keys(handlers)).toEqual(['ship']);
@@ -55,13 +58,18 @@ describe('worker stage handler registry', () => {
 
   it('merges several modules and refuses a stage defined twice', async () => {
     const first = moduleFile('a.mjs', oneHandler);
-    const second = moduleFile('b.mjs', `export const handlers = { ship: { run: async () => ({ detail: 'x' }) } };\n`);
+    const second = moduleFile(
+      'b.mjs',
+      `export const handlers = { ship: { run: async () => ({ detail: 'x' }) } };\n`,
+    );
 
     const merged = await loadStageHandlers(`${first},${second}`);
     expect(Object.keys(merged).sort()).toEqual(['charge', 'ship']);
 
     const duplicate = moduleFile('c.mjs', oneHandler);
-    await expect(loadStageHandlers(`${first},${duplicate}`)).rejects.toThrow(/defined by more than one/);
+    await expect(loadStageHandlers(`${first},${duplicate}`)).rejects.toThrow(
+      /defined by more than one/,
+    );
   });
 
   it('refuses a module whose export is not a handler map', async () => {
@@ -71,7 +79,10 @@ describe('worker stage handler registry', () => {
   });
 
   it('refuses a handler that has no run function', async () => {
-    const file = moduleFile('shapeless.mjs', `export const handlers = { charge: { detail: 'x' } };\n`);
+    const file = moduleFile(
+      'shapeless.mjs',
+      `export const handlers = { charge: { detail: 'x' } };\n`,
+    );
 
     await expect(loadStageHandlers(file)).rejects.toThrow(/needs a run function/);
   });

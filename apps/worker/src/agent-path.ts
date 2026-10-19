@@ -24,7 +24,12 @@ import type {
 } from '@buildasaas/model-gateway';
 import { isEgressAllowed } from '@buildasaas/sandbox';
 import type { DockerRunnerConfig, SandboxRunner } from '@buildasaas/sandbox';
-import { FileWorkspace, buildAgentPath, checkFailureReason } from '@buildasaas/runtime';
+import {
+  FileWorkspace,
+  StageOutcome,
+  buildAgentPath,
+  checkFailureReason,
+} from '@buildasaas/runtime';
 import type {
   AcceptancePort,
   AgentPathCheck,
@@ -40,6 +45,7 @@ import type {
 } from '@buildasaas/runtime';
 import type { ModelTier } from '@buildasaas/shared-types';
 
+import type { ScopeResolver } from './adopted-scope.js';
 import { WorkspaceOwnedRunner } from './sandbox-owner.js';
 
 /**
@@ -105,6 +111,11 @@ export interface AgentPathPorts {
    * this a run's spend is visible nowhere after the process exits.
    */
   usage?: EventSink;
+  /**
+   * When present, a run whose stages carry `adoptedScope: true` builds from an approved research brief
+   * instead of a `spec` param (see `adopted-scope.ts`). Without it such a run is refused.
+   */
+  scopes?: ScopeResolver;
 }
 
 /** The event type of one model call's usage, appended to the run's event log. */
@@ -477,18 +488,49 @@ export function createAgentPathHandlers(
           }),
         };
 
-  const pathFor = (
+  /**
+   * The specification a run builds: its `spec` param, or — with `adoptedScope: true` — the approved
+   * research brief of `scopeRun` (this run when absent). Carrying both is refused: which one was built
+   * would otherwise be a silent choice.
+   */
+  const specFor = async (runId: string, params: Record<string, unknown>): Promise<string> => {
+    const spec = typeof params.spec === 'string' ? params.spec : '';
+    if (params.adoptedScope !== true) {
+      if (spec.trim() === '') {
+        throw new Error(
+          `agent path: stage params for run '${runId}' must carry a non-empty 'spec'`,
+        );
+      }
+      return spec;
+    }
+    if (spec.trim() !== '') {
+      throw new StageOutcome(
+        'failed',
+        `agent path: run '${runId}' carries both a 'spec' and 'adoptedScope' — it must build from one`,
+      );
+    }
+    if (ports.scopes === undefined) {
+      throw new StageOutcome(
+        'failed',
+        `agent path: run '${runId}' builds from an adopted scope, but this worker has no scope ledger`,
+      );
+    }
+    const scopeRun =
+      typeof params.scopeRun === 'string' && params.scopeRun.trim() !== ''
+        ? params.scopeRun.trim()
+        : runId;
+    return (await ports.scopes.resolve(scopeRun)).brief;
+  };
+
+  const pathFor = async (
     runId: string,
     params: Record<string, unknown>,
-  ): ReturnType<typeof buildAgentPath> => {
+  ): Promise<ReturnType<typeof buildAgentPath>> => {
     const existing = paths.get(runId);
     if (existing !== undefined) {
       return existing;
     }
-    const spec = typeof params.spec === 'string' ? params.spec : '';
-    if (spec.trim() === '') {
-      throw new Error(`agent path: stage params for run '${runId}' must carry a non-empty 'spec'`);
-    }
+    const spec = await specFor(runId, params);
     const projectId = typeof params.projectId === 'string' ? params.projectId : undefined;
     // Injective (see `runWorkspaceSegment`), so two distinct runs never share a workspace.
     const runRoot = join(config.root, 'runs', runWorkspaceSegment(runId));
@@ -535,33 +577,22 @@ export function createAgentPathHandlers(
   };
 
   /** Runs one stage with the run's current stage recorded, so its model calls are attributed to it. */
-  const inStage = (
+  const inStage = async (
     context: StageContext,
-    handler: () => StageHandler,
+    stage: (typeof AGENT_PATH_STAGES)[number],
   ): Promise<{ detail: string }> => {
     stages.set(context.runId, context.stageKey);
-    return handler().run(context);
+    const path = await pathFor(context.runId, context.params);
+    return path.handlers[stage].run(context);
   };
 
-  // Each `run` is async so a synchronous failure inside `pathFor` (a missing spec, a bad run id)
-  // becomes a rejected promise, which is what every caller's `.catch` expects.
+  // Async, so a synchronous failure inside `pathFor` (a missing spec, a bad run id) becomes a rejected
+  // promise, which is what every caller's `.catch` expects.
   return {
-    plan: {
-      run: async (context) =>
-        inStage(context, () => pathFor(context.runId, context.params).handlers.plan),
-    },
-    code: {
-      run: async (context) =>
-        inStage(context, () => pathFor(context.runId, context.params).handlers.code),
-    },
-    test: {
-      run: async (context) =>
-        inStage(context, () => pathFor(context.runId, context.params).handlers.test),
-    },
-    review: {
-      run: async (context) =>
-        inStage(context, () => pathFor(context.runId, context.params).handlers.review),
-    },
+    plan: { run: (context) => inStage(context, 'plan') },
+    code: { run: (context) => inStage(context, 'code') },
+    test: { run: (context) => inStage(context, 'test') },
+    review: { run: (context) => inStage(context, 'review') },
   };
 }
 

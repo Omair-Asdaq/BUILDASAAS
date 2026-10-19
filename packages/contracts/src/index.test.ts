@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 
 import {
   CreateRunBodySchema,
+  adoptedScopeStages,
   agentPathStages,
+  productStages,
   researchStages,
   DecisionBodySchema,
   RUN_KINDS,
@@ -42,6 +44,40 @@ describe('contracts', () => {
     ]);
     expect(stages.every((entry) => entry.params?.goal === 'Find invoicing pains')).toBe(true);
     expect(CreateRunBodySchema.safeParse({ kind: 'research', stages }).success).toBe(true);
+  });
+
+  it('builds a product run: research, a scope to approve, then the agent path on that scope', () => {
+    const stages = productStages({
+      goal: 'Find invoicing pains',
+      market: 'invoicing',
+      sources: [{ url: 'https://forum.example/a', category: 'community' }],
+    });
+    expect(stages.map((entry) => entry.key)).toEqual([
+      'scope',
+      'collect',
+      'normalize',
+      'score',
+      'specify',
+      'plan',
+      'code',
+      'test',
+      'review',
+    ]);
+    // The build stages carry no task of their own: the approved brief is the only specification.
+    for (const entry of stages.slice(5)) {
+      expect(entry.params).toEqual({ adoptedScope: true });
+    }
+    expect(stages.find((entry) => entry.key === 'code')?.retrySafe).toBe(false);
+    expect(CreateRunBodySchema.safeParse({ kind: 'product', stages }).success).toBe(true);
+  });
+
+  it('builds from another run’s scope only by a valid run id', () => {
+    expect(
+      adoptedScopeStages('run-research-1').every(
+        (entry) => entry.params?.scopeRun === 'run-research-1',
+      ),
+    ).toBe(true);
+    expect(() => adoptedScopeStages('../x')).toThrow();
   });
 
   it('refuses a research source that is not https', () => {

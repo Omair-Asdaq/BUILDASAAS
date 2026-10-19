@@ -331,6 +331,89 @@ describe('control UI', () => {
     expect(stages[4]).toMatchObject({ action: 'generate', resource: 'research:specification' });
   });
 
+  it('starts a product run that builds the approved brief, only with both boxes ticked', async () => {
+    const fake = new FakeClient(TOKEN);
+    mount(fake, { path: '/runs/new' });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Research' }));
+    fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'Find invoicing pains' } });
+    fireEvent.change(screen.getByLabelText('Market'), { target: { value: 'invoicing' } });
+    fireEvent.change(screen.getByLabelText('Sources (one per line)'), {
+      target: { value: 'community https://forum.example/a' },
+    });
+    // The build option exists only once a brief is drafted: there is nothing to build without one.
+    expect(screen.queryByLabelText(/Then build it in this run/)).toBeNull();
+    fireEvent.click(
+      screen.getByLabelText('Draft a build specification from the top problem, for my approval'),
+    );
+    fireEvent.click(screen.getByLabelText(/Then build it in this run/));
+    fireEvent.click(screen.getByRole('button', { name: 'Start run' }));
+
+    await waitFor(() => expect(fake.created).toHaveLength(1));
+    const body = fake.created[0]!;
+    expect(body.kind).toBe('product');
+    expect(body.stages.map((entry) => entry.key)).toEqual([
+      'scope',
+      'collect',
+      'normalize',
+      'score',
+      'specify',
+      'plan',
+      'code',
+      'test',
+      'review',
+    ]);
+    expect(body.stages[5]?.params).toEqual({ adoptedScope: true });
+  });
+
+  it('builds a research run’s approved scope as a new run that carries no spec of its own', async () => {
+    const fake = new FakeClient(TOKEN);
+    fake.runs = [{ ...run('run-r', 'succeeded'), kind: 'research' }];
+    fake.events = [
+      {
+        seq: 7,
+        actor: 'system:research',
+        type: 'research.scope_adopted',
+        payload: { runId: 'run-r', title: 'Quick invoices', brief: '# Quick invoices' },
+        at: '2026-10-16T10:00:00.000Z',
+      },
+    ];
+    mount(fake, { path: '/runs/run-r' });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Build from this scope' }));
+
+    await waitFor(() => expect(fake.created).toHaveLength(1));
+    const body = fake.created[0]!;
+    expect(body.kind).toBe('build');
+    expect(body.stages.map((entry) => entry.key)).toEqual(['plan', 'code', 'test', 'review']);
+    for (const entry of body.stages) {
+      expect(entry.params).toEqual({ adoptedScope: true, scopeRun: 'run-r' });
+    }
+  });
+
+  it('offers no separate build for a run without an adopted scope, or for a product run', async () => {
+    const fake = new FakeClient(TOKEN);
+    fake.runs = [run('run-plain', 'succeeded'), { ...run('run-prod', 'running'), kind: 'product' }];
+    fake.events = [
+      {
+        seq: 1,
+        actor: 'system:research',
+        type: 'research.scope_adopted',
+        payload: { runId: 'run-prod', title: 'Quick invoices', brief: '# Quick invoices' },
+        at: '2026-10-16T10:00:00.000Z',
+      },
+    ];
+    mount(fake, { path: '/runs/run-prod' });
+    expect(await screen.findByRole('heading', { name: 'run-prod' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Build from this scope' })).toBeNull();
+    cleanup();
+
+    fake.events = [];
+    mount(fake, { path: '/runs/run-plain' });
+    expect(await screen.findByRole('heading', { name: 'run-plain' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Build from this scope' })).toBeNull();
+  });
+
   it('names a source line it cannot read instead of dropping it', async () => {
     const fake = new FakeClient(TOKEN);
     mount(fake, { path: '/runs/new' });
