@@ -5,7 +5,7 @@
 
 /** A file a test runner picks up by its name: `*.test.*` or `*.spec.*` (`.ts`, `.tsx`, `.js`, `.mjs`, …). */
 export function isTestPath(path: string): boolean {
-  const name = path.split(/[\/]+/).pop() ?? '';
+  const name = path.split(/[\\/]+/).pop() ?? '';
   return /\.(test|spec)\.[cm]?[jt]sx?$/i.test(name);
 }
 

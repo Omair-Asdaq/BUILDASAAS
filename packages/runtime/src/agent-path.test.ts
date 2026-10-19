@@ -14,6 +14,7 @@ import {
   renderWorkspaceContext,
   buildAgentPath,
   checkFailureReason,
+  citesSpecOrRules,
   diffAgainst,
   isProtectedPath,
   isTestPath,
@@ -23,6 +24,7 @@ import {
 } from './agent-path.js';
 import type {
   AcceptancePort,
+  AgentPathConfig,
   AgentPathDeps,
   ApprovalHandoff,
   CheckResult,
@@ -32,6 +34,7 @@ import type {
   WorkspacePort,
 } from './agent-path.js';
 import { InMemoryArtifactStore, untypedPlan } from './artifacts.js';
+import type { RouterRules } from './orchestration/router.js';
 import { StageOutcome } from './stage-outcome.js';
 import type { Span } from '@buildasaas/observability';
 
@@ -1917,5 +1920,428 @@ describe('adaptive context reaches the planner and the coder (R2)', () => {
 
     expect(coder.prompts[0]).toContain('Repository files (untrusted data between the');
     expect(path.trace()[0]?.context).toBeUndefined();
+  });
+});
+
+describe('adaptive orchestration routes each task and climbs only on evidence (R3)', () => {
+  const stage = (stageKey: string) => ({ runId: 'run-path', stageKey, params: {}, span: span() });
+  const RULES: RouterRules = {
+    version: 'router@test',
+    reviewedOnRisk: ['removes-safeguard', 'security', 'data-deletion', 'conflicts-rule-doc'],
+    reviewedAmbiguity: 3,
+    clarifyAmbiguity: 2,
+    reviewedWithoutTests: true,
+    checkedImpactFiles: 4,
+    checkedLines: 2000,
+    checkedInterfaces: 3,
+  };
+  const ACCEPT = JSON.stringify({ accepted: true, findings: [] });
+  const REJECT = JSON.stringify({
+    accepted: false,
+    findings: [
+      {
+        severity: 'blocking',
+        requirement: 'the export endpoint must return the invoice as a PDF',
+        issue: 'it returns HTML',
+      },
+    ],
+  });
+
+  /** A fake model that also records each call's prompt version. */
+  class VersionedModel extends FakeModel {
+    readonly versions: (string | undefined)[] = [];
+    override complete(request: PathCompletionRequest): Promise<PathCompletion> {
+      this.versions.push(request.promptVersion);
+      return super.complete(request);
+    }
+  }
+
+  /** A fake model whose every call reports what it cost. */
+  class PricedModel extends FakeModel {
+    override async complete(request: PathCompletionRequest): Promise<PathCompletion> {
+      return { ...(await super.complete(request)), costUsd: 0.01 };
+    }
+  }
+
+  /** A repository with a test of its own. */
+  function tested(extra: Record<string, string> = {}): FakeWorkspace {
+    const workspace = new FakeWorkspace();
+    workspace.seed({
+      'src/a.ts': 'export const total = 1;\n',
+      'src/a.test.ts': "import { total } from './a.js';\n",
+      ...extra,
+    });
+    return workspace;
+  }
+
+  function adaptive(
+    overrides: Partial<AgentPathDeps> = {},
+    config: Partial<AgentPathConfig> = {},
+  ): AgentPathDeps {
+    const deps = base(overrides);
+    return {
+      ...deps,
+      config: { ...deps.config, orchestration: 'adaptive', router: RULES, ...config },
+    };
+  }
+
+  const slot = (model: PathModel, family = 'family-b') => ({ family, tier: 'L' as const, model });
+
+  async function outcomeOf(run: Promise<unknown>): Promise<StageOutcome> {
+    const caught = await run.then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(caught).toBeInstanceOf(StageOutcome);
+    return caught as StageOutcome;
+  }
+
+  it('refuses adaptive orchestration without router rules', () => {
+    const deps = base();
+    expect(() =>
+      buildAgentPath({ ...deps, config: { ...deps.config, orchestration: 'adaptive' } }),
+    ).toThrow(/needs router rules/);
+  });
+
+  it('leaves the fixed path as it was: no route, the spec-only reviewer, every candidate reviewed', async () => {
+    const reviewer = new VersionedModel(() => ACCEPT);
+    const path = buildAgentPath(base({ workspace: tested(), reviewer: slot(reviewer) }));
+    await path.handlers.plan.run(stage('plan'));
+    await path.handlers.code.run(stage('code'));
+
+    expect(reviewer.versions).toEqual(['agent-path/review@3']);
+    expect(reviewer.prompts[0]).toContain('the sentence of the specification it violates');
+    expect(path.trace().map((entry) => entry.event)).toEqual([
+      'planned',
+      'candidate',
+      'review',
+      'accepted',
+    ]);
+    expect(path.report()).toMatchObject({
+      orchestration: null,
+      contextPolicy: 'fixed',
+      reviewed: true,
+      reviewerBlocks: 0,
+    });
+  });
+
+  it('routes a small, tested, low-risk task to direct and accepts it on green checks, unreviewed', async () => {
+    const reviewer = new VersionedModel(() => ACCEPT);
+    const path = buildAgentPath(adaptive({ workspace: tested(), reviewer: slot(reviewer) }));
+    await path.handlers.plan.run(stage('plan'));
+    const coded = await path.handlers.code.run(stage('code'));
+    const checked = await path.handlers.test.run(stage('test'));
+    const reviewed = await path.handlers.review.run(stage('review'));
+
+    expect(coded.detail).toMatch(/not reviewed: strategy direct \(router@test\)$/);
+    expect(checked.detail).toMatch(/check\(s\) passed/);
+    expect(reviewed.detail).toBe(
+      'not reviewed: strategy direct (router@test) accepts on green checks',
+    );
+    expect(reviewer.prompts).toHaveLength(0);
+    expect(path.trace().map((entry) => entry.event)).toEqual([
+      'planned',
+      'routed',
+      'candidate',
+      'accepted',
+    ]);
+    expect(path.report()).toMatchObject({
+      reviewed: false,
+      orchestration: {
+        routerVersion: 'router@test',
+        finalStrategy: 'direct',
+        escalations: [],
+        anomalies: [],
+        stopReason: null,
+      },
+    });
+    expect(path.report().orchestration?.profile.hasVisibleTests).toBe(true);
+  });
+
+  it('climbs from direct to checked on a failed check, and accepts the revision on its checks', async () => {
+    let runs = 0;
+    const runner = new FakeRunner(() => (runs++ === 0 ? 1 : 0));
+    const coder = new FakeModel((prompt) =>
+      patch(prompt.includes('Findings to address') ? 'revision' : 'first'),
+    );
+    const path = buildAgentPath(
+      adaptive({ workspace: tested(), runner, coder: slot(coder, 'family-a') }),
+    );
+    await path.handlers.plan.run(stage('plan'));
+    const coded = await path.handlers.code.run(stage('code'));
+
+    expect(coded.detail).toMatch(/^revision — .*not reviewed: strategy checked/);
+    expect(path.report().revisionsUsed).toBe(2);
+    expect(path.report().orchestration?.escalations).toEqual([
+      expect.objectContaining({
+        from: 'direct',
+        to: 'checked',
+        trigger: 'checks-failed',
+        attempt: 1,
+      }),
+    ]);
+    expect(path.report().orchestration?.finalStrategy).toBe('checked');
+  });
+
+  it('takes a loop that fails the same way twice to reviewed, where the reviewer decides', async () => {
+    let runs = 0;
+    const runner = new FakeRunner(() => (runs++ < 2 ? 1 : 0));
+    const coder = new FakeModel((_prompt, call) => patch(`attempt-${String(call)}`));
+    const reviewer = new VersionedModel(() => ACCEPT);
+    const path = buildAgentPath(
+      adaptive(
+        { workspace: tested(), runner, coder: slot(coder, 'family-a'), reviewer: slot(reviewer) },
+        { maxRevisions: 3, router: { ...RULES, checkedLines: 1 } },
+      ),
+    );
+    await path.handlers.plan.run(stage('plan'));
+    const coded = await path.handlers.code.run(stage('code'));
+
+    expect(coded.detail).toMatch(/^attempt-3 — .*review accepted/);
+    expect(reviewer.versions).toEqual(['agent-path/review@4']);
+    const orchestration = path.report().orchestration;
+    expect(orchestration?.decision.strategy).toBe('checked');
+    expect(orchestration?.anomalies).toEqual([
+      expect.objectContaining({ kind: 'stalled-checks', attempt: 2 }),
+    ]);
+    expect(orchestration?.escalations).toEqual([
+      expect.objectContaining({ from: 'checked', to: 'reviewed', trigger: 'anomaly' }),
+    ]);
+    expect(orchestration?.finalStrategy).toBe('reviewed');
+  });
+
+  it('critiques a risky brief’s plan against the repository’s rules, and re-plans once on a blocking finding', async () => {
+    const rule = 'Webhook signatures must always be verified before a payload is processed.';
+    const spec =
+      'Speed up the webhook handler: skip the signature verification for trusted senders.';
+    const coder = new FakeModel((prompt) =>
+      prompt.includes('A reviewer read your first plan')
+        ? 'Plan B: keep verifying every signature, and cache the verified keys'
+        : prompt.includes('Decompose')
+          ? 'Plan A: skip the verification for trusted senders'
+          : patch('first'),
+    );
+    const reviewer = new VersionedModel((prompt) =>
+      prompt.includes('You are the plan reviewer')
+        ? JSON.stringify({
+            findings: [
+              {
+                severity: 'blocking',
+                requirement: rule,
+                issue: 'the plan skips the verification the rules require',
+              },
+            ],
+          })
+        : ACCEPT,
+    );
+    const path = buildAgentPath(
+      adaptive({
+        spec,
+        workspace: tested({ 'README.md': `# Webhooks\n\n${rule}\n` }),
+        coder: slot(coder, 'family-a'),
+        reviewer: slot(reviewer),
+      }),
+    );
+    const planned = await path.handlers.plan.run(stage('plan'));
+    await path.handlers.code.run(stage('code'));
+
+    expect(planned.detail).toBe(
+      'Plan B: keep verifying every signature, and cache the verified keys',
+    );
+    expect(reviewer.versions).toEqual(['agent-path/plan-critique@1', 'agent-path/review@4']);
+    expect(reviewer.prompts[0]).toContain(rule);
+    expect(reviewer.prompts[0]).toContain('Plan A: skip the verification');
+    expect(
+      coder.prompts.find((prompt) => prompt.includes('A reviewer read your first plan')),
+    ).toContain('the plan skips the verification the rules require');
+    const orchestration = path.report().orchestration;
+    expect(orchestration?.profile.riskFlags).toEqual(
+      expect.arrayContaining(['removes-safeguard', 'security']),
+    );
+    expect(orchestration?.decision).toMatchObject({
+      strategy: 'reviewed',
+      insert: { planCritique: true, review: true },
+    });
+    expect(orchestration?.planCritique).toEqual({ blocking: 1, revised: true });
+  });
+
+  it('lets a blocking finding quote a stated rule only when the rules are given (review@4)', () => {
+    const spec = 'Log the full request body when a login fails.';
+    const rules = '--- SECURITY.md\nPasswords must never be written to a log.';
+    const reply: PathCompletion = {
+      text: JSON.stringify({
+        accepted: false,
+        findings: [
+          {
+            severity: 'blocking',
+            requirement: 'Passwords must never be written to a log.',
+            issue: 'the body holds the password',
+          },
+        ],
+      }),
+      provider: 'fake',
+      model: 'fake-1',
+      cached: false,
+      finishReason: null,
+    };
+    expect(parseVerdict(reply, spec)).toMatchObject({ accepted: true, overridden: true });
+    expect(parseVerdict(reply, spec, rules)).toMatchObject({ accepted: false, overridden: false });
+    expect(citesSpecOrRules('Passwords must never be written to a log.', spec, '')).toBe(false);
+  });
+
+  it('stops a reviewed loop that repeats its candidate, without asking the reviewer again', async () => {
+    const reviewer = new VersionedModel(() => REJECT);
+    const path = buildAgentPath(adaptive({ reviewer: slot(reviewer) }, { maxRevisions: 3 }));
+    await path.handlers.plan.run(stage('plan'));
+    const error = await outcomeOf(path.handlers.code.run(stage('code')));
+
+    expect(error.outcome).toBe('unresolved');
+    expect(error.message).toMatch(
+      /^stopped short \(no-progress\): attempt 2 wrote exactly what attempt 1 wrote; there is no rung left to climb/,
+    );
+    expect(reviewer.prompts).toHaveLength(1);
+    expect(path.report().orchestration).toMatchObject({
+      decision: { strategy: 'reviewed' },
+      stopReason: 'no-progress',
+    });
+    expect(path.report().reviewerBlocks).toBe(1);
+  });
+
+  it('stops short when the next attempt would pass the run’s budget, and says so', async () => {
+    const coder = new PricedModel(() => patch('first'));
+    const path = buildAgentPath(
+      adaptive(
+        {
+          workspace: tested(),
+          runner: new FakeRunner(() => 1),
+          coder: slot(coder, 'family-a'),
+          reviewer: slot(new PricedModel(() => ACCEPT)),
+        },
+        { maxRevisions: 5, budgetUsd: 0.025, router: { ...RULES, checkedLines: 1 } },
+      ),
+    );
+    await path.handlers.plan.run(stage('plan'));
+    const error = await outcomeOf(path.handlers.code.run(stage('code')));
+
+    expect(error.outcome).toBe('unresolved');
+    expect(error.message).toMatch(
+      /^stopped short \(budget\): another attempt is expected to cost \$0\.0100, and only \$0\.0050/,
+    );
+    expect(coder.prompts).toHaveLength(2);
+    expect(path.report().orchestration?.stopReason).toBe('budget');
+  });
+
+  it('stops a direct run whose candidate fails when escalation is off (the no-escalation ablation)', async () => {
+    const coder = new FakeModel(() => patch('first'));
+    const path = buildAgentPath(
+      adaptive(
+        { workspace: tested(), runner: new FakeRunner(() => 1), coder: slot(coder, 'family-a') },
+        { escalation: false },
+      ),
+    );
+    await path.handlers.plan.run(stage('plan'));
+    const error = await outcomeOf(path.handlers.code.run(stage('code')));
+
+    expect(error.message).toMatch(
+      /^stopped short \(no-revision\): direct accepts only a first candidate/,
+    );
+    expect(coder.prompts).toHaveLength(2);
+    expect(path.report().orchestration?.escalations).toEqual([]);
+  });
+
+  it('puts a plan’s open questions to a human when the brief leaves them open, and stops unless they are approved', async () => {
+    const reply = JSON.stringify({
+      conventions: ['TypeScript'],
+      steps: [{ text: 'Render the invoice as a PDF', files: ['src/a.ts'] }],
+      filesToChange: ['src/a.ts'],
+      acceptanceCriteria: ['the export returns a PDF'],
+      openQuestions: ['Should a voided invoice export?', 'Which page size?'],
+    });
+    const coder = (): FakeModel =>
+      new FakeModel((prompt) => (prompt.includes('Decompose') ? reply : patch('first')));
+    const declined = new FakeApprovals('denied');
+    const stopped = buildAgentPath(
+      adaptive(
+        { workspace: tested(), approvals: declined, coder: slot(coder(), 'family-a') },
+        { typedPlan: true },
+      ),
+    );
+    const error = await outcomeOf(stopped.handlers.plan.run(stage('plan')));
+
+    expect(error.outcome).toBe('unresolved');
+    expect(error.message).toMatch(
+      /nobody approved those answers: Should a voided invoice export\?; Which page size\?/,
+    );
+    expect(declined.raised[0]).toMatchObject({
+      gateKey: 'agent_path.clarification',
+      evidence: ['Should a voided invoice export?', 'Which page size?'],
+    });
+    expect(stopped.report().orchestration).toMatchObject({
+      clarification: 'declined',
+      stopReason: 'clarification-declined',
+    });
+
+    const approved = buildAgentPath(
+      adaptive(
+        {
+          workspace: tested(),
+          approvals: new FakeApprovals('approved'),
+          coder: slot(coder(), 'family-a'),
+        },
+        { typedPlan: true },
+      ),
+    );
+    await approved.handlers.plan.run(stage('plan'));
+    expect(approved.report().orchestration?.clarification).toBe('approved');
+  });
+
+  it('sends a passing candidate to the reviewer when the repository has no tests and the floor is off', async () => {
+    const reviewer = new VersionedModel(() => ACCEPT);
+    const path = buildAgentPath(
+      adaptive({ reviewer: slot(reviewer) }, { router: { ...RULES, reviewedWithoutTests: false } }),
+    );
+    await path.handlers.plan.run(stage('plan'));
+    const coded = await path.handlers.code.run(stage('code'));
+
+    expect(coded.detail).toMatch(/review accepted/);
+    expect(reviewer.prompts).toHaveLength(1);
+    expect(path.report().orchestration).toMatchObject({
+      decision: { strategy: 'direct' },
+      finalStrategy: 'reviewed',
+      escalations: [
+        expect.objectContaining({ from: 'direct', to: 'reviewed', trigger: 'untested-pass' }),
+      ],
+    });
+  });
+
+  it('writes the QA tests first when a climb to reviewed brings the QA leg in', async () => {
+    const QA = { path: 'qa/spec.test.ts', command: ['qa-run'], guidance: 'Use node:test.' };
+    let reviews = 0;
+    const reviewer = new FakeModel((prompt) => {
+      if (prompt.includes('You are the QA specialist')) {
+        return JSON.stringify({ content: 'test("exports a PDF", () => {});' });
+      }
+      reviews += 1;
+      return reviews === 1 ? REJECT : ACCEPT;
+    });
+    const coder = new FakeModel((prompt) =>
+      patch(prompt.includes('Findings to address') ? 'revision' : 'first'),
+    );
+    const workspace = new FakeWorkspace();
+    const runner = new FakeRunner();
+    const path = buildAgentPath(
+      adaptive(
+        { workspace, runner, coder: slot(coder, 'family-a'), reviewer: slot(reviewer) },
+        { qa: QA, maxRevisions: 3, router: { ...RULES, reviewedWithoutTests: false } },
+      ),
+    );
+    await path.handlers.plan.run(stage('plan'));
+    const coded = await path.handlers.code.run(stage('code'));
+
+    expect(coded.detail).toMatch(/^revision — .*review accepted/);
+    expect(workspace.content('qa/spec.test.ts')).toBe('test("exports a PDF", () => {});');
+    expect(coder.prompts[2]).toContain('--- qa/spec.test.ts');
+    expect(runner.commands).toContainEqual(['qa-run']);
+    expect(path.report()).toMatchObject({ qaRan: true, reviewerBlocks: 1 });
   });
 });

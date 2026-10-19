@@ -61,6 +61,7 @@ export interface Escalation {
   from: Strategy;
   to: Strategy;
   trigger: EscalationTrigger;
+  /** The code stage's attempt; 0 at the plan stage. */
   attempt: number;
   detail: string;
 }
@@ -74,5 +75,9 @@ export interface Anomaly {
   detail: string;
 }
 
-/** Why an adaptive run stopped short instead of proceeding with an unverified change. */
-export type StopReason = 'budget' | 'no-progress' | 'ladder-exhausted';
+/**
+ * Why an adaptive run stopped short instead of proceeding with an unverified change: its budget is spent;
+ * its loop is stuck with no rung left to climb; its strategy allows no revision and escalation is off; or
+ * nobody approved the plan's answers to the open questions the specification leaves.
+ */
+export type StopReason = 'budget' | 'no-progress' | 'no-revision' | 'clarification-declined';

@@ -9,4 +9,7 @@ export * from './context/impact.js';
 export * from './context/select.js';
 export * from './trace.js';
 export * from './orchestration/types.js';
+export * from './orchestration/profile.js';
+export * from './orchestration/router.js';
+export * from './orchestration/anomaly.js';
 export * from './sandbox-handler.js';
