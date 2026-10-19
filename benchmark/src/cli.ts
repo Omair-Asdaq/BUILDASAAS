@@ -130,7 +130,7 @@ function usage(): string {
     '  self-test                run the harness self-test; exit 1 on any failure',
     '  verify-live              report what a live run would do here, and prove the wiring with a fake model',
     '',
-    'run flags: --split dev|test  --config A|B|C  --ablations a,b  --environment sandbox|real  --sets a,b',
+    'run flags: --split dev|test  --config A|B|C|D  --ablations a,b  --environment sandbox|real  --sets a,b',
     '           --repeats <n>  --executor synthetic|replay:<file>|live  --out <dir>  --confirm-test',
     '           --confirm-live (required with --executor live, and LIVE_MODEL=1 in the environment)',
     'calibrate flags: --config A|B|C  --ablations a,b  --environment sandbox|real  --out <dir>',
