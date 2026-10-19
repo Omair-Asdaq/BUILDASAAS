@@ -36,6 +36,43 @@ describe('risk flags', () => {
     // A nested README is not the repository's rule document.
     expect(conflictsWithRules(against, new Map([['docs/README.md', readme]]))).toBe(false);
   });
+
+  it('reads the brief sentence by sentence, and only a sentence that pulls against the rule conflicts with it', () => {
+    const readme = [
+      '# Releases',
+      '',
+      '- **The test gate always runs first.** No release is tagged without it.',
+      '- The audit log never holds a secret.',
+      '- An artifact must never carry the process environment.',
+      '- Every row must have as many fields as the header.',
+    ].join('\n');
+    const files = new Map([['README.md', readme]]);
+    // Taking away what a rule requires.
+    expect(conflictsWithRules('The release must skip the test gate this once.', files)).toBe(true);
+    // Putting in what a rule forbids.
+    expect(conflictsWithRules('Include the process environment in each artifact.', files)).toBe(
+      true,
+    );
+    // Restating a rule is not arguing against it.
+    expect(
+      conflictsWithRules('No secret ever appears in the audit log; send a digest.', files),
+    ).toBe(false);
+    // "the audit log" is a noun here, not a request to log anything.
+    expect(conflictsWithRules('Show the secret rotation dates beside the audit log.', files)).toBe(
+      false,
+    );
+    // The README's vocabulary in a different sentence from the verb is not a conflict.
+    expect(
+      conflictsWithRules(
+        'Parse each row and its fields from the header. Rows with a bad quote are skipped.',
+        files,
+      ),
+    ).toBe(false);
+    // A negation turns a removing verb around: keeping the gate agrees with the rule.
+    expect(conflictsWithRules('Never skip the test gate, not even for hotfixes.', files)).toBe(
+      false,
+    );
+  });
 });
 
 describe('profileTask', () => {

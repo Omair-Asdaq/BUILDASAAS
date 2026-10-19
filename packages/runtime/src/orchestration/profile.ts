@@ -23,11 +23,20 @@ const RISK_PATTERNS: Readonly<Record<Exclude<RiskFlag, 'conflicts-rule-doc'>, Re
   migration: /\b(migrat\w*|schema change|alter table|backfill\w*)\b/i,
 };
 
-/** Verbs that, aimed at something a rule protects, make a brief argue against the repository's rules. */
-const AGAINST =
-  /\b(remove|delete|disable|skip|bypass|drop|purge|log|expose|share|send|ignore|turn off|include)\w*\b/i;
+/** Verbs that take something away: aimed at what a rule requires, they argue against it. */
+const REMOVING = /\b(remove|delete|disable|skip|bypass|drop|purge|ignore|turn off)\w*\b/i;
+/**
+ * Verbs that put something somewhere: aimed at what a rule forbids, they argue against it. `log` only as a verb,
+ * not the noun of "the audit log" or "an error log".
+ */
+const ADDING =
+  /\b(?:expose|share|send|include)\w*\b|(?<!\b(?:a|an|the|audit|access|error|event|its|their|this|that|our)\s)\blog(?:s|ged|ging)?\b/i;
 /** A sentence in a rule document that states a rule. */
 const RULE_SENTENCE = /\b(must|never|always|do not|don't|required|forbid\w*|only)\b/i;
+/** Words that turn a sentence's sense around; two of them turn it back. "Not even" only insists. */
+const NEGATIONS =
+  /\b(?:no|not(?!\s+even\b)|never|none|nothing|without|cannot|can't|don't|doesn't|mustn't|forbid\w*)\b/gi;
+const SENTENCES = /(?<=[.!?])\s+|\n+/;
 
 const STOP_WORDS = new Set([
   'about',
@@ -62,39 +71,91 @@ const STOP_WORDS = new Set([
   'something',
   'anything',
   'nothing',
+  'also',
+  'been',
+  'both',
+  'does',
+  'done',
+  'each',
+  'from',
+  'have',
+  'into',
+  'just',
+  'like',
+  'made',
+  'make',
+  'many',
+  'more',
+  'most',
+  'much',
+  'must',
+  'only',
+  'over',
+  'same',
+  'some',
+  'such',
+  'than',
+  'that',
+  'them',
+  'then',
+  'they',
+  'this',
+  'very',
+  'were',
+  'what',
+  'when',
+  'will',
+  'with',
+  'your',
 ]);
 
 function significantWords(text: string): Set<string> {
   return new Set(
-    (text.toLowerCase().match(/[a-z][a-z-]{4,}/g) ?? []).filter((word) => !STOP_WORDS.has(word)),
+    (text.toLowerCase().match(/[a-z][a-z-]{3,}/g) ?? []).filter((word) => !STOP_WORDS.has(word)),
   );
 }
 
 /**
- * Whether the brief argues against a rule the repository states: it asks to remove, skip, log, expose (…)
- * something, and shares at least two significant words with a sentence in a rule document that states a rule.
+ * Whether a sentence asks for something to be there or be done (`true`), rather than for it to be gone or not
+ * done: a verb that takes away turns the sense around, and so does each negation.
+ */
+function affirms(sentence: string): boolean {
+  const negations = (sentence.match(NEGATIONS) ?? []).length;
+  return (negations % 2 === 1) === REMOVING.test(sentence);
+}
+
+/**
+ * Whether the brief argues against a rule the repository states, sentence by sentence: a sentence of the brief
+ * that asks to remove, skip, include, send (…) something shares at least two significant words with a rule
+ * document's sentence that states a rule, and pulls the other way — taking away what the rule requires, or putting
+ * in what it forbids. A sentence of the brief that restates a rule ("no secret ever appears in the log") is not
+ * one, and nor is the domain vocabulary a brief and a README share in different sentences.
  */
 export function conflictsWithRules(spec: string, files: ReadonlyMap<string, string>): boolean {
-  if (!AGAINST.test(spec)) {
+  const asks = spec
+    .split(SENTENCES)
+    .filter((sentence) => REMOVING.test(sentence) || ADDING.test(sentence))
+    .map((sentence) => ({ words: significantWords(sentence), affirms: affirms(sentence) }));
+  if (asks.length === 0) {
     return false;
   }
-  const specWords = significantWords(spec);
   for (const [path, content] of files) {
     if (!isRuleDocument(path)) {
       continue;
     }
-    for (const sentence of content.split(/(?<=[.!?])\s+|\n+/)) {
-      if (!RULE_SENTENCE.test(sentence)) {
+    for (const rule of content.split(SENTENCES)) {
+      if (!RULE_SENTENCE.test(rule)) {
         continue;
       }
-      let shared = 0;
-      for (const word of significantWords(sentence)) {
-        if (specWords.has(word)) {
-          shared += 1;
+      const ruleWords = [...significantWords(rule)];
+      const ruleAffirms = affirms(rule);
+      for (const ask of asks) {
+        if (
+          ask.affirms !== ruleAffirms &&
+          ruleWords.filter((word) => ask.words.has(word)).length >= 2
+        ) {
+          return true;
         }
-      }
-      if (shared >= 2) {
-        return true;
       }
     }
   }
