@@ -10,6 +10,7 @@ const RULES: RouterRules = {
   reviewedAmbiguity: 3,
   clarifyAmbiguity: 2,
   reviewedWithoutTests: true,
+  escalateUntestedPass: true,
   checkedImpactFiles: 4,
   checkedLines: 2000,
   checkedInterfaces: 3,
@@ -173,6 +174,8 @@ describe('router rules and learned tables read from a file', () => {
     expect(() => parseRouterRules({ ...RULES, reviewedWithoutTests: 'yes' })).toThrow(
       /reviewedWithoutTests must be true or false/,
     );
+    const { escalateUntestedPass: _climb, ...noClimb } = RULES;
+    expect(() => parseRouterRules(noClimb)).toThrow(/escalateUntestedPass must be true or false/);
     expect(() => parseRouterRules({ ...RULES, version: '' })).toThrow(
       /version must be a non-empty string/,
     );

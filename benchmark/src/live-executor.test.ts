@@ -1467,6 +1467,7 @@ const ROUTER_RULES: RouterRules = {
   reviewedAmbiguity: 3,
   clarifyAmbiguity: 2,
   reviewedWithoutTests: true,
+  escalateUntestedPass: true,
   checkedImpactFiles: 4,
   checkedLines: 2000,
   checkedInterfaces: 3,

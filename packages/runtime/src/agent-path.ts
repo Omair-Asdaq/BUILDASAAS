@@ -2680,7 +2680,10 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         if (decision !== null && decision.strategy !== 'reviewed') {
           // A cheap rung has no reviewer: green checks accept, and a failure revises (or climbs).
           if (evidence.passed) {
-            const untested = routed?.profile.hasVisibleTests === false && evidence.qa === undefined;
+            const untested =
+              routerRules?.escalateUntestedPass === true &&
+              routed?.profile.hasVisibleTests === false &&
+              evidence.qa === undefined;
             const climbed = untested
               ? escalateOn(
                   session,

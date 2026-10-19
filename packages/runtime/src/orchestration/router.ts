@@ -29,6 +29,11 @@ export interface RouterRules {
   clarifyAmbiguity: number;
   /** With no visible tests, passing checks prove too little, so the task goes to `reviewed`. */
   reviewedWithoutTests: boolean;
+  /**
+   * A cheap rung's passing checks, in a repository with no tests of its own, climb to `reviewed` (trigger
+   * `untested-pass`) instead of being accepted.
+   */
+  escalateUntestedPass: boolean;
   /** At least this many files in the impact estimate puts a task on `checked`. */
   checkedImpactFiles: number;
   /** At least this many lines in the repository puts a task on `checked`. */
@@ -200,12 +205,16 @@ export function parseRouterRules(value: unknown): RouterRules {
   if (typeof record.reviewedWithoutTests !== 'boolean') {
     throw new Error(`${what}: reviewedWithoutTests must be true or false`);
   }
+  if (typeof record.escalateUntestedPass !== 'boolean') {
+    throw new Error(`${what}: escalateUntestedPass must be true or false`);
+  }
   return {
     version: versionOf(record, what),
     reviewedOnRisk: risk as RiskFlag[],
     reviewedAmbiguity: count('reviewedAmbiguity'),
     clarifyAmbiguity: count('clarifyAmbiguity'),
     reviewedWithoutTests: record.reviewedWithoutTests,
+    escalateUntestedPass: record.escalateUntestedPass,
     checkedImpactFiles: count('checkedImpactFiles'),
     checkedLines: count('checkedLines'),
     checkedInterfaces: count('checkedInterfaces'),

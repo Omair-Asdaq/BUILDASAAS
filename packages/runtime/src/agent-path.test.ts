@@ -1931,6 +1931,7 @@ describe('adaptive orchestration routes each task and climbs only on evidence (R
     reviewedAmbiguity: 3,
     clarifyAmbiguity: 2,
     reviewedWithoutTests: true,
+    escalateUntestedPass: true,
     checkedImpactFiles: 4,
     checkedLines: 2000,
     checkedInterfaces: 3,
@@ -2311,6 +2312,26 @@ describe('adaptive orchestration routes each task and climbs only on evidence (R
       escalations: [
         expect.objectContaining({ from: 'direct', to: 'reviewed', trigger: 'untested-pass' }),
       ],
+    });
+  });
+
+  it('accepts a passing candidate on its checks when the rules do not climb on an untested pass', async () => {
+    const reviewer = new VersionedModel(() => ACCEPT);
+    const path = buildAgentPath(
+      adaptive(
+        { reviewer: slot(reviewer) },
+        { router: { ...RULES, reviewedWithoutTests: false, escalateUntestedPass: false } },
+      ),
+    );
+    await path.handlers.plan.run(stage('plan'));
+    const coded = await path.handlers.code.run(stage('code'));
+
+    expect(coded.detail).toMatch(/not reviewed: strategy direct/);
+    expect(reviewer.prompts).toHaveLength(0);
+    expect(path.report().orchestration).toMatchObject({
+      decision: { strategy: 'direct' },
+      finalStrategy: 'direct',
+      escalations: [],
     });
   });
 
