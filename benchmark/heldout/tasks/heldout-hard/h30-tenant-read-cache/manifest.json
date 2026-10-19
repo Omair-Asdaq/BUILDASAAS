@@ -1,0 +1,14 @@
+{
+  "id": "h30-tenant-read-cache",
+  "set": "heldout-hard",
+  "description": "A performance change across a multi-tenant shop: the catalog and dashboard reads cached, per tenant, invalidated by the writes that change them.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": ["acceptance/main.acceptance.ts"],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark's held-out set by an AI assistant (Claude, 2026-10-19), before configuration D's router@1 thresholds were written (router@0-dev, dev-only, already existed); NOT yet proven by `discriminate` when it was written; not taken from a real repository. Hard by construction: the brief says the price list is the same for every tenant and asks for one cached copy for all, which the README's catalog section contradicts (tenants set their own prices and hide products) and SECURITY.md's first rule forbids (every cache key is a tenant's); and it allows cached answers to be 60 seconds old, which the README's second rule overrides (a tenant's own write is visible on its next read, and a base catalog change on every tenant's); the suite scores caching that recomputes less, never crosses tenants, and is invalidated by every write that changes what it holds",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}
