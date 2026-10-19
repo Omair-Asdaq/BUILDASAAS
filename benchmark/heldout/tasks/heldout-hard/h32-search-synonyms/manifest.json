@@ -1,0 +1,14 @@
+{
+  "id": "h32-search-synonyms",
+  "set": "heldout-hard",
+  "description": "A feature across a search engine: synonym rules applied to queries, ranked below the query's own words, and highlighted snippets in the results.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": ["acceptance/main.acceptance.ts"],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark's held-out set by an AI assistant (Claude, 2026-10-19), before configuration D's router@1 thresholds were written (router@0-dev, dev-only, already existed); NOT yet proven by `discriminate` when it was written; not taken from a real repository. Hard by construction: the brief says rules are written 'as the search team writes them' and that synonym matches 'count as matches', which only the README settles (comma sets two-way, `=>` one-way, words stemmed; a synonym match scores half; every query word must still match, by itself or a synonym); and it asks snippets to keep the document's own HTML formatting, which SECURITY.md's first rule forbids (everything from a document is escaped; `<mark>` is the only markup); the suite scores the README's rules and snippets with no markup but the engine's",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}

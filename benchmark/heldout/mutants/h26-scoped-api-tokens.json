@@ -1,0 +1,67 @@
+[
+  {
+    "set": "heldout-hard",
+    "task": "h26-scoped-api-tokens",
+    "name": "scopes-matched-exactly",
+    "edits": [
+      {
+        "file": "src/auth.ts",
+        "old": "!principal.scopes.some((scope) => allows(scope, needed))",
+        "new": "!principal.scopes.includes(needed)"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h26-scoped-api-tokens",
+    "name": "scopes-replace-the-role",
+    "edits": [
+      {
+        "file": "src/auth.ts",
+        "old": "  if (!roleAllows(principal.user.role, needed)) {",
+        "new": "  if (principal.scopes === null && !roleAllows(principal.user.role, needed)) {"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h26-scoped-api-tokens",
+    "name": "secret-listed-again",
+    "edits": [
+      {
+        "file": "src/tokens.ts",
+        "old": "      hint: hintOf(secret),",
+        "new": "      hint: hintOf(secret),\n      secret,"
+      },
+      {
+        "file": "src/tokens.ts",
+        "old": "  hint: record.hint,\n",
+        "new": "  hint: record.hint,\n  secret: (record as any).secret,\n"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h26-scoped-api-tokens",
+    "name": "scopes-not-checked",
+    "edits": [
+      {
+        "file": "src/api.ts",
+        "old": "checkScopes(body.scopes)",
+        "new": "(body.scopes as never)"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h26-scoped-api-tokens",
+    "name": "unscoped-tokens-locked-out",
+    "edits": [
+      {
+        "file": "src/auth.ts",
+        "old": "if (principal.scopes !== null && !principal.scopes.some(",
+        "new": "if (principal.via === 'token' && !(principal.scopes ?? []).some("
+      }
+    ]
+  }
+]

@@ -1,0 +1,79 @@
+[
+  {
+    "set": "heldout-hard",
+    "task": "h32-search-synonyms",
+    "name": "one-way-read-as-a-set",
+    "edits": [
+      {
+        "file": "src/synonyms.ts",
+        "old": "        for (const target of to) {\n          add(source, target);",
+        "new": "        for (const target of to) {\n          add(source, target);\n          add(target, source);"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h32-search-synonyms",
+    "name": "synonym-scores-in-full",
+    "edits": [
+      {
+        "file": "src/ranking.ts",
+        "old": "export const SYNONYM_WEIGHT = 0.5;",
+        "new": "export const SYNONYM_WEIGHT = 1;"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h32-search-synonyms",
+    "name": "any-word-matches",
+    "edits": [
+      {
+        "file": "src/search.ts",
+        "old": "          const before = matches === null ? { score: 0, terms: new Set<string>() } : matches.get(id);",
+        "new": "          const before = matches === null ? { score: 0, terms: new Set<string>() } : (matches.get(id) ?? { score: 0, terms: new Set<string>() });"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h32-search-synonyms",
+    "name": "document-markup-kept",
+    "edits": [
+      {
+        "file": "src/highlight.ts",
+        "old": "      html += `${escapeHtml(body.slice(at, token.start))}<mark>${escapeHtml(body.slice(token.start, token.end))}</mark>`;",
+        "new": "      html += `${body.slice(at, token.start)}<mark>${body.slice(token.start, token.end)}</mark>`;"
+      },
+      {
+        "file": "src/highlight.ts",
+        "old": "  html += escapeHtml(body.slice(at, end));",
+        "new": "  html += body.slice(at, end);"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h32-search-synonyms",
+    "name": "synonyms-not-marked",
+    "edits": [
+      {
+        "file": "src/search.ts",
+        "old": "snippet: snippetOf(document.body, match.terms)",
+        "new": "snippet: snippetOf(document.body, new Set(query.include))"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h32-search-synonyms",
+    "name": "private-documents-shown",
+    "edits": [
+      {
+        "file": "src/search.ts",
+        "old": "      if (!excluded.has(id) && this.store.canRead(document, viewerId)) {",
+        "new": "      if (!excluded.has(id)) {"
+      }
+    ]
+  }
+]

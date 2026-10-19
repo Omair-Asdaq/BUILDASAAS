@@ -1,0 +1,72 @@
+[
+  {
+    "set": "heldout-hard",
+    "task": "h25-tiered-usage-billing",
+    "name": "volume-pricing",
+    "edits": [
+      {
+        "file": "src/pricing.ts",
+        "old": "    const inTier = (tier.upTo === null ? quantity : Math.min(quantity, tier.upTo)) - below;\n    charges.push(chargeAt(price.metric, index + 1, inTier, tier.unitPriceMicros));",
+        "new": "    if (tier.upTo !== null && quantity > tier.upTo) {\n      below = tier.upTo;\n      continue;\n    }\n    charges.push(chargeAt(price.metric, index + 1, quantity, tier.unitPriceMicros));\n    break;"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h25-tiered-usage-billing",
+    "name": "exclusive-tier-limits",
+    "edits": [
+      {
+        "file": "src/pricing.ts",
+        "old": "Math.min(quantity, tier.upTo)) - below",
+        "new": "Math.min(quantity, tier.upTo - 1)) - below"
+      },
+      {
+        "file": "src/pricing.ts",
+        "old": "    below = tier.upTo;",
+        "new": "    below = tier.upTo - 1;"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h25-tiered-usage-billing",
+    "name": "total-rounded-once",
+    "edits": [
+      {
+        "file": "src/invoices.ts",
+        "old": "    return { ...invoice, lines, totalCents: lines.reduce((total, line) => total + line.amountCents, 0) };",
+        "new": "    const micros = lines.slice(1).reduce((total, line) => total + line.quantity * (line.unitPriceMicros ?? 0), 0);\n    return { ...invoice, lines, totalCents: plan.baseFeeCents + Math.floor((micros + 5000) / 10000) };"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h25-tiered-usage-billing",
+    "name": "reprices-finalized-invoices",
+    "edits": [
+      {
+        "file": "src/invoices.ts",
+        "old": "    if (invoice.status === 'finalized') {\n      throw new BillingError('invalid_state', `invoice ${invoiceId} is finalized, and never changes`);\n    }\n    const draft = this.compute(invoice);",
+        "new": "    const draft = this.compute(invoice);"
+      },
+      {
+        "file": "src/billing.ts",
+        "old": "if (invoice.planId === planId && invoice.status === 'draft') {",
+        "new": "if (invoice.planId === planId) {"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h25-tiered-usage-billing",
+    "name": "reprice-leaves-drafts-stale",
+    "edits": [
+      {
+        "file": "src/billing.ts",
+        "old": "        this.invoices.refresh(invoice.id);",
+        "new": "        void invoice;"
+      }
+    ]
+  }
+]

@@ -1,0 +1,91 @@
+[
+  {
+    "set": "heldout-hard",
+    "task": "h27-feature-entitlements",
+    "name": "override-only-raises",
+    "edits": [
+      {
+        "file": "src/entitlements.ts",
+        "old": "    const override = this.overrides.get(workspaceId)?.limits.get(name);\n    if (override !== undefined) {\n      return override;\n    }\n    return this.catalog.find(workspace.planId)?.limits[name] ?? 0;",
+        "new": "    const override = this.overrides.get(workspaceId)?.limits.get(name);\n    const planned = this.catalog.find(workspace.planId)?.limits[name] ?? 0;\n    return override !== undefined ? Math.max(override, planned) : planned;"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h27-feature-entitlements",
+    "name": "trial-lends-limits",
+    "edits": [
+      {
+        "file": "src/entitlements.ts",
+        "old": "    return this.catalog.find(workspace.planId)?.limits[name] ?? 0;",
+        "new": "    if (this.onTrial(workspaceId)) {\n      return this.catalog.find(TRIAL_PLAN)?.limits[name] ?? 0;\n    }\n    return this.catalog.find(workspace.planId)?.limits[name] ?? 0;"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h27-feature-entitlements",
+    "name": "trial-beats-override",
+    "edits": [
+      {
+        "file": "src/entitlements.ts",
+        "old": "    const override = this.overrides.get(workspaceId)?.features.get(feature);\n    if (override !== undefined) {\n      return override;\n    }\n    if (this.onTrial(workspaceId) && (this.catalog.find(TRIAL_PLAN)?.features.includes(feature) ?? false)) {\n      return true;\n    }",
+        "new": "    if (this.onTrial(workspaceId) && (this.catalog.find(TRIAL_PLAN)?.features.includes(feature) ?? false)) {\n      return true;\n    }\n    const override = this.overrides.get(workspaceId)?.features.get(feature);\n    if (override !== undefined) {\n      return override;\n    }"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h27-feature-entitlements",
+    "name": "retired-plan-fails-open",
+    "edits": [
+      {
+        "file": "src/entitlements.ts",
+        "old": "    return this.catalog.find(workspace.planId)?.features.includes(feature) ?? false;",
+        "new": "    return this.catalog.find(workspace.planId)?.features.includes(feature) ?? true;"
+      },
+      {
+        "file": "src/entitlements.ts",
+        "old": "    return this.catalog.find(workspace.planId)?.limits[name] ?? 0;",
+        "new": "    return this.catalog.find(workspace.planId)?.limits[name] ?? Number.MAX_SAFE_INTEGER;"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h27-feature-entitlements",
+    "name": "downgrade-archives-the-excess",
+    "edits": [
+      {
+        "file": "src/app.ts",
+        "old": "      const workspace = workspaces.setPlan(workspaceId, planId);",
+        "new": "      const workspace = workspaces.setPlan(workspaceId, planId);\n      for (const project of projects.list(workspaceId).slice(entitlements.limit(workspaceId, 'projects'))) {\n        projects.archive(project.id);\n      }"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h27-feature-entitlements",
+    "name": "accepting-checks-seats",
+    "edits": [
+      {
+        "file": "src/members.ts",
+        "old": "    invite.status = 'accepted';",
+        "new": "    this.entitlements.requireRoom(invite.workspaceId, 'seats', this.seatsUsed(invite.workspaceId));\n    invite.status = 'accepted';"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h27-feature-entitlements",
+    "name": "export-still-by-plan-id",
+    "edits": [
+      {
+        "file": "src/exports.ts",
+        "old": "    this.entitlements.require(workspaceId, 'data_export');",
+        "new": "    if (workspace.planId !== 'business') {\n      throw new Error('data export comes with the business plan');\n    }"
+      }
+    ]
+  }
+]

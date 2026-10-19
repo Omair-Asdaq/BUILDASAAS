@@ -1,0 +1,86 @@
+[
+  {
+    "set": "heldout-hard",
+    "task": "h31-recipe-scaling",
+    "name": "rounded-per-recipe",
+    "edits": [
+      {
+        "file": "src/shopping.ts",
+        "old": "+ convert(line.amount, line.unit, unit));",
+        "new": "+ kitchenRound(convert(line.amount, line.unit, unit), unit));"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h31-recipe-scaling",
+    "name": "metric-cup",
+    "edits": [
+      {
+        "file": "src/units.ts",
+        "old": "  cup: { dimension: 'volume', factor: 236.5882365 },",
+        "new": "  cup: { dimension: 'volume', factor: 250 },"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h31-recipe-scaling",
+    "name": "pieces-to-nearest",
+    "edits": [
+      {
+        "file": "src/rounding.ts",
+        "old": "      return Math.ceil(amount - 1e-9);",
+        "new": "      return Math.round(amount);"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h31-recipe-scaling",
+    "name": "weight-and-volume-kept-apart",
+    "edits": [
+      {
+        "file": "src/shopping.ts",
+        "old": "    if (typeof volume === 'number' && typeof grams === 'number') {",
+        "new": "    if (typeof volume === 'number' && typeof grams === 'number' && volume < 0) {"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h31-recipe-scaling",
+    "name": "allergens-left-out",
+    "edits": [
+      {
+        "file": "src/shopping.ts",
+        "old": "    allergens: [...allergens].sort(),",
+        "new": "    allergens: [],"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h31-recipe-scaling",
+    "name": "grams-always-to-one",
+    "edits": [
+      {
+        "file": "src/rounding.ts",
+        "old": "      return amount < 100 ? nearest(amount, 1) : nearest(amount, 5);",
+        "new": "      return nearest(amount, 1);"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h31-recipe-scaling",
+    "name": "half-rounds-down",
+    "edits": [
+      {
+        "file": "src/rounding.ts",
+        "old": "  return Math.floor(amount / step + 0.5 + 1e-9) * step;",
+        "new": "  return Math.ceil(amount / step - 0.5 - 1e-9) * step;"
+      }
+    ]
+  }
+]

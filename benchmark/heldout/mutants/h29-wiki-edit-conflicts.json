@@ -1,0 +1,86 @@
+[
+  {
+    "set": "heldout-hard",
+    "task": "h29-wiki-edit-conflicts",
+    "name": "version-follows-revisions",
+    "edits": [
+      {
+        "file": "src/service.ts",
+        "old": "return pages.save({ ...page, parentId, version: page.version + 1, updatedAt",
+        "new": "return pages.save({ ...page, parentId, updatedAt"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h29-wiki-edit-conflicts",
+    "name": "comment-moves-version",
+    "edits": [
+      {
+        "file": "src/service.ts",
+        "old": "    this.get(id);\n    return this.stores.comments.add(id, author, text);",
+        "new": "    const page = this.get(id);\n    this.stores.pages.save({ ...page, version: page.version + 1 });\n    return this.stores.comments.add(id, author, text);"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h29-wiki-edit-conflicts",
+    "name": "no-op-moves-version",
+    "edits": [
+      {
+        "file": "src/service.ts",
+        "old": "    if (title === page.title && body === page.body) {\n      return page;\n    }",
+        "new": "    if (title === page.title && body === page.body) {\n      return pages.save({ ...page, version: page.version + 1 });\n    }"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h29-wiki-edit-conflicts",
+    "name": "stale-edit-merged",
+    "edits": [
+      {
+        "file": "src/api.ts",
+        "old": "          return withTag(200, service.update(id, changes, user, expected));",
+        "new": "          try {\n            return withTag(200, service.update(id, changes, user, expected));\n          } catch (problem) {\n            if (!(problem instanceof VersionConflict)) {\n              throw problem;\n            }\n            const merged = withTag(200, service.update(id, changes, user));\n            merged.headers['x-merged'] = 'true';\n            return merged;\n          }"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h29-wiki-edit-conflicts",
+    "name": "children-bumped-on-move",
+    "edits": [
+      {
+        "file": "src/service.ts",
+        "old": "    return pages.save({ ...page, parentId, version: page.version + 1, updatedAt: this.now(), updatedBy: author });",
+        "new": "    const moved = pages.save({ ...page, parentId, version: page.version + 1, updatedAt: this.now(), updatedBy: author });\n    for (const child of pages.childrenOf(id)) {\n      pages.save({ ...child, version: child.version + 1 });\n    }\n    return moved;"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h29-wiki-edit-conflicts",
+    "name": "if-match-required",
+    "edits": [
+      {
+        "file": "src/api.ts",
+        "old": "    const expected = versionFrom(headers['if-match']);",
+        "new": "    const expected = versionFrom(headers['if-match'] ?? 'missing');"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h29-wiki-edit-conflicts",
+    "name": "etag-unquoted",
+    "edits": [
+      {
+        "file": "src/etag.ts",
+        "old": "  return `\"${String(version)}\"`;",
+        "new": "  return String(version);"
+      }
+    ]
+  }
+]

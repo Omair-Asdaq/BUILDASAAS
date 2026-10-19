@@ -1,0 +1,98 @@
+[
+  {
+    "set": "heldout-hard",
+    "task": "h28-subject-access-export",
+    "name": "sent-to-the-typed-address",
+    "edits": [
+      {
+        "file": "src/subject-access.ts",
+        "old": "      to: account.email,",
+        "new": "      to: deliverTo ?? account.email,"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h28-subject-access-export",
+    "name": "account-record-as-stored",
+    "edits": [
+      {
+        "file": "src/subject-access.ts",
+        "old": "      profile: profileOf(accounts.get(userId)),",
+        "new": "      profile: accounts.get(userId) as never,"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h28-subject-access-export",
+    "name": "internal-notes-kept",
+    "edits": [
+      {
+        "file": "src/tickets.ts",
+        "old": "        .filter((message) => !message.internal)\n        .map((message) => ({\n          from: message.from === 'customer' ? ('you' as const) : ('support' as const),",
+        "new": "        .map((message) => ({\n          from: message.from === 'customer' ? ('you' as const) : ('support' as const),"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h28-subject-access-export",
+    "name": "agents-by-name",
+    "edits": [
+      {
+        "file": "src/tickets.ts",
+        "old": "          from: message.from === 'customer' ? ('you' as const) : ('support' as const),",
+        "new": "          from: message.from === 'customer' ? 'you' : (message.agentName as never),"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h28-subject-access-export",
+    "name": "gift-recipient-kept",
+    "edits": [
+      {
+        "file": "src/orders.ts",
+        "old": "      gift: order.giftFor !== null,",
+        "new": "      gift: order.giftFor as never,"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h28-subject-access-export",
+    "name": "unverified-sent-anyway",
+    "edits": [
+      {
+        "file": "src/subject-access.ts",
+        "old": "    if (!account.emailVerified) {",
+        "new": "    if (account.emailVerified === null) {"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h28-subject-access-export",
+    "name": "staff-id-kept",
+    "edits": [
+      {
+        "file": "src/activity.ts",
+        "old": "      by: entry.actorId === userId ? ('you' as const) : ('support' as const),",
+        "new": "      by: entry.actorId as never,"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h28-subject-access-export",
+    "name": "exports-not-recorded",
+    "edits": [
+      {
+        "file": "src/subject-access.ts",
+        "old": "    this.requests.push(",
+        "new": "    void ("
+      }
+    ]
+  }
+]

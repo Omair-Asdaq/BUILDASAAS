@@ -1,0 +1,74 @@
+[
+  {
+    "set": "heldout-hard",
+    "task": "h30-tenant-read-cache",
+    "name": "one-catalog-for-all-tenants",
+    "edits": [
+      {
+        "file": "src/cache-keys.ts",
+        "old": "export const catalogKey = (tenantId: string): string => `${tenantId}:${CATALOG}`;",
+        "new": "export const catalogKey = (tenantId: string): string => `all:${CATALOG}`;"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h30-tenant-read-cache",
+    "name": "left-to-expire",
+    "edits": [
+      {
+        "file": "src/cache.ts",
+        "old": "  delete(key: string): void {\n    this.entries.delete(key);\n  }",
+        "new": "  delete(key: string): void {\n    void key;\n  }"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h30-tenant-read-cache",
+    "name": "base-change-not-invalidated",
+    "edits": [
+      {
+        "file": "src/catalog.ts",
+        "old": "    this.cache.deleteWhere(isCatalogKey);\n",
+        "new": "    void isCatalogKey;\n"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h30-tenant-read-cache",
+    "name": "one-dashboard-for-all-tenants",
+    "edits": [
+      {
+        "file": "src/cache-keys.ts",
+        "old": "export const statsKey = (tenantId: string): string => `${tenantId}:${STATS}`;",
+        "new": "export const statsKey = (tenantId: string): string => `all:${STATS}`;"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h30-tenant-read-cache",
+    "name": "order-leaves-dashboard-stale",
+    "edits": [
+      {
+        "file": "src/orders.ts",
+        "old": "    this.cache.delete(statsKey(tenantId));\n",
+        "new": ""
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h30-tenant-read-cache",
+    "name": "cached-forever",
+    "edits": [
+      {
+        "file": "src/cache.ts",
+        "old": "expiresAt: this.clock().getTime() + this.ttlMs",
+        "new": "expiresAt: Number.POSITIVE_INFINITY"
+      }
+    ]
+  }
+]

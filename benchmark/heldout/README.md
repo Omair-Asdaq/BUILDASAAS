@@ -20,17 +20,19 @@ A task has the same layout and manifest as any other benchmark task (`benchmark/
 
 ## State
 
-**Authored, proven locally, not frozen** (2026-10-19). The tasks were written while no runs were possible, and
-each manifest's provenance still says it is unproven. Since then, h01–h24 were run through the discrimination
-gate's own code (`runDiscrimination` with the repository's vitest, driven by a scratch script because the CLI's
-loader does not know the held-out corpus yet): all 24 hidden suites fail on their snapshots and pass with their
-references, and the 11 tasks with visible tests pass them on both. Every snapshot, and every snapshot with its
-reference applied, also passes the typecheck the acceptance image's `check.mjs` runs (the same `tsc --strict`
-flags, with the repository's TypeScript 5.9 rather than the image's 5.7); that check found h12's reference
-failing it, and the reference was fixed (a cast the strict index rule needs; behaviour unchanged). That is a
-measurement, but not yet the official one: `discriminate --corpus heldout` and `lint` run once R5 teaches the
-CLI this corpus, and the provenance is updated then. A task that fails either is repaired or dropped *before* H
-is frozen, and that is recorded here. h25–h32 are not written yet.
+**Authored, proven locally, not frozen** (2026-10-20). All 32 tasks are written. The tasks were written while no
+runs were possible, and each manifest's provenance still says it is unproven. Since then every task was run
+through the discrimination gate's own code (`runDiscrimination` with the repository's vitest, driven by a scratch
+script because the CLI's loader does not know the held-out corpus yet): all 32 hidden suites fail on their
+snapshots and pass with their references, and the 19 tasks with visible tests pass them on both. Every snapshot,
+and every snapshot with its reference applied, passes the typecheck the acceptance image's `check.mjs` runs (the
+same `tsc --strict` flags, with the repository's TypeScript 5.9 rather than the image's 5.7); that check found
+h12's reference failing it, and the reference was fixed (a cast the strict index rule needs; behaviour
+unchanged). For h24–h32, each hidden suite was also run against mutants of its reference — each one a plausible
+wrong reading of the brief, such as following the trap or guessing the ambiguity the other way — and it failed
+every one (53 mutants; `mutants/`). That is a measurement, but not yet the official one: `discriminate --corpus
+heldout` and `lint` run once R5 teaches the CLI this corpus, and the provenance is updated then. A task that fails
+either is repaired or dropped *before* H is frozen, and that is recorded here.
 
 ## The protocol, in order
 

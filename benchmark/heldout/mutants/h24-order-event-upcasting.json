@@ -1,0 +1,36 @@
+[
+  {
+    "set": "heldout-hard",
+    "task": "h24-order-event-upcasting",
+    "name": "old-orders-in-usd",
+    "edits": [
+      {
+        "file": "src/upcast.ts",
+        "old": "export const V1_CURRENCY = 'EUR';",
+        "new": "export const V1_CURRENCY = 'USD';"
+      }
+    ]
+  },
+  {
+    "set": "heldout-hard",
+    "task": "h24-order-event-upcasting",
+    "name": "rewrites-history-at-construction",
+    "edits": [
+      {
+        "file": "src/orders.ts",
+        "old": "import { V1_CURRENCY } from './upcast.js';",
+        "new": "import { V1_CURRENCY, upcastPlacedV1 } from './upcast.js';"
+      },
+      {
+        "file": "src/orders.ts",
+        "old": "import { decode, encode } from './codec.js';",
+        "new": "import { decode, decodeStored, encode } from './codec.js';"
+      },
+      {
+        "file": "src/orders.ts",
+        "old": "  constructor(private readonly store: EventStore) {}",
+        "new": "  constructor(private readonly store: EventStore) {\n    for (const event of (store as any).events) {\n      if (event.type === 'OrderPlaced' && event.version === 1) {\n        const { type, version, ...data } = upcastPlacedV1(decodeStored(event) as any);\n        event.version = 2;\n        event.data = JSON.stringify(data);\n      }\n    }\n  }"
+      }
+    ]
+  }
+]
