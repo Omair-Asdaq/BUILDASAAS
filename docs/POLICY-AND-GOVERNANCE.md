@@ -79,7 +79,9 @@ These always require a human decision (irreversible, sensitive, or costly):
 - Disabling or overruling a safety control.
 - Committing to or discontinuing a product in the portfolio.
 - Adopting a scope drafted from research (`research.scope`): the brief cites its evidence, and only an
-  operator's approval makes it a build's specification.
+  operator's approval makes it a build's specification. The operation carries the brief's digest, and a
+  build reads the brief back only through an approved decision that names it (ADR 0015), so approving
+  one brief never authorises building another.
 
 **Learning from these decisions is analysis, never automation.** `approvalPatterns`
 (`packages/approvals/src/patterns.ts`, served as `GET /api/governance/patterns` and shown as *Gate history*

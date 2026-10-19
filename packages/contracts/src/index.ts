@@ -22,6 +22,7 @@ export const RUN_KINDS = [
   'operate',
   'improve',
   'portfolio',
+  'product',
 ] as const;
 export const RunKindSchema = z.enum(RUN_KINDS);
 
@@ -78,24 +79,15 @@ export const AgentTaskSchema = z.string().trim().min(10).max(20_000);
  * retry-safe.
  */
 export function agentPathStages(task: string): z.infer<typeof StageSpecSchema>[] {
-  const spec = AgentTaskSchema.parse(task);
+  return agentPathStagesWith({ spec: AgentTaskSchema.parse(task) });
+}
+
+function agentPathStagesWith(params: Record<string, unknown>): z.infer<typeof StageSpecSchema>[] {
   return [
-    { key: 'plan', action: 'read', resource: 'model:planner', retrySafe: true, params: { spec } },
-    { key: 'code', action: 'write', resource: 'workspace', retrySafe: false, params: { spec } },
-    {
-      key: 'test',
-      action: 'sandbox_exec',
-      resource: 'sandbox:tests',
-      retrySafe: true,
-      params: { spec },
-    },
-    {
-      key: 'review',
-      action: 'read',
-      resource: 'model:reviewer',
-      retrySafe: true,
-      params: { spec },
-    },
+    { key: 'plan', action: 'read', resource: 'model:planner', retrySafe: true, params },
+    { key: 'code', action: 'write', resource: 'workspace', retrySafe: false, params },
+    { key: 'test', action: 'sandbox_exec', resource: 'sandbox:tests', retrySafe: true, params },
+    { key: 'review', action: 'read', resource: 'model:reviewer', retrySafe: true, params },
   ];
 }
 
@@ -164,6 +156,32 @@ export function researchStages(
         ]
       : []),
   ];
+}
+
+/** The event the worker appends when an operator-approved research scope is adopted for building. */
+export const SCOPE_ADOPTED_EVENT = 'research.scope_adopted';
+
+/**
+ * The agent-path stages for a build whose specification is an **approved research scope** rather than
+ * a typed task: each stage carries `adoptedScope: true`, and `scopeRun` names the research run whose
+ * brief to build (absent: this run's own). The worker reads the brief back and refuses unless an
+ * operator approved that exact text, so nothing here can smuggle in a different specification.
+ */
+export function adoptedScopeStages(scopeRun?: string): z.infer<typeof StageSpecSchema>[] {
+  return agentPathStagesWith({
+    adoptedScope: true,
+    ...(scopeRun === undefined ? {} : { scopeRun: RunId.parse(scopeRun) }),
+  });
+}
+
+/**
+ * A `product` run: research, a drafted scope an operator must approve, then the agent path building
+ * exactly that scope — idea to tested code in one run. The build stages run only after `specify`
+ * succeeds, and `specify` succeeds only on an approval, so a declined or timed-out scope ends the run
+ * before anything is written.
+ */
+export function productStages(request: ResearchRequest): z.infer<typeof StageSpecSchema>[] {
+  return [...researchStages(request, { draftSpec: true }), ...adoptedScopeStages()];
 }
 
 export const RunSchema = z.object({

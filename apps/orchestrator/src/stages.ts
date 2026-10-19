@@ -21,6 +21,9 @@ export const STAGE_SEQUENCES: Record<RunKind, readonly string[]> = {
   operate: ['observe', 'triage', 'remediate'],
   improve: ['analyse', 'propose', 'experiment'],
   portfolio: ['review', 'rebalance'],
+  // Wired end to end: the research path (RESEARCH_PATH=1), then the agent path (AGENT_PATH_ROOT)
+  // building the scope an operator approved at `specify`.
+  product: ['scope', 'collect', 'normalize', 'score', 'specify', 'plan', 'code', 'test', 'review'],
 };
 
 /**

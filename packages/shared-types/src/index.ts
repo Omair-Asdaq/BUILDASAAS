@@ -12,7 +12,9 @@ export type RunKind =
   | 'release'
   | 'operate'
   | 'improve'
-  | 'portfolio';
+  | 'portfolio'
+  /** Research → an approved scope → a build of exactly that scope, in one run. */
+  | 'product';
 
 export type RunStatus =
   | 'pending'

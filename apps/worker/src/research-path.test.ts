@@ -15,6 +15,9 @@ import {
   loadResearchConfig,
   parseResearchParams,
 } from './research-path.js';
+import { briefDigest } from './adopted-scope.js';
+import { AGENT_PATH_STAGES } from './agent-path.js';
+import type { ScopeAdoption } from './adopted-scope.js';
 
 const PAGES: Record<string, string> = {
   'https://forum.example/invoicing':
@@ -353,16 +356,61 @@ describe('a build scope drafted from the research (Phase 4)', () => {
     );
     const { detail } = await specify(handlers, 'run-s');
 
-    expect(detail).toContain('Scope approved by an operator.');
+    expect(detail).toContain('Scope approved by an operator, but this worker records no scopes');
     expect(detail).toContain('1 drafted requirement(s) cited no verified quote and were dropped.');
     expect(detail).toContain('# Quick invoices');
     expect(detail).toContain('1. Create an invoice from a saved client in one step.');
-    expect(detail).toMatch(/Evidence: \u201c[^\u201d]*slow and manual[^\u201d]*\u201d \(https:\/\/[a-z.]+\/[a-z]+\)/);
+    expect(detail).toMatch(
+      /Evidence: \u201c[^\u201d]*slow and manual[^\u201d]*\u201d \(https:\/\/[a-z.]+\/[a-z]+\)/,
+    );
     expect(detail).not.toContain('crypto');
     expect(approvals.raised).toHaveLength(1);
     expect(approvals.raised[0]).toMatchObject({ gateKey: RESEARCH_SCOPE_GATE, stageId: 'specify' });
     expect(approvals.raised[0]?.operations[0]).toContain('adopt "Quick invoices"');
     expect(approvals.raised[0]?.evidence?.[0]).toContain('# Quick invoices');
+  });
+
+  it('records the approved brief so a build can adopt exactly it, and nothing when declined', async () => {
+    const approvals = inbox('approved');
+    const adopted: ScopeAdoption[] = [];
+    const scopes = {
+      adopt: (adoption: ScopeAdoption) => {
+        adopted.push(adoption);
+        return Promise.resolve();
+      },
+    };
+    const handlers = createResearchHandlers(
+      { maxSources: 12 },
+      { fetcher: fetcher(), model: drafting(draft), policy: allowWeb, approvals, scopes },
+    );
+    const { detail } = await specify(handlers, 'run-a');
+
+    expect(detail).toContain('Scope approved by an operator and adopted');
+    expect(adopted).toHaveLength(1);
+    const operation = approvals.raised[0]?.operations[0] ?? '';
+    // The operation the operator approved is the one recorded, and it names this brief's digest.
+    expect(adopted[0]?.operation).toBe(operation);
+    expect(operation).toContain(`sha256:${briefDigest(adopted[0]?.brief ?? '').slice(0, 16)}`);
+    expect(adopted[0]?.brief).toBe(approvals.raised[0]?.evidence?.[0]);
+
+    const declinedAdoptions: ScopeAdoption[] = [];
+    const declined = createResearchHandlers(
+      { maxSources: 12 },
+      {
+        fetcher: fetcher(),
+        model: drafting(draft),
+        policy: allowWeb,
+        approvals: inbox('denied'),
+        scopes: {
+          adopt: (adoption: ScopeAdoption) => {
+            declinedAdoptions.push(adoption);
+            return Promise.resolve();
+          },
+        },
+      },
+    );
+    await specify(declined, 'run-b').catch(() => undefined);
+    expect(declinedAdoptions).toHaveLength(0);
   });
 
   it('leaves the scope unapproved without an inbox, and failed when an operator declines it', async () => {
@@ -398,6 +446,25 @@ describe('a build scope drafted from the research (Phase 4)', () => {
     expect((failed as StageOutcome).outcome).toBe('failed');
     expect((failed as StageOutcome).message).toContain('cited no quote the research verified');
     expect(approvals.raised).toHaveLength(0);
+  });
+});
+
+describe('a product run has a handler for every stage it plans', () => {
+  it('is covered by the research path and the agent path together', () => {
+    // The `product` sequence (contracts `productStages`, orchestrator `STAGE_SEQUENCES.product`).
+    const product = [
+      'scope',
+      'collect',
+      'normalize',
+      'score',
+      'specify',
+      'plan',
+      'code',
+      'test',
+      'review',
+    ];
+    const registered: string[] = [...RESEARCH_STAGES, RESEARCH_SPEC_STAGE, ...AGENT_PATH_STAGES];
+    expect(product.filter((stage) => !registered.includes(stage))).toEqual([]);
   });
 });
 

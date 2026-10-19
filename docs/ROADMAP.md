@@ -196,7 +196,13 @@ cite what research found; a failed write is named in the stage's detail and neve
 optional fifth stage, `specify` (the console's "Draft a build specification" box), drafts a build brief from
 the top problem (`draftSpecification`): every requirement must cite a quote the research verified, by number,
 or it is dropped and counted; the brief is then raised as the `research.scope` approval, and only an
-operator's approval adopts it — without an inbox it ends `unresolved`, and a decline ends it `failed`. Problems are grouped by the
+operator's approval adopts it — without an inbox it ends `unresolved`, and a decline ends it `failed`.
+Since 2026-10-19 an approved brief is **recorded** (`research.scope_adopted`) under an operation that carries
+its digest, and the agent path can build it: a stage with `adoptedScope: true` reads the brief back and is
+refused unless an approved `research.scope` decision names that exact text (ADR 0015). A `product` run
+chains the two — research, the scope approval, then plan → code → test → review on the approved brief — and
+the console's run page offers **Build from this scope** for any other run that adopted one. Deploying the
+built product is not wired (it needs an image built from the run's workspace). Problems are grouped by the
 model (`clusterComplaints`) over verified complaints only — a member must name a real, unplaced complaint —
 because the bag-of-words clustering merged unrelated complaints into one "8 mentions" headline on a live run;
 it remains as a stated fallback.

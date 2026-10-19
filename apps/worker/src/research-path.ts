@@ -20,12 +20,10 @@ import type {
 } from '@buildasaas/research';
 import type { KnowledgeItem, Observation } from '@buildasaas/memory';
 import { StageOutcome } from '@buildasaas/runtime';
-import type {
-  ApprovalHandoff,
-  Authorizer,
-  StageContext,
-  StageHandler,
-} from '@buildasaas/runtime';
+import type { ApprovalHandoff, Authorizer, StageContext, StageHandler } from '@buildasaas/runtime';
+
+import { SCOPE_GATE, adoptionOperation } from './adopted-scope.js';
+import type { ScopeRecorder } from './adopted-scope.js';
 
 /**
  * The research path: Phase 1 (`docs/ROADMAP.md`) as four stages a running worker executes —
@@ -53,7 +51,7 @@ export const RESEARCH_STAGES = ['scope', 'collect', 'normalize', 'score'] as con
 export const RESEARCH_SPEC_STAGE = 'specify';
 
 /** The approval gate a drafted scope is raised under. */
-export const RESEARCH_SCOPE_GATE = 'research.scope';
+export const RESEARCH_SCOPE_GATE = SCOPE_GATE;
 
 export const SOURCE_CATEGORIES: readonly SourceCategory[] = [
   'market',
@@ -156,6 +154,11 @@ export interface ResearchPorts {
   knowledge?: { observe(input: Observation): Promise<KnowledgeItem> };
   /** Where a drafted scope is raised for a human to approve; without it, no scope is ever approved. */
   approvals?: ApprovalHandoff;
+  /**
+   * Where an approved scope is recorded so a build can adopt it as its specification. Without it the
+   * approval still stands, but no build stage can read the brief back.
+   */
+  scopes?: ScopeRecorder;
 }
 
 /** How many ranked problems a research run records as knowledge. */
@@ -443,9 +446,7 @@ export function createResearchHandlers(
           })),
       urlsOf: (opportunity) => [
         ...new Set(
-          opportunity.evidenceRefs
-            .map((ref) => urlOf.get(ref))
-            .filter((url) => url !== undefined),
+          opportunity.evidenceRefs.map((ref) => urlOf.get(ref)).filter((url) => url !== undefined),
         ),
       ],
     };
@@ -613,14 +614,14 @@ export function createResearchHandlers(
             `No approval inbox is configured, so this scope is NOT approved and no build may start from it.${dropped}\n\n${spec}`,
           );
         }
+        // The operation names exactly what approving does — adopt this brief as a build's scope — and
+        // carries the brief's digest, so the approval covers this text and no other.
+        const operation = adoptionOperation(drafted.spec.title, spec, context.runId);
         const raised = await ports.approvals.raise({
           runId: context.runId,
           stageId: RESEARCH_SPEC_STAGE,
           gateKey: RESEARCH_SCOPE_GATE,
-          // The operation names exactly what approving does: adopt this brief as a build's scope.
-          operations: [
-            `adopt "${drafted.spec.title}" (below) as the specification of a build, from research run ${context.runId}`,
-          ],
+          operations: [operation],
           evidence: [spec],
         });
         if (raised.record.outcome !== 'approved') {
@@ -629,7 +630,20 @@ export function createResearchHandlers(
             `The scope was not approved (${raised.record.outcome}); no build may start from it.${dropped}\n\n${spec}`,
           );
         }
-        return { detail: `Scope approved by an operator.${dropped}\n\n${spec}` };
+        if (ports.scopes === undefined) {
+          return {
+            detail: `Scope approved by an operator, but this worker records no scopes, so no build can adopt it.${dropped}\n\n${spec}`,
+          };
+        }
+        await ports.scopes.adopt({
+          runId: context.runId,
+          title: drafted.spec.title,
+          brief: spec,
+          operation,
+        });
+        return {
+          detail: `Scope approved by an operator and adopted: a build may now use it as its specification.${dropped}\n\n${spec}`,
+        };
       },
     },
   };

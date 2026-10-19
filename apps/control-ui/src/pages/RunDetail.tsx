@@ -1,7 +1,10 @@
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import type { ReactElement } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+
+import { SCOPE_ADOPTED_EVENT, adoptedScopeStages } from '@buildasaas/contracts';
+import type { Event } from '@buildasaas/contracts';
 
 import { ApiError } from '../api/client';
 import { useClient } from '../api/context';
@@ -75,6 +78,53 @@ function UsagePanel({ usage }: { usage: RunUsage }): ReactElement {
   );
 }
 
+/** The title of the newest scope this run adopted, or null — read from its `research.scope_adopted` events. */
+export function adoptedScopeTitle(events: readonly Event[]): string | null {
+  for (const event of [...events].reverse()) {
+    if (event.type === SCOPE_ADOPTED_EVENT) {
+      const title = (event.payload as { title?: unknown } | null)?.title;
+      return typeof title === 'string' ? title : 'untitled scope';
+    }
+  }
+  return null;
+}
+
+/**
+ * A research run whose brief an operator approved can be built as its own run. The new run carries no
+ * specification of its own: the worker reads this run's approved brief back and refuses unless the
+ * approval names that exact text, so the button cannot build anything other than what was approved.
+ */
+function BuildFromScope({ runId, title }: { runId: string; title: string }): ReactElement {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const build = useMutation({
+    mutationFn: () => client.createRun({ kind: 'build', stages: adoptedScopeStages(runId) }),
+    onSuccess: async (created) => {
+      await queryClient.invalidateQueries({ queryKey: ['runs'] });
+      void navigate(`/runs/${encodeURIComponent(created)}`);
+    },
+  });
+  return (
+    <section className="card" aria-label="approved scope" style={{ marginTop: 20 }}>
+      <h2>Approved scope</h2>
+      <p>
+        <strong>{title}</strong> was approved and adopted. Building it starts a new run of the agent
+        path whose only specification is this brief.
+      </p>
+      {build.isError ? <ErrorNote error={build.error} /> : null}
+      <button
+        type="button"
+        className="btn primary"
+        disabled={build.isPending}
+        onClick={() => build.mutate()}
+      >
+        Build from this scope
+      </button>
+    </section>
+  );
+}
+
 export function RunDetailPage(): ReactElement {
   const client = useClient();
   const runId = useParams().runId ?? '';
@@ -105,6 +155,8 @@ export function RunDetailPage(): ReactElement {
   const data = run.data;
   const pending = (approvals.data ?? []).filter((approval) => approval.decidedAt === null).length;
   const usage = summarizeUsage(events.data ?? []);
+  // A product run builds its own scope in the same run, so it is offered only for the others.
+  const scope = data.kind === 'product' ? null : adoptedScopeTitle(events.data ?? []);
 
   return (
     <>
@@ -164,6 +216,7 @@ export function RunDetailPage(): ReactElement {
         </div>
       </dl>
       {usage === null ? null : <UsagePanel usage={usage} />}
+      {scope === null ? null : <BuildFromScope runId={data.runId} title={scope} />}
 
       <div className="tabs" role="group" aria-label="run sections" style={{ marginTop: 20 }}>
         <button

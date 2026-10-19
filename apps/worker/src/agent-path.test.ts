@@ -17,7 +17,10 @@ import type {
   PathModel,
 } from '@buildasaas/runtime';
 import type { SandboxRunRequest, SandboxRunResult, SandboxRunner } from '@buildasaas/sandbox';
+import { StageOutcome } from '@buildasaas/runtime';
 import { afterAll, describe, expect, it } from 'vitest';
+
+import type { ScopeResolver } from './adopted-scope.js';
 
 import {
   AGENT_PATH_STAGES,
@@ -397,6 +400,79 @@ describe('a run through the wired stages', () => {
   });
 });
 
+describe('a run that builds from an adopted research scope', () => {
+  const BRIEF = '# Quick invoices\n\n1. Create an invoice from a saved client in one step.';
+  const adopted = (runId: string): ScopeResolver & { asked: string[] } => {
+    const asked: string[] = [];
+    return {
+      asked,
+      resolve: (scopeRun) => {
+        asked.push(scopeRun);
+        return scopeRun === runId
+          ? Promise.resolve({ runId, title: 'Quick invoices', brief: BRIEF })
+          : Promise.reject(new StageOutcome('failed', `no adopted scope on run '${scopeRun}'`));
+      },
+    };
+  };
+  const scoped = (runId: string, params: Record<string, unknown>) => ({
+    runId,
+    stageKey: 'plan',
+    params,
+    span: span(),
+  });
+
+  it('plans from the approved brief of its own run when no scopeRun is named', async () => {
+    const coder = new FakeModel((prompt) =>
+      prompt.includes('Decompose') ? '1. invoices' : patch('x'),
+    );
+    const scopes = adopted('run-p');
+    const handlers = createAgentPathHandlers(
+      config(),
+      ports({ coder: { family: 'family-a', tier: 'L', model: coder }, scopes }),
+    );
+
+    await handlers.plan.run(scoped('run-p', { adoptedScope: true }));
+
+    expect(scopes.asked).toEqual(['run-p']);
+    expect(
+      coder.prompts.some((prompt) => prompt.includes('Create an invoice from a saved client')),
+    ).toBe(true);
+  });
+
+  it('reads another run’s brief when scopeRun names it', async () => {
+    const scopes = adopted('run-research');
+    const handlers = createAgentPathHandlers(config(), ports({ scopes }));
+
+    await handlers.plan.run(scoped('run-build', { adoptedScope: true, scopeRun: 'run-research' }));
+
+    expect(scopes.asked).toEqual(['run-research']);
+  });
+
+  it('refuses to build when the scope was never approved, with no workspace written', async () => {
+    const settings = config();
+    const handlers = createAgentPathHandlers(settings, ports({ scopes: adopted('someone-else') }));
+
+    const refused = await handlers.plan
+      .run(scoped('run-q', { adoptedScope: true }))
+      .catch((caught: unknown) => caught);
+
+    expect((refused as StageOutcome).outcome).toBe('failed');
+    expect(existsSync(join(settings.root, 'runs', runWorkspaceSegment('run-q')))).toBe(false);
+  });
+
+  it('refuses a run that carries both a spec and an adopted scope, and a worker with no ledger', async () => {
+    const both = await createAgentPathHandlers(config(), ports({ scopes: adopted('run-b') }))
+      .plan.run(scoped('run-b', { adoptedScope: true, spec: 'something else entirely' }))
+      .catch((caught: unknown) => caught);
+    expect((both as StageOutcome).message).toMatch(/both a 'spec' and 'adoptedScope'/);
+
+    const noLedger = await createAgentPathHandlers(config(), ports())
+      .plan.run(scoped('run-n', { adoptedScope: true }))
+      .catch((caught: unknown) => caught);
+    expect((noLedger as StageOutcome).message).toMatch(/no scope ledger/);
+  });
+});
+
 describe('a run’s model usage is recorded on its own event log', () => {
   /** A model port that reports usage the way the gateway's `CompletionResult` does. */
   const metered = (inner: FakeModel): PathModel => ({
@@ -434,9 +510,7 @@ describe('a run’s model usage is recorded on its own event log', () => {
 
     expect(appended.every((event) => event.type === MODEL_USAGE_EVENT)).toBe(true);
     const payloads = appended.map((event) => event.payload as ModelUsagePayload);
-    expect(
-      payloads.map((payload) => [payload.stage, payload.role, payload.specialist]),
-    ).toEqual([
+    expect(payloads.map((payload) => [payload.stage, payload.role, payload.specialist])).toEqual([
       ['plan', 'coder', 'planner'],
       ['code', 'coder', 'coder'],
       ['code', 'reviewer', 'reviewer'],
