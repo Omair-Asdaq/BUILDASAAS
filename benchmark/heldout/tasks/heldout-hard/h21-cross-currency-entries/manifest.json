@@ -1,0 +1,14 @@
+{
+  "id": "h21-cross-currency-entries",
+  "set": "heldout-hard",
+  "description": "A feature across a double-entry ledger: entries that mix currencies, valued in the functional currency at the rate in force, fixed when posted and kept through the written journal.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": ["acceptance/main.acceptance.ts"],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark's held-out set by an AI assistant (Claude, 2026-10-19), before configuration D's routing thresholds were written; NOT yet proven by `discriminate` (no run was possible when it was written); not taken from a real repository. Hard by construction: the brief says to convert 'the way the ledger converts, at the rate in force' and only the README says that means half to even and the latest rate on or before the day",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}

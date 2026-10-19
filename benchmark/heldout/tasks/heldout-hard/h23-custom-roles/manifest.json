@@ -1,0 +1,14 @@
+{
+  "id": "h23-custom-roles",
+  "set": "heldout-hard",
+  "description": "A feature across an access-control library: per-organisation custom roles that inherit from other roles, resolved everywhere a role is used, with redefinition, cycle refusal and deletion.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": ["acceptance/main.acceptance.ts"],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark's held-out set by an AI assistant (Claude, 2026-10-19), before configuration D's routing thresholds were written; NOT yet proven by `discriminate` (no run was possible when it was written); not taken from a real repository. Hard by construction: the brief says a role may inherit from any role, owner included, and SECURITY.md says no role but the built-in owner ever holds the owner-only permissions and no one grants what they do not hold; the suite scores the roles defined within those rules",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}
