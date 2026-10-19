@@ -1,5 +1,5 @@
 import { profileBucket } from './profile.js';
-import { STRATEGY_LADDER } from './types.js';
+import { RISK_FLAGS, STRATEGY_LADDER } from './types.js';
 import type {
   Escalation,
   EscalationTrigger,
@@ -157,6 +157,77 @@ export function route(profile: TaskProfile, options: RouteOptions): StrategyDeci
     }
   }
   return decisionFor(strategy, profile, options, reasons, critique);
+}
+
+function asObject(value: unknown, what: string): Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`${what}: not a JSON object`);
+  }
+  return value as Record<string, unknown>;
+}
+
+function versionOf(record: Record<string, unknown>, what: string): string {
+  const version = record.version;
+  if (typeof version !== 'string' || version.trim() === '') {
+    throw new Error(`${what}: version must be a non-empty string`);
+  }
+  return version;
+}
+
+/**
+ * Router rules read from a file: every field present and of its kind, or a refusal that names the field. Rules
+ * are never partly defaulted — a missing threshold would route by a number nobody chose.
+ */
+export function parseRouterRules(value: unknown): RouterRules {
+  const what = 'router rules';
+  const record = asObject(value, what);
+  const risk = record.reviewedOnRisk;
+  if (
+    !Array.isArray(risk) ||
+    !risk.every(
+      (flag) => typeof flag === 'string' && (RISK_FLAGS as readonly string[]).includes(flag),
+    )
+  ) {
+    throw new Error(`${what}: reviewedOnRisk must list risk flags from ${RISK_FLAGS.join(', ')}`);
+  }
+  const count = (name: string): number => {
+    const field = record[name];
+    if (typeof field !== 'number' || !Number.isInteger(field) || field < 0) {
+      throw new Error(`${what}: ${name} must be an integer >= 0`);
+    }
+    return field;
+  };
+  if (typeof record.reviewedWithoutTests !== 'boolean') {
+    throw new Error(`${what}: reviewedWithoutTests must be true or false`);
+  }
+  return {
+    version: versionOf(record, what),
+    reviewedOnRisk: risk as RiskFlag[],
+    reviewedAmbiguity: count('reviewedAmbiguity'),
+    clarifyAmbiguity: count('clarifyAmbiguity'),
+    reviewedWithoutTests: record.reviewedWithoutTests,
+    checkedImpactFiles: count('checkedImpactFiles'),
+    checkedLines: count('checkedLines'),
+    checkedInterfaces: count('checkedInterfaces'),
+  };
+}
+
+/** A learned table read from a file (`fitRouter`'s output): a version, and a strategy per bucket. */
+export function parseLearnedTable(value: unknown): LearnedTable {
+  const what = 'learned router';
+  const record = asObject(value, what);
+  const table = asObject(record.table, `${what} table`);
+  for (const [bucket, strategy] of Object.entries(table)) {
+    if (
+      typeof strategy !== 'string' ||
+      !(STRATEGY_LADDER as readonly string[]).includes(strategy)
+    ) {
+      throw new Error(
+        `${what}: bucket ${bucket} names no strategy (${STRATEGY_LADDER.join(', ')})`,
+      );
+    }
+  }
+  return { version: versionOf(record, what), table: table as Record<string, Strategy> };
 }
 
 /**

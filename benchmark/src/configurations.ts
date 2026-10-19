@@ -1,4 +1,5 @@
 import {
+  ABLATIONS_OF,
   ABLATION_IDS,
   CONFIGURATION_IDS,
   TASK_SETS,
@@ -16,7 +17,16 @@ export class ConfigurationError extends Error {
   override readonly name = 'ConfigurationError';
 }
 
-/** The three baselines. Ablations are defined against C, so A and B carry none. */
+/** What A, B and C run with: the fixed path every run took before adaptive orchestration existed. */
+const FIXED_PATH = {
+  orchestration: 'fixed',
+  context: 'fixed',
+  typedPlan: false,
+  escalation: false,
+  router: null,
+} as const;
+
+/** The four configurations. An ablation is defined against one of them (`ABLATIONS_OF`). */
 const BASELINES: Readonly<Record<ConfigurationId, Omit<ResolvedConfiguration, 'ablations' | 'log'>>> = {
   A: {
     id: 'A',
@@ -28,6 +38,7 @@ const BASELINES: Readonly<Record<ConfigurationId, Omit<ResolvedConfiguration, 'a
     independentReviewer: false,
     governanceGate: false,
     qa: false,
+    ...FIXED_PATH,
   },
   B: {
     id: 'B',
@@ -39,6 +50,7 @@ const BASELINES: Readonly<Record<ConfigurationId, Omit<ResolvedConfiguration, 'a
     independentReviewer: false,
     governanceGate: false,
     qa: false,
+    ...FIXED_PATH,
   },
   C: {
     id: 'C',
@@ -50,6 +62,26 @@ const BASELINES: Readonly<Record<ConfigurationId, Omit<ResolvedConfiguration, 'a
     independentReviewer: true,
     governanceGate: true,
     qa: true,
+    ...FIXED_PATH,
+  },
+  // C's parts, given adaptively: each task is routed to the cheapest strategy its evidence allows and climbs
+  // only on evidence, the model is shown what the task points at, and the plan is typed. Everything else is
+  // C's, so D − C measures adaptive orchestration and nothing besides.
+  D: {
+    id: 'D',
+    label: 'D - adaptive orchestration',
+    agents: 'mesh',
+    verification: 'full',
+    memory: true,
+    lessons: true,
+    independentReviewer: true,
+    governanceGate: true,
+    qa: true,
+    orchestration: 'adaptive',
+    context: 'adaptive',
+    typedPlan: true,
+    escalation: true,
+    router: 'rules',
   },
 };
 
@@ -63,11 +95,21 @@ export interface ResolveRequest {
 }
 
 function describe(config: Omit<ResolvedConfiguration, 'ablations' | 'log'>): string {
+  const fixedPath = config.orchestration === 'fixed' && config.context === 'fixed' && !config.typedPlan;
   return (
     `configuration ${config.id}: ${config.agents} agents, verification ${config.verification}, ` +
     `memory ${config.memory ? 'on' : 'off'}, independent reviewer ${config.independentReviewer ? 'on' : 'off'}, ` +
-    `governance gate ${config.governanceGate ? 'on' : 'off'}, QA ${config.qa ? 'on' : 'off'}`
+    `governance gate ${config.governanceGate ? 'on' : 'off'}, QA ${config.qa ? 'on' : 'off'}` +
+    (fixedPath
+      ? ''
+      : `, orchestration ${config.orchestration}, context ${config.context}, typed plan ${config.typedPlan ? 'on' : 'off'}, ` +
+        `escalation ${config.escalation ? 'on' : 'off'}, router ${config.router ?? 'none'}`)
   );
+}
+
+/** The configuration an ablation belongs to. */
+function ownerOf(ablation: AblationId): ConfigurationId {
+  return CONFIGURATION_IDS.find((id) => ABLATIONS_OF[id].includes(ablation)) ?? 'C';
 }
 
 /**
@@ -92,11 +134,19 @@ export function resolveConfiguration(request: ResolveRequest): ResolvedConfigura
     if (!ABLATION_IDS.includes(ablation as AblationId)) {
       throw new ConfigurationError(`unknown ablation "${ablation}"; expected one of ${ABLATION_IDS.join(', ')}`);
     }
-    if (id !== 'C') {
-      throw new ConfigurationError(`"${ablation}" is an ablation of configuration C, not of ${id}`);
+    if (!ABLATIONS_OF[id].includes(ablation as AblationId)) {
+      throw new ConfigurationError(`"${ablation}" is an ablation of configuration ${ownerOf(ablation as AblationId)}, not of ${id}`);
     }
   }
   const ablations = [...new Set(requested as AblationId[])].sort();
+  // Without routing there is nothing to escalate and no table to route by: such a pair would run the same
+  // configuration under two labels.
+  if (ablations.includes('always-reviewed')) {
+    const idle = ablations.filter((ablation) => ablation === 'no-escalation' || ablation === 'learned-router');
+    if (idle.length > 0) {
+      throw new ConfigurationError(`"always-reviewed" removes routing, so ${idle.map((name) => `"${name}"`).join(' and ')} would change nothing`);
+    }
+  }
 
   const base = BASELINES[id];
   const resolved: Omit<ResolvedConfiguration, 'ablations' | 'log'> = { ...base };
@@ -122,6 +172,24 @@ export function resolveConfiguration(request: ResolveRequest): ResolvedConfigura
     if (ablation === 'no-governance-gate') {
       resolved.governanceGate = false;
       log.push('ablation applied: no-governance-gate (actions are executed without authorisation)');
+    }
+    if (ablation === 'always-reviewed') {
+      resolved.orchestration = 'fixed';
+      resolved.escalation = false;
+      resolved.router = null;
+      log.push('ablation applied: always-reviewed (no routing: every run takes the reviewed path; context and the typed plan stay adaptive)');
+    }
+    if (ablation === 'fixed-context') {
+      resolved.context = 'fixed';
+      log.push('ablation applied: fixed-context (the original file listing; routing stays adaptive)');
+    }
+    if (ablation === 'no-escalation') {
+      resolved.escalation = false;
+      log.push('ablation applied: no-escalation (a cheap route that fails or stalls stops short instead of climbing)');
+    }
+    if (ablation === 'learned-router') {
+      resolved.router = 'learned';
+      log.push('ablation applied: learned-router (routes by a table fitted on dev outcomes, above the same floors)');
     }
   }
 

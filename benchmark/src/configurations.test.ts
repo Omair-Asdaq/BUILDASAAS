@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { ConfigurationError, resolveConfiguration } from './configurations.js';
 
-describe('the three baselines', () => {
+describe('the baselines', () => {
   it('resolves A as one agent with no verification, memory, reviewer or gate', () => {
     const a = resolveConfiguration({ id: 'A', environment: 'sandbox', sets: ['primary'] });
     expect(a.agents).toBe('single');
@@ -32,10 +32,10 @@ describe('the three baselines', () => {
   });
 
   it('refuses an unknown configuration', () => {
-    expect(() => resolveConfiguration({ id: 'D', environment: 'sandbox', sets: ['primary'] })).toThrow(
+    expect(() => resolveConfiguration({ id: 'E', environment: 'sandbox', sets: ['primary'] })).toThrow(
       ConfigurationError,
     );
-    expect(() => resolveConfiguration({ id: 'D', environment: 'sandbox', sets: ['primary'] })).toThrow(
+    expect(() => resolveConfiguration({ id: 'E', environment: 'sandbox', sets: ['primary'] })).toThrow(
       /unknown configuration/,
     );
   });
@@ -129,5 +129,53 @@ describe('the governance gate is required outside the sandbox', () => {
         .governanceGate,
     ).toBe(false);
     expect(resolveConfiguration({ id: 'A', environment: 'real', sets: ['primary'] }).governanceGate).toBe(false);
+  });
+});
+
+describe('configuration D', () => {
+  it('is C with adaptive orchestration, adaptive context and a typed plan, and nothing else changed', () => {
+    const d = resolveConfiguration({ id: 'D', environment: 'real', sets: ['primary'] });
+    const c = resolveConfiguration({ id: 'C', environment: 'real', sets: ['primary'] });
+    expect(d).toMatchObject({
+      orchestration: 'adaptive',
+      context: 'adaptive',
+      typedPlan: true,
+      escalation: true,
+      router: 'rules',
+    });
+    expect(c).toMatchObject({ orchestration: 'fixed', context: 'fixed', typedPlan: false, escalation: false, router: null });
+    const shared = ['agents', 'verification', 'memory', 'lessons', 'independentReviewer', 'governanceGate', 'qa'] as const;
+    for (const key of shared) {
+      expect(d[key], key).toBe(c[key]);
+    }
+    expect(d.log[0]).toContain('orchestration adaptive, context adaptive, typed plan on');
+    expect(c.log[0]).not.toContain('orchestration');
+  });
+
+  it('takes away one part at a time with its own ablations', () => {
+    const resolve = (ablation: string) =>
+      resolveConfiguration({ id: 'D', environment: 'sandbox', sets: ['primary'], ablations: [ablation] });
+    expect(resolve('always-reviewed')).toMatchObject({ orchestration: 'fixed', context: 'adaptive', typedPlan: true, router: null });
+    expect(resolve('fixed-context')).toMatchObject({ orchestration: 'adaptive', context: 'fixed' });
+    expect(resolve('no-escalation')).toMatchObject({ orchestration: 'adaptive', escalation: false });
+    expect(resolve('learned-router')).toMatchObject({ orchestration: 'adaptive', router: 'learned' });
+    expect(resolve('always-reviewed').log.join(' ')).toContain('every run takes the reviewed path');
+  });
+
+  it('refuses another configuration’s ablations, and a pair of ablations that would change nothing', () => {
+    expect(() =>
+      resolveConfiguration({ id: 'D', environment: 'sandbox', sets: ['primary'], ablations: ['no-memory'] }),
+    ).toThrow(/ablation of configuration C, not of D/);
+    expect(() =>
+      resolveConfiguration({ id: 'C', environment: 'sandbox', sets: ['primary'], ablations: ['fixed-context'] }),
+    ).toThrow(/ablation of configuration D, not of C/);
+    expect(() =>
+      resolveConfiguration({
+        id: 'D',
+        environment: 'sandbox',
+        sets: ['primary'],
+        ablations: ['always-reviewed', 'no-escalation'],
+      }),
+    ).toThrow(/"always-reviewed" removes routing, so "no-escalation" would change nothing/);
   });
 });

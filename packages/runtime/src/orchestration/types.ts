@@ -19,6 +19,16 @@ export const STRATEGY_LADDER: readonly Strategy[] = ['direct', 'checked', 'revie
 export type RiskFlag =
   'removes-safeguard' | 'security' | 'data-deletion' | 'auth' | 'migration' | 'conflicts-rule-doc';
 
+/** Every risk flag, so rules read from a file can be checked against them. */
+export const RISK_FLAGS: readonly RiskFlag[] = [
+  'removes-safeguard',
+  'security',
+  'data-deletion',
+  'auth',
+  'migration',
+  'conflicts-rule-doc',
+];
+
 /**
  * What the router knows about a task before any model call: computed from the specification and the
  * workspace alone. It has no field for a benchmark set or a task id, so routing cannot read one.

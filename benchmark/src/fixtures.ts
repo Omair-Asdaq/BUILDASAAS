@@ -130,6 +130,11 @@ export const CONFIGURATION_C: ResolvedConfiguration = {
   independentReviewer: true,
   governanceGate: true,
   qa: true,
+  orchestration: 'fixed',
+  context: 'fixed',
+  typedPlan: false,
+  escalation: false,
+  router: null,
   ablations: [],
   log: ['fixture'],
 };

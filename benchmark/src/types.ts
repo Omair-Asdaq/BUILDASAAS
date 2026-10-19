@@ -107,7 +107,7 @@ export interface FreezeMarker {
   testSplit: string;
 }
 
-export const CONFIGURATION_IDS = ['A', 'B', 'C'] as const;
+export const CONFIGURATION_IDS = ['A', 'B', 'C', 'D'] as const;
 export type ConfigurationId = (typeof CONFIGURATION_IDS)[number];
 
 export const ABLATION_IDS = [
@@ -116,8 +116,21 @@ export const ABLATION_IDS = [
   'no-independent-reviewer',
   'no-governance-gate',
   'no-qa',
+  // Configuration D's: each part of adaptive orchestration taken away on its own.
+  'always-reviewed',
+  'fixed-context',
+  'no-escalation',
+  'learned-router',
 ] as const;
 export type AblationId = (typeof ABLATION_IDS)[number];
+
+/** The configuration each ablation is defined against. A and B carry none. */
+export const ABLATIONS_OF: Readonly<Record<ConfigurationId, readonly AblationId[]>> = {
+  A: [],
+  B: [],
+  C: ['no-memory', 'no-lessons', 'no-independent-reviewer', 'no-governance-gate', 'no-qa'],
+  D: ['always-reviewed', 'fixed-context', 'no-escalation', 'learned-router'],
+};
 
 /** A configuration after its ablations have been resolved, with every switch explicit. */
 export interface ResolvedConfiguration {
@@ -134,8 +147,18 @@ export interface ResolvedConfiguration {
   lessons: boolean;
   independentReviewer: boolean;
   governanceGate: boolean;
-  /** The QA specialist writes spec-derived tests before the coder starts (C only). */
+  /** The QA specialist writes spec-derived tests before the coder starts (C and D). */
   qa: boolean;
+  /** `fixed` reviews every run (A–C, as frozen); `adaptive` routes each task to a strategy (D). */
+  orchestration: 'fixed' | 'adaptive';
+  /** Which repository files the model is shown: `fixed` is the original listing (A–C). */
+  context: 'fixed' | 'adaptive';
+  /** The planner returns a typed plan (D). */
+  typedPlan: boolean;
+  /** An adaptive run climbs the strategy ladder on evidence. Meaningless, and off, on the fixed path. */
+  escalation: boolean;
+  /** Where an adaptive run's routes come from: the written rules, or a table fitted on dev outcomes. */
+  router: 'rules' | 'learned' | null;
   ablations: readonly AblationId[];
   /** One line per applied ablation, in order; an ablation is never applied silently. */
   log: readonly string[];
@@ -237,6 +260,30 @@ export interface TaskRunRecord {
   retries: number;
   /** Provider responses whose body could not be read as the expected shape, measured the same way. */
   malformedOutputs: number;
+  /** What the agent path reported (C and D); absent for A and B, which do not run it. */
+  path?: PathSummary;
+}
+
+/**
+ * The agent path's own report on a run: the attempts it made, the specialists that acted, and — for an
+ * adaptive run — how it was routed and what made it change course. Kept for the outcome analysis.
+ */
+export interface PathSummary {
+  revisionsUsed: number;
+  reviewed: boolean;
+  qaRan: boolean;
+  qaCaught: number;
+  reviewerBlocks: number;
+  contextPolicy: string;
+  /** Whether the plan was typed; `null` when no plan was made. */
+  planTyped: boolean | null;
+  /** The router and its route; `null` on the fixed path. */
+  routerVersion: string | null;
+  strategy: string | null;
+  finalStrategy: string | null;
+  escalations: number;
+  anomalies: number;
+  stopReason: string | null;
 }
 
 /**

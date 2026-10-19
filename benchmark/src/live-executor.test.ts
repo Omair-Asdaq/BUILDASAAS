@@ -19,9 +19,12 @@ import {
   countingTransport,
   createLiveExecutor,
   hostFailedToLaunch,
+  LIVE_PROMPT_VERSIONS,
   LIVE_REQUEST_TIMEOUT_MS,
+  liveRouteFrom,
   liveRunParts,
   loadLiveRun,
+  loadRouter,
   needsReviewerRoute,
   reducedPromptVersion,
   retryHostLaunchFailures,
@@ -35,6 +38,8 @@ import { runSplit } from './runner.js';
 import type { LiveLoadResult, LiveRoute, LiveExecutorOptions, CallCounters } from './live-executor.js';
 import { ACCEPTANCE_TIMEOUT_MS } from './live-executor.js';
 import type { ResolvedConfiguration, Task, TaskRunRecord } from './types.js';
+import type { RouterRules } from '@buildasaas/runtime';
+import { sha256 } from './hash.js';
 
 const CANARY = 'CANARY-7f3a1c-never-in-a-prompt';
 
@@ -201,7 +206,7 @@ function options(overrides: Partial<LiveExecutorOptions> = {}): LiveExecutorOpti
   };
 }
 
-function configuration(id: 'A' | 'B' | 'C', ablations: readonly string[] = []): ResolvedConfiguration {
+function configuration(id: 'A' | 'B' | 'C' | 'D', ablations: readonly string[] = []): ResolvedConfiguration {
   return resolveConfiguration({
     id,
     ...(ablations.length === 0 ? {} : { ablations }),
@@ -1452,5 +1457,107 @@ describe('a run cannot reach the network by accident', () => {
     const { transport: _injected, ...withoutTransport } = options();
     void _injected;
     await expect(run(withoutTransport, task, configuration('A'))).rejects.toThrow(/no transport was injected/);
+  });
+});
+
+/** Rules for the tests: a repository with no tests of its own is reviewed, as the fixture corpus's is. */
+const ROUTER_RULES: RouterRules = {
+  version: 'router@test',
+  reviewedOnRisk: ['removes-safeguard', 'security', 'data-deletion', 'conflicts-rule-doc'],
+  reviewedAmbiguity: 3,
+  clarifyAmbiguity: 2,
+  reviewedWithoutTests: true,
+  checkedImpactFiles: 4,
+  checkedLines: 2000,
+  checkedInterfaces: 3,
+};
+
+describe('configuration D runs the adaptive agent path', () => {
+  it('is refused without router rules, before a single call', async () => {
+    const seen: Seen[] = [];
+    const { task } = corpus();
+    await expect(run(options({ transport: fakeModel(seen) }), task, configuration('D'))).rejects.toThrow(
+      /adaptive orchestration needs router rules — set LIVE_ROUTER_RULES/,
+    );
+    expect(seen).toHaveLength(0);
+  });
+
+  it('routes the task, records the route, and is hashed apart from C', async () => {
+    const { task } = corpus();
+    const d = await run(options({ router: ROUTER_RULES }), task, configuration('D'));
+    expect(d.outcome).toBe('succeeded');
+    expect(d.path).toMatchObject({
+      routerVersion: 'router@test',
+      strategy: 'reviewed',
+      finalStrategy: 'reviewed',
+      contextPolicy: 'adaptive',
+      reviewed: true,
+      escalations: 0,
+      stopReason: null,
+    });
+    const c = await run(options(), task, configuration('C'));
+    expect(c.path).toMatchObject({ routerVersion: null, strategy: null, contextPolicy: 'fixed', reviewed: true });
+    expect(d.promptHash).not.toBe(c.promptHash);
+    expect(d.policyHash).not.toBe(c.policyHash);
+    const a = await run(options(), task, configuration('A'));
+    expect(a.path).toBeUndefined();
+  });
+
+  it('leaves A, B and C hashed exactly as the frozen build hashed them', async () => {
+    const { task } = corpus();
+    for (const id of ['A', 'B', 'C'] as const) {
+      const record = await run(options(), task, configuration(id));
+      expect(record.promptHash, id).toBe(sha256(`${LIVE_PROMPT_VERSIONS.join('|')}|${id}`).slice(0, 16));
+      expect(record.policyHash, id).toBe(sha256(`gate=${id === 'C' ? 'on' : 'off'}`).slice(0, 16));
+    }
+  });
+
+  it('refuses the learned-router ablation without a learned table', async () => {
+    const { task } = corpus();
+    await expect(
+      run(options({ router: ROUTER_RULES }), task, configuration('D', ['learned-router'])),
+    ).rejects.toThrow(/learned-router needs LIVE_LEARNED_ROUTER/);
+  });
+});
+
+describe('a model is priced at zero only when the owner opted in and the provider marks it free', () => {
+  const free: NodeJS.ProcessEnv = {
+    MODEL_API_KEY: 'k',
+    MODEL_BASE_URL: 'https://api.commandcode.ai/provider',
+    MODEL_PROVIDER: 'openai',
+    MODEL_FAMILY: 'minimax',
+    MODEL_PRICE_IN: '0',
+    MODEL_PRICE_OUT: '0',
+  };
+
+  it('accepts a zero rate for an id marked free, with the opt-in', () => {
+    const coder = liveRouteFrom({ ...free, MODEL_NAME: 'minimax/minimax-m3.1-flash:free', LIVE_ALLOW_FREE_MODELS: '1' }, 'MODEL_');
+    expect([coder.inputPerMillion, coder.outputPerMillion]).toEqual([0, 0]);
+    const reviewer = liveRouteFrom({ ...free, MODEL_NAME: 'poolside/laguna-s-2.1-free', LIVE_ALLOW_FREE_MODELS: '1' }, 'MODEL_');
+    expect(reviewer.inputPerMillion).toBe(0);
+  });
+
+  it('refuses a zero rate without the opt-in, or for the paid twin of a free model', () => {
+    expect(() => liveRouteFrom({ ...free, MODEL_NAME: 'minimax/minimax-m3.1-flash:free' }, 'MODEL_')).toThrow(
+      /LIVE_ALLOW_FREE_MODELS=1/,
+    );
+    expect(() =>
+      liveRouteFrom({ ...free, MODEL_NAME: 'minimax/minimax-m3.1-flash', LIVE_ALLOW_FREE_MODELS: '1' }, 'MODEL_'),
+    ).toThrow(/an id the provider marks free/);
+    expect(() =>
+      liveRouteFrom({ ...free, MODEL_NAME: 'x/y:free', MODEL_PRICE_IN: '-1', LIVE_ALLOW_FREE_MODELS: '1' }, 'MODEL_'),
+    ).toThrow(/MODEL_PRICE_IN must be a positive number/);
+  });
+});
+
+describe('router files', () => {
+  it('reads LIVE_ROUTER_RULES whole, and refuses a file that is not complete rules', () => {
+    const dir = tempDir('buildasaas-router-');
+    writeFileSync(join(dir, 'rules.json'), JSON.stringify(ROUTER_RULES), 'utf8');
+    expect(loadRouter({ LIVE_ROUTER_RULES: join(dir, 'rules.json') }).router).toEqual(ROUTER_RULES);
+    writeFileSync(join(dir, 'partial.json'), JSON.stringify({ version: 'x' }), 'utf8');
+    expect(() => loadRouter({ LIVE_ROUTER_RULES: join(dir, 'partial.json') })).toThrow(/reviewedOnRisk/);
+    expect(() => loadRouter({ LIVE_ROUTER_RULES: join(dir, 'missing.json') })).toThrow(/not a readable JSON file/);
+    expect(loadRouter({})).toEqual({});
   });
 });

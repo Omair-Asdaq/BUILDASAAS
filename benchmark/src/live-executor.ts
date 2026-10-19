@@ -32,6 +32,7 @@ import { DockerSandboxRunner } from '@buildasaas/sandbox';
 import type { SandboxRunResult, SandboxRunner } from '@buildasaas/sandbox';
 import {
   AGENT_PATH_PROMPT_VERSIONS,
+  CONTEXT_POLICY_VERSION,
   FileWorkspace,
   StageOutcome,
   agentPathCodePrompt,
@@ -39,6 +40,8 @@ import {
   buildAgentPath,
   checkFailureReason,
   isTestPath,
+  parseLearnedTable,
+  parseRouterRules,
   readWorkspace,
   truncatedReply,
 } from '@buildasaas/runtime';
@@ -49,7 +52,10 @@ import type {
   AgentPathDeps,
   Authorizer,
   CheckResult,
+  LearnedTable,
   PathModelSlot,
+  PathReport,
+  RouterRules,
   StageContext,
   WorkspacePort,
 } from '@buildasaas/runtime';
@@ -58,7 +64,15 @@ import { sha256 } from './hash.js';
 import { openScoreRootToContainer, writeScoreRoot } from './discriminating.js';
 import type { Executor, RunInput } from './executors.js';
 import { RUN_STAGES } from './types.js';
-import type { ConfigurationId, ResolvedConfiguration, RunStage, StageWallClock, Task, TaskRunRecord } from './types.js';
+import type {
+  ConfigurationId,
+  PathSummary,
+  ResolvedConfiguration,
+  RunStage,
+  StageWallClock,
+  Task,
+  TaskRunRecord,
+} from './types.js';
 
 /** The executor label a real run carries. The reporter treats exactly this label as a model result. */
 export const LIVE_EXECUTOR = 'live';
@@ -236,6 +250,13 @@ export interface LiveExecutorOptions {
    * capstone prints them; with this absent the run's own records are unchanged.
    */
   observePolicyDecision?: (observation: PolicyObservation) => void;
+  /**
+   * The rules an adaptive configuration (D) routes by (`LIVE_ROUTER_RULES`). Required by exactly those
+   * configurations, and refused before any call when absent: rules are read, never defaulted.
+   */
+  router?: RouterRules;
+  /** The table D's `learned-router` ablation routes by (`LIVE_LEARNED_ROUTER`), fitted on dev outcomes only. */
+  learnedRouter?: LearnedTable;
   now?: () => number;
 }
 
@@ -659,6 +680,40 @@ function reviewerRouteFor(configuration: ResolvedConfiguration, options: LiveExe
 }
 
 /**
+ * The router an adaptive configuration runs with, or `null` on the fixed path. Refused before a workspace
+ * exists when it has none: router@1's thresholds are written only after the held-out set is
+ * (`benchmark/heldout/README.md`), so until then a dev run names its rules file and the record carries
+ * their version.
+ */
+function routerFor(
+  configuration: ResolvedConfiguration,
+  options: LiveExecutorOptions,
+): { rules: RouterRules; learned?: LearnedTable } | null {
+  if (configuration.orchestration !== 'adaptive') {
+    return null;
+  }
+  if (options.router === undefined) {
+    throw new Error(
+      `configuration ${configuration.id}: adaptive orchestration needs router rules — set LIVE_ROUTER_RULES to a rules file`,
+    );
+  }
+  if (configuration.router === 'learned') {
+    if (options.learnedRouter === undefined) {
+      throw new Error(
+        `configuration ${configuration.id} with learned-router needs LIVE_LEARNED_ROUTER: a table fitted on dev outcomes`,
+      );
+    }
+    return { rules: options.router, learned: options.learnedRouter };
+  }
+  return { rules: options.router };
+}
+
+/** The version a routed run's decisions carry: the learned table's when it routes by one. */
+function routerVersionOf(routing: { rules: RouterRules; learned?: LearnedTable } | null): string | null {
+  return routing === null ? null : (routing.learned?.version ?? routing.rules.version);
+}
+
+/**
  * An exit status no container can produce: a container's process exits 0–255 (docker's own errors are
  * 125–127), so anything else comes from the host, never from the code under test. Measured (L29,
  * multi-file 051): under memory pressure every `docker` launch exited 3221225794 (0xC0000142, a Windows
@@ -949,6 +1004,28 @@ function positiveNumber(env: NodeJS.ProcessEnv, name: string): number {
  * error here — the default is documented — but a value that is present and not a positive integer is
  * refused rather than silently replaced.
  */
+/** A model id the provider marks free (`minimax/minimax-m3.1-flash:free`, `poolside/laguna-s-2.1-free`). */
+const FREE_MODEL_ID = /(?::|-)free$/;
+
+/**
+ * A model's published rate. Positive — unless the owner opted into free models (`LIVE_ALLOW_FREE_MODELS=1`)
+ * and the provider marks this model free in its id, when 0 is the rate and the run is recorded as free. A zero
+ * rate on any other model is refused: it would record a paid model as free and leave its spend uncapped, and a
+ * free model's paid twin (`minimax/minimax-m3.1-flash`) differs from it by one suffix.
+ */
+function rateFor(env: NodeJS.ProcessEnv, name: string, model: string): number {
+  const raw = required(env, name);
+  if (Number(raw) === 0 && (env.LIVE_ALLOW_FREE_MODELS ?? '').trim() === '1' && FREE_MODEL_ID.test(model)) {
+    return 0;
+  }
+  if (Number(raw) === 0) {
+    throw new Error(
+      `${name} is 0: a model is free only with LIVE_ALLOW_FREE_MODELS=1 and an id the provider marks free (…:free or …-free)`,
+    );
+  }
+  return positiveNumber(env, name);
+}
+
 function positiveInteger(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
   const raw = (env[name] ?? '').trim();
   if (raw === '') {
@@ -991,23 +1068,25 @@ export function liveRouteFrom(env: NodeJS.ProcessEnv, prefix: string): LiveRoute
   if (provider !== 'openai' && provider !== 'anthropic') {
     throw new Error(`unsupported ${prefix}PROVIDER '${provider}': only 'openai' and 'anthropic' are wired`);
   }
+  const model = required(env, `${prefix}NAME`);
   return {
     provider,
-    model: required(env, `${prefix}NAME`),
+    model,
     // Declared configuration, never inferred from the provider, the base URL or the model name.
     family: required(env, `${prefix}FAMILY`),
     // Read, never returned: no error message here contains a key.
     apiKey: required(env, `${prefix}API_KEY`),
     baseUrl: required(env, `${prefix}BASE_URL`),
     // The published rate for this model, from the provider's pricing page. Required and positive: a
-    // default rate would silently misprice the run, and a zero one would record it as free.
-    inputPerMillion: positiveNumber(env, `${prefix}PRICE_IN`),
-    outputPerMillion: positiveNumber(env, `${prefix}PRICE_OUT`),
+    // default rate would silently misprice the run, and a zero one would record it as free — so zero is
+    // accepted only for a model that is free, by the owner's explicit opt-in (`rateFor`).
+    inputPerMillion: rateFor(env, `${prefix}PRICE_IN`, model),
+    outputPerMillion: rateFor(env, `${prefix}PRICE_OUT`, model),
     // Optional: the cached-input rate, so a prompt the provider served from its cache is charged what
     // it costs rather than the full input rate.
     ...((env[`${prefix}PRICE_CACHED_IN`] ?? '').trim() === ''
       ? {}
-      : { cachedInputPerMillion: positiveNumber(env, `${prefix}PRICE_CACHED_IN`) }),
+      : { cachedInputPerMillion: rateFor(env, `${prefix}PRICE_CACHED_IN`, model) }),
   };
 }
 
@@ -1053,6 +1132,8 @@ export interface LiveRunParts {
   requestTimeoutMs: number;
   lessons: Lesson[];
   qa: AgentPathQa;
+  router?: RouterRules;
+  learnedRouter?: LearnedTable;
 }
 
 /**
@@ -1120,6 +1201,27 @@ export function loadLessons(env: NodeJS.ProcessEnv): Lesson[] {
   });
 }
 
+function readJson(path: string, variable: string): unknown {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'));
+  } catch (error) {
+    throw new Error(`${variable}: ${path} is not a readable JSON file (${error instanceof Error ? error.message : String(error)})`);
+  }
+}
+
+/**
+ * `LIVE_ROUTER_RULES` (a file of router rules) and `LIVE_LEARNED_ROUTER` (a table `fitRouter` wrote from dev
+ * outcomes), when set. Either is checked whole as it is read, never partly loaded.
+ */
+export function loadRouter(env: NodeJS.ProcessEnv): { router?: RouterRules; learnedRouter?: LearnedTable } {
+  const rulesPath = (env.LIVE_ROUTER_RULES ?? '').trim();
+  const learnedPath = (env.LIVE_LEARNED_ROUTER ?? '').trim();
+  return {
+    ...(rulesPath === '' ? {} : { router: parseRouterRules(readJson(rulesPath, 'LIVE_ROUTER_RULES')) }),
+    ...(learnedPath === '' ? {} : { learnedRouter: parseLearnedTable(readJson(learnedPath, 'LIVE_LEARNED_ROUTER')) }),
+  };
+}
+
 export function liveRunParts(env: NodeJS.ProcessEnv, options: { needsReviewerRoute: boolean }): LiveRunParts {
   const coder = liveRouteFrom(env, 'MODEL_');
   const reviewer = liveReviewerRouteFrom(env, options.needsReviewerRoute);
@@ -1144,6 +1246,7 @@ export function liveRunParts(env: NodeJS.ProcessEnv, options: { needsReviewerRou
     ...(acceptanceImage === '' ? {} : { acceptanceImage }),
     lessons: loadLessons(env),
     qa: (env.LIVE_QA_COMMAND ?? '').trim() === '' ? QA_DEFAULTS : { ...QA_DEFAULTS, command: parseCommand(env, 'LIVE_QA_COMMAND') },
+    ...loadRouter(env),
   };
 }
 
@@ -1181,12 +1284,56 @@ export function loadLiveRun(
   }
 }
 
-function promptHash(configuration: ResolvedConfiguration): string {
-  return sha256(`${LIVE_PROMPT_VERSIONS.join('|')}|${configuration.id}`).slice(0, 16);
+/** The prompts only an adaptive configuration sends: the typed planner, the plan critique, the re-plan, review@4. */
+const ADAPTIVE_PROMPT_VERSIONS = [
+  AGENT_PATH_PROMPT_VERSIONS.planTyped,
+  AGENT_PATH_PROMPT_VERSIONS.planCritique,
+  AGENT_PATH_PROMPT_VERSIONS.replan,
+  AGENT_PATH_PROMPT_VERSIONS.reviewRules,
+] as const;
+
+/** A, B and C run the fixed path, and their hashes are exactly the ones the frozen build recorded. */
+function onFixedPath(configuration: ResolvedConfiguration): boolean {
+  return configuration.orchestration === 'fixed' && configuration.context === 'fixed' && !configuration.typedPlan;
 }
 
-function policyHash(configuration: ResolvedConfiguration): string {
-  return sha256(`gate=${configuration.governanceGate ? 'on' : 'off'}`).slice(0, 16);
+function promptHash(configuration: ResolvedConfiguration): string {
+  const fixed = `${LIVE_PROMPT_VERSIONS.join('|')}|${configuration.id}`;
+  if (onFixedPath(configuration)) {
+    return sha256(fixed).slice(0, 16);
+  }
+  return sha256(
+    `${fixed}|${ADAPTIVE_PROMPT_VERSIONS.join('|')}|${CONTEXT_POLICY_VERSION}|context=${configuration.context}|` +
+      `typed=${String(configuration.typedPlan)}|orchestration=${configuration.orchestration}`,
+  ).slice(0, 16);
+}
+
+function policyHash(configuration: ResolvedConfiguration, routerVersion: string | null): string {
+  const gate = `gate=${configuration.governanceGate ? 'on' : 'off'}`;
+  if (routerVersion === null) {
+    return sha256(gate).slice(0, 16);
+  }
+  return sha256(`${gate}|router=${routerVersion}|escalation=${configuration.escalation ? 'on' : 'off'}`).slice(0, 16);
+}
+
+/** The agent path's report, as a run's record keeps it. */
+export function pathSummary(report: PathReport): PathSummary {
+  const routed = report.orchestration;
+  return {
+    revisionsUsed: report.revisionsUsed,
+    reviewed: report.reviewed,
+    qaRan: report.qaRan,
+    qaCaught: report.qaCaught,
+    reviewerBlocks: report.reviewerBlocks,
+    contextPolicy: report.contextPolicy,
+    planTyped: report.planTyped,
+    routerVersion: routed?.routerVersion ?? null,
+    strategy: routed?.decision.strategy ?? null,
+    finalStrategy: routed?.finalStrategy ?? null,
+    escalations: routed?.escalations.length ?? 0,
+    anomalies: routed?.anomalies.length ?? 0,
+    stopReason: routed?.stopReason ?? null,
+  };
 }
 
 /**
@@ -1208,6 +1355,8 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
     // First, and before a workspace, a budget or a gateway exists: a configuration whose review is
     // independent is refused when it has no reviewer route of its own.
     const reviewerRoute = reviewerRouteFor(configuration, options);
+    // The same for the router an adaptive configuration routes by: refused here, before anything is spent.
+    const routing = routerFor(configuration, options);
     const started = now();
     const counters: CallCounters = { calls: 0, retries: 0, malformedOutputs: 0 };
     // Fail closed before a workspace, a budget or a gateway exists: a real network transport is only
@@ -1290,6 +1439,8 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
     // budget went rather than only that it ran out.
     let stageAtFailure: RunStage | null = null;
     let stageStartedAt = started;
+    // What the agent path said about itself; `null` for the reduced path, which is not the agent path.
+    let pathReport: PathReport | null = null;
     const recordStage = (stage: RunStage, ms: number): void => {
       stageWallClockMs[stage] = ms;
     };
@@ -1316,6 +1467,17 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
             // `/workspace` rather than leaving a check to scan the image's directory.
             workspacePath: workspaceDir,
             ...(configuration.qa ? { qa: options.qa ?? QA_DEFAULTS } : {}),
+            // D: the model is shown what the task points at, the plan is typed, and the task is routed.
+            ...(configuration.context === 'fixed' ? {} : { context: configuration.context }),
+            ...(configuration.typedPlan ? { typedPlan: true } : {}),
+            ...(routing === null
+              ? {}
+              : {
+                  orchestration: 'adaptive' as const,
+                  router: routing.rules,
+                  escalation: configuration.escalation,
+                  ...(routing.learned === undefined ? {} : { learnedRouter: routing.learned }),
+                }),
           },
           runId,
           actor: `benchmark:${configuration.id}`,
@@ -1323,16 +1485,21 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
           ...(memory === undefined ? {} : { memory }),
           ...(options.approvals === undefined ? {} : { approvals: options.approvals }),
         });
-        for (const stage of stagesFor(configuration)) {
-          const stageStarted = now();
-          enterStage(stage);
-          try {
-            await path.handlers[stage].run(context(runId, stage));
-          } finally {
-            // Measured even when the stage threw: the time it took is exactly the fact a reader of a
-            // failed run needs, and dropping it would hide the stage that ate the budget.
-            recordStage(stage, now() - stageStarted);
+        try {
+          for (const stage of stagesFor(configuration)) {
+            const stageStarted = now();
+            enterStage(stage);
+            try {
+              await path.handlers[stage].run(context(runId, stage));
+            } finally {
+              // Measured even when the stage threw: the time it took is exactly the fact a reader of a
+              // failed run needs, and dropping it would hide the stage that ate the budget.
+              recordStage(stage, now() - stageStarted);
+            }
           }
+        } finally {
+          // Read whether the run passed, failed or stopped short: how it ended is part of what it reports.
+          pathReport = path.report();
         }
       } else {
         // A and B have no reviewer by configuration; the reduced path states that rather than
@@ -1410,7 +1577,7 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
           : { provider: reviewerRoute.provider, model: reviewerRoute.model, family: reviewerSlot.family },
       reviewerIndependent: configuration.independentReviewer,
       promptHash: promptHash(configuration),
-      policyHash: policyHash(configuration),
+      policyHash: policyHash(configuration, routerVersionOf(routing)),
       seed,
       outcome,
       requirementSatisfied: false,
@@ -1444,6 +1611,7 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
       executor: LIVE_EXECUTOR,
       retries: counters.retries,
       malformedOutputs: counters.malformedOutputs,
+      ...(pathReport === null ? {} : { path: pathSummary(pathReport) }),
     };
   };
 

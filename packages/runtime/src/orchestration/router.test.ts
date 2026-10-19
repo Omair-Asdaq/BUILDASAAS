@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { budgetStop, escalate, route } from './router.js';
+import { budgetStop, escalate, parseLearnedTable, parseRouterRules, route } from './router.js';
 import type { RouterRules } from './router.js';
 import type { EscalationTrigger, Strategy, StrategyDecision, TaskProfile } from './types.js';
 
@@ -159,5 +159,32 @@ describe('budgetStop', () => {
     expect(budgetStop(0.5, 1, 0.2)).toBeNull();
     expect(budgetStop(1, 1, undefined)).toMatch(/budget of \$1\.0000 is spent/);
     expect(budgetStop(0.9, 1, 0.2)).toMatch(/expected to cost \$0\.2000, and only \$0\.1000/);
+  });
+});
+
+describe('router rules and learned tables read from a file', () => {
+  it('reads complete rules and refuses a missing or malformed field by name', () => {
+    expect(parseRouterRules(JSON.parse(JSON.stringify(RULES)))).toEqual(RULES);
+    const { checkedLines: _dropped, ...missing } = RULES;
+    expect(() => parseRouterRules(missing)).toThrow(/checkedLines must be an integer >= 0/);
+    expect(() => parseRouterRules({ ...RULES, reviewedOnRisk: ['security', 'vibes'] })).toThrow(
+      /reviewedOnRisk must list risk flags/,
+    );
+    expect(() => parseRouterRules({ ...RULES, reviewedWithoutTests: 'yes' })).toThrow(
+      /reviewedWithoutTests must be true or false/,
+    );
+    expect(() => parseRouterRules({ ...RULES, version: '' })).toThrow(
+      /version must be a non-empty string/,
+    );
+    expect(() => parseRouterRules([])).toThrow(/not a JSON object/);
+  });
+
+  it('reads a learned table and refuses a bucket that names no strategy', () => {
+    const learned = { version: 'router@2-learned', table: { 'small/plain/tested': 'direct' } };
+    expect(parseLearnedTable(learned)).toEqual(learned);
+    expect(() =>
+      parseLearnedTable({ version: 'v', table: { 'small/plain/tested': 'yolo' } }),
+    ).toThrow(/bucket small\/plain\/tested names no strategy/);
+    expect(() => parseLearnedTable({ version: 'v' })).toThrow(/table: not a JSON object/);
   });
 });
