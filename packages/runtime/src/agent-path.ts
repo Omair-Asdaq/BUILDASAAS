@@ -2585,6 +2585,9 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       let observedUsd = spentUsd;
       let findings: string[] = [];
       let sentBack: CheckedCandidate | null = null;
+      // Set once QA's own tests have failed the same way twice against a candidate the repository's checks
+      // pass: from then on the reviewer, not another revision, decides between the tests and the code.
+      let qaDisputed = false;
       for (let attempt = 1; attempt <= maxRevisions; attempt += 1) {
         // Checked before the workspace is restored, so a run that stops here still holds its last
         // candidate for whoever decides on it. It never proceeds with what it could not afford to verify.
@@ -2655,7 +2658,18 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
               anomaly,
             });
             const climbed = escalateOn(session, decision, 'anomaly', attempt, anomaly.detail);
-            if (climbed === null) {
+            const onlyQaStalled =
+              anomaly.kind === 'stalled-checks' &&
+              evidence.passed &&
+              evidence.qa?.status === 'failed' &&
+              decision.insert.review;
+            if (climbed === null && onlyQaStalled) {
+              // Only the spec-derived tests fail, the same way twice, and the repository's own checks pass:
+              // the tests may be what is wrong. The reviewer decides now, as it would on the last attempt,
+              // rather than the run stopping or spending another attempt the same way.
+              qaDisputed = true;
+              context.span.setAttribute('agent_path.qa_disputed', true);
+            } else if (climbed === null) {
               // Nothing left to climb to: another attempt would be spent the way this one was.
               return stopShort(
                 session,
@@ -2664,15 +2678,16 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
                 attempt,
                 decision,
               );
-            }
-            decision = climbed;
-            if (decision.insert.review) {
-              assertIndependent();
-            }
-            if (!evidence.passed) {
-              findings = failingChecks(evidence, FINDING_DETAIL_MAX_CHARS);
-              await recordFailure(candidate, evidence, null);
-              continue;
+            } else {
+              decision = climbed;
+              if (decision.insert.review) {
+                assertIndependent();
+              }
+              if (!evidence.passed) {
+                findings = failingChecks(evidence, FINDING_DETAIL_MAX_CHARS);
+                await recordFailure(candidate, evidence, null);
+                continue;
+              }
             }
           }
         }
@@ -2740,6 +2755,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
 
         if (
           !fellBack &&
+          !qaDisputed &&
           evidence.passed &&
           evidence.qa?.status === 'failed' &&
           attempt < maxRevisions

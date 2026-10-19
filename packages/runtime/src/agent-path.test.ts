@@ -2335,6 +2335,35 @@ describe('adaptive orchestration routes each task and climbs only on evidence (R
     });
   });
 
+  it('lets the reviewer decide when only the QA tests fail, the same way twice, on passing checks', async () => {
+    const QA = { path: 'qa/spec.test.ts', command: ['qa-run'], guidance: 'Use node:test.' };
+    const reviewer = new FakeModel((prompt) =>
+      prompt.includes('You are the QA specialist')
+        ? JSON.stringify({ content: 'test("exports a PDF", () => {});' })
+        : ACCEPT,
+    );
+    const coder = new FakeModel((_prompt, call) => patch(`attempt-${String(call)}`));
+    const runner: FakeRunner = new FakeRunner(() =>
+      runner.commands.at(-1)?.[0] === 'qa-run' ? 1 : 0,
+    );
+    const path = buildAgentPath(
+      adaptive(
+        { runner, coder: slot(coder, 'family-a'), reviewer: slot(reviewer) },
+        { qa: QA, maxRevisions: 3 },
+      ),
+    );
+    await path.handlers.plan.run(stage('plan'));
+    const coded = await path.handlers.code.run(stage('code'));
+
+    expect(coded.detail).toMatch(/review accepted/);
+    expect(path.report().revisionsUsed).toBe(2);
+    expect(path.report().orchestration).toMatchObject({
+      decision: { strategy: 'reviewed' },
+      anomalies: [expect.objectContaining({ kind: 'stalled-checks', attempt: 2 })],
+      stopReason: null,
+    });
+  });
+
   it('writes the QA tests first when a climb to reviewed brings the QA leg in', async () => {
     const QA = { path: 'qa/spec.test.ts', command: ['qa-run'], guidance: 'Use node:test.' };
     let reviews = 0;
