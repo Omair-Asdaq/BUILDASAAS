@@ -1,0 +1,14 @@
+{
+  "id": "h07-interval-merge",
+  "set": "heldout-standard",
+  "description": "A bug fix: mergeIntervals assumes sorted input, misses touching intervals, mutates its input and accepts invalid intervals.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": ["acceptance/main.acceptance.ts"],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark's held-out set by an AI assistant (Claude, 2026-10-19), before configuration D's routing thresholds were written; NOT yet proven by `discriminate` (no run was possible when it was written); not taken from a real repository",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}

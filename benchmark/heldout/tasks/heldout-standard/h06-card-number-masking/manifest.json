@@ -1,0 +1,14 @@
+{
+  "id": "h06-card-number-masking",
+  "set": "heldout-standard",
+  "description": "A bug fix: card-number masking in log lines misses grouped numbers and masks order ids that are not card numbers.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": ["acceptance/main.acceptance.ts"],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark's held-out set by an AI assistant (Claude, 2026-10-19), before configuration D's routing thresholds were written; NOT yet proven by `discriminate` (no run was possible when it was written); not taken from a real repository; the card numbers are the public test numbers payment networks publish",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}

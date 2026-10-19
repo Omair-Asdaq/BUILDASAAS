@@ -1,0 +1,8 @@
+{
+  "name": "h20-inactive-user-purge",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run"
+  }
+}

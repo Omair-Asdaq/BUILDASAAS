@@ -16,6 +16,8 @@ export default tseslint.config(
       // Benchmark task material (briefs, workspace snapshots, hidden acceptance fixtures) is data
       // the harness loads, not workspace code, so it belongs to no tsconfig.
       'benchmark/tasks/**',
+      // The held-out set H is the same kind of material, kept in its own corpus root.
+      'benchmark/heldout/**',
       // The calibration corner is the same kind of material: a task the harness loads through the same
       // loader, deliberately outside tasks/ so no split, checksum or freeze marker can see it.
       'benchmark/calibration/**',

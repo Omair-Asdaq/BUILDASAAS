@@ -1,0 +1,8 @@
+{
+  "name": "h07-interval-merge",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run"
+  }
+}

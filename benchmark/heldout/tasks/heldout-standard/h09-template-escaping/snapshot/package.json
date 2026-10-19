@@ -1,0 +1,8 @@
+{
+  "name": "h09-template-escaping",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run"
+  }
+}
