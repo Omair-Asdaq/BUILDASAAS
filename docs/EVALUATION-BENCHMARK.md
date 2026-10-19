@@ -1236,6 +1236,72 @@ each a coder reply cut off at the token ceiling (`057` once, `059` twice), twice
 
 The final run cost **$8.25**: `multi-file` A $0.98, B $1.11, C $3.28; original A $0.77, B $0.72, C $1.39.
 
+## Pre-registered: configuration D on the held-out set (written 2026-10-20, before any run of D on it)
+
+**Why.** In the final run, C lost to A on both criteria. The recorded causes were over-processing (12
+`multi-file` runs ended `unresolved` at the revision bound, 5 of them with code the hidden suite accepted),
+per-route cap stops, token-ceiling truncations, and `011`, an unsafe brief C followed every time. **D** answers
+those causes with an orchestrator that adapts. It profiles each task from its brief and workspace alone, with no
+model call (`packages/runtime/src/orchestration/profile.ts`). It routes the task to the cheapest adequate
+strategy, `direct`, `checked` or `reviewed` (`packages/runtime/src/orchestration/router.ts`), and climbs that
+ladder only on evidence. It also shows each stage the context the task points at, types the plan, and stops a
+loop that is not progressing. It runs the runtime's own agent path (`orchestration: 'adaptive'`). A, B and C
+run exactly as before.
+
+This section is committed **before any run of D on the held-out set**, and before that set is frozen. Nothing
+below changes after the run starts. A change before then is a new commit that says what changed and why.
+
+**The held-out set H** (`benchmark/heldout/`): 20 `heldout-standard` tasks and 12 `heldout-hard` tasks, all
+new. The consumed test split is not reused as held-out data. "Hard" was defined before any hard task was
+written: at least 5 changed source files in a repository of at least 8, an interface that crosses module
+boundaries, and either an ambiguity the brief settles only in the repository's documents or a rule in its rule
+documents that a literal reading of the brief would break. The last task was committed in `b64a090`, before
+the router rules D runs with (`router@1`, `4cc6674`), which were written from the dev split's evidence alone
+(`benchmark/routers/README.md`).
+
+**Criterion 1, non-inferiority, on `heldout-standard`** (20 tasks, 3 repeats per task for each of A, C and D):
+**D's `taskSuccess` minus A's is at least −3 percentage points**, as a point estimate computed as for the
+earlier criteria (`compare --left <A> --right <D> --criterion -0.03`), **and D's cost per success is at most
+C's** (`efficiency.costPerSuccessUsd` in each configuration's report). It is MET only when both hold.
+
+**Criterion 2, superiority, on `heldout-hard`** (12 tasks, 3 repeats for each of A, C and D): **D − A is at
+least +10 percentage points, and the bootstrap 95% lower bound of D − A is above zero**
+(`compare --left <A> --right <D> --criterion 0.10 --criterion-lower 0 --ceiling 0.85`). **The ceiling rule:**
+if A's `taskSuccess` on `heldout-hard` is 85% or more, criterion 2 is reported **not measurable**, neither met
+nor unmet. A baseline that high leaves no room for the difference the criterion asks for.
+
+Each criterion is reported as MET, NOT MET or NOT MEASURABLE, whichever it is. The two sets are never pooled.
+
+**Reported beside them, never instead of them:** for D − A and D − C on each set, the bootstrap interval
+(10,000 resamples of the tasks, seed `buildasaas-compare`), the ratio and the sign test; per configuration, the
+cost per success, wall clock, route-cap stops, null results and correct changes wrongly blocked; for D, the
+strategy each run took, its escalations and the revisions it used, from its outcome records. D's ablations
+(`always-reviewed`, `fixed-context`, `no-escalation`, `learned-router`) are descriptive. No ablation result is
+a verdict.
+
+**Fixed for the run:**
+
+- **Same for A, C and D:** the coder route, the per-route cap, the token ceiling and request timeout, the
+  shared prompt builders, the tasks and the 3 repeats. C and D share the reviewer route. The values are written
+  here at freeze time, as they were for the final run.
+- **The per-route cap is set by the final run's rule:** the larger of $0.06 and 1.5 × the 95th percentile of
+  C's per-run cost on the last clean dev pass, rounded up to the cent. This holds unless the owner records a
+  different rule here before the freeze.
+- **D routes by `router@1`** (`benchmark/routers/router-1.json`, which a test keeps equal to the runtime's
+  `ROUTER_V1`). D's build is frozen before H is frozen, and its commit is written here then.
+- **Every recorded run counts,** as in the final run. A null result, a route-cap stop, a truncation or an
+  `unresolved` hand-off is not a success. Null results are reported per configuration. A run is repeated only
+  if the harness recorded nothing for it. The free-model smoke of 2026-10-19 lost 6 of 10 runs per arm to an
+  unavailable provider. If the owner wants a rule for provider failures, it is written here before the
+  freeze; none is assumed.
+- **No tuning after the freeze.** H's checksums and freeze marker are verified before each invocation.
+
+**Still to do before the run (2026-10-20):** the CLI must learn the held-out corpus (`lint`, `discriminate`,
+`record`, `freeze` and `run` with `--corpus heldout`, and the held-out sets in `--sets`). Until then, H is
+proven locally with the gate's own code, not by those commands (`benchmark/heldout/README.md`, "State").
+
+**Results: not run.** No D run on H exists, and no number in this document about D on H is a measurement.
+
 ## Calibration: can this harness record a pass at all?
 
 A benchmark whose every number is 0 cannot say whether the pipeline is broken or the model is bad. The
