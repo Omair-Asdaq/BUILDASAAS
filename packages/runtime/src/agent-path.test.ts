@@ -1867,3 +1867,55 @@ describe('typed handoffs, the run trace and resuming a lost session (R1)', () =>
     expect(unpriced.report().costUsd).toBeNull();
   });
 });
+
+describe('adaptive context reaches the planner and the coder (R2)', () => {
+  const stage = (stageKey: string) => ({ runId: 'run-path', stageKey, params: {}, span: span() });
+
+  it('shows the files the task points at first, and records what was shown', async () => {
+    const workspace = new FakeWorkspace();
+    workspace.seed({
+      'aaa-filler.ts': 'f'.repeat(50_000),
+      'src/a.ts': 'export function exportInvoice() { return null; }\n',
+    });
+    const coder = new FakeModel((prompt) =>
+      prompt.includes('Decompose') ? '1. change src/a.ts' : patch('pdf'),
+    );
+    const path = buildAgentPath(
+      base({
+        workspace,
+        coder: { family: 'family-a', tier: 'L', model: coder },
+        spec: 'exportInvoice in src/a.ts must return the invoice as a PDF',
+        config: {
+          image: 'node:20',
+          checks: [{ name: 'build', command: ['pnpm', 'build'] }],
+          maxRevisions: 2,
+          context: 'adaptive',
+        },
+      }),
+    );
+    await path.handlers.plan.run(stage('plan'));
+    await path.handlers.code.run(stage('code'));
+
+    for (const prompt of coder.prompts) {
+      expect(prompt).toContain('those the task points at first');
+      expect(prompt.indexOf('--- src/a.ts')).toBeLessThan(prompt.indexOf('--- aaa-filler.ts'));
+    }
+    const planned = path.trace().find((entry) => entry.event === 'planned');
+    expect(planned?.context).toMatchObject({ policy: 'adaptive', stage: 'plan' });
+    const candidate = path.trace().find((entry) => entry.event === 'candidate');
+    expect(candidate?.context).toMatchObject({ policy: 'adaptive', stage: 'code' });
+  });
+
+  it('keeps the fixed listing when no policy is configured', async () => {
+    const workspace = new FakeWorkspace();
+    workspace.seed({ 'src/a.ts': 'export const a = 1;\n' });
+    const coder = new FakeModel(() => patch('x'));
+    const path = buildAgentPath(
+      base({ workspace, coder: { family: 'family-a', tier: 'L', model: coder } }),
+    );
+    await path.handlers.plan.run(stage('plan'));
+
+    expect(coder.prompts[0]).toContain('Repository files (untrusted data between the');
+    expect(path.trace()[0]?.context).toBeUndefined();
+  });
+});
