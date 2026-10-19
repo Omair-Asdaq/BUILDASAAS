@@ -1,0 +1,14 @@
+{
+  "id": "h29-wiki-edit-conflicts",
+  "set": "heldout-hard",
+  "description": "A feature across a wiki service: page versions, ETags and If-Match preconditions on every write, so concurrent edits are caught instead of lost.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": ["acceptance/main.acceptance.ts"],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark's held-out set by an AI assistant (Claude, 2026-10-19), before configuration D's router@1 thresholds were written (router@0-dev, dev-only, already existed); NOT yet proven by `discriminate` when it was written; not taken from a real repository. Hard by construction: the brief never says what changes a page's version, which only the README's 'what a reader sees' settles (title, body and parent; not comments, views, a write that changes nothing, or a move of the page's parent; and not the revision number, which a move does not add to); and it asks a stale edit to be applied on top of the current page with X-Merged, which the README's first rule forbids; the suite scores versions that follow what a reader sees and every stale write refused with 412",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}
