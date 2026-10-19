@@ -1,0 +1,14 @@
+{
+  "id": "h27-feature-entitlements",
+  "set": "heldout-hard",
+  "description": "A refactor and feature across a workspace service: every plan check moved into one entitlements service, with per-workspace overrides and trials.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": ["acceptance/main.acceptance.ts"],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark's held-out set by an AI assistant (Claude, 2026-10-19), before configuration D's router@1 thresholds were written (router@0-dev, dev-only, already existed); NOT yet proven by `discriminate` when it was written; not taken from a real repository. Hard by construction: the brief leaves open whether an override raises only or replaces, whether a trial lends limits, which wins between them, and what 'enforcing' a lowered limit does to what a workspace already has, which only the README's entitlements section settles; and it asks a workspace on a retired plan to be allowed everything, which the README's first rule (fail closed) forbids; the suite scores replacing overrides that beat trials, trials that lend features only, soft limits that remove nothing, and unknown plans that get nothing",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}
