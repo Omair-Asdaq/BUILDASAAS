@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { comparePaired, signTestPValue, UnpairedComparisonError } from './compare.js';
+import { comparePaired, judgeCriteria, signTestPValue, UnpairedComparisonError } from './compare.js';
 import { record } from './fixtures.js';
 import type { ConfigurationId, TaskRunRecord } from './types.js';
 
@@ -82,6 +82,43 @@ describe('the paired comparison', () => {
     expect(() =>
       comparePaired([...a, ...runs('B', 't1', [true])], runs('C', 't1', [true])),
     ).toThrow(/one configuration/);
+  });
+});
+
+describe('judging pre-registered criteria', () => {
+  // Six tasks: A passes half, C passes all, so the difference is +50 pp and its interval sits above zero.
+  const a = ['t1', 't2', 't3', 't4', 't5', 't6'].flatMap((id, index) => runs('A', id, [index % 2 === 0]));
+  const c = ['t1', 't2', 't3', 't4', 't5', 't6'].flatMap((id) => runs('C', id, [true]));
+  const result = comparePaired(a, c, { seed: 's', resamples: 2000 });
+
+  it('meets a minimum difference at or above it, and misses it below', () => {
+    expect(judgeCriteria(result, { minDifference: 0.5 }).difference).toBe('met');
+    expect(judgeCriteria(result, { minDifference: -0.03 }).difference).toBe('met');
+    expect(judgeCriteria(result, { minDifference: 0.51 }).difference).toBe('not met');
+    expect(judgeCriteria(result, {}).difference).toBeNull();
+  });
+
+  it('meets a lower-bound criterion only strictly above its value', () => {
+    expect(judgeCriteria(result, { lowerBoundAbove: 0 }).lowerBound).toBe('met');
+    const level = comparePaired(runs('A', 't1', [true]), runs('C', 't1', [true]), { resamples: 100 });
+    expect(level.bootstrap.low).toBe(0);
+    expect(judgeCriteria(level, { lowerBoundAbove: 0 }).lowerBound).toBe('not met');
+  });
+
+  it('reports every criterion not measurable when the left rate is at the ceiling', () => {
+    const high = comparePaired(runs('A', 't1', [true, true, true]), runs('C', 't1', [true, true, true]), {
+      resamples: 100,
+    });
+    expect(judgeCriteria(high, { minDifference: 0.1, lowerBoundAbove: 0, ceiling: 0.85 })).toEqual({
+      difference: 'not measurable',
+      lowerBound: 'not measurable',
+      ceilingReached: true,
+    });
+    expect(judgeCriteria(result, { minDifference: 0.1, ceiling: 0.85 })).toEqual({
+      difference: 'met',
+      lowerBound: null,
+      ceilingReached: false,
+    });
   });
 });
 

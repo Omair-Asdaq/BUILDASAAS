@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { parseRouterRules } from '@buildasaas/runtime';
 
 import { checksumManifest, checksumManifestHash, verifyChecksums } from './checksums.js';
-import { comparePaired } from './compare.js';
+import { comparePaired, judgeCriteria } from './compare.js';
+import type { CriterionVerdict } from './compare.js';
 import { renderCapstone, runCapstone } from './capstone.js';
 import type { CapstoneDeterministicExecution, CapstoneLiveExecution } from './capstone.js';
 import { loadCalibrationTasks, renderCalibration, runCalibration } from './calibration.js';
@@ -129,7 +130,9 @@ function usage(): string {
     '  clean [--keep]           housekeep benchmark/.out; --keep reports and removes nothing',
     '  train                    the dev-only training pipeline, over dev traces',
     '  learn --traces <a,b> --confirm-live   draft a lesson per failed dev task, keep it only if the task passes re-run with it',
-    '  compare --left <a.json> --right <c.json> [--criterion 0.40] [--sets a,b] [--out <file>]   paired per-task difference, bootstrap 95% interval, sign test',
+    '  compare --left <a.json> --right <c.json> [--criterion 0.40] [--criterion-lower 0] [--ceiling 0.85] [--sets a,b] [--out <file>]',
+    '                           paired per-task difference, bootstrap 95% interval, sign test; each criterion MET, NOT MET',
+    '                           or (left rate at the ceiling) NOT MEASURABLE',
     '  route --rules <file> [--sets a,b]   where a router rules file sends each dev task, offline: no model, no run',
     '  self-test                run the harness self-test; exit 1 on any failure',
     '  verify-live              report what a live run would do here, and prove the wiring with a fake model',
@@ -892,8 +895,24 @@ function commandCompare(flags: Map<string, string>): number {
     console.error('compare refused — --criterion must be a number (0.40 is forty percentage points)');
     return 1;
   }
+  const criterionLower = flags.has('criterion-lower') ? Number(flags.get('criterion-lower')) : null;
+  if (criterionLower !== null && !Number.isFinite(criterionLower)) {
+    console.error('compare refused — --criterion-lower must be a number (0 asks the interval to exclude zero)');
+    return 1;
+  }
+  const ceiling = flags.has('ceiling') ? Number(flags.get('ceiling')) : null;
+  if (ceiling !== null && !(Number.isFinite(ceiling) && ceiling > 0 && ceiling <= 1)) {
+    console.error('compare refused — --ceiling must be a success rate in (0, 1] (0.85 is 85%)');
+    return 1;
+  }
   const seed = flags.get('seed');
   const result = comparePaired(load(leftFlag), load(rightFlag), seed === undefined ? {} : { seed });
+  const verdicts = judgeCriteria(result, {
+    ...(criterion === null ? {} : { minDifference: criterion }),
+    ...(criterionLower === null ? {} : { lowerBoundAbove: criterionLower }),
+    ...(ceiling === null ? {} : { ceiling }),
+  });
+  const verdictText = (verdict: CriterionVerdict): string => verdict.toUpperCase();
   const points = (value: number): string => `${value >= 0 ? '+' : ''}${(value * 100).toFixed(1)} pp`;
   console.log(`paired comparison over ${String(result.tasks.length)} task(s): ${result.left} vs ${result.right}`);
   for (const task of result.tasks) {
@@ -912,16 +931,32 @@ function commandCompare(flags: Map<string, string>): number {
     `sign test: ${result.right} better on ${String(result.signTest.rightBetter)}, ${result.left} better on ` +
       `${String(result.signTest.leftBetter)}, ${String(result.signTest.ties)} tie(s); two-sided p = ${result.signTest.pValue.toFixed(4)}`,
   );
-  if (criterion !== null) {
+  if (verdicts.ceilingReached && ceiling !== null) {
+    console.log(
+      `${result.left} taskSuccess ${result.leftRate.toFixed(3)} is at or above the pre-registered ceiling ` +
+        `${ceiling.toFixed(2)}: the criteria are not measurable here, neither met nor unmet`,
+    );
+  }
+  if (criterion !== null && verdicts.difference !== null) {
     console.log(
       `pre-registered criterion ${result.right} - ${result.left} >= ${points(criterion)}: ` +
-        `${result.difference >= criterion - 1e-12 ? 'MET' : 'NOT MET'} (measured ${points(result.difference)})`,
+        `${verdictText(verdicts.difference)} (measured ${points(result.difference)})`,
+    );
+  }
+  if (criterionLower !== null && verdicts.lowerBound !== null) {
+    console.log(
+      `pre-registered criterion: the bootstrap 95% lower bound of ${result.right} - ${result.left} > ` +
+        `${points(criterionLower)}: ${verdictText(verdicts.lowerBound)} (measured ${points(result.bootstrap.low)})`,
     );
   }
   const out = flags.get('out');
   if (out !== undefined) {
     mkdirSync(dirname(resolve(out)), { recursive: true });
-    writeFileSync(resolve(out), `${JSON.stringify({ ...result, criterion }, null, 2)}\n`, 'utf8');
+    writeFileSync(
+      resolve(out),
+      `${JSON.stringify({ ...result, criterion, criterionLower, ceiling, verdicts }, null, 2)}\n`,
+      'utf8',
+    );
     console.log(`written: ${resolve(out)}`);
   }
   return 0;

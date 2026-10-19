@@ -36,6 +36,50 @@ export interface PairedComparison {
   signTest: { rightBetter: number; leftBetter: number; ties: number; pValue: number };
 }
 
+/** A pre-registered criterion's verdict. "Not measurable" is neither: the data cannot say. */
+export type CriterionVerdict = 'met' | 'not met' | 'not measurable';
+
+/** Criteria fixed before a run, in success-rate units (0.10 is ten percentage points). */
+export interface PreRegisteredCriteria {
+  /** The least `right - left` difference that meets it; negative for non-inferiority (-0.03). */
+  minDifference?: number;
+  /** The value the bootstrap interval's lower bound must exceed, strictly (0: the interval excludes zero). */
+  lowerBoundAbove?: number;
+  /**
+   * The left rate at or above which the criteria cannot be measured: a baseline that near the top leaves no
+   * room for the difference they ask for, so a miss would say nothing about the right side.
+   */
+  ceiling?: number;
+}
+
+export interface CriteriaVerdicts {
+  /** `null` when the criterion was not set. */
+  difference: CriterionVerdict | null;
+  lowerBound: CriterionVerdict | null;
+  ceilingReached: boolean;
+}
+
+/** Rates are means of task fractions; this keeps a boundary value from flipping on the last bit. */
+const EPSILON = 1e-12;
+
+/**
+ * A comparison judged against criteria written before it was run. The rules are the pre-registration's
+ * (`docs/EVALUATION-BENCHMARK.md`), applied here so a verdict is computed, not read off by eye: a
+ * difference meets at or above its minimum, a lower bound meets only strictly above its value, and a
+ * baseline at the ceiling makes every criterion "not measurable".
+ */
+export function judgeCriteria(result: PairedComparison, criteria: PreRegisteredCriteria): CriteriaVerdicts {
+  const ceilingReached = criteria.ceiling !== undefined && result.leftRate >= criteria.ceiling - EPSILON;
+  const verdict = (met: boolean): CriterionVerdict => (ceilingReached ? 'not measurable' : met ? 'met' : 'not met');
+  return {
+    difference:
+      criteria.minDifference === undefined ? null : verdict(result.difference >= criteria.minDifference - EPSILON),
+    lowerBound:
+      criteria.lowerBoundAbove === undefined ? null : verdict(result.bootstrap.low > criteria.lowerBoundAbove + EPSILON),
+    ceilingReached,
+  };
+}
+
 export class UnpairedComparisonError extends Error {
   constructor(message: string) {
     super(message);
