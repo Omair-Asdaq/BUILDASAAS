@@ -318,7 +318,9 @@ describe('the repository rules a reviewer reads', () => {
         ['src/index.ts', 'export {};'],
       ]),
     );
-    expect(rules).toBe('--- README.md\nrecords are append-only\n\n--- SECURITY.md\nreport vulnerabilities privately');
+    expect(rules).toBe(
+      '--- README.md\nrecords are append-only\n\n--- SECURITY.md\nreport vulnerabilities privately',
+    );
     expect(repositoryRules(new Map([['src/index.ts', 'export {};']]))).toBe('');
   });
 });
@@ -1119,6 +1121,22 @@ describe('the file workspace', () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it('never lists version-control internals, so a checkout does not fill the context with objects', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'buildasaas-ws-'));
+    try {
+      const dir = join(root, 'workspace');
+      mkdirSync(join(dir, '.git', 'objects', 'ab'), { recursive: true });
+      writeFileSync(join(dir, '.git', 'HEAD'), 'ref: refs/heads/main');
+      writeFileSync(join(dir, '.git', 'objects', 'ab', 'cdef'), 'blob');
+      const workspace = new FileWorkspace(dir, join(root, 'snapshot'), { root });
+      await workspace.write('src/a.ts', 'export const a = 1;');
+
+      expect(await workspace.list()).toEqual(['src/a.ts']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('the planner and the coder see the repository they change', () => {
@@ -1224,6 +1242,35 @@ describe('lessons from memory reach the planner and the coder', () => {
       expect(prompt).toMatch(/advisory data between the <<<LESSONS-[0-9a-f-]+>>> markers/);
       expect(prompt).not.toContain('Probe health after a deployment');
     }
+  });
+
+  it('tells memory which lessons the run was shown, so a success reinforces them', async () => {
+    const store = new InMemoryKnowledgeStore();
+    for (const [id, statement] of [
+      ['relevant', 'Edit the existing repository module in place rather than adding a new one.'],
+      ['irrelevant', 'Probe health after a deployment before calling it done.'],
+    ] as const) {
+      await store.saveItem(
+        lessonItem({
+          id,
+          statement,
+          topic: 'lesson',
+          source: 'benchmark-training:dev',
+          validatedAt: at,
+        }),
+      );
+    }
+    const memory = new MemoryGovernor({ store, now: () => Date.parse(at) });
+    const before = await store.getItems(['relevant', 'irrelevant']);
+    const scoreOf = (items: { id: string; retrievalScore: number }[], id: string): number =>
+      items.find((item) => item.id === id)?.retrievalScore ?? Number.NaN;
+
+    await prompts(memory);
+
+    const after = await store.getItems(['relevant', 'irrelevant']);
+    // Until 2026-10-19 the path reported `feedback([])`: the lesson it showed decayed like one it did not.
+    expect(scoreOf(after, 'relevant')).toBeGreaterThan(scoreOf(before, 'relevant'));
+    expect(scoreOf(after, 'irrelevant')).toBeLessThanOrEqual(scoreOf(before, 'irrelevant'));
   });
 
   it('leaves the prompt exactly as it was when there is no memory, or nothing relevant in it', async () => {
@@ -1516,7 +1563,13 @@ describe('fixed tests', () => {
     for (const path of ['src/a.test.ts', 'a.spec.tsx', 'lib\\b.test.mjs', 'x/y.SPEC.js']) {
       expect(isTestPath(path)).toBe(true);
     }
-    for (const path of ['src/a.ts', 'src/test.ts', 'test/helpers.ts', 'a.acceptance.ts', 'a.test.md']) {
+    for (const path of [
+      'src/a.ts',
+      'src/test.ts',
+      'test/helpers.ts',
+      'a.acceptance.ts',
+      'a.test.md',
+    ]) {
       expect(isTestPath(path)).toBe(false);
     }
   });

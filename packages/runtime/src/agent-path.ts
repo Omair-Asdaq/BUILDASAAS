@@ -509,20 +509,15 @@ export function renderLessons(
 ): string | undefined {
   const clip = (text: string): string =>
     text.length > LESSON_MAX_CHARS ? `${text.slice(0, LESSON_MAX_CHARS)}…` : text;
-  const lessons = context.items
-    .filter((entry) => relevanceOf(task, entry.item) > 0)
-    .slice(0, LESSONS_MAX)
-    .map(
-      (entry) =>
-        `- ${clip(entry.item.statement)} (${entry.item.provenance.verificationStatus}; from ${entry.item.provenance.source})`,
-    );
-  const failed = context.negativeKnowledge
-    .filter((entry) => relevanceOf(task, entry.item) > 0)
-    .slice(0, NEGATIVE_MAX)
-    .map(
-      (entry) =>
-        `- ${clip(entry.item.statement)}${entry.item.failure?.rootCause === undefined ? '' : ` — why it failed: ${clip(entry.item.failure.rootCause)}`}`,
-    );
+  const selected = selectLessons(context, task);
+  const lessons = selected.lessons.map(
+    (entry) =>
+      `- ${clip(entry.item.statement)} (${entry.item.provenance.verificationStatus}; from ${entry.item.provenance.source})`,
+  );
+  const failed = selected.failed.map(
+    (entry) =>
+      `- ${clip(entry.item.statement)}${entry.item.failure?.rootCause === undefined ? '' : ` — why it failed: ${clip(entry.item.failure.rootCause)}`}`,
+  );
   if (lessons.length === 0 && failed.length === 0) {
     return undefined;
   }
@@ -534,6 +529,25 @@ export function renderLessons(
     ...(failed.length === 0 ? [] : ['Approaches that failed before:', ...failed]),
     fence,
   ].join('\n');
+}
+
+/**
+ * The items `renderLessons` shows for a task — the relevant lessons and failed approaches, bounded. Kept
+ * apart so the path can tell memory which items it actually showed: feedback that names nothing reinforces
+ * nothing, and every served lesson then decayed alike whether the run it informed passed or failed.
+ */
+export function selectLessons(
+  context: RetrievalContext,
+  task: string,
+): { lessons: RetrievalContext['items']; failed: RetrievalContext['negativeKnowledge'] } {
+  return {
+    lessons: context.items
+      .filter((entry) => relevanceOf(task, entry.item) > 0)
+      .slice(0, LESSONS_MAX),
+    failed: context.negativeKnowledge
+      .filter((entry) => relevanceOf(task, entry.item) > 0)
+      .slice(0, NEGATIVE_MAX),
+  };
 }
 
 /** The planner's prompt. Exported so the benchmark's reduced path (A and B) asks the very same thing. */
@@ -722,6 +736,8 @@ interface Session {
   accepted: boolean;
   /** The lessons memory served this run (rendered), `null` when none; absent until retrieved. */
   lessons?: string | null;
+  /** The ids of the knowledge items shown in `lessons`, so feedback names what the run used. */
+  lessonIds?: readonly string[];
   /** What the QA specialist did this run; absent until it ran. */
   qaNote?: string;
 }
@@ -973,9 +989,11 @@ export class FileWorkspace implements WorkspacePort {
   private walk(dir: string, found: string[]): void {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const child = join(dir, entry.name);
-      if (entry.isDirectory() && entry.name === 'node_modules') {
-        // Installed packages, not the candidate's work: kept out of the reviewer's diff and the
-        // baseline. The coder cannot write here (`isProtectedPath`), so nothing of its own is hidden.
+      if (entry.isDirectory() && (entry.name === 'node_modules' || entry.name === '.git')) {
+        // Installed packages and version-control internals, not the candidate's work: kept out of the
+        // reviewer's diff, the baseline and every prompt's repository context. `.git` was walked until
+        // 2026-10-19, so a workspace that was a git checkout spent its context budget on object files.
+        // The coder cannot write either (`isProtectedPath`), so nothing of its own is hidden.
         continue;
       }
       if (entry.isDirectory()) {
@@ -1274,6 +1292,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       return undefined;
     }
     let rendered: string | undefined;
+    let ids: string[] = [];
     try {
       const context = await deps.memory.retrieve({
         task: deps.spec,
@@ -1283,19 +1302,26 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         maxChars: 4000,
       });
       rendered = renderLessons(context, deps.spec, repositoryFence);
+      const shown = selectLessons(context, deps.spec);
+      ids = [...shown.lessons, ...shown.failed].map((entry) => entry.item.id);
     } catch {
       rendered = undefined;
     }
     if (session !== undefined) {
       session.lessons = rendered ?? null;
+      session.lessonIds = ids;
     }
     return rendered;
   };
 
-  /** Tells memory whether the lessons it served preceded a success (§3.10); never fails the stage. */
-  const reportToMemory = async (success: boolean): Promise<void> => {
+  /**
+   * Tells memory whether the lessons it served preceded a success (§3.10), naming the items the run was
+   * shown, so those are reinforced or weakened and the rest of the retrieval merely decays. Never fails
+   * the stage.
+   */
+  const reportToMemory = async (success: boolean, session: Session): Promise<void> => {
     try {
-      await deps.memory?.feedback([], { success });
+      await deps.memory?.feedback(session.lessonIds ?? [], { success });
     } catch {
       // Memory is advisory everywhere.
     }
@@ -1442,7 +1468,10 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
    * One attempt's reply, parsed. A reply that holds no candidate (truncated, empty, unparseable) throws
    * a `StageOutcome` here, before anything is written.
    */
-  const draftCandidate = async (session: Session, findings: readonly string[]): Promise<Candidate> => {
+  const draftCandidate = async (
+    session: Session,
+    findings: readonly string[],
+  ): Promise<Candidate> => {
     const lessons = await lessonsFor(session);
     const completion = await deps.coder.model.complete({
       tier: deps.coder.tier,
@@ -1657,7 +1686,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         session.verdict = verdict;
 
         if (evidence.passed && verdict !== null && verdict.accepted && verdict.independent) {
-          await reportToMemory(true);
+          await reportToMemory(true, session);
           context.span.setAttribute('agent_path.attempt', attempt);
           context.span.setAttribute('agent_path.reviewer_family', verdict.family);
           return {
@@ -1670,7 +1699,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         await recordFailure(candidate, evidence, verdict);
       }
 
-      await reportToMemory(false);
+      await reportToMemory(false, session);
       // The operation names what approving actually does — accept the last candidate although it did
       // not pass — never a summary that reads as the opposite (Lies-in-the-Loop). Declining leaves the
       // run unresolved.

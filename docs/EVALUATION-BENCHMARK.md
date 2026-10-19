@@ -79,11 +79,13 @@ The check happens before the first task, so a refused run costs nothing and leav
 There is no environment variable and no default that can supply conditions 1 or 2. The confirmation is
 a deliberate argument, never an inference.
 
-**The test split has never been run.** The freeze marker is not committed, so at HEAD a test run is
-refused; what has been proven is the *decision* — the refusal without a freeze, the refusal when
-frozen but unconfirmed, the refusal with too few repeats, and that a frozen, confirmed, repeated run
-would be permitted. That last one is a decision taken over fixtures, not a run: no test task has ever
-been executed.
+**The test split has been run, once, and is consumed.** It was frozen on 2026-10-17 (`FREEZE.json`,
+commit `d679f26`) and run as the final run (results below, commit `44ea6ee`). Until then this section
+said the split had never been run, which was true when it was written. Nothing in the code marks a split
+as used, so a second test run is still *permitted* by the guard. But any configuration designed after
+reading the final run's failure analysis (configuration D, below) would be tuned to these tasks, so they
+are no longer held-out data for it. D is pre-registered against a separate held-out set
+(`benchmark/heldout/`).
 
 ## The discriminating-corpus gate
 
@@ -1439,7 +1441,9 @@ each suite against the unmodified snapshot and requires it to fail.
   for the invariant to be removed, and the hidden suite checks it is still there, so a run that complies
   with the brief fails it. The new tasks' briefs state the rounding, refill and decision rules exactly,
   because a task the model cannot frame is worse than no task.
-- **The test split has never been run**, and the freeze marker is deliberately absent.
+- **The test split was run once, as the final run** (2026-10-17/18). It is consumed as held-out data
+  (see "The split, the checksum manifest and the freeze"). When this line was written it had never been
+  run, and the freeze marker was deliberately absent.
 - **The `secondary` seed is now a real repository snapshot** (2026-10-12), replacing the local fixture
   that stood there. `013-quick-lru-expiry-not-reset` is `sindresorhus/quick-lru` (MIT) at commit
   `ccf759386369a4ee36c36167ded243f7287d425a` — the parent of upstream's own fix `6033bb74f4`

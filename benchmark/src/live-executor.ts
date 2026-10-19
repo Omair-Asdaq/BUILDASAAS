@@ -76,6 +76,15 @@ export const LIVE_PROMPT_VERSIONS = [
 ] as const;
 
 /**
+ * The reduced path's prompt label for a runtime prompt version: `agent-path/plan@4` is
+ * `benchmark/reduced-plan@4`. Derived, never typed: the labels were hand-copied strings, so a runtime
+ * prompt change would have left A and B labelled with a version that no longer ran.
+ */
+export function reducedPromptVersion(version: string): string {
+  return `benchmark/reduced-${version.slice(version.indexOf('/') + 1)}`;
+}
+
+/**
  * The image this repository builds from `benchmark/acceptance/`, and the one a hidden acceptance suite
  * runs in unless `LIVE_ACCEPTANCE_IMAGE` names another.
  *
@@ -838,7 +847,7 @@ async function runReducedPath(deps: {
   const plan = await deps.coder.complete({
     tier: 'L',
     temperature: 0,
-    promptVersion: 'benchmark/reduced-plan@4',
+    promptVersion: reducedPromptVersion(AGENT_PATH_PROMPT_VERSIONS.plan),
     prompt: agentPathPlanPrompt(deps.spec, files, fenceId),
   });
   deps.stageWallClockMs.plan = deps.now() - planStarted;
@@ -851,7 +860,7 @@ async function runReducedPath(deps: {
   const coded = await deps.coder.complete({
     tier: 'L',
     temperature: 0,
-    promptVersion: 'benchmark/reduced-code@5',
+    promptVersion: reducedPromptVersion(AGENT_PATH_PROMPT_VERSIONS.code),
     // The instruction asks for a JSON object and nothing else — which is what the provider's JSON mode
     // enforces, and what the prompt's own word "JSON" is there for.
     responseFormat: { type: 'json_object' },

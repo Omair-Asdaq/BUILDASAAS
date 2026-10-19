@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
 import { routeKey } from '@buildasaas/model-gateway';
+import { AGENT_PATH_PROMPT_VERSIONS } from '@buildasaas/runtime';
 import type { HttpResponse, Transport } from '@buildasaas/model-gateway';
 import type { SandboxRunRequest, SandboxRunResult, SandboxRunner } from '@buildasaas/sandbox';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -22,6 +23,7 @@ import {
   liveRunParts,
   loadLiveRun,
   needsReviewerRoute,
+  reducedPromptVersion,
   retryHostLaunchFailures,
   runBudget,
   scoreDirFor,
@@ -221,6 +223,13 @@ async function run(
     split: 'dev',
   });
 }
+
+describe('the reduced path names the prompt version that ran', () => {
+  it('derives A and B’s labels from the runtime, unchanged from the hand-copied ones they replace', () => {
+    expect(reducedPromptVersion(AGENT_PATH_PROMPT_VERSIONS.plan)).toBe('benchmark/reduced-plan@4');
+    expect(reducedPromptVersion(AGENT_PATH_PROMPT_VERSIONS.code)).toBe('benchmark/reduced-code@5');
+  });
+});
 
 describe('configuration maps to stages, never beyond them', () => {
   it('runs plan and code for A, adds test for B, and the full path for C', () => {
