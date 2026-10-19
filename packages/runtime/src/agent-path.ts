@@ -931,12 +931,7 @@ function failingChecks(evidence: TestEvidence, maxChars: number): string[] {
     evidence.detail,
     ...evidence.checks
       .filter((check) => check.status !== 'passed')
-      .map((check) => {
-        const detail = check.detail.trim();
-        const bounded =
-          detail.length > maxChars ? `${detail.slice(0, maxChars)}… (truncated)` : detail;
-        return `${check.name} ${check.status}: ${bounded}`;
-      }),
+      .map((check) => `${check.name} ${check.status}: ${clipText(check.detail, maxChars)}`),
   ];
 }
 
