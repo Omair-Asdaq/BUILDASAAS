@@ -27,6 +27,7 @@ import { lintCorpus } from './lint.js';
 import { loadTasks } from './manifest.js';
 import { cleanOut } from './housekeeping.js';
 import { computeMetrics } from './metrics.js';
+import { fitFromRecords } from './outcomes.js';
 import { PASS_LEDGER_FILE, passPreflight, readPassLedger, writePassLedger } from './pass-budget.js';
 import { summarize } from './reporter.js';
 import { computeSplit, verifySplit } from './split.js';
@@ -448,6 +449,21 @@ export async function runHarnessSelfTest(options: SelfTestOptions): Promise<Self
       'a held-out record is refused by the training guard even when it says it is dev',
       fedBack !== null && fedBack.includes('held-out'),
       fedBack ?? 'not refused',
+    );
+    // The guard comes first, so the refusal names the held-out task rather than a missing outcome record.
+    const fitted =
+      firstHeldout === undefined
+        ? 'no held-out task'
+        : refusal(() =>
+            fitFromRecords(
+              [record({ taskId: firstHeldout.manifest.id, taskSet: firstHeldout.manifest.set, split: 'dev' })],
+              recordedSplit,
+            ),
+          );
+    add(
+      'a learned router is never fitted on a held-out record (outcomes --fit)',
+      fitted !== null && fitted.includes('held-out'),
+      fitted ?? 'not refused',
     );
 
     // 11-13. the metrics
