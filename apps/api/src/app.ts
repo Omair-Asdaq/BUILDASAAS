@@ -14,6 +14,7 @@ import {
   SetKillSwitchBodySchema,
 } from '@buildasaas/contracts';
 import type { StageSpecSchema } from '@buildasaas/contracts';
+import { analyzeFailures } from '@buildasaas/memory';
 import type { ChainedEvent } from '@buildasaas/memory';
 import { describeError } from '@buildasaas/observability';
 import type { RunRequest, StageSpec } from '@buildasaas/runtime';
@@ -198,6 +199,16 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
   app.get('/api/governance/patterns', async (c) => {
     const decided = await deps.approvals.listDecided(1000);
     return c.json({ decisionsRead: decided.length, patterns: approvalPatterns(decided) });
+  });
+
+  // Regression intelligence, as analysis only: where one project's recorded failures cluster, by file and
+  // by check. It reports; it never runs a test, changes a check or blocks a change.
+  app.get('/api/knowledge/regressions', async (c) => {
+    const projectId = (c.req.query('projectId') ?? '').trim();
+    if (projectId === '') {
+      return c.json({ error: 'projectId is required: failures are recorded per project' }, 400);
+    }
+    return c.json({ projectId, ...analyzeFailures(await deps.knowledge.scopedItems(projectId)) });
   });
 
   app.get('/api/approvals', async (c) => {

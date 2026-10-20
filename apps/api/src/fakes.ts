@@ -5,6 +5,7 @@ import type {
   ChainedEvent,
   DecideApprovalInput,
   KillSwitchRecord,
+  KnowledgeItem,
   ListAlertsFilter,
   ListRunsFilter,
   RunRecord,
@@ -26,6 +27,7 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink {
   readonly approvalRecords = new Map<string, ApprovalRecord>();
   readonly switches: KillSwitchRecord[] = [];
   readonly acks = new Map<number, { by: string; at: string }>();
+  readonly knowledgeItems: KnowledgeItem[] = [];
 
   // RunReader
   list(filter: ListRunsFilter = {}): Promise<RunRecord[]> {
@@ -225,6 +227,18 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink {
       alerts: {
         list: (filter) => this.listAlerts(filter),
         ack: (seq, actor, audit) => this.ack(seq, actor, audit),
+      },
+      // The store's scope rule: shared layers always, project layers only for the asked-for project.
+      knowledge: {
+        scopedItems: (projectId) =>
+          Promise.resolve(
+            this.knowledgeItems.filter(
+              (item) =>
+                item.layer === 'global' ||
+                item.layer === 'external' ||
+                (projectId !== undefined && item.projectId === projectId),
+            ),
+          ),
       },
     };
   }

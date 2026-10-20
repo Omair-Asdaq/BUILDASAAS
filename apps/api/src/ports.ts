@@ -5,6 +5,7 @@ import type {
   ChainedEvent,
   DecideApprovalInput,
   KillSwitchRecord,
+  KnowledgeItem,
   ListAlertsFilter,
   ListRunsFilter,
   RunRecord,
@@ -72,6 +73,11 @@ export interface AlertInbox {
   ack(seq: number, actor: string, audit: (outcome: AckOutcome) => AuditEntry): Promise<AckOutcome>;
 }
 
+/** The knowledge the API reads for analysis: the shared layers, plus one project's own (R62). */
+export interface KnowledgeReader {
+  scopedItems(projectId?: string): Promise<KnowledgeItem[]>;
+}
+
 export interface ApiDeps {
   runs: RunReader;
   startRun: RunStarter;
@@ -80,6 +86,7 @@ export interface ApiDeps {
   approvals: ApprovalInbox;
   killSwitch: KillSwitchControl;
   alerts: AlertInbox;
+  knowledge: KnowledgeReader;
   /** Liveness of what the API depends on; `false` turns `/api/health` into a 503. */
   ready?: () => Promise<boolean>;
 }

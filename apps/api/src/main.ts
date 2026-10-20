@@ -9,6 +9,7 @@ import {
   PostgresApprovalStore,
   PostgresEventLog,
   PostgresKillSwitchStore,
+  PostgresKnowledgeStore,
   PostgresRunStore,
   createPool,
   loadDatabaseUrl,
@@ -57,6 +58,7 @@ export async function bootstrapApi(env: NodeJS.ProcessEnv = process.env): Promis
         approvals: new PostgresApprovalStore(pool),
         killSwitch: new PostgresKillSwitchStore(pool),
         alerts: new PostgresAlertStore(pool),
+        knowledge: new PostgresKnowledgeStore(pool),
         ready: async () => {
           await pool.query('SELECT 1');
           return true;

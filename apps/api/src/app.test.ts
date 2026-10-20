@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import type { ApprovalRecord } from '@buildasaas/approvals';
+import type { KnowledgeItem } from '@buildasaas/memory';
 import { ApprovalSchema, RunListSchema, RunSchema } from '@buildasaas/contracts';
 
 import { createApp } from './app.js';
@@ -251,5 +252,53 @@ describe('stream', () => {
 
   it('refuses a malformed resume point', async () => {
     expect((await app.request(`/api/stream?token=${TOKEN}&since=abc`)).status).toBe(400);
+  });
+});
+
+describe('regression intelligence', () => {
+  function failure(id: string, projectId: string, files: string[], tests: string[]): KnowledgeItem {
+    return {
+      id,
+      layer: 'project',
+      status: 'project_knowledge',
+      statement: `revision rejected for 'run-1': ${id}`,
+      topic: 'agent-path/revision',
+      scope: 'project',
+      confidence: 0.4,
+      projectId,
+      provenance: { source: 'agent-path:family-a', date: '2026-10-20T00:00:00.000Z', projectId, files, tests, verificationStatus: 'unverified' },
+      tags: [],
+      retrievalScore: 0,
+      createdAt: '2026-10-20T00:00:00.000Z',
+      lastVerifiedAt: null,
+      supersededBy: null,
+      deprecated: false,
+      stale: false,
+      contentHash: id,
+      evidence: [],
+      failure: { problem: 'p', attempt: 'a', result: 'r', rootCause: 'c', conditions: 'k', alternativeThatWorked: null, evidence: [] },
+      decision: null,
+    };
+  }
+
+  it('reports where one project’s failures cluster, and only that project’s', async () => {
+    plane.knowledgeItems.push(
+      failure('f1', 'p1', ['src/cart.ts'], ['cart.test']),
+      failure('f2', 'p1', ['src/cart.ts'], ['cart.test']),
+      failure('f3', 'p2', ['src/cart.ts'], ['cart.test']),
+    );
+    expect((await app.request('/api/knowledge/regressions?projectId=p1')).status).toBe(401);
+    const response = await app.request('/api/knowledge/regressions?projectId=p1', { headers: auth });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { projectId: string; failuresRead: number; recommendations: { path: string; tests: string[] }[] };
+    expect(body.projectId).toBe('p1');
+    expect(body.failuresRead).toBe(2);
+    expect(body.recommendations).toEqual([expect.objectContaining({ path: 'src/cart.ts', tests: ['cart.test'] })]);
+  });
+
+  it('refuses a request that names no project: failures are recorded per project', async () => {
+    const response = await app.request('/api/knowledge/regressions', { headers: auth });
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as { error: string }).error).toMatch(/projectId is required/);
   });
 });
