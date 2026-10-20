@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,7 +17,7 @@ import type {
   PathModel,
 } from '@buildasaas/runtime';
 import type { SandboxRunRequest, SandboxRunResult, SandboxRunner } from '@buildasaas/sandbox';
-import { StageOutcome } from '@buildasaas/runtime';
+import { ROUTER_V1, StageOutcome } from '@buildasaas/runtime';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import type { ScopeResolver } from './adopted-scope.js';
@@ -309,6 +309,50 @@ describe('agent-path worker configuration', () => {
     );
   });
 
+  it('takes the fixed path unless AGENT_PATH_ORCHESTRATION is adaptive, routing then by router@1 or a named rules file', () => {
+    const base = {
+      AGENT_PATH_ROOT: '.',
+      AGENT_PATH_IMAGE: 'node:20',
+      AGENT_PATH_CHECKS: '[{"name":"build","command":["pnpm","build"]}]',
+      AGENT_PATH_CODER_FAMILY: 'a',
+      AGENT_PATH_REVIEWER_FAMILY: 'b',
+    };
+    expect(loadAgentPathWorkerConfig(base)?.adaptive).toBeUndefined();
+    expect(
+      loadAgentPathWorkerConfig({ ...base, AGENT_PATH_ORCHESTRATION: 'fixed' })?.adaptive,
+    ).toBeUndefined();
+    expect(
+      loadAgentPathWorkerConfig({ ...base, AGENT_PATH_ORCHESTRATION: 'adaptive' })?.adaptive
+        ?.router,
+    ).toEqual(ROUTER_V1);
+
+    const rules = join(root(), 'rules.json');
+    writeFileSync(rules, JSON.stringify({ ...ROUTER_V1, version: 'router@ops' }), 'utf8');
+    expect(
+      loadAgentPathWorkerConfig({
+        ...base,
+        AGENT_PATH_ORCHESTRATION: 'adaptive',
+        AGENT_PATH_ROUTER_RULES: rules,
+      })?.adaptive?.router.version,
+    ).toBe('router@ops');
+
+    expect(() => loadAgentPathWorkerConfig({ ...base, AGENT_PATH_ORCHESTRATION: 'smart' })).toThrow(
+      /AGENT_PATH_ORCHESTRATION must be fixed or adaptive/,
+    );
+    expect(() => loadAgentPathWorkerConfig({ ...base, AGENT_PATH_ROUTER_RULES: rules })).toThrow(
+      /AGENT_PATH_ORCHESTRATION is not adaptive/,
+    );
+    const incomplete = join(root(), 'incomplete.json');
+    writeFileSync(incomplete, JSON.stringify({ version: 'router@half' }), 'utf8');
+    expect(() =>
+      loadAgentPathWorkerConfig({
+        ...base,
+        AGENT_PATH_ORCHESTRATION: 'adaptive',
+        AGENT_PATH_ROUTER_RULES: incomplete,
+      }),
+    ).toThrow(/router rules/);
+  });
+
   it('refuses a revision bound below 1', () => {
     expect(() =>
       loadAgentPathWorkerConfig({
@@ -361,6 +405,26 @@ describe('a run through the wired stages', () => {
     );
     expect(existsSync(written)).toBe(true);
     expect(readFileSync(written, 'utf8')).toBe('first');
+  });
+
+  it('routes a run under configuration D: a typed plan, and a small task accepted on its checks unreviewed', async () => {
+    const coder = new FakeModel((prompt) =>
+      prompt.includes('Decompose') ? '1. do the thing' : patch('first'),
+    );
+    const reviewer = new FakeModel(() => JSON.stringify({ accepted: true, findings: [] }));
+    const handlers = createAgentPathHandlers(
+      config({ adaptive: { router: ROUTER_V1 } }),
+      ports({
+        coder: { family: 'family-a', tier: 'L', model: coder },
+        reviewer: { family: 'family-b', tier: 'L', model: reviewer },
+      }),
+    );
+    await handlers.plan.run(context('run-d'));
+    // The planner was asked for a typed plan, which the fixed path never asks for.
+    expect(coder.prompts[0]).toContain('"filesToChange"');
+    await handlers.code.run(context('run-d'));
+    // router@1 sends a small, plain task to `direct`: green checks accept it, and no reviewer is called.
+    expect(reviewer.prompts).toHaveLength(0);
   });
 
   it('keeps two runs’ workspaces apart', async () => {

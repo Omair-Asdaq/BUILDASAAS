@@ -206,7 +206,8 @@ three are.
   reason when it is stuck. On `reviewed`, the reviewer first critiques the plan against the brief and the
   repository's rules (`agentPathPlanCritiquePrompt`). With `context: 'adaptive'`, each stage sees the files the
   task reaches rather than every file. With `typedPlan`, the plan is a versioned artifact that a lost session
-  resumes from. The worker sets none of these, so production runs the fixed path described above. See
+  resumes from. The worker runs the fixed path described above unless `AGENT_PATH_ORCHESTRATION=adaptive`,
+  which gives it all three, routed by router@1 or by the rules file `AGENT_PATH_ROUTER_RULES` names. See
   `docs/adr/0016-adaptive-orchestration.md`.
 
 The four ports are injected — model, workspace, sandbox runner, acceptance — so the path is testable

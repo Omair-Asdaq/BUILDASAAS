@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import { MemoryGovernor, PostgresKnowledgeStore } from '@buildasaas/memory';
@@ -26,9 +26,11 @@ import { isEgressAllowed } from '@buildasaas/sandbox';
 import type { DockerRunnerConfig, SandboxRunner } from '@buildasaas/sandbox';
 import {
   FileWorkspace,
+  ROUTER_V1,
   StageOutcome,
   buildAgentPath,
   checkFailureReason,
+  parseRouterRules,
 } from '@buildasaas/runtime';
 import type {
   AcceptancePort,
@@ -40,6 +42,7 @@ import type {
   EventSink,
   PathModel,
   PathModelSlot,
+  RouterRules,
   StageContext,
   StageHandler,
 } from '@buildasaas/runtime';
@@ -86,6 +89,11 @@ export interface AgentPathWorkerConfig {
   maxTokens?: number;
   coderFamily: string;
   reviewerFamily: string;
+  /**
+   * Configuration D (`AGENT_PATH_ORCHESTRATION=adaptive`, ADR 0016): each run is routed by these rules, sees
+   * the context its task points at, and plans in a typed artifact. Absent, every run takes the fixed path.
+   */
+  adaptive?: { router: RouterRules };
 }
 
 export interface AgentPathPorts {
@@ -438,7 +446,42 @@ export function loadAgentPathWorkerConfig(
     // Declared configuration, never inferred from the provider, the base URL or the model name.
     coderFamily: required(env, 'AGENT_PATH_CODER_FAMILY'),
     reviewerFamily: required(env, 'AGENT_PATH_REVIEWER_FAMILY'),
+    ...loadAdaptive(env),
   };
+}
+
+/**
+ * `AGENT_PATH_ORCHESTRATION`: unset or `fixed` is the fixed path every run has always taken; `adaptive` is
+ * configuration D. Its rules are `AGENT_PATH_ROUTER_RULES` when that names a rules file, read whole and
+ * refused when incomplete, and router@1 (the rules D is pre-registered with) when it does not. Anything else
+ * is refused at boot, as is a rules file for a worker that does not route.
+ */
+function loadAdaptive(env: NodeJS.ProcessEnv): Pick<AgentPathWorkerConfig, 'adaptive'> {
+  const mode = (env.AGENT_PATH_ORCHESTRATION ?? '').trim();
+  const rulesPath = (env.AGENT_PATH_ROUTER_RULES ?? '').trim();
+  if (mode === '' || mode === 'fixed') {
+    if (rulesPath !== '') {
+      throw new Error(
+        'AGENT_PATH_ROUTER_RULES is set but AGENT_PATH_ORCHESTRATION is not adaptive',
+      );
+    }
+    return {};
+  }
+  if (mode !== 'adaptive') {
+    throw new Error(`AGENT_PATH_ORCHESTRATION must be fixed or adaptive (got '${mode}')`);
+  }
+  if (rulesPath === '') {
+    return { adaptive: { router: ROUTER_V1 } };
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(rulesPath, 'utf8'));
+  } catch (error) {
+    throw new Error(
+      `AGENT_PATH_ROUTER_RULES: ${rulesPath} is not a readable JSON file (${error instanceof Error ? error.message : String(error)})`,
+    );
+  }
+  return { adaptive: { router: parseRouterRules(raw) } };
 }
 
 /** How much of the readable (sanitized) run id is kept ahead of its digest. */
@@ -553,6 +596,15 @@ export function createAgentPathHandlers(
         ...(config.egressAllowlist.length === 0 ? {} : { egressAllowlist: config.egressAllowlist }),
         ...(config.install === undefined ? {} : { install: config.install }),
         maxRevisions: config.maxRevisions,
+        // Configuration D: routed, with the context the task points at and a typed plan (ADR 0016).
+        ...(config.adaptive === undefined
+          ? {}
+          : {
+              orchestration: 'adaptive' as const,
+              router: config.adaptive.router,
+              context: 'adaptive' as const,
+              typedPlan: true,
+            }),
       },
       runId,
       actor: `agent-path:${runId}`,

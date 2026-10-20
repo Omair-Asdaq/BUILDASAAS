@@ -63,9 +63,10 @@ config that defaults off, so the worker and the benchmark run the same code. A, 
   this trade-off rather than hiding it.
 - Every decision D makes is in its trace and its outcome record. A worse result can therefore be traced to
   a route, an escalation or a stop, rather than only to "C lost".
-- Production is unchanged. The worker passes none of the adaptive settings, so its runs take the fixed path.
-  Wiring `AGENT_PATH_ORCHESTRATION`, the router rules file, and an artifact store on the event log is follow-up
-  work.
+- Production is unchanged unless an operator opts in. The worker takes the fixed path unless
+  `AGENT_PATH_ORCHESTRATION=adaptive`, which gives it D as pre-registered: router@1, or the rules file
+  `AGENT_PATH_ROUTER_RULES` names, plus adaptive context and typed plans. An artifact store on the event log
+  (so a worker restart resumes a run's plan) and a durable outcome event are follow-up work.
 - Whether any of this helps is an empirical question with a pre-registered answer. On the held-out set H, the
   criteria are D − A ≥ −3 pp at no more cost per success than C on the standard set, and D − A ≥ +10 pp with a
   bootstrap lower bound above zero on the hard set. That run has not happened, so this ADR claims no result.
