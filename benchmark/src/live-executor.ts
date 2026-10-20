@@ -1333,6 +1333,21 @@ export function pathSummary(report: PathReport): PathSummary {
     escalations: routed?.escalations.length ?? 0,
     anomalies: routed?.anomalies.length ?? 0,
     stopReason: routed?.stopReason ?? null,
+    routeReasons: routed?.decision.reasons ?? [],
+    profile:
+      routed === null
+        ? null
+        : {
+            fileCount: routed.profile.fileCount,
+            lines: routed.profile.lines,
+            impactSize: routed.profile.impactSize,
+            interfacesTouched: routed.profile.interfacesTouched,
+            hasVisibleTests: routed.profile.hasVisibleTests,
+            riskFlags: routed.profile.riskFlags,
+            ambiguity: routed.profile.ambiguity,
+          },
+    escalationTrail: (routed?.escalations ?? []).map(({ from, to, trigger, attempt }) => ({ from, to, trigger, attempt })),
+    planCritique: routed?.planCritique ?? null,
   };
 }
 

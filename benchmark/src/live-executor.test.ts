@@ -1642,6 +1642,10 @@ describe('configuration D runs the adaptive agent path', () => {
       reviewed: true,
       escalations: 0,
       stopReason: null,
+      // Why, not only where: the fixture repository has no tests of its own.
+      routeReasons: [expect.stringMatching(/no tests of its own/)],
+      profile: expect.objectContaining({ hasVisibleTests: false, riskFlags: [] }),
+      escalationTrail: [],
     });
     const c = await run(options(), task, configuration('C'));
     expect(c.path).toMatchObject({
@@ -1649,6 +1653,10 @@ describe('configuration D runs the adaptive agent path', () => {
       strategy: null,
       contextPolicy: 'fixed',
       reviewed: true,
+      routeReasons: [],
+      profile: null,
+      escalationTrail: [],
+      planCritique: null,
     });
     expect(d.promptHash).not.toBe(c.promptHash);
     expect(d.policyHash).not.toBe(c.policyHash);

@@ -303,6 +303,25 @@ export interface PathSummary {
   escalations: number;
   anomalies: number;
   stopReason: string | null;
+  /**
+   * Why the router chose `strategy`, in its own words (`risk: …`, `ambiguity 3 >= 3 — reviewed`); empty on the
+   * fixed path. Without it a record says where a run went and not why, and the reason is in no other file.
+   */
+  routeReasons: readonly string[];
+  /** The task as the router saw it when it routed (size, impact, tests, risk, ambiguity); `null` on the fixed path. */
+  profile: {
+    fileCount: number;
+    lines: number;
+    impactSize: number;
+    interfacesTouched: number;
+    hasVisibleTests: boolean;
+    riskFlags: readonly string[];
+    ambiguity: number;
+  } | null;
+  /** Each climb up the ladder, in order: from, to, what triggered it, and at which attempt (0 is the plan). */
+  escalationTrail: readonly { from: string; to: string; trigger: string; attempt: number }[];
+  /** The plan critique's blocking findings and whether they sent the plan back; `null` when none ran. */
+  planCritique: { blocking: number; revised: boolean } | null;
 }
 
 /**
