@@ -448,6 +448,9 @@ describe('the revision loop', () => {
     expect(items).toHaveLength(2);
     expect(items[0]?.failure?.rootCause).toBeDefined();
     expect(items[0]?.provenance.source).toBe('agent-path:family-a');
+    // What the rejected candidate touched and failed, for grouping failures by file and by test.
+    expect(items[0]?.provenance.files).toEqual(['src/a.ts']);
+    expect(items[0]?.provenance.tests).toEqual(['acceptance:export']);
 
     expect(approvals.raised).toHaveLength(1);
     expect(approvals.raised[0]?.gateKey).toBe('agent_path.revision_exhausted');

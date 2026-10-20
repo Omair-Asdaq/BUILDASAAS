@@ -1651,6 +1651,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       return;
     }
     const statement = `revision rejected for '${deps.runId}': ${candidate.summary}`.slice(0, 500);
+    const failing = evidence.checks.filter((check) => check.status !== 'passed');
     const observation: Observation = {
       kind: 'failure',
       statement,
@@ -1662,6 +1663,10 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         source: `agent-path:${deps.coder.family}`,
         date: isoTimestamp(now),
         ...(deps.projectId === undefined ? {} : { projectId: deps.projectId }),
+        // What the rejected candidate touched and what it failed, so failures can be grouped by file and
+        // by test (`analyzeFailures`). Provenance only: neither is read by retrieval or shown in a prompt.
+        files: [...new Set(candidate.files.map((file) => file.path))].sort(),
+        tests: [...new Set(failing.map((check) => check.name))].sort(),
         verificationStatus: 'unverified',
       },
       failure: {
@@ -1671,15 +1676,13 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         rootCause: verdict === null ? 'tests did not pass' : verdict.detail,
         conditions: `run ${deps.runId}, attempt within ${String(maxRevisions)} revisions`,
         alternativeThatWorked: null,
-        evidence: evidence.checks
-          .filter((check) => check.status !== 'passed')
-          .map((check) => ({
-            kind: 'test',
-            summary: `${check.name}: ${check.status} — ${check.detail}`.slice(0, 300),
-            provenance: null,
-            trustLabel: 'untrusted' as const,
-            observedAt: isoTimestamp(now),
-          })),
+        evidence: failing.map((check) => ({
+          kind: 'test',
+          summary: `${check.name}: ${check.status} — ${check.detail}`.slice(0, 300),
+          provenance: null,
+          trustLabel: 'untrusted' as const,
+          observedAt: isoTimestamp(now),
+        })),
       },
       at: isoTimestamp(now),
     };
