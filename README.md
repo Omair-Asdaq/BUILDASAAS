@@ -52,6 +52,7 @@ authority over irreversible, sensitive, and budgeted actions.
 | [0013](docs/adr/0013-second-provider-and-family-checked-review.md) | A second provider, family-checked review, and route-scoped caches |
 | [0014](docs/adr/0014-real-provider-gateway.md) | Per-route cost, reasoning tokens, bounded retries, and two wired routes |
 | [0015](docs/adr/0015-adopted-scope.md) | A build adopts an approved research scope, by digest |
+| [0016](docs/adr/0016-adaptive-orchestration.md) | Adaptive orchestration: route each task to the cheapest adequate strategy |
 
 ## At a glance
 
