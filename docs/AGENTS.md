@@ -200,6 +200,14 @@ three are.
   `install` check, so a package that does not exist comes back to the coder as the registry's 404. With
   `AGENT_PATH_INSTALL_ALLOWLIST`, a package the project did not already declare must be on the list, and
   any non-registry source is refused — before anything is fetched. See `docs/POLICY-AND-GOVERNANCE.md` §7.
+- **Orchestration is fixed unless configured (configuration D).** With `orchestration: 'adaptive'` and
+  router rules (`AgentPathConfig.router`), the path profiles the task from its brief and workspace, routes it
+  to `direct`, `checked` or `reviewed`, climbs one rung at a time on evidence, and stops `unresolved` with its
+  reason when it is stuck. On `reviewed`, the reviewer first critiques the plan against the brief and the
+  repository's rules (`agentPathPlanCritiquePrompt`). With `context: 'adaptive'`, each stage sees the files the
+  task reaches rather than every file. With `typedPlan`, the plan is a versioned artifact that a lost session
+  resumes from. The worker sets none of these, so production runs the fixed path described above. See
+  `docs/adr/0016-adaptive-orchestration.md`.
 
 The four ports are injected — model, workspace, sandbox runner, acceptance — so the path is testable
 without a container or a provider. `apps/worker/src/agent-path.ts` wires them into the worker's
