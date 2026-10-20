@@ -49,6 +49,7 @@ import type {
 import type { ModelTier } from '@buildasaas/shared-types';
 
 import type { ScopeResolver } from './adopted-scope.js';
+import { ARTIFACTS_FILE, FileArtifactStore } from './artifact-file.js';
 import { WorkspaceOwnedRunner } from './sandbox-owner.js';
 
 /**
@@ -612,6 +613,10 @@ export function createAgentPathHandlers(
       ...(projectId === undefined ? {} : { projectId }),
       ...(ports.memory === undefined ? {} : { memory: ports.memory }),
       ...(ports.approvals === undefined ? {} : { approvals: ports.approvals }),
+      // D's typed handoffs are recorded beside the workspace, so a run whose session is lost resumes them.
+      ...(config.adaptive === undefined
+        ? {}
+        : { artifacts: new FileArtifactStore(join(runRoot, ARTIFACTS_FILE), runId) }),
     });
     // A worker serves an unbounded number of runs, so the per-run cache is bounded rather than
     // growing for the life of the process. The oldest entry is evicted once the cap is reached; a run

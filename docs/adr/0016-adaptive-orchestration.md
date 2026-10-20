@@ -65,8 +65,12 @@ config that defaults off, so the worker and the benchmark run the same code. A, 
   a route, an escalation or a stop, rather than only to "C lost".
 - Production is unchanged unless an operator opts in. The worker takes the fixed path unless
   `AGENT_PATH_ORCHESTRATION=adaptive`, which gives it D as pre-registered: router@1, or the rules file
-  `AGENT_PATH_ROUTER_RULES` names, plus adaptive context and typed plans. An artifact store on the event log
-  (so a worker restart resumes a run's plan) and a durable outcome event are follow-up work.
+  `AGENT_PATH_ROUTER_RULES` names, plus adaptive context and typed plans.
+- **A D run's artifacts are kept beside its workspace, not on the event log** (`artifacts.jsonl`, outside the
+  workspace directory the candidate and the sandbox can reach). A build artifact carries every file the
+  candidate wrote, with its baseline. The event log is permanent and hash-chained, and the API serves it
+  whole, so it is the wrong place for a product's source. A resume needs the workspace anyway. A restarted
+  worker therefore resumes a run's plan and build from the file. A durable outcome event is follow-up work.
 - Whether any of this helps is an empirical question with a pre-registered answer. On the held-out set H, the
   criteria are D − A ≥ −3 pp at no more cost per success than C on the standard set, and D − A ≥ +10 pp with a
   bootstrap lower bound above zero on the hard set. That run has not happened, so this ADR claims no result.

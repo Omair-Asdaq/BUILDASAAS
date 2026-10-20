@@ -21,6 +21,7 @@ import { ROUTER_V1, StageOutcome } from '@buildasaas/runtime';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import type { ScopeResolver } from './adopted-scope.js';
+import { ARTIFACTS_FILE } from './artifact-file.js';
 
 import {
   AGENT_PATH_STAGES,
@@ -425,6 +426,31 @@ describe('a run through the wired stages', () => {
     await handlers.code.run(context('run-d'));
     // router@1 sends a small, plain task to `direct`: green checks accept it, and no reviewer is called.
     expect(reviewer.prompts).toHaveLength(0);
+  });
+
+  it('resumes a D run’s recorded plan after a restart, and records nothing for a fixed run', async () => {
+    const settings = config({ adaptive: { router: ROUTER_V1 } });
+    const planner = new FakeModel(() => '1. rename the export helper');
+    await createAgentPathHandlers(
+      settings,
+      ports({ coder: { family: 'family-a', tier: 'L', model: planner } }),
+    ).plan.run(context('run-r'));
+    const runRoot = join(settings.root, 'runs', runWorkspaceSegment('run-r'));
+    expect(existsSync(join(runRoot, ARTIFACTS_FILE))).toBe(true);
+
+    // A new set of handlers is a restarted worker: the session is gone, the record beside the workspace is not.
+    const coder = new FakeModel(() => patch('first'));
+    await createAgentPathHandlers(
+      settings,
+      ports({ coder: { family: 'family-a', tier: 'L', model: coder } }),
+    ).code.run(context('run-r'));
+    expect(coder.prompts[0]).toContain('1. rename the export helper');
+
+    const fixed = config();
+    await createAgentPathHandlers(fixed, ports()).plan.run(context('run-f'));
+    expect(existsSync(join(fixed.root, 'runs', runWorkspaceSegment('run-f'), ARTIFACTS_FILE))).toBe(
+      false,
+    );
   });
 
   it('keeps two runs’ workspaces apart', async () => {
