@@ -20,8 +20,12 @@ authorize(actor, action, resource, context) -> PolicyDecision
 | `deny` | blocked; reason recorded |
 | `require_approval` | block on a human gate (the approval gate in `packages/approvals`) before executing |
 
-The decision, its reason, and its context are persisted as a `policy_decision` and an
-`audit_event`.
+In the worker, with `POLICY_DECISIONS=persist`, each decision is written to `policy_decision` with its reason
+and context, in the order made (`apps/worker/src/policy-decisions.ts`). The engine's sink is synchronous, so
+decisions are queued and written behind it; past 10,000 unwritten decisions the oldest are dropped and
+counted, and a failed write is reported and counted. Unset, which is the default, no decision is persisted.
+Until 2026-10-20 this section said every decision was persisted. No production sink was wired, and nothing
+writes an `audit_event` per decision.
 
 ### Decision order (as implemented)
 

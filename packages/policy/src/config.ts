@@ -9,7 +9,7 @@ import type { PolicyEngineOptions } from './engine.js';
  */
 export function loadPolicyEngine(
   env: NodeJS.ProcessEnv = process.env,
-  runtime: Pick<PolicyEngineOptions, 'liveKillSwitches'> = {},
+  runtime: Pick<PolicyEngineOptions, 'liveKillSwitches' | 'sink'> = {},
 ): PolicyEngine {
   const raw = (env.POLICY_ALLOWED_ACTIONS ?? '').trim();
   const allowedActions =

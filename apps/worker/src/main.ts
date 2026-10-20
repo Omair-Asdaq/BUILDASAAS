@@ -16,6 +16,7 @@ import {
   PostgresEffectLedger,
   PostgresEventLog,
   PostgresKillSwitchStore,
+  PostgresPolicyDecisionStore,
   PostgresKnowledgeStore,
   PostgresProvenanceStore,
   PostgresRunStore,
@@ -48,6 +49,7 @@ import { buildProcessor, eventLogAlertSink } from './index.js';
 import { KILL_SWITCH_REFRESH_MS, KillSwitchSnapshot } from './kill-switches.js';
 import { loadStageHandlers } from './handlers.js';
 import { MAINTENANCE_JOB, runScheduledMaintenance, scheduleMaintenance } from './maintenance.js';
+import { loadPolicyDecisionSink } from './policy-decisions.js';
 import { RECONCILE_JOB, runReconciliation, scheduleReconciliation } from './reconcile-job.js';
 import {
   DEPLOYMENT_RECONCILE_JOB,
@@ -109,7 +111,12 @@ export async function bootstrapWorker(
   // The snapshot is attached to the store once the pool exists and refreshed before every run and on
   // a short timer, so an engaged switch stops new stages within seconds.
   const liveSwitches = new KillSwitchSnapshot();
-  const policy = loadPolicyEngine(env, { liveKillSwitches: () => liveSwitches.current() });
+  // With POLICY_DECISIONS=persist every decision is queued here and written once the pool exists.
+  const decisions = loadPolicyDecisionSink(env);
+  const policy = loadPolicyEngine(env, {
+    liveKillSwitches: () => liveSwitches.current(),
+    ...(decisions === undefined ? {} : { sink: decisions }),
+  });
   const deploymentConfig = loadDeploymentConfigIfConfigured(env);
   const agentPathConfig = loadAgentPathWorkerConfig(env);
   const researchConfig = loadResearchConfig(env);
@@ -127,6 +134,11 @@ export async function bootstrapWorker(
   try {
     await runMigrations(pool);
 
+    if (decisions !== undefined) {
+      decisions.attach(new PostgresPolicyDecisionStore(pool));
+      // Before the pool closes (cleanups run newest first), so a decision made last is still written.
+      cleanups.push(() => decisions.flush());
+    }
     liveSwitches.attach(new PostgresKillSwitchStore(pool));
     await liveSwitches.refresh();
     const refreshTimer = setInterval(() => {
