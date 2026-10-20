@@ -59,3 +59,13 @@ run measures; it is **not run**.
 
 The residual, stated and not removed: router@1 was written by the same assistant that wrote the held-out tasks.
 The ordering (tasks committed first, then the rules from dev evidence alone) is what the protocol can enforce.
+
+## A learned router (the `learned-router` ablation)
+
+D's `learned-router` ablation routes by a table fitted from outcomes rather than by these rules. Below each
+table entry's minimum number of runs, the rules still decide. The table is made from a dev pass's results:
+`node benchmark/dist/cli.js outcomes --in <dev results.json>[,...] --fit <table.json>`.
+The command first prints the outcome analysis, one per router. It then writes the table, which
+`LIVE_LEARNED_ROUTER` points the ablation at. It refuses any test-split or held-out record before it reads one.
+Only C and D runs carry outcome records (from `893aeac`), so a pass from before then fits nothing.
+No table has been fitted: the dev passes with outcome records have not been run.
