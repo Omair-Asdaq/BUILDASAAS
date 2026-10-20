@@ -30,6 +30,7 @@ import {
   StageOutcome,
   buildAgentPath,
   checkFailureReason,
+  outcomeRecord,
   parseRouterRules,
 } from '@buildasaas/runtime';
 import type {
@@ -40,6 +41,7 @@ import type {
   Authorizer,
   CheckResult,
   EventSink,
+  OutcomeRecord,
   PathModel,
   PathModelSlot,
   RouterRules,
@@ -121,6 +123,13 @@ export interface AgentPathPorts {
    */
   usage?: EventSink;
   /**
+   * When present, an adaptive run's outcome record (ADR 0016) is appended here as an
+   * `orchestration.outcome` event when its path decides the run: its review stage passes, or a stage
+   * declares it failed or unresolved. A stage the executor retries after that may decide again, so a
+   * run's newest outcome event is its outcome.
+   */
+  outcomes?: EventSink;
+  /**
    * When present, a run whose stages carry `adoptedScope: true` builds from an approved research brief
    * instead of a `spec` param (see `adopted-scope.ts`). Without it such a run is refused.
    */
@@ -129,6 +138,16 @@ export interface AgentPathPorts {
 
 /** The event type of one model call's usage, appended to the run's event log. */
 export const MODEL_USAGE_EVENT = 'model.usage';
+
+/** The event type of an adaptive run's outcome record, appended once its path has decided the run. */
+export const ORCHESTRATION_OUTCOME_EVENT = 'orchestration.outcome';
+
+/**
+ * The runtime's outcome record, with the run it describes (the event log finds a run's events by
+ * `payload.runId`). `stagesRun` names the stages this worker process ran; `correct` and `wallClockMs`
+ * are `null`: production has no hidden judge, and no stage sees the whole run's time.
+ */
+export type OrchestrationOutcomePayload = OutcomeRecord & { runId: string };
 
 export interface ModelUsagePayload {
   runId: string;
@@ -515,6 +534,8 @@ export function createAgentPathHandlers(
   const paths = new Map<string, ReturnType<typeof buildAgentPath>>();
   // The stage each run is in, so a recorded model call says which stage spent it.
   const stages = new Map<string, string>();
+  // The stages each run has run in this process, for its outcome record.
+  const ranStages = new Map<string, string[]>();
   const slotFor = (
     slot: PathModelSlot,
     runId: string,
@@ -627,10 +648,49 @@ export function createAgentPathHandlers(
       if (oldest !== undefined) {
         paths.delete(oldest);
         stages.delete(oldest);
+        ranStages.delete(oldest);
       }
     }
     paths.set(runId, built);
     return built;
+  };
+
+  /**
+   * Appends the run's outcome record once its path has decided. Only an adaptive run has one: the fixed path
+   * profiles nothing, so `outcomeRecord` returns none for it. Recording is observability, like usage: a
+   * failed append is reported on stderr and never changes the stage's own result.
+   */
+  const recordOutcome = async (
+    runId: string,
+    path: ReturnType<typeof buildAgentPath>,
+    outcome: 'succeeded' | 'failed' | 'unresolved',
+    failureCause: string | null,
+  ): Promise<void> => {
+    if (ports.outcomes === undefined) {
+      return;
+    }
+    const record = outcomeRecord(path.report(), {
+      outcome,
+      failureCause,
+      stagesRun: ranStages.get(runId) ?? [],
+      split: 'production',
+      maxRevisions: config.maxRevisions,
+    });
+    if (record === null) {
+      return;
+    }
+    const payload: OrchestrationOutcomePayload = { runId, ...record };
+    try {
+      await ports.outcomes.append({
+        actor: `agent-path:${runId}`,
+        type: ORCHESTRATION_OUTCOME_EVENT,
+        payload,
+      });
+    } catch (error) {
+      console.error(
+        `agent path: could not record the outcome of run ${runId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   };
 
   /** Runs one stage with the run's current stage recorded, so its model calls are attributed to it. */
@@ -640,7 +700,22 @@ export function createAgentPathHandlers(
   ): Promise<{ detail: string }> => {
     stages.set(context.runId, context.stageKey);
     const path = await pathFor(context.runId, context.params);
-    return path.handlers[stage].run(context);
+    ranStages.set(context.runId, [...(ranStages.get(context.runId) ?? []), stage]);
+    let result: { detail: string };
+    try {
+      result = await path.handlers[stage].run(context);
+    } catch (error) {
+      // A declared failure is the path's decision about the run. Any other throw decides nothing: the
+      // executor may retry it, so it is not an outcome.
+      if (error instanceof StageOutcome) {
+        await recordOutcome(context.runId, path, error.outcome, error.message);
+      }
+      throw error;
+    }
+    if (stage === 'review') {
+      await recordOutcome(context.runId, path, 'succeeded', null);
+    }
+    return result;
   };
 
   // Async, so a synchronous failure inside `pathFor` (a missing spec, a bad run id) becomes a rejected

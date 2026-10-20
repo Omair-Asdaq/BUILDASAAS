@@ -88,5 +88,7 @@ reviewer, read from the prompt version, so the record is also the run's log of w
 report is `null`, never 0), so `GET /api/runs/:id/events` carries it and the console's run page sums it by
 stage. Two limits: a call that failed before the provider answered is not in it (the gateway's in-memory
 `InMemoryCostLedger` keeps those attempts, process-wide), and there is no aggregate route across runs yet.
-Phase artifacts have no route: no run kind yet produces artifacts an operator would open; they arrive
+An adaptive run (`AGENT_PATH_ORCHESTRATION=adaptive`) also carries one `orchestration.outcome` event once its
+path decides it: the route, escalations, anomalies, stop reason and end state (ADR 0016). A run's newest such
+event is its outcome. Phase artifacts have no route: no run kind yet produces artifacts an operator would open; they arrive
 with the `product` run kind.

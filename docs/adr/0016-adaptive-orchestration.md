@@ -70,7 +70,11 @@ config that defaults off, so the worker and the benchmark run the same code. A, 
   workspace directory the candidate and the sandbox can reach). A build artifact carries every file the
   candidate wrote, with its baseline. The event log is permanent and hash-chained, and the API serves it
   whole, so it is the wrong place for a product's source. A resume needs the workspace anyway. A restarted
-  worker therefore resumes a run's plan and build from the file. A durable outcome event is follow-up work.
+  worker therefore resumes a run's plan and build from the file.
+- **A D run's outcome is durable.** When the path decides a run, the worker appends its outcome record to the
+  run's event log as an `orchestration.outcome` event. That happens when the review passes, or when a stage
+  declares the run failed or unresolved. A throw that declares nothing decides nothing, and records nothing.
+  Production has no hidden judge, so the record's `correct` is `null`.
 - Whether any of this helps is an empirical question with a pre-registered answer. On the held-out set H, the
   criteria are D − A ≥ −3 pp at no more cost per success than C on the standard set, and D − A ≥ +10 pp with a
   bootstrap lower bound above zero on the hard set. That run has not happened, so this ADR claims no result.

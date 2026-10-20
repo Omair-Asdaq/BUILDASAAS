@@ -382,6 +382,8 @@ function buildAgentPathWiring(
     // Every model call a run makes is recorded on the run's own event log, so its spend outlives the
     // process (the gateway's ledger is in memory and process-wide).
     usage: eventLog,
+    // An adaptive run's outcome record goes on the same log, so the outcome analysis has production runs too.
+    outcomes: eventLog,
     scopes,
   });
 }

@@ -35,6 +35,7 @@ import {
   loadAgentPathWorkerConfig,
   loadReviewModelConfig,
   MODEL_USAGE_EVENT,
+  ORCHESTRATION_OUTCOME_EVENT,
   runWorkspaceSegment,
 } from './agent-path.js';
 import type {
@@ -426,6 +427,77 @@ describe('a run through the wired stages', () => {
     await handlers.code.run(context('run-d'));
     // router@1 sends a small, plain task to `direct`: green checks accept it, and no reviewer is called.
     expect(reviewer.prompts).toHaveLength(0);
+  });
+
+  it('appends a D run’s outcome record when its review passes, and none for a fixed run', async () => {
+    const appended: { type: string; payload: unknown }[] = [];
+    const outcomes = {
+      append: (event: { type: string; payload: unknown }) => {
+        appended.push(event);
+        return Promise.resolve({ seq: appended.length, hash: 'h' });
+      },
+    };
+    const adaptive = createAgentPathHandlers(
+      config({ adaptive: { router: ROUTER_V1 } }),
+      ports({ outcomes }),
+    );
+    for (const stage of AGENT_PATH_STAGES) {
+      await adaptive[stage].run(context('run-o'));
+    }
+    expect(appended).toHaveLength(1);
+    expect(appended[0]?.type).toBe(ORCHESTRATION_OUTCOME_EVENT);
+    expect(appended[0]?.payload).toMatchObject({
+      runId: 'run-o',
+      routerVersion: 'router@1',
+      outcome: 'succeeded',
+      correct: null,
+      failureCause: null,
+      split: 'production',
+      stagesRun: ['plan', 'code', 'test', 'review'],
+    });
+
+    const fixed = createAgentPathHandlers(config(), ports({ outcomes }));
+    for (const stage of AGENT_PATH_STAGES) {
+      await fixed[stage].run(context('run-p'));
+    }
+    expect(appended).toHaveLength(1);
+  });
+
+  it('never fails a D run because its outcome record could not be written', async () => {
+    const handlers = createAgentPathHandlers(
+      config({ adaptive: { router: ROUTER_V1 } }),
+      ports({ outcomes: { append: () => Promise.reject(new Error('database unavailable')) } }),
+    );
+    for (const stage of AGENT_PATH_STAGES) {
+      await expect(handlers[stage].run(context('run-q'))).resolves.toBeDefined();
+    }
+  });
+
+  it('appends the outcome a D run’s stage declares when it ends the run, with its reason', async () => {
+    const appended: { type: string; payload: unknown }[] = [];
+    const outcomes = {
+      append: (event: { type: string; payload: unknown }) => {
+        appended.push(event);
+        return Promise.resolve({ seq: appended.length, hash: 'h' });
+      },
+    };
+    const handlers = createAgentPathHandlers(
+      config({ adaptive: { router: ROUTER_V1 } }),
+      ports({ outcomes, runner: new FakeRunner(() => 1) }),
+    );
+    await handlers.plan.run(context('run-x'));
+    const thrown = await handlers.code.run(context('run-x')).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(thrown).toBeInstanceOf(StageOutcome);
+    expect(appended).toHaveLength(1);
+    expect(appended[0]?.payload).toMatchObject({
+      runId: 'run-x',
+      outcome: (thrown as StageOutcome).outcome,
+      failureCause: (thrown as StageOutcome).message,
+      stagesRun: ['plan', 'code'],
+    });
   });
 
   it('resumes a D run’s recorded plan after a restart, and records nothing for a fixed run', async () => {

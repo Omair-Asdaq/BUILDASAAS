@@ -209,7 +209,9 @@ three are.
   resumes from. The worker runs the fixed path described above unless `AGENT_PATH_ORCHESTRATION=adaptive`,
   which gives it all three, routed by router@1 or by the rules file `AGENT_PATH_ROUTER_RULES` names, and
   keeps each run's artifacts in `artifacts.jsonl` beside its workspace, so a restarted worker resumes the
-  run's plan and build (`apps/worker/src/artifact-file.ts`). See `docs/adr/0016-adaptive-orchestration.md`.
+  run's plan and build (`apps/worker/src/artifact-file.ts`). When the path decides an adaptive run (its review
+  passes, or a stage declares it failed or unresolved), the run's outcome record is appended to its event log
+  as an `orchestration.outcome` event. See `docs/adr/0016-adaptive-orchestration.md`.
 
 The four ports are injected — model, workspace, sandbox runner, acceptance — so the path is testable
 without a container or a provider. `apps/worker/src/agent-path.ts` wires them into the worker's
