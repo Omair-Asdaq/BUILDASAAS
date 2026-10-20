@@ -140,6 +140,17 @@ describe('InMemorySemanticCache', () => {
     expect(cache.lookup(jsonMode, [1, 0], TARGET)?.result.text).toBe('json');
   });
 
+  it('never serves a reply asked at one reasoning effort to a request at another', () => {
+    const cache = new InMemorySemanticCache({ threshold: 0.97 });
+    const request: CompletionRequest = { ...base, prompt: 'x', temperature: 0, semanticEligible: true };
+    cache.insert(request, [1, 0], { ...TARGET, reasoningEffort: 'low' }, result('low'));
+
+    expect(cache.lookup(request, [1, 0], TARGET)).toBeUndefined();
+    expect(cache.lookup({ ...request, reasoningEffort: 'high' }, [1, 0], { ...TARGET, reasoningEffort: 'low' })).toBeUndefined();
+    // The target's default and the same effort named on the request are one namespace.
+    expect(cache.lookup({ ...request, reasoningEffort: 'low' }, [1, 0], TARGET)?.result.text).toBe('low');
+  });
+
   it('separates entries that differ only by seed', () => {
     const cache = new InMemorySemanticCache({ threshold: 0.97 });
     cache.insert({ ...base, prompt: 'x', temperature: 0, semanticEligible: true, seed: 1 }, [1, 0], TARGET, result('one'));

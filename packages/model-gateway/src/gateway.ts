@@ -2,7 +2,7 @@ import type { ModelTier } from '@buildasaas/shared-types';
 
 import { AllProvidersFailedError, GatewayError, ProviderError } from './errors.js';
 import type { ProviderUsage } from './errors.js';
-import { InMemoryCompletionCache, completionCacheKey } from './cache.js';
+import { InMemoryCompletionCache, completionCacheKey, targetedRequest } from './cache.js';
 import type { CompletionCache } from './cache.js';
 import { InMemoryEmbeddingCache } from './embedding-cache.js';
 import type { EmbeddingCache } from './embedding-cache.js';
@@ -372,7 +372,10 @@ export class DefaultModelGateway implements ModelGateway {
         // called unpriced — an unbounded call is the runaway the cap exists to stop (Phase 3b).
         const effective = this.withDefaultMaxTokens(request);
         reservation = this.reserveProviderCost(effective, target);
-        const providerRequest = this.toProviderRequest(effective, target.model);
+        const providerRequest = this.toProviderRequest(
+          targetedRequest(effective, target),
+          target.model,
+        );
         // A target that streams is read whole from its stream; an adapter that cannot stream is called
         // as before, as `stream()` itself does.
         response =
@@ -737,7 +740,9 @@ export class DefaultModelGateway implements ModelGateway {
     };
     try {
       reservation = this.reserveProviderCost(effective, target);
-      for await (const event of adapter.stream(this.toProviderRequest(effective, target.model))) {
+      for await (const event of adapter.stream(
+        this.toProviderRequest(targetedRequest(effective, target), target.model),
+      )) {
         if (event.type === 'text') {
           emitted = true;
           text += event.text;

@@ -154,7 +154,17 @@ export function cacheKey(request: CompletionRequest): string {
  * the key rather than silently reusing another model's completion (Phase 3b).
  */
 export function completionCacheKey(request: CompletionRequest, target: RouteTarget): string {
-  return `${target.provider}|${target.model}|${cacheKey(request)}`;
+  return `${target.provider}|${target.model}|${cacheKey(targetedRequest(request, target))}`;
+}
+
+/**
+ * The request as a target sends it: with the target's reasoning effort when the request names none. One
+ * definition for the wire and both caches, so a reply is never keyed on an effort it was not asked at.
+ */
+export function targetedRequest(request: CompletionRequest, target: RouteTarget): CompletionRequest {
+  return request.reasoningEffort === undefined && target.reasoningEffort !== undefined
+    ? { ...request, reasoningEffort: target.reasoningEffort }
+    : request;
 }
 
 /** Thin wrapper over {@link TtlLruCache} so existing call sites keep working unchanged. */

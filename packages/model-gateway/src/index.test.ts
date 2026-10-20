@@ -814,6 +814,35 @@ describe('finish_reason and JSON mode (Phase L)', () => {
     expect(Object.prototype.hasOwnProperty.call(plain, 'reasoning_effort')).toBe(false);
   });
 
+  it('sends a target’s reasoning effort on a request that names none, and lets a request’s own win', async () => {
+    const bodies: string[] = [];
+    const transport: Transport = (_url, init) => {
+      bodies.push(init.body ?? '');
+      return Promise.resolve(
+        jsonResponse(200, {
+          choices: [{ message: { content: 'x' } }],
+          usage: { prompt_tokens: 10, completion_tokens: 5 },
+        }),
+      );
+    };
+    const gateway = new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport }) },
+      routes: { M: [{ provider: 'openai', model: 'gpt-4.1', reasoningEffort: 'low' }] },
+      pricing: PRICING,
+    });
+    const effortOf = (index: number): unknown =>
+      (JSON.parse(bodies[index] ?? '{}') as Record<string, unknown>).reasoning_effort;
+
+    await gateway.complete({ tier: 'M', prompt: 'write the code' });
+    expect(effortOf(0)).toBe('low');
+    // The reply was asked at `low`, so naming `low` explicitly is the same request: a cache hit.
+    const again = await gateway.complete({ tier: 'M', prompt: 'write the code', reasoningEffort: 'low' });
+    expect(again.cached).toBe(true);
+    expect(bodies).toHaveLength(1);
+    await gateway.complete({ tier: 'M', prompt: 'write the code', reasoningEffort: 'high' });
+    expect(effortOf(1)).toBe('high');
+  });
+
   it('sends max_completion_tokens for a reasoning model and max_tokens for a chat model', async () => {
     const bodies: string[] = [];
     const transport: Transport = (_url, init) => {

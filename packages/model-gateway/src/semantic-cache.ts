@@ -25,6 +25,8 @@ export interface SemanticCacheEntry {
    * never be served to a plain request that happens to share the prompt (§2.3).
    */
   responseFormat: string | null;
+  /** The reasoning effort the reply was asked at (the request's, else its target's); `null` for none. */
+  reasoningEffort: string | null;
 }
 
 export interface SemanticMatch {
@@ -177,6 +179,7 @@ export class InMemorySemanticCache implements SemanticCache {
       promptVersion: request.promptVersion ?? null,
       cacheScope: request.cacheScope ?? 'global',
       responseFormat: responseFormatKey(request.responseFormat),
+      reasoningEffort: effortKey(request, target),
       insertedAt: at,
       usedAt: at,
     });
@@ -235,8 +238,14 @@ function sameNamespace(entry: SemanticCacheEntry, request: CompletionRequest, ta
     entry.seed === (request.seed ?? null) &&
     entry.promptVersion === (request.promptVersion ?? null) &&
     entry.cacheScope === (request.cacheScope ?? 'global') &&
-    entry.responseFormat === responseFormatKey(request.responseFormat)
+    entry.responseFormat === responseFormatKey(request.responseFormat) &&
+    entry.reasoningEffort === effortKey(request, target)
   );
+}
+
+/** The effort the reply was asked at: the request's own, else the target's, else `null`. */
+function effortKey(request: CompletionRequest, target: RouteTarget): string | null {
+  return request.reasoningEffort ?? target.reasoningEffort ?? null;
 }
 
 /** Canonical, comparable form of an optional response format: JSON, or `null` when not opted in. */

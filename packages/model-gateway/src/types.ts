@@ -87,6 +87,12 @@ export interface RouteTarget {
    * 30-50k-character prompts). Off unless set.
    */
   stream?: boolean;
+  /**
+   * The reasoning effort every request to this target is sent with, unless the request names its own.
+   * For a model that otherwise spends its output ceiling on reasoning (measured 2026-10-20: 146,195 of a
+   * free coder's 150,053 output tokens, truncated at 32k and again at 64k). Off unless set.
+   */
+  reasoningEffort?: ReasoningEffort;
 }
 
 /**
