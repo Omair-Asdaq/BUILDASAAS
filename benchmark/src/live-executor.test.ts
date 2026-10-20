@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { routeKey } from '@buildasaas/model-gateway';
+import { OpenAiAdapter, routeKey } from '@buildasaas/model-gateway';
 import { AGENT_PATH_PROMPT_VERSIONS, ROUTER_V1 } from '@buildasaas/runtime';
 import type { HttpResponse, Transport } from '@buildasaas/model-gateway';
 import type { SandboxRunRequest, SandboxRunResult, SandboxRunner } from '@buildasaas/sandbox';
@@ -32,8 +32,10 @@ import {
   runBudget,
   scoreDirFor,
   stagesFor,
+  recordingTransport,
   workspaceFor,
 } from './live-executor.js';
+import type { TranscriptEntry } from './live-executor.js';
 import { loadTasks } from './manifest.js';
 import { runSplit } from './runner.js';
 import type {
@@ -1735,6 +1737,38 @@ describe('a route streams its completions only when asked', () => {
     MODEL_PRICE_IN: '1',
     MODEL_PRICE_OUT: '2',
   };
+
+  it('passes a streamed reply through the counting and recording transports to the adapter, and records it', async () => {
+    const encoder = new TextEncoder();
+    async function* sse(): AsyncGenerator<Uint8Array> {
+      await Promise.resolve();
+      yield encoder.encode('data: {"choices":[{"delta":{"content":"Hi"},"finish_reason":"stop"}]}\n\n');
+      yield encoder.encode('data: {"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":1}}\n\ndata: [DONE]\n\n');
+    }
+    const inner: Transport = () =>
+      Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () => Promise.reject(new Error('streamed')),
+        text: () => Promise.reject(new Error('streamed')),
+        body: sse(),
+      });
+    const entries: TranscriptEntry[] = [];
+    const counters = { calls: 0, retries: 0, malformedOutputs: 0 };
+    // The order the live executor wraps them in: counting outside, recording inside.
+    const transport = countingTransport(recordingTransport(inner, entries, () => 0), counters);
+    const adapter = new OpenAiAdapter({ apiKey: 'k', transport });
+    const events: unknown[] = [];
+    for await (const event of adapter.stream({ model: 'm', prompt: 'p' })) {
+      events.push(event);
+    }
+    expect(events).toEqual([
+      { type: 'text', text: 'Hi' },
+      expect.objectContaining({ type: 'done', tokensIn: 3, tokensOut: 1, finishReason: 'stop' }),
+    ]);
+    expect(String(entries[0]?.reply)).toContain('data: [DONE]');
+    expect(counters.calls).toBe(1);
+  });
 
   it('streams with <prefix>STREAM=1, not without it, and refuses any other value', () => {
     expect(liveRouteFrom({ ...route, MODEL_STREAM: '1' }, 'MODEL_').stream).toBe(true);

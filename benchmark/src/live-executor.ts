@@ -330,6 +330,8 @@ export function countingTransport(inner: Transport, counters: CallCounters): Tra
         return value;
       },
       text: () => response.text(),
+      // A streamed reply passes through; its chunks are the adapter's to read (and to refuse as malformed).
+      ...(response.body === undefined || response.body === null ? {} : { body: response.body }),
     };
   };
 }
@@ -385,6 +387,7 @@ export function recordingTransport(
     const entry: TranscriptEntry = { atMs: elapsedMs(), status: response.status, request, reply: null };
     entries.push(entry);
     let parsed: Promise<unknown> | undefined;
+    const body = response.body;
     return {
       ok: response.ok,
       status: response.status,
@@ -398,8 +401,25 @@ export function recordingTransport(
         entry.reply = text;
         return text;
       },
+      // A streamed reply must reach the adapter: without its body, every streamed call was refused as
+      // "streamed response has no body" (2026-10-20). It passes through as read, recorded as its raw text.
+      ...(body === undefined || body === null ? {} : { body: recordedBody(body, entry) }),
     };
   };
+}
+
+/** A streamed body passed through chunk by chunk, its text kept on the transcript entry once it ends. */
+async function* recordedBody(body: AsyncIterable<Uint8Array>, entry: TranscriptEntry): AsyncGenerator<Uint8Array> {
+  const decoder = new TextDecoder();
+  let text = '';
+  try {
+    for await (const chunk of body) {
+      text += decoder.decode(chunk, { stream: true });
+      yield chunk;
+    }
+  } finally {
+    entry.reply = text + decoder.decode();
+  }
 }
 
 /**
