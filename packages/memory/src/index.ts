@@ -28,3 +28,4 @@ export * from './concept-store.js';
 export * from './spec-store.js';
 export * from './phase-store.js';
 export * from './lessons.js';
+export * from './regressions.js';
