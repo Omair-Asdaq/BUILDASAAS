@@ -1302,6 +1302,38 @@ proven locally with the gate's own code, not by those commands (`benchmark/heldo
 
 **Results: not run.** No D run on H exists, and no number in this document about D on H is a measurement.
 
+## Dev smokes of D on free models (2026-10-19 and 2026-10-20)
+
+Two development smokes, run on the dev split while the budget was $0. They used the free models the
+provider offers (coder `minimax/minimax-m3.1-flash:free`, reviewer `poolside/laguna-s-2.1-free`, both priced 0,
+`LIVE_ALLOW_FREE_MODELS=1`). **They are not comparable with the paid runs above, and not evidence about H.**
+Each ran the same 10 dev tasks (5 `primary`, 5 `multi-file`), 1 repeat, A then D, and spent $0.
+
+| Smoke | D's rules | A succeeded | D succeeded | Lost to the provider (A / D) |
+|---|---|---|---|---|
+| 2026-10-19 | router@0-dev | 4 of 10 (014, 016, 019, 021) | 3 of 10 (016, 017, 021) | 6 / 6 |
+| 2026-10-20, build `53422e0` | router@1 | 5 of 10 (all 5 primary) | 4 of 10 (014, 016, 019, 021) | 5 / 6 |
+
+- **The provider decided most of it.** In both smokes, every `multi-file` run of both arms was a provider
+  failure, with the same message. The 2026-10-20 transcripts show why (the second smoke reused, and so
+  replaced, the first one's run directories): almost every request of 30–51k characters (a `multi-file` prompt) got
+  HTTP 524, the provider edge's "origin timed out" after about 100 seconds, while requests of 2–8k characters
+  mostly got 200. The gateway sends non-streaming requests, so a reply must be complete before its first byte,
+  and this free model is too slow to finish a large prompt inside the edge's window. `LIVE_REQUEST_TIMEOUT_MS`
+  (600 s) never comes into play. On these models the `multi-file` set is not measured at all.
+- **2026-10-19, router@0-dev:** D routed every primary task to `reviewed` and ran as C. Its one loss the
+  provider did not cause was 019: a candidate that passed the hidden suite was stopped by a QA-only stall
+  (`stopped short (no-progress)`) before the reviewer could rule on it. That was fixed in `485a18e`, and a test
+  reproduces it.
+- **2026-10-20, router@1:** D routed all five primary tasks to `direct`, as `route` predicts, and solved
+  every one the provider let finish (4; 017 was lost to a "fetch failed" in the code stage). No run escalated.
+  051 started on `reviewed`: its typed plan named 3 open questions, which raised its ambiguity to
+  `reviewedAmbiguity`. Offline, `route` sends it to `checked`, because it routes before any plan exists. The
+  provider then failed the run.
+- **What this shows:** router@1 sends small, plain tasks down the cheap path, and on them D matched A on
+  every run the provider completed. It shows nothing about the tasks D was built for (larger, riskier,
+  ambiguous), because the provider did not complete one of them.
+
 ## Calibration: can this harness record a pass at all?
 
 A benchmark whose every number is 0 cannot say whether the pipeline is broken or the model is bad. The
