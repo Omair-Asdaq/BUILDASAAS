@@ -80,6 +80,13 @@ export interface CompletionResult {
 export interface RouteTarget {
   provider: ProviderId;
   model: string;
+  /**
+   * Read this target's completions as a stream and return them whole: the same answer, finish reason and
+   * usage, but the first bytes arrive as soon as the model starts. For a provider whose edge cuts off a
+   * request that has sent nothing for a while (measured: HTTP 524 after about 100 s on a free model's
+   * 30-50k-character prompts). Off unless set.
+   */
+  stream?: boolean;
 }
 
 /**

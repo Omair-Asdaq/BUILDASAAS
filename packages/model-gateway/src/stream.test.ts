@@ -264,3 +264,81 @@ describe('gateway streaming', () => {
     expect(ledger.entries.at(-1)).toMatchObject({ provider: 'anthropic', outcome: 'failed' });
   });
 });
+
+describe('a route that streams its completions', () => {
+  function gatewayFor(transport: Transport, stream: boolean) {
+    const ledger = new InMemoryCostLedger();
+    const instance = new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport }) },
+      routes: {
+        M: [{ provider: 'openai', model: 'gpt-4.1', ...(stream ? { stream: true } : {}) }],
+      },
+      ledger,
+      sleep: () => Promise.resolve(),
+    });
+    return { gateway: instance, ledger };
+  }
+
+  function answered(body: unknown): HttpResponse {
+    return {
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve(body),
+      text: () => Promise.resolve(JSON.stringify(body)),
+    };
+  }
+
+  it('reads complete() from the stream and returns the whole answer, its finish reason and its usage', async () => {
+    const bodies: string[] = [];
+    const { gateway: g, ledger } = gatewayFor((_url, init) => {
+      bodies.push(init.body ?? '');
+      return Promise.resolve(streamed(OPENAI_EVENTS));
+    }, true);
+    const result = await g.complete({ tier: 'M', prompt: 'hello' });
+    expect(result).toMatchObject({
+      text: 'Hi there',
+      finishReason: 'stop',
+      tokensIn: 7,
+      tokensOut: 2,
+      cached: false,
+    });
+    expect(JSON.parse(bodies[0] ?? '{}')).toMatchObject({
+      stream: true,
+      stream_options: { include_usage: true },
+    });
+    expect(ledger.entries.at(-1)).toMatchObject({
+      outcome: 'succeeded',
+      tokensIn: 7,
+      tokensOut: 2,
+    });
+  });
+
+  it('leaves a route that does not ask to stream as it was: one non-streamed request', async () => {
+    const bodies: string[] = [];
+    const { gateway: g } = gatewayFor((_url, init) => {
+      bodies.push(init.body ?? '');
+      return Promise.resolve(
+        answered({
+          choices: [{ message: { content: 'Hi there' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 7, completion_tokens: 2 },
+        }),
+      );
+    }, false);
+    expect((await g.complete({ tier: 'M', prompt: 'hello' })).text).toBe('Hi there');
+    expect((JSON.parse(bodies[0] ?? '{}') as { stream?: unknown }).stream).toBeUndefined();
+  });
+
+  it('refuses a streamed reply that reports no usage, rather than letting it pass uncounted', async () => {
+    const { gateway: g } = gatewayFor(
+      () =>
+        Promise.resolve(
+          streamed([
+            'data: {"choices":[{"delta":{"content":"Hi"},"finish_reason":"stop"}]}\n\n',
+            'data: [DONE]\n\n',
+          ]),
+        ),
+      true,
+    );
+    await expect(g.complete({ tier: 'M', prompt: 'hello' })).rejects.toThrow(/reported no usage/);
+  });
+});

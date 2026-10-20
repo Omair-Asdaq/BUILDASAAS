@@ -107,6 +107,31 @@ function canStream(
 }
 
 /**
+ * One completion read as a stream (`RouteTarget.stream`), assembled into the response `complete` returns.
+ * A stream whose final event reports no usage is refused as malformed: its tokens and cost could not be
+ * counted, so it would slip past every budget and cap rather than be charged.
+ */
+async function collectStream(
+  adapter: ProviderAdapter & { stream: NonNullable<ProviderAdapter['stream']> },
+  request: ProviderCompletionRequest,
+): Promise<ProviderCompletionResponse> {
+  let text = '';
+  for await (const event of adapter.stream(request)) {
+    if (event.type === 'text') {
+      text += event.text;
+      continue;
+    }
+    if (event.tokensIn === 0 && event.tokensOut === 0) {
+      throw new ProviderError(adapter.id, 0, 'streamed reply reported no usage', null, true);
+    }
+    const { type: _done, ...usage } = event;
+    void _done;
+    return { text, ...usage };
+  }
+  throw new ProviderError(adapter.id, 0, 'stream ended without a final event', null, true);
+}
+
+/**
  * A connection that dropped before any response arrived: Node's `fetch` rejects with
  * `TypeError('fetch failed')`. Measured in one live pass (L26, 2026-10-17): 3 of 5 runs ended on it after
  * 61 to 124 s, while calls of up to 201 s around them answered. A timeout is a different error (a
@@ -347,7 +372,13 @@ export class DefaultModelGateway implements ModelGateway {
         // called unpriced — an unbounded call is the runaway the cap exists to stop (Phase 3b).
         const effective = this.withDefaultMaxTokens(request);
         reservation = this.reserveProviderCost(effective, target);
-        response = await adapter.complete(this.toProviderRequest(effective, target.model));
+        const providerRequest = this.toProviderRequest(effective, target.model);
+        // A target that streams is read whole from its stream; an adapter that cannot stream is called
+        // as before, as `stream()` itself does.
+        response =
+          target.stream === true && canStream(adapter)
+            ? await collectStream(adapter, providerRequest)
+            : await adapter.complete(providerRequest);
         latencyMs = this.now() - started;
       } catch (error) {
         const failedLatencyMs = this.now() - started;
@@ -460,7 +491,9 @@ export class DefaultModelGateway implements ModelGateway {
         tokensIn: response.tokensIn,
         tokensOut: response.tokensOut,
         reasoningTokens: response.reasoningTokens,
-        ...(response.cachedTokensIn === undefined ? {} : { cachedTokensIn: response.cachedTokensIn }),
+        ...(response.cachedTokensIn === undefined
+          ? {}
+          : { cachedTokensIn: response.cachedTokensIn }),
         cached: cachedFromKind('none'),
         cacheKind: 'none',
         outcome: 'succeeded',
@@ -914,7 +947,9 @@ export class DefaultModelGateway implements ModelGateway {
       ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
       ...(request.seed !== undefined ? { seed: request.seed } : {}),
       ...(request.responseFormat !== undefined ? { responseFormat: request.responseFormat } : {}),
-      ...(request.reasoningEffort !== undefined ? { reasoningEffort: request.reasoningEffort } : {}),
+      ...(request.reasoningEffort !== undefined
+        ? { reasoningEffort: request.reasoningEffort }
+        : {}),
     };
   }
 }
