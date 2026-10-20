@@ -6,7 +6,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 
 import { writeTaskFixture } from './fixtures.js';
 import { TaskFormatError, loadTasks } from './manifest.js';
-import { TASK_SETS } from './types.js';
+import { BENCHMARK_SETS } from './types.js';
 
 /** The package root, so the shipped corpus is loaded exactly as the CLI loads it. */
 const BENCHMARK_ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -35,7 +35,7 @@ describe('the shipped corpus', () => {
   it('loads, with the seed corpus still marked and the authored tasks marked as authored', () => {
     const tasks = loadTasks(BENCHMARK_ROOT);
     expect(tasks.length).toBeGreaterThanOrEqual(6);
-    for (const set of TASK_SETS) {
+    for (const set of BENCHMARK_SETS) {
       expect(tasks.filter((task) => task.manifest.set === set).length).toBeGreaterThan(0);
     }
     // `seed` marks the hand-written task the harness shipped with, never "everything on disk". The

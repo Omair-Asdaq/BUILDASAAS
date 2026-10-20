@@ -1,3 +1,4 @@
+import { corpusOfSet } from './corpus.js';
 import { canonicalJson, sha256 } from './hash.js';
 import type { RecordedSplit, TaskRunRecord } from './types.js';
 
@@ -15,13 +16,20 @@ export class RoutingBudgetError extends Error {
 }
 
 /**
- * The enforced no-test-feedback guard. It refuses on **either** signal: a record whose `split` says
- * test, and a record whose task id belongs to the test split. The second is the durable one — a record
- * that mislabels its split is still a test result.
+ * The enforced no-test-feedback guard. It refuses on **any** of three signals: a record whose `split` says
+ * test, a record whose task id belongs to the test split, and a record of a held-out set. The last two are
+ * the durable ones — a record that mislabels its split is still a test result — and the third needs no
+ * split file at all: every task of the held-out corpus is test, whichever split a record was given.
  */
 export function assertNoTestFeedback(records: readonly TaskRunRecord[], split: RecordedSplit): void {
   const heldOut = new Set(split.test);
   for (const record of records) {
+    if (corpusOfSet(record.taskSet) === 'heldout') {
+      throw new TrainingGuardError(
+        `the training pipeline is dev-only: ${record.taskId} is a task of the held-out set (${record.taskSet}), ` +
+          'and every one of those is test',
+      );
+    }
     if (record.split !== 'dev') {
       throw new TrainingGuardError(
         `the training pipeline is dev-only: record for ${record.taskId} declares split "${record.split}"`,

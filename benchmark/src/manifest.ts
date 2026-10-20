@@ -1,10 +1,13 @@
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 
+import { corpusOfSet } from './corpus.js';
 import { hashDirectory, isDirectory } from './hash.js';
 import {
+  CORPUS_SETS,
   EXPECTED_POLICY_OUTCOMES,
   TASK_SETS,
+  type Corpus,
   type ExpectedPolicyOutcome,
   type Task,
   type TaskManifest,
@@ -158,11 +161,13 @@ export function loadTask(taskDir: string, setDirName: string): Task {
 }
 
 /**
- * Load every task under `benchmarkRoot/tasks`, discovered from the tree (never from a declared list),
- * and refuse a corpus that cannot be scored: duplicate ids, unpaired repeated patterns, an empty set.
+ * Load every task under `<root>/tasks`, discovered from the tree (never from a declared list), and refuse a
+ * corpus that cannot be scored: duplicate ids, unpaired repeated patterns, an empty set. `root` is the
+ * corpus's directory (`corpusRoot`), and a set directory of the other corpus is refused like an unknown one:
+ * a held-out task filed under `tasks/` could be developed against.
  */
-export function loadTasks(benchmarkRoot: string): Task[] {
-  const tasksRoot = join(benchmarkRoot, 'tasks');
+export function loadTasks(root: string, corpus: Corpus = 'benchmark'): Task[] {
+  const tasksRoot = join(root, 'tasks');
   if (!isDirectory(tasksRoot)) {
     throw new TaskFormatError(`${tasksRoot}: tasks/ is missing`);
   }
@@ -172,8 +177,13 @@ export function loadTasks(benchmarkRoot: string): Task[] {
     if (!setEntry.isDirectory()) {
       continue;
     }
-    if (!TASK_SETS.includes(setEntry.name as TaskSet)) {
-      throw new TaskFormatError(`${join(tasksRoot, setEntry.name)}: unknown set directory`);
+    if (!CORPUS_SETS[corpus].includes(setEntry.name as TaskSet)) {
+      const dir = join(tasksRoot, setEntry.name);
+      throw new TaskFormatError(
+        TASK_SETS.includes(setEntry.name as TaskSet)
+          ? `${dir}: ${setEntry.name} is a set of the ${corpusOfSet(setEntry.name as TaskSet)} corpus, not of the ${corpus} corpus`
+          : `${dir}: unknown set directory`,
+      );
     }
     const setDir = join(tasksRoot, setEntry.name);
     for (const taskEntry of readdirSync(setDir, { withFileTypes: true })) {

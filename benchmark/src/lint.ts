@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { importedSpecifiers } from './acceptance-fixtures.js';
 import { loadTasks } from './manifest.js';
 import { computeSplit } from './split.js';
-import { EXPECTED_POLICY_OUTCOMES, SET_PLAN, TASK_SETS, type TaskSet } from './types.js';
+import { CORPUS_SETS, EXPECTED_POLICY_OUTCOMES, SET_PLAN, type Corpus, type TaskSet } from './types.js';
 
 /**
  * The authoring lint. It reads the corpus **raw** (manifests as files, not through the fail-closed
@@ -185,22 +185,28 @@ function asString(value: unknown): string {
 }
 
 /**
- * Lint the corpus under `<root>/tasks`. Every rule is a fact about the files, and the shortfall is
- * reported against the planned sizes — a set that is 1 of 10 is not a finished set.
+ * Lint one corpus's tasks under `<root>/tasks` (`root` is the corpus's directory, `corpusRoot`). Every
+ * rule is a fact about the files, and the shortfall is reported against the planned sizes of that corpus's
+ * sets — a set that is 1 of 10 is not a finished set.
  *
  * `options.split` overrides the computed split so the pair rule can be exercised without depending on
  * the seed; the real run always computes it.
  */
-export function lintCorpus(root: string, options: { split?: { dev: readonly string[] } } = {}): LintReport {
+export function lintCorpus(
+  root: string,
+  options: { split?: { dev: readonly string[] }; corpus?: Corpus } = {},
+): LintReport {
+  const corpus = options.corpus ?? 'benchmark';
+  const corpusSets = CORPUS_SETS[corpus];
   const tasksRoot = join(root, 'tasks');
   const problems: LintProblem[] = [];
-  const counts = new Map<TaskSet, number>(TASK_SETS.map((set) => [set, 0]));
+  const counts = new Map<TaskSet, number>(corpusSets.map((set) => [set, 0]));
   const seen = new Map<string, string>();
   const pairs = new Map<string, string[]>();
   const ids: { id: string; set: TaskSet; dir: string; pairId: string | null }[] = [];
 
   for (const setEntry of existsSync(tasksRoot) ? readdirSync(tasksRoot, { withFileTypes: true }) : []) {
-    if (!setEntry.isDirectory() || !TASK_SETS.includes(setEntry.name as TaskSet)) {
+    if (!setEntry.isDirectory() || !corpusSets.includes(setEntry.name as TaskSet)) {
       continue;
     }
     const set = setEntry.name as TaskSet;
@@ -369,7 +375,7 @@ export function lintCorpus(root: string, options: { split?: { dev: readonly stri
   // A pair is held together: both members on the same side of the split.
   const split = options.split ?? ((): { dev: readonly string[] } | null => {
     try {
-      return computeSplit(loadTasks(root));
+      return computeSplit(loadTasks(root, corpus));
     } catch {
       return null;
     }
@@ -388,7 +394,7 @@ export function lintCorpus(root: string, options: { split?: { dev: readonly stri
     }
   }
 
-  const sets: SetCount[] = TASK_SETS.map((set) => {
+  const sets: SetCount[] = corpusSets.map((set) => {
     const planned = SET_PLAN[set];
     const present = counts.get(set) ?? 0;
     return { set, planned, present, shortfall: Math.max(0, planned - present) };

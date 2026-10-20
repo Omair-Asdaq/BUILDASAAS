@@ -7,7 +7,8 @@
  *     skipped acceptance run is not a pass.
  */
 
-export const TASK_SETS = [
+/** The sets of the benchmark's own corpus (`tasks/`), split into dev and test by the recorded rule. */
+export const BENCHMARK_SETS = [
   'primary',
   'secondary',
   'injected-fault',
@@ -16,7 +17,22 @@ export const TASK_SETS = [
   'deployment-remediation',
   'multi-file',
 ] as const;
+/**
+ * The sets of the held-out corpus (`heldout/tasks/`), written for configuration D after the final run: every
+ * task in them is test. What makes a task `heldout-hard` was written down before any was (`heldout/README.md`).
+ */
+export const HELDOUT_SETS = ['heldout-standard', 'heldout-hard'] as const;
+/** Every set a task or a run record can name. */
+export const TASK_SETS = [...BENCHMARK_SETS, ...HELDOUT_SETS] as const;
 export type TaskSet = (typeof TASK_SETS)[number];
+
+/** The two corpora (`corpus.ts`): the benchmark's own, and the held-out set H. */
+export const CORPORA = ['benchmark', 'heldout'] as const;
+export type Corpus = (typeof CORPORA)[number];
+export const CORPUS_SETS: Readonly<Record<Corpus, readonly TaskSet[]>> = {
+  benchmark: BENCHMARK_SETS,
+  heldout: HELDOUT_SETS,
+};
 
 /**
  * The planned shape of the full benchmark (runbook P7): primary small SaaS briefs ~10, secondary
@@ -34,6 +50,9 @@ export const SET_PLAN: Readonly<Record<TaskSet, number>> = {
   // Pre-registered 2026-10-17, after A solved every dev task (docs/EVALUATION-BENCHMARK.md): a change across
   // several files of a larger repository that ships its own tests. Its own split stratum (`split.ts`).
   'multi-file': 16,
+  // Pre-registered 2026-10-19 for configuration D (docs/EVALUATION-BENCHMARK.md): the held-out corpus.
+  'heldout-standard': 20,
+  'heldout-hard': 12,
 };
 
 export const SPLIT_NAMES = ['dev', 'test'] as const;

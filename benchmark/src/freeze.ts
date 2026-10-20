@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 import { checksumManifestHash } from './checksums.js';
 import type { ChecksumManifest, FreezeMarker, SplitName } from './types.js';
@@ -47,13 +47,15 @@ function readJson(path: string): unknown {
  */
 export function freezeState(benchmarkRoot: string, checksums: ChecksumManifest | null): FreezeState {
   const path = join(benchmarkRoot, FREEZE_FILE);
+  // Named by its corpus's directory, so a refusal says which corpus's marker is missing.
+  const shown = `${basename(benchmarkRoot)}/${FREEZE_FILE}`;
   const raw = readJson(path);
   if (raw === null || typeof raw !== 'object') {
-    return { frozen: false, reason: `no freeze marker at benchmark/${FREEZE_FILE}`, marker: null };
+    return { frozen: false, reason: `no freeze marker at ${shown}`, marker: null };
   }
   const marker = raw as FreezeMarker;
   if (marker.checksums === undefined || marker.testSplit === undefined || marker.at === undefined) {
-    return { frozen: false, reason: `the freeze marker at benchmark/${FREEZE_FILE} is incomplete`, marker: null };
+    return { frozen: false, reason: `the freeze marker at ${shown} is incomplete`, marker: null };
   }
   if (checksums === null) {
     return { frozen: false, reason: 'there is no checksum manifest for the freeze marker to cover', marker };

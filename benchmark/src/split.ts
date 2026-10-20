@@ -1,3 +1,4 @@
+import { corpusOfSet } from './corpus.js';
 import { sha256 } from './hash.js';
 import type { RecordedSplit, Task, TaskSet } from './types.js';
 
@@ -40,10 +41,33 @@ function rank(seed: string, key: string): string {
   return sha256(`${seed}:${key}`);
 }
 
+/** The held-out corpus's rule, recorded beside its split as the benchmark's rule is beside its own. */
+export const HELDOUT_SPLIT_ALGORITHM =
+  'the held-out corpus is not split: every task is test, and nothing in it is developed against';
+/** What a held-out split records as its seed: there is no ranking for a seed to drive. */
+export const HELDOUT_SPLIT_SEED = 'none (the held-out corpus is not split)';
+
+/**
+ * The split of one corpus's tasks. The benchmark's own corpus is split by the rule above; the held-out
+ * corpus is all test (`corpus.ts`). A list holding tasks of both corpora is refused: one split, one corpus.
+ */
 export function computeSplit(
   tasks: readonly Task[],
   options: { seed?: string; devFraction?: number } = {},
 ): RecordedSplit {
+  const corpora = new Set(tasks.map((task) => corpusOfSet(task.manifest.set)));
+  if (corpora.size > 1) {
+    throw new Error('a split covers one corpus, and these tasks come from both the benchmark and the held-out set');
+  }
+  if (corpora.has('heldout')) {
+    return {
+      seed: HELDOUT_SPLIT_SEED,
+      devFraction: 0,
+      algorithm: HELDOUT_SPLIT_ALGORITHM,
+      dev: [],
+      test: tasks.map((task) => task.manifest.id).sort(),
+    };
+  }
   const seed = options.seed ?? SPLIT_SEED;
   const devFraction = options.devFraction ?? DEV_FRACTION;
   if (!(devFraction > 0 && devFraction < 1)) {
@@ -140,7 +164,7 @@ export function verifySplit(recorded: RecordedSplit, tasks: readonly Task[]): Sp
         `computed [${recomputed.test.join(', ')}]`,
     );
   }
-  if (recorded.algorithm !== SPLIT_ALGORITHM) {
+  if (recorded.algorithm !== recomputed.algorithm) {
     problems.push('the recorded algorithm does not match the one this harness implements');
   }
 

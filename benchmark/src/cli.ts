@@ -48,7 +48,7 @@ import type { TaskRunRecord } from './types.js';
 import { runHarnessSelfTest } from './self-test.js';
 import { computeSplit, verifySplit } from './split.js';
 import { runTrainingPipeline, type PromptCandidate, type RouteOption } from './training.js';
-import { SET_PLAN, TASK_SETS, type ConfigurationId, type RecordedSplit, type SplitName, type TaskSet } from './types.js';
+import { CORPUS_SETS, SET_PLAN, TASK_SETS, type ConfigurationId, type RecordedSplit, type SplitName, type TaskSet } from './types.js';
 import { liveEnvVerdict, renderLiveEnv, runLiveVerification } from './verify-live.js';
 
 /** `/…/benchmark/dist/cli.js` and `/…/benchmark/src/cli.ts` both resolve to `/…/benchmark`. */
@@ -159,9 +159,8 @@ function commandTasks(root: string): number {
   const recorded = existsSync(join(root, SPLIT_FILE));
   const split = recorded ? readJsonFile<RecordedSplit>(join(root, SPLIT_FILE)) : computeSplit(tasks);
   const inSplit = (id: string): SplitName => (split.test.includes(id) ? 'test' : 'dev');
-  const planned = Object.entries(SET_PLAN)
-    .map(([set, size]) => `${set} ~${String(size)}`)
-    .join(', ');
+  const plannedSets = CORPUS_SETS.benchmark;
+  const planned = plannedSets.map((set) => `${set} ~${String(SET_PLAN[set])}`).join(', ');
   console.log(`benchmark at ${root}`);
   console.log(`seed ${split.seed}, devFraction ${String(split.devFraction)}${recorded ? '' : ' (not recorded yet)'}`);
   console.log(`planned set sizes (plans, not results): ${planned}`);
@@ -172,7 +171,7 @@ function commandTasks(root: string): number {
     );
   }
   console.log(`${String(tasks.length)} task(s) on disk; the full benchmark is planned at ` +
-    `${String(Object.values(SET_PLAN).reduce((total, size) => total + size, 0))}`);
+    `${String(plannedSets.reduce((total, set) => total + SET_PLAN[set], 0))}`);
   return 0;
 }
 
