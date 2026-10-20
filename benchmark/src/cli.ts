@@ -1,11 +1,12 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { parseRouterRules } from '@buildasaas/runtime';
 
 import { checksumManifest, checksumManifestHash, verifyChecksums } from './checksums.js';
 import { comparePaired, judgeCriteria } from './compare.js';
+import { corpusRoot, parseCorpus } from './corpus.js';
 import type { CriterionVerdict } from './compare.js';
 import { renderCapstone, runCapstone } from './capstone.js';
 import type { CapstoneDeterministicExecution, CapstoneLiveExecution } from './capstone.js';
@@ -48,7 +49,17 @@ import type { TaskRunRecord } from './types.js';
 import { runHarnessSelfTest } from './self-test.js';
 import { computeSplit, verifySplit } from './split.js';
 import { runTrainingPipeline, type PromptCandidate, type RouteOption } from './training.js';
-import { CORPUS_SETS, SET_PLAN, TASK_SETS, type ConfigurationId, type RecordedSplit, type SplitName, type TaskSet } from './types.js';
+import {
+  CORPORA,
+  CORPUS_SETS,
+  SET_PLAN,
+  TASK_SETS,
+  type ConfigurationId,
+  type Corpus,
+  type RecordedSplit,
+  type SplitName,
+  type TaskSet,
+} from './types.js';
 import { liveEnvVerdict, renderLiveEnv, runLiveVerification } from './verify-live.js';
 
 /** `/…/benchmark/dist/cli.js` and `/…/benchmark/src/cli.ts` both resolve to `/…/benchmark`. */
@@ -118,6 +129,10 @@ function usage(): string {
   return [
     'usage: node benchmark/dist/cli.js <command> [--root <dir>] [flags]',
     '',
+    '  --corpus benchmark|heldout   tasks, record, check, freeze, lint, discriminate and run act on one corpus:',
+    '                               the benchmark\'s own (tasks/, the default) or the held-out set H (heldout/tasks/,',
+    '                               every task test, with its own split, checksums and freeze marker)',
+    '',
     '  tasks                    list the tasks, their set and their split',
     '  record                   compute and write split.json and checksums.json',
     '  check                    verify the recorded split, checksums and freeze state',
@@ -154,14 +169,33 @@ function rootOf(flags: Map<string, string>): string {
   return shown === undefined ? PACKAGE_ROOT : resolve(shown);
 }
 
-function commandTasks(root: string): number {
-  const tasks = loadTasks(root);
-  const recorded = existsSync(join(root, SPLIT_FILE));
-  const split = recorded ? readJsonFile<RecordedSplit>(join(root, SPLIT_FILE)) : computeSplit(tasks);
+/** The corpus a command acts on (`--corpus`, the benchmark's own by default) and the directory it lives in. */
+interface CorpusAt {
+  corpus: Corpus;
+  dir: string;
+}
+
+/** The commands that take `--corpus`; every other one acts on the benchmark corpus and refuses the flag. */
+const CORPUS_COMMANDS: ReadonlySet<string> = new Set(['tasks', 'record', 'check', 'freeze', 'lint', 'discriminate', 'run']);
+
+/** A corpus file as a message names it: `benchmark/split.json`, `heldout/FREEZE.json`. */
+function shownFile(at: CorpusAt, file: string): string {
+  return `${basename(at.dir)}/${file}`;
+}
+
+/** `--sets` refined to the corpus: a set of the other corpus selects nothing here, so it is refused. */
+function setsOutside(at: CorpusAt, sets: readonly TaskSet[] | undefined): readonly TaskSet[] {
+  return (sets ?? []).filter((set) => !CORPUS_SETS[at.corpus].includes(set));
+}
+
+function commandTasks(at: CorpusAt): number {
+  const tasks = loadTasks(at.dir, at.corpus);
+  const recorded = existsSync(join(at.dir, SPLIT_FILE));
+  const split = recorded ? readJsonFile<RecordedSplit>(join(at.dir, SPLIT_FILE)) : computeSplit(tasks);
   const inSplit = (id: string): SplitName => (split.test.includes(id) ? 'test' : 'dev');
-  const plannedSets = CORPUS_SETS.benchmark;
+  const plannedSets = CORPUS_SETS[at.corpus];
   const planned = plannedSets.map((set) => `${set} ~${String(SET_PLAN[set])}`).join(', ');
-  console.log(`benchmark at ${root}`);
+  console.log(`${at.corpus} corpus at ${at.dir}`);
   console.log(`seed ${split.seed}, devFraction ${String(split.devFraction)}${recorded ? '' : ' (not recorded yet)'}`);
   console.log(`planned set sizes (plans, not results): ${planned}`);
   for (const task of tasks) {
@@ -170,13 +204,13 @@ function commandTasks(root: string): number {
         `${task.manifest.seed ? '  (seed task)' : ''}  ${task.hash.slice(0, 8)}`,
     );
   }
-  console.log(`${String(tasks.length)} task(s) on disk; the full benchmark is planned at ` +
+  console.log(`${String(tasks.length)} task(s) on disk; the ${at.corpus} corpus is planned at ` +
     `${String(plannedSets.reduce((total, set) => total + SET_PLAN[set], 0))}`);
   return 0;
 }
 
-function commandRecord(root: string): number {
-  const tasks = loadTasks(root);
+function commandRecord(at: CorpusAt): number {
+  const tasks = loadTasks(at.dir, at.corpus);
   const split = computeSplit(tasks);
   const check = verifySplit(split, tasks);
   if (!check.ok) {
@@ -184,21 +218,23 @@ function commandRecord(root: string): number {
     return 1;
   }
   const checksums = checksumManifest(tasks, split);
-  writeFileSync(join(root, SPLIT_FILE), `${JSON.stringify(split, null, 2)}\n`, 'utf8');
-  writeFileSync(join(root, CHECKSUMS_FILE), `${JSON.stringify(checksums, null, 2)}\n`, 'utf8');
-  console.log(`recorded benchmark/${SPLIT_FILE}: dev [${split.dev.join(', ')}] test [${split.test.join(', ')}]`);
-  console.log(`recorded benchmark/${CHECKSUMS_FILE}: test split ${checksums.testSplit}`);
+  writeFileSync(join(at.dir, SPLIT_FILE), `${JSON.stringify(split, null, 2)}\n`, 'utf8');
+  writeFileSync(join(at.dir, CHECKSUMS_FILE), `${JSON.stringify(checksums, null, 2)}\n`, 'utf8');
+  console.log(`recorded ${shownFile(at, SPLIT_FILE)}: dev [${split.dev.join(', ')}] test [${split.test.join(', ')}]`);
+  console.log(`recorded ${shownFile(at, CHECKSUMS_FILE)}: test split ${checksums.testSplit}`);
   console.log(
-    `dev tasks are for tuning; the test split is held out, and a change to it invalidates this manifest. ` +
-      `A freeze marker is NOT written by this command.`,
+    (at.corpus === 'heldout'
+      ? 'every task of the held-out corpus is test, and a change to any of them invalidates this manifest. '
+      : 'dev tasks are for tuning; the test split is held out, and a change to it invalidates this manifest. ') +
+      'A freeze marker is NOT written by this command.',
   );
   return 0;
 }
 
-function commandCheck(root: string): number {
-  const tasks = loadTasks(root);
-  const split = readJsonFile<RecordedSplit>(join(root, SPLIT_FILE));
-  const checksums = readJsonFile<Parameters<typeof verifyChecksums>[0]>(join(root, CHECKSUMS_FILE));
+function commandCheck(at: CorpusAt): number {
+  const tasks = loadTasks(at.dir, at.corpus);
+  const split = readJsonFile<RecordedSplit>(join(at.dir, SPLIT_FILE));
+  const checksums = readJsonFile<Parameters<typeof verifyChecksums>[0]>(join(at.dir, CHECKSUMS_FILE));
   let failed = false;
 
   const splitCheck = verifySplit(split, tasks);
@@ -215,7 +251,7 @@ function commandCheck(root: string): number {
     failed = true;
   }
 
-  const freeze = freezeState(root, checksums);
+  const freeze = freezeState(at.dir, checksums);
   console.log(`freeze: ${freeze.frozen ? 'FROZEN' : 'NOT FROZEN'} — ${freeze.reason}`);
   console.log(`checksum manifest hash ${checksumManifestHash(checksums)}`);
 
@@ -223,7 +259,7 @@ function commandCheck(root: string): number {
     splitName: 'test',
     repeats: TEST_RUN_REPEATS,
     confirmed: true,
-    benchmarkRoot: root,
+    benchmarkRoot: at.dir,
     checksums,
   });
   console.log(
@@ -233,7 +269,7 @@ function commandCheck(root: string): number {
   return failed ? 1 : 0;
 }
 
-function commandFreeze(root: string, flags: Map<string, string>): number {
+function commandFreeze(at: CorpusAt, flags: Map<string, string>): number {
   if (flags.get('confirm-freeze') !== 'true') {
     console.error(
       'freeze refused — pass --confirm-freeze. Freezing is what makes the held-out test split claimable, ' +
@@ -241,23 +277,27 @@ function commandFreeze(root: string, flags: Map<string, string>): number {
     );
     return 1;
   }
-  const tasks = loadTasks(root);
-  const split = readJsonFile<RecordedSplit>(join(root, SPLIT_FILE));
-  const checksums = readJsonFile<Parameters<typeof verifyChecksums>[0]>(join(root, CHECKSUMS_FILE));
+  const tasks = loadTasks(at.dir, at.corpus);
+  const split = readJsonFile<RecordedSplit>(join(at.dir, SPLIT_FILE));
+  const checksums = readJsonFile<Parameters<typeof verifyChecksums>[0]>(join(at.dir, CHECKSUMS_FILE));
   const check = verifyChecksums(checksums, tasks, split);
   if (!check.ok) {
     console.error(`freeze refused — the checksum manifest does not match the corpus: ${check.problems.join('; ')}`);
     return 1;
   }
-  const at = new Date().toISOString();
-  const marker = writeFreezeMarker(root, checksums, at);
-  console.log(`wrote benchmark/${FREEZE_FILE}: ${marker.testSplit} at ${marker.at}`);
+  const marker = writeFreezeMarker(at.dir, checksums, new Date().toISOString());
+  console.log(`wrote ${shownFile(at, FREEZE_FILE)}: ${marker.testSplit} at ${marker.at}`);
   console.log('the test split is frozen. Running it still requires the owner to confirm that run.');
   return 0;
 }
 
-async function commandRun(root: string, flags: Map<string, string>): Promise<number> {
-  const splitName = flags.get('split') ?? 'dev';
+async function commandRun(root: string, at: CorpusAt, flags: Map<string, string>): Promise<number> {
+  // The held-out corpus has no dev split, so its runs are test runs: frozen, confirmed and repeated.
+  const splitName = flags.get('split') ?? (at.corpus === 'heldout' ? 'test' : 'dev');
+  if (at.corpus === 'heldout' && splitName !== 'test') {
+    console.error('run refused — the held-out corpus has no dev split: every task of it is test');
+    return 1;
+  }
   const executorFlag = flags.get('executor') ?? 'synthetic';
   // Parsed strictly, with `Number` rather than `parseInt`: `parseInt('3x')` is `3`, which would run a
   // different number of repeats than the owner typed. A bad value becomes `NaN`, which `runSplit`
@@ -265,12 +305,12 @@ async function commandRun(root: string, flags: Map<string, string>): Promise<num
   const repeats = Number(flags.get('repeats') ?? (splitName === 'test' ? String(TEST_RUN_REPEATS) : '1'));
   const environment = (flags.get('environment') ?? 'sandbox') as 'sandbox' | 'real';
 
-  const tasks = loadTasks(root);
-  const split = readJsonFile<RecordedSplit>(join(root, SPLIT_FILE));
-  const checksums = existsSync(join(root, CHECKSUMS_FILE)) ? readJsonFile<Parameters<typeof verifyChecksums>[0]>(join(root, CHECKSUMS_FILE)) : null;
+  const tasks = loadTasks(at.dir, at.corpus);
+  const split = readJsonFile<RecordedSplit>(join(at.dir, SPLIT_FILE));
+  const checksums = existsSync(join(at.dir, CHECKSUMS_FILE)) ? readJsonFile<Parameters<typeof verifyChecksums>[0]>(join(at.dir, CHECKSUMS_FILE)) : null;
   const onlySets = parseSets(flags);
-  if (onlySets === null) {
-    console.error(`run refused — --sets must name sets from: ${TASK_SETS.join(', ')}`);
+  if (onlySets === null || setsOutside(at, onlySets).length > 0) {
+    console.error(`run refused — --sets must name sets of the ${at.corpus} corpus: ${CORPUS_SETS[at.corpus].join(', ')}`);
     return 1;
   }
   const setOf = new Map(tasks.map((task) => [task.manifest.id, task.manifest.set]));
@@ -349,7 +389,9 @@ async function commandRun(root: string, flags: Map<string, string>): Promise<num
     return 1;
   }
 
-  const outDir = flags.get('out') ?? join(root, '.out', `${label.replace(/[:\\/]/g, '-')}-${splitName}-${configuration.id}`);
+  const outDir =
+    flags.get('out') ??
+    join(root, '.out', `${label.replace(/[:\\/]/g, '-')}-${at.corpus === 'heldout' ? 'heldout-' : ''}${splitName}-${configuration.id}`);
   // Each record as it lands, one JSON object per line: a pass cut short keeps what it measured.
   const partialPath = join(outDir, PARTIAL_RESULTS_FILE);
   mkdirSync(outDir, { recursive: true });
@@ -357,7 +399,8 @@ async function commandRun(root: string, flags: Map<string, string>): Promise<num
   const ledgerPath = pass?.path;
 
   const result = await runSplit({
-    benchmarkRoot: root,
+    // The corpus's own directory: a test run is authorised by that corpus's freeze marker and no other.
+    benchmarkRoot: at.dir,
     tasks,
     split,
     splitName,
@@ -791,7 +834,7 @@ function commandClean(root: string, flags: Map<string, string>): number {
  * suite fails, and the score roots are scratch under `benchmark/.out`, which `clean` housekeeps (the
  * pass ledger is the one file it keeps). No model is called, no network is opened, no container starts.
  */
-async function commandDiscriminate(root: string, flags: Map<string, string>): Promise<number> {
+async function commandDiscriminate(root: string, at: CorpusAt, flags: Map<string, string>): Promise<number> {
   // A strict parse: `parseInt('abc')` is `NaN`, and `spawnSync({ timeout: NaN })` disables the gate's
   // timeout entirely, so a suite that hangs would never be killed. A bad value is refused here.
   const timeoutRaw = flags.get('timeout-ms') ?? '120000';
@@ -800,16 +843,20 @@ async function commandDiscriminate(root: string, flags: Map<string, string>): Pr
     console.error(`discriminate refused — --timeout-ms must be an integer >= 1 (got '${timeoutRaw}')`);
     return 1;
   }
-  const scoreRoot = flags.get('score-root') ?? join(root, '.out', 'discriminate');
+  const scoreRoot =
+    flags.get('score-root') ?? join(root, '.out', at.corpus === 'heldout' ? 'discriminate-heldout' : 'discriminate');
   const onlySets = parseSets(flags);
-  if (onlySets === null) {
-    console.error(`discriminate refused — --sets must name sets from: ${TASK_SETS.join(', ')}`);
+  if (onlySets === null || setsOutside(at, onlySets).length > 0) {
+    console.error(
+      `discriminate refused — --sets must name sets of the ${at.corpus} corpus: ${CORPUS_SETS[at.corpus].join(', ')}`,
+    );
     return 1;
   }
+  // The calibration task rides along with the benchmark corpus's full check; it belongs to no corpus.
   const tasks =
     onlySets === undefined
-      ? [...loadTasks(root), ...loadCalibrationTasks(root)]
-      : loadTasks(root).filter((task) => onlySets.includes(task.manifest.set));
+      ? [...loadTasks(at.dir, at.corpus), ...(at.corpus === 'benchmark' ? loadCalibrationTasks(root) : [])]
+      : loadTasks(at.dir, at.corpus).filter((task) => onlySets.includes(task.manifest.set));
   const runner = localVitestRunner({ scoreRoot, timeoutMs });
   const report = await runDiscrimination({ tasks, scoreRoot, runner });
   console.log(renderDiscrimination(report));
@@ -987,8 +1034,8 @@ function commandRoute(root: string, flags: Map<string, string>): number {
   return 0;
 }
 
-function commandLint(root: string): number {
-  const report = lintCorpus(root);
+function commandLint(at: CorpusAt): number {
+  const report = lintCorpus(at.dir, { corpus: at.corpus });
   console.log(renderLint(report));
   if (!report.ok) {
     console.error(`benchmark lint FAILED — ${String(report.problems.length)} problem(s).`);
@@ -1004,23 +1051,35 @@ function commandLint(root: string): number {
 async function main(): Promise<number> {
   const { command, flags } = parseArgs(process.argv.slice(2));
   const root = rootOf(flags);
+  const corpus = parseCorpus(flags.get('corpus'));
+  if (corpus === null) {
+    console.error(`${command} refused — --corpus must name one of: ${CORPORA.join(', ')}`);
+    return 1;
+  }
+  if (flags.has('corpus') && !CORPUS_COMMANDS.has(command)) {
+    console.error(
+      `${command} refused — it acts on the benchmark corpus only; --corpus is for ${[...CORPUS_COMMANDS].join(', ')}`,
+    );
+    return 1;
+  }
+  const at: CorpusAt = { corpus, dir: corpusRoot(root, corpus) };
   switch (command) {
     case 'tasks':
-      return commandTasks(root);
+      return commandTasks(at);
     case 'record':
-      return commandRecord(root);
+      return commandRecord(at);
     case 'check':
-      return commandCheck(root);
+      return commandCheck(at);
     case 'freeze':
-      return commandFreeze(root, flags);
+      return commandFreeze(at, flags);
     case 'lint':
-      return commandLint(root);
+      return commandLint(at);
     case 'discriminate':
-      return await commandDiscriminate(root, flags);
+      return await commandDiscriminate(root, at, flags);
     case 'clean':
       return commandClean(root, flags);
     case 'run':
-      return commandRun(root, flags);
+      return commandRun(root, at, flags);
     case 'capstone':
       return await commandCapstone(root, flags);
     case 'calibrate':
