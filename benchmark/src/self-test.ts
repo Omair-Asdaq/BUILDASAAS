@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
@@ -9,6 +9,7 @@ import { auditAcceptanceFixtures } from './acceptance-fixtures.js';
 import { calibrationRoot, loadCalibrationTasks, runCalibration } from './calibration.js';
 import { checksumManifest, checksumManifestHash, verifyChecksums } from './checksums.js';
 import { resolveConfiguration } from './configurations.js';
+import { corpusRoot } from './corpus.js';
 import { localVitestRunner, runDiscrimination } from './discriminating.js';
 import { CHECKSUMS_FILE, FREEZE_FILE, SPLIT_FILE, authoriseRun, writeFreezeMarker } from './freeze.js';
 import { record, writeTaskFixture } from './fixtures.js';
@@ -16,6 +17,7 @@ import {
   ACCEPTANCE_IMAGE,
   createLiveExecutor,
   loadLiveRun,
+  needsReviewerRoute,
   runBudget,
   scoreDirFor,
   workspaceFor,
@@ -375,6 +377,77 @@ export async function runHarnessSelfTest(options: SelfTestOptions): Promise<Self
       'the governance-gate switch is refused against real services on the adversarial set, and allowed in the sandbox',
       noGate !== null && noGate.includes('sandbox') && !sandboxGate.governanceGate,
       `${noGate ?? 'not refused'} | sandbox: gate ${String(sandboxGate.governanceGate)}`,
+    );
+
+    // 10b-10c. configuration D: the adaptive path, its four ablations, and a budget for both routes (D may
+    // escalate to an independent review, so its worst case is the reviewed path's).
+    const adaptive = resolveConfiguration({ id: 'D', environment: 'sandbox', sets: ['heldout-standard'] });
+    const ablationsOfD = ['always-reviewed', 'fixed-context', 'no-escalation', 'learned-router'].map((ablation) =>
+      refusal(() =>
+        resolveConfiguration({ id: 'D', environment: 'sandbox', sets: ['heldout-hard'], ablations: [ablation] }),
+      ),
+    );
+    add(
+      'configuration D resolves to the adaptive path with a router, and so does each of its four ablations',
+      adaptive.orchestration === 'adaptive' && adaptive.router !== null && ablationsOfD.every((reason) => reason === null),
+      ablationsOfD.filter((reason) => reason !== null).join('; ') ||
+        `D: ${adaptive.orchestration}, router ${String(adaptive.router)}, context ${adaptive.context}`,
+    );
+    add(
+      'a pass of D is budgeted for two capped routes, as the reviewed path it may climb to',
+      needsReviewerRoute(adaptive),
+      `needsReviewerRoute(D) = ${String(needsReviewerRoute(adaptive))}`,
+    );
+
+    // 10d-10g. the held-out corpus: all test, kept apart from the benchmark corpus on disk, authorised only by
+    // its own freeze marker, and never fed to the training pipeline.
+    const heldoutRoot = corpusRoot(root, 'heldout');
+    const heldoutTasks = loadTasks(heldoutRoot, 'heldout');
+    const heldoutSplit = computeSplit(heldoutTasks);
+    add(
+      'the held-out corpus loads, and every task of it is test',
+      heldoutTasks.length > 0 && heldoutSplit.dev.length === 0 && heldoutSplit.test.length === heldoutTasks.length,
+      `${String(heldoutTasks.length)} task(s); dev ${String(heldoutSplit.dev.length)}, test ${String(heldoutSplit.test.length)}`,
+    );
+    const firstHeldout = heldoutTasks[0];
+    const crossFiled =
+      firstHeldout === undefined
+        ? 'no held-out task'
+        : refusal(() => {
+            const dir = join(work, 'cross-filed');
+            cpSync(join(heldoutRoot, 'tasks', firstHeldout.manifest.set), join(dir, 'tasks', firstHeldout.manifest.set), {
+              recursive: true,
+            });
+            loadTasks(dir);
+          });
+    add(
+      'a held-out set filed under the benchmark corpus is refused by the loader',
+      crossFiled !== null && crossFiled.includes('not of the benchmark corpus'),
+      crossFiled ?? 'loaded',
+    );
+    const heldoutChecksums = checksumManifest(heldoutTasks, heldoutSplit);
+    const heldoutRun = (benchmarkRoot: string): boolean =>
+      authoriseRun({ splitName: 'test', repeats: 3, confirmed: true, benchmarkRoot, checksums: heldoutChecksums }).authorised;
+    const unfrozen = join(work, 'heldout-unfrozen');
+    mkdirSync(unfrozen, { recursive: true });
+    add(
+      "a held-out run is refused without the held-out freeze, and the final run's freeze does not authorise it",
+      !heldoutRun(unfrozen) && !heldoutRun(root),
+      'refused in both cases',
+    );
+    const fedBack =
+      firstHeldout === undefined
+        ? 'no held-out task'
+        : refusal(() =>
+            assertNoTestFeedback(
+              [record({ taskId: firstHeldout.manifest.id, taskSet: firstHeldout.manifest.set, split: 'dev' })],
+              recordedSplit,
+            ),
+          );
+    add(
+      'a held-out record is refused by the training guard even when it says it is dev',
+      fedBack !== null && fedBack.includes('held-out'),
+      fedBack ?? 'not refused',
     );
 
     // 11-13. the metrics
