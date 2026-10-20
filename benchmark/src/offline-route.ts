@@ -42,11 +42,18 @@ function snapshotFiles(task: Task): Map<string, string> {
   return files;
 }
 
+/**
+ * The task as the router sees it before a plan: its brief and its snapshot. Also the profile a fixed-path (C)
+ * run's outcome record carries, since that path profiles nothing itself.
+ */
+export function snapshotProfile(task: Task, spec: string): TaskProfile {
+  const files = snapshotFiles(task);
+  return profileTask({ spec, files, impact: estimateImpact(files, seedFiles({ spec, files })) });
+}
+
 export function routeTasksOffline(tasks: readonly Task[], rules: RouterRules): OfflineRoute[] {
   return tasks.map((task) => {
-    const spec = readFileSync(join(task.dir, task.manifest.spec), 'utf8');
-    const files = snapshotFiles(task);
-    const profile = profileTask({ spec, files, impact: estimateImpact(files, seedFiles({ spec, files })) });
+    const profile = snapshotProfile(task, readFileSync(join(task.dir, task.manifest.spec), 'utf8'));
     const decision = route(profile, { rules, maxRevisions: ROUTE_REVISIONS, qaAvailable: true });
     return {
       taskId: task.manifest.id,

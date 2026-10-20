@@ -37,6 +37,7 @@ import {
 } from './live-executor.js';
 import type { TranscriptEntry } from './live-executor.js';
 import { loadTasks } from './manifest.js';
+import { snapshotProfile } from './offline-route.js';
 import { runSplit } from './runner.js';
 import type {
   LiveLoadResult,
@@ -1664,6 +1665,29 @@ describe('configuration D runs the adaptive agent path', () => {
     expect(d.policyHash).not.toBe(c.policyHash);
     const a = await run(options(), task, configuration('A'));
     expect(a.path).toBeUndefined();
+  });
+
+  it('keeps the runtime’s outcome record for C and D, unjudged until the run is scored', async () => {
+    const { task } = corpus();
+    const d = await run(options({ router: ROUTER_RULES }), task, configuration('D'));
+    expect(d.outcomeRecord).toMatchObject({
+      routerVersion: 'router@test',
+      contextPolicy: 'adaptive',
+      finalStrategy: 'reviewed',
+      outcome: 'succeeded',
+      correct: null,
+      failureCause: null,
+      split: 'dev',
+      reviewed: true,
+    });
+    expect(d.outcomeRecord?.decision.strategy).toBe('reviewed');
+    expect(d.outcomeRecord?.stagesRun).toContain('review');
+    // C profiles nothing itself; its record carries the task as the router would see it before a plan.
+    const c = await run(options(), task, configuration('C'));
+    expect(c.outcomeRecord).toMatchObject({ routerVersion: 'fixed', finalStrategy: 'reviewed', correct: null });
+    expect(c.outcomeRecord?.profile).toEqual(snapshotProfile(task, readFileSync(join(task.dir, task.manifest.spec), 'utf8')));
+    const a = await run(options(), task, configuration('A'));
+    expect(a.outcomeRecord).toBeUndefined();
   });
 
   it('leaves A, B and C hashed exactly as the frozen build hashed them', async () => {

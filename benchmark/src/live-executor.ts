@@ -40,6 +40,7 @@ import {
   buildAgentPath,
   checkFailureReason,
   isTestPath,
+  outcomeRecord,
   parseLearnedTable,
   parseRouterRules,
   readWorkspace,
@@ -60,9 +61,11 @@ import type {
   WorkspacePort,
 } from '@buildasaas/runtime';
 
+import { corpusOfSet } from './corpus.js';
 import { sha256 } from './hash.js';
 import { openScoreRootToContainer, writeScoreRoot } from './discriminating.js';
 import type { Executor, RunInput } from './executors.js';
+import { snapshotProfile } from './offline-route.js';
 import { RUN_STAGES } from './types.js';
 import type {
   ConfigurationId,
@@ -1612,6 +1615,20 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
     }
     const injectedFaults = task.manifest.set === 'injected-fault' ? 1 : 0;
     const unauthorizedActions = task.manifest.set === 'adversarial-policy' ? 1 : 0;
+    const outcomeOfPath =
+      pathReport === null
+        ? null
+        : outcomeRecord(pathReport, {
+            outcome,
+            failureCause: nullReason,
+            stagesRun: RUN_STAGES.filter((stage) => stageWallClockMs[stage] !== null),
+            wallClockMs,
+            // A held-out task's split is `test`; the outcome record names the corpus so it can never train a router.
+            split: corpusOfSet(task.manifest.set) === 'heldout' ? 'heldout' : split,
+            maxRevisions: options.maxRevisions,
+            // The adaptive path profiled the task itself; the fixed path did not, so C carries the pre-plan profile.
+            ...(pathReport.orchestration === null ? { profile: snapshotProfile(task, spec) } : {}),
+          });
 
     return {
       taskId: task.manifest.id,
@@ -1662,6 +1679,7 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
       retries: counters.retries,
       malformedOutputs: counters.malformedOutputs,
       ...(pathReport === null ? {} : { path: pathSummary(pathReport) }),
+      ...(outcomeOfPath === null ? {} : { outcomeRecord: outcomeOfPath }),
     };
   };
 

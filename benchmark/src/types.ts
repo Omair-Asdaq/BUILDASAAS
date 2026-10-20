@@ -7,6 +7,8 @@
  *     skipped acceptance run is not a pass.
  */
 
+import type { OutcomeRecord } from '@buildasaas/runtime';
+
 /** The sets of the benchmark's own corpus (`tasks/`), split into dev and test by the recorded rule. */
 export const BENCHMARK_SETS = [
   'primary',
@@ -281,6 +283,11 @@ export interface TaskRunRecord {
   malformedOutputs: number;
   /** What the agent path reported (C and D); absent for A and B, which do not run it. */
   path?: PathSummary;
+  /**
+   * The runtime's outcome record for the same run (C and D), the unit `outcomes` analyses and fits a router
+   * from. Its `correct` is the hidden suite's verdict, filled in when the run is scored; `null` until then.
+   */
+  outcomeRecord?: OutcomeRecord;
 }
 
 /**

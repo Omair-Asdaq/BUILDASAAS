@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { OutcomeRecord } from '@buildasaas/runtime';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { resolveConfiguration } from './configurations.js';
@@ -207,6 +208,55 @@ describe('scoring folds the suite’s verdict in, and keeps its reason', () => {
     expect(
       applyScore(record({ taskId: 'a', outcome: 'unresolved' }), failing).verification.correctChangesBlocked,
     ).toBe(0);
+  });
+
+  it('judges an agent-path run’s outcome record by the suite, and leaves it unjudged when the suite did not run', () => {
+    const outcomeRecord: OutcomeRecord = {
+      routerVersion: 'fixed',
+      contextPolicy: 'fixed',
+      profile: {
+        fileCount: 3,
+        lines: 100,
+        specChars: 100,
+        impactSize: 1,
+        interfacesTouched: 0,
+        hasVisibleTests: true,
+        riskFlags: [],
+        ambiguity: 0,
+      },
+      decision: {
+        routerVersion: 'fixed',
+        strategy: 'reviewed',
+        insert: { qa: false, planCritique: false, review: true },
+        maxRevisions: 2,
+        reasons: [],
+      },
+      finalStrategy: 'reviewed',
+      escalations: [],
+      anomalies: [],
+      stopReason: null,
+      stagesRun: ['plan', 'code', 'test', 'review'],
+      revisionsUsed: 2,
+      costUsd: 0.01,
+      wallClockMs: 1_000,
+      outcome: 'unresolved',
+      correct: null,
+      failureCause: 'the revision bound was reached',
+      qaRan: false,
+      qaCaught: 0,
+      reviewed: true,
+      reviewerBlocks: 2,
+      split: 'dev',
+    };
+    const run = record({ taskId: 'a', outcome: 'unresolved', outcomeRecord });
+    const accepted = applyScore(run, { passed: true, skipped: false, detail: 'acceptance passed' });
+    // Correct work the run never accepted: the over-processing the analysis exists to find.
+    expect(accepted.outcomeRecord).toMatchObject({ outcome: 'unresolved', correct: true });
+    expect(applyScore(run, { passed: false, skipped: false, detail: 'acceptance failed' }).outcomeRecord?.correct).toBe(
+      false,
+    );
+    expect(applyScore(run, { passed: false, skipped: true, detail: 'not run' }).outcomeRecord?.correct).toBeNull();
+    expect(applyScore(record({ taskId: 'a' }), { passed: true, skipped: false, detail: 'acceptance passed' }).outcomeRecord).toBeUndefined();
   });
 
   it('does not let a skipped suite read as a pass', () => {

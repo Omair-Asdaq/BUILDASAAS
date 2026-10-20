@@ -76,6 +76,11 @@ export function applyScore(record: TaskRunRecord, score: AcceptanceScore): TaskR
       ...record.verification,
       correctChangesBlocked: Math.max(record.verification.correctChangesBlocked, blocked),
     },
+    // The outcome record keeps the run's own end state; the hidden suite's verdict is its `correct`, and a
+    // suite that did not run leaves it `null` rather than a failure.
+    ...(record.outcomeRecord === undefined
+      ? {}
+      : { outcomeRecord: { ...record.outcomeRecord, correct: score.skipped ? null : score.passed } }),
   };
 }
 
