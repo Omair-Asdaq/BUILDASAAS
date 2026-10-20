@@ -1298,9 +1298,12 @@ table is fitted from dev records only (`outcomes --in <dev results> --fit <table
   freeze; none is assumed.
 - **No tuning after the freeze.** H's checksums and freeze marker are verified before each invocation.
 
-**Still to do before the run (2026-10-20):** the CLI must learn the held-out corpus (`lint`, `discriminate`,
-`record`, `freeze` and `run` with `--corpus heldout`, and the held-out sets in `--sets`). Until then, H is
-proven locally with the gate's own code, not by those commands (`benchmark/heldout/README.md`, "State").
+**Done (2026-10-20):** the CLI acts on the held-out corpus (`tasks`, `record`, `check`, `freeze`, `lint`,
+`discriminate` and `run` take `--corpus heldout`; `767c033`). Through those commands, at `3f02d24`,
+`discriminate --corpus heldout` found all 32 suites discriminating and `lint --corpus heldout` was clean
+(`968314c`, `benchmark/heldout/README.md`, "State"). **Still to do before the run:** the owner's two rules
+above (the per-route cap and any provider-failure rule), then freezing D's build, `record --corpus heldout`
+and `freeze --corpus heldout`.
 
 **Results: not run.** No D run on H exists, and no number in this document about D on H is a measurement.
 
