@@ -165,6 +165,11 @@ export interface LiveRoute {
   outputPerMillion: number;
   /** The provider's prompt-cache input rate (`<prefix>PRICE_CACHED_IN`), when it publishes one. */
   cachedInputPerMillion?: number;
+  /**
+   * Read this route's completions as a stream (`<prefix>STREAM=1`): the same answers, but the first bytes
+   * arrive at once, so a provider edge that cuts off a silent request (HTTP 524) does not. Off unless set.
+   */
+  stream?: boolean;
 }
 
 /** The budget every configuration gets through the gateway. */
@@ -475,7 +480,7 @@ function gatewayFor(
 ): ModelGateway {
   return new DefaultModelGateway({
     providers: { [route.provider]: adapterFor(route, transport) },
-    routes: { L: [{ provider: route.provider, model: route.model }] },
+    routes: { L: [{ provider: route.provider, model: route.model, ...(route.stream === true ? { stream: true } : {}) }] },
     // This route's own published rate. Without it `computeCost` records 0 and the report would claim
     // the run was free.
     pricing: [
@@ -1087,7 +1092,17 @@ export function liveRouteFrom(env: NodeJS.ProcessEnv, prefix: string): LiveRoute
     ...((env[`${prefix}PRICE_CACHED_IN`] ?? '').trim() === ''
       ? {}
       : { cachedInputPerMillion: rateFor(env, `${prefix}PRICE_CACHED_IN`, model) }),
+    ...(streamFlag(env, `${prefix}STREAM`) ? { stream: true } : {}),
   };
+}
+
+/** `<prefix>STREAM`: `1` streams, unset or empty does not, and anything else is refused rather than guessed. */
+function streamFlag(env: NodeJS.ProcessEnv, name: string): boolean {
+  const raw = (env[name] ?? '').trim();
+  if (raw !== '' && raw !== '1') {
+    throw new Error(`${name} must be 1 or unset (got '${raw}')`);
+  }
+  return raw === '1';
 }
 
 /**

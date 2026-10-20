@@ -1725,6 +1725,24 @@ describe('a model is priced at zero only when the owner opted in and the provide
   });
 });
 
+describe('a route streams its completions only when asked', () => {
+  const route: NodeJS.ProcessEnv = {
+    MODEL_API_KEY: 'k',
+    MODEL_BASE_URL: 'https://api.example.test',
+    MODEL_PROVIDER: 'openai',
+    MODEL_NAME: 'gpt-x',
+    MODEL_FAMILY: 'x',
+    MODEL_PRICE_IN: '1',
+    MODEL_PRICE_OUT: '2',
+  };
+
+  it('streams with <prefix>STREAM=1, not without it, and refuses any other value', () => {
+    expect(liveRouteFrom({ ...route, MODEL_STREAM: '1' }, 'MODEL_').stream).toBe(true);
+    expect(liveRouteFrom(route, 'MODEL_')).not.toHaveProperty('stream');
+    expect(() => liveRouteFrom({ ...route, MODEL_STREAM: 'yes' }, 'MODEL_')).toThrow(/MODEL_STREAM must be 1 or unset/);
+  });
+});
+
 describe('router files', () => {
   it('reads LIVE_ROUTER_RULES whole, and refuses a file that is not complete rules', () => {
     const dir = tempDir('buildasaas-router-');
