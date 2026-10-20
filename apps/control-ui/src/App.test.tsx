@@ -496,6 +496,63 @@ describe('control UI', () => {
     ]);
   });
 
+  it('shows how an adaptive run was routed, what made it climb, and the newest outcome', async () => {
+    const fake = new FakeClient(TOKEN);
+    fake.runs = [run('run-d', 'unresolved')];
+    const outcome = (seq: number, payload: Record<string, unknown>) => ({
+      seq,
+      actor: 'agent-path:run-d',
+      type: 'orchestration.outcome',
+      payload: { runId: 'run-d', ...payload },
+      at: '2026-10-20T10:00:00.000Z',
+    });
+    fake.events = [
+      outcome(1, { outcome: 'failed', routerVersion: 'router@1' }),
+      outcome(2, {
+        routerVersion: 'router@1',
+        decision: { strategy: 'direct', reasons: ['small, plain and tested — direct'] },
+        finalStrategy: 'checked',
+        escalations: [
+          {
+            from: 'direct',
+            to: 'checked',
+            trigger: 'checks-failed',
+            attempt: 1,
+            detail: 'build failed',
+          },
+        ],
+        anomalies: [{ kind: 'stalled-checks', attempt: 2, detail: 'same failures' }],
+        stopReason: 'no-progress',
+        outcome: 'unresolved',
+        failureCause: 'the loop stopped making progress',
+        revisionsUsed: 2,
+      }),
+    ];
+    mount(fake, { path: '/runs/run-d' });
+
+    const panel = await screen.findByRole('region', { name: 'orchestration' });
+    expect(panel.textContent).toContain(
+      'Routed direct by router@1 · ended checked · outcome unresolved · revisions 2',
+    );
+    expect(panel.textContent).toContain('small, plain and tested — direct');
+    expect(
+      within(panel)
+        .getAllByRole('row')
+        .map((row) => row.textContent),
+    ).toEqual(['ClimbTriggerAttemptDetail', 'direct → checkedchecks-failed1build failed']);
+    expect(panel.textContent).toContain('Anomalies: stalled-checks at attempt 2');
+    expect(panel.textContent).toContain('Stopped: no-progress');
+    expect(panel.textContent).toContain('decided this run 2 times');
+  });
+
+  it('shows no orchestration panel for a run with no outcome event', async () => {
+    const fake = new FakeClient(TOKEN);
+    fake.runs = [run('run-f', 'succeeded')];
+    mount(fake, { path: '/runs/run-f' });
+    await screen.findByText('run-f');
+    expect(screen.queryByRole('region', { name: 'orchestration' })).toBeNull();
+  });
+
   it('shows no usage panel for a run that recorded no model call', async () => {
     const fake = new FakeClient(TOKEN);
     fake.runs = [run('run-n', 'succeeded')];

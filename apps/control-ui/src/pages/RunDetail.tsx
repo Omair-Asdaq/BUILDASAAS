@@ -9,6 +9,8 @@ import type { Event } from '@buildasaas/contracts';
 import { ApiError } from '../api/client';
 import { useClient } from '../api/context';
 import { ApprovalCard, ErrorNote, StatusChip, Time } from '../components';
+import { summarizeOrchestration } from '../orchestration';
+import type { RunOrchestration } from '../orchestration';
 import { formatUsd, summarizeUsage } from '../usage';
 import type { RunUsage } from '../usage';
 
@@ -125,6 +127,78 @@ function BuildFromScope({ runId, title }: { runId: string; title: string }): Rea
   );
 }
 
+/** How an adaptive run was routed, what made it climb, and how it ended, from its outcome event. */
+function OrchestrationPanel({ orchestration }: { orchestration: RunOrchestration }): ReactElement {
+  const unknown = (value: string | null): string => value ?? 'unknown';
+  return (
+    <section className="card" aria-label="orchestration" style={{ marginTop: 20 }}>
+      <h2>Orchestration</h2>
+      <p>
+        Routed <strong>{unknown(orchestration.strategy)}</strong> by{' '}
+        {unknown(orchestration.routerVersion)} · ended{' '}
+        <strong>{unknown(orchestration.finalStrategy)}</strong> · outcome{' '}
+        <strong>{unknown(orchestration.outcome)}</strong> · revisions{' '}
+        {orchestration.revisionsUsed ?? 'unknown'}
+      </p>
+      {orchestration.reasons.length > 0 ? (
+        <ul>
+          {orchestration.reasons.map((reason) => (
+            <li key={reason}>{reason}</li>
+          ))}
+        </ul>
+      ) : null}
+      {orchestration.escalations.length > 0 ? (
+        <table>
+          <thead>
+            <tr>
+              <th>Climb</th>
+              <th>Trigger</th>
+              <th>Attempt</th>
+              <th>Detail</th>
+            </tr>
+          </thead>
+          <tbody>
+            {orchestration.escalations.map((escalation, index) => (
+              <tr key={index}>
+                <td>
+                  {escalation.from} → {escalation.to}
+                </td>
+                <td>{escalation.trigger}</td>
+                <td>{escalation.attempt ?? '—'}</td>
+                <td>{escalation.detail}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <p className="muted">No escalation: the run stayed on the route it was given.</p>
+      )}
+      {orchestration.anomalies.length > 0 ? (
+        <p>
+          Anomalies:{' '}
+          {orchestration.anomalies
+            .map((anomaly) => `${anomaly.kind} at attempt ${anomaly.attempt ?? '?'}`)
+            .join('; ')}
+        </p>
+      ) : null}
+      {orchestration.stopReason !== null ? (
+        <p>
+          Stopped: <strong>{orchestration.stopReason}</strong>
+        </p>
+      ) : null}
+      {orchestration.failureCause !== null ? (
+        <pre className="detail">{orchestration.failureCause}</pre>
+      ) : null}
+      {orchestration.decisions > 1 ? (
+        <p className="muted">
+          The path decided this run {orchestration.decisions} times (a stage was retried); the
+          newest is shown.
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
 export function RunDetailPage(): ReactElement {
   const client = useClient();
   const runId = useParams().runId ?? '';
@@ -155,6 +229,7 @@ export function RunDetailPage(): ReactElement {
   const data = run.data;
   const pending = (approvals.data ?? []).filter((approval) => approval.decidedAt === null).length;
   const usage = summarizeUsage(events.data ?? []);
+  const orchestration = summarizeOrchestration(events.data ?? []);
   // A product run builds its own scope in the same run, so it is offered only for the others.
   const scope = data.kind === 'product' ? null : adoptedScopeTitle(events.data ?? []);
 
@@ -216,6 +291,7 @@ export function RunDetailPage(): ReactElement {
         </div>
       </dl>
       {usage === null ? null : <UsagePanel usage={usage} />}
+      {orchestration === null ? null : <OrchestrationPanel orchestration={orchestration} />}
       {scope === null ? null : <BuildFromScope runId={data.runId} title={scope} />}
 
       <div className="tabs" role="group" aria-label="run sections" style={{ marginTop: 20 }}>
