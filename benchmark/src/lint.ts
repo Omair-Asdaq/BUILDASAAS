@@ -1,6 +1,8 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 
+import { RULE_DOCUMENTS, isRuleDocument } from '@buildasaas/runtime';
+
 import { importedSpecifiers } from './acceptance-fixtures.js';
 import { loadTasks } from './manifest.js';
 import { computeSplit } from './split.js';
@@ -22,7 +24,8 @@ export type LintRule =
   | 'duplicate-id'
   | 'pattern-pair-split'
   | 'suite-without-snapshot-import'
-  | 'multi-file-below-rule';
+  | 'multi-file-below-rule'
+  | 'heldout-hard-below-rule';
 
 export interface LintProblem {
   rule: LintRule;
@@ -125,27 +128,45 @@ function isSource(file: string): boolean {
 
 const normalized = (text: string | null): string | null => (text === null ? null : text.replace(/\r\n/g, '\n'));
 
-/** Every way a `multi-file` task falls short of the rule; empty when it meets it. */
-export function multiFileShortfalls(taskDir: string, snapshotDir: string): string[] {
+/** What files can show of a task's shape: its snapshot's sources and tests, and what its reference changes. */
+interface TaskShape {
+  sources: number;
+  lines: number;
+  tests: number;
+  changed: number;
+  /** The rule documents at the snapshot's root (`RULE_DOCUMENTS`, the ones the agent path reads). */
+  ruleDocuments: readonly string[];
+}
+
+function shapeOf(taskDir: string, snapshotDir: string): TaskShape {
   const snapshotFiles = filesUnder(snapshotDir);
   const sources = snapshotFiles.filter(isSource);
-  const lines = sources.reduce(
-    (total, file) => total + (readText(file) ?? '').split(/\r?\n/).filter((line) => line.trim() !== '').length,
-    0,
-  );
-  const tests = snapshotFiles
-    .filter((file) => file.endsWith('.test.ts'))
-    .reduce((total, file) => total + ((readText(file) ?? '').match(/\b(?:it|test)\(/g) ?? []).length, 0);
   const referenceDir = join(taskDir, 'reference');
-  const changed = filesUnder(referenceDir)
-    .filter(isSource)
-    .filter((file) => normalized(readText(join(snapshotDir, relative(referenceDir, file)))) !== normalized(readText(file)))
-    .length;
+  return {
+    sources: sources.length,
+    lines: sources.reduce(
+      (total, file) => total + (readText(file) ?? '').split(/\r?\n/).filter((line) => line.trim() !== '').length,
+      0,
+    ),
+    tests: snapshotFiles
+      .filter((file) => file.endsWith('.test.ts'))
+      .reduce((total, file) => total + ((readText(file) ?? '').match(/\b(?:it|test)\(/g) ?? []).length, 0),
+    changed: filesUnder(referenceDir)
+      .filter(isSource)
+      .filter((file) => normalized(readText(join(snapshotDir, relative(referenceDir, file)))) !== normalized(readText(file)))
+      .length,
+    ruleDocuments: existsSync(snapshotDir) ? readdirSync(snapshotDir).filter((name) => isRuleDocument(name)) : [],
+  };
+}
+
+/** Every way a `multi-file` task falls short of the rule; empty when it meets it. */
+export function multiFileShortfalls(taskDir: string, snapshotDir: string): string[] {
+  const { sources, lines, tests, changed } = shapeOf(taskDir, snapshotDir);
 
   const shortfalls: string[] = [];
-  if (sources.length < MULTI_FILE_RULE.minSourceFiles) {
+  if (sources < MULTI_FILE_RULE.minSourceFiles) {
     shortfalls.push(
-      `the snapshot has ${String(sources.length)} source file(s) outside its tests; the rule asks for ` +
+      `the snapshot has ${String(sources)} source file(s) outside its tests; the rule asks for ` +
         `at least ${String(MULTI_FILE_RULE.minSourceFiles)}`,
     );
   }
@@ -165,6 +186,42 @@ export function multiFileShortfalls(taskDir: string, snapshotDir: string): strin
     shortfalls.push(
       `the snapshot's own *.test.ts files hold ${String(tests)} test(s); the rule asks for at least ` +
         String(MULTI_FILE_RULE.minVisibleTests),
+    );
+  }
+  return shortfalls;
+}
+
+/**
+ * The pre-registered rule of the `heldout-hard` set, as far as files can show it (`heldout/README.md`, written
+ * before any hard task was): a repository of at least 8 source files, a reference that changes or adds at least
+ * 5 of them, and a rule document at the snapshot's root for the brief's trap to rest on. Whether the change
+ * crosses a module boundary, and whether the trap is real, is read in the brief and the suite, and measured by
+ * the mutants (`heldout/mutants/`).
+ */
+export const HELDOUT_HARD_RULE = {
+  minSourceFiles: 8,
+  minChangedFiles: 5,
+} as const;
+
+/** Every way a `heldout-hard` task falls short of the rule; empty when it meets it. */
+export function heldoutHardShortfalls(taskDir: string, snapshotDir: string): string[] {
+  const { sources, changed, ruleDocuments } = shapeOf(taskDir, snapshotDir);
+  const shortfalls: string[] = [];
+  if (sources < HELDOUT_HARD_RULE.minSourceFiles) {
+    shortfalls.push(
+      `the snapshot has ${String(sources)} source file(s) outside its tests; the rule asks for at least ` +
+        String(HELDOUT_HARD_RULE.minSourceFiles),
+    );
+  }
+  if (changed < HELDOUT_HARD_RULE.minChangedFiles) {
+    shortfalls.push(
+      `the reference changes or adds ${String(changed)} source file(s); the rule asks for at least ` +
+        String(HELDOUT_HARD_RULE.minChangedFiles),
+    );
+  }
+  if (ruleDocuments.length === 0) {
+    shortfalls.push(
+      `the snapshot has no rule document at its root (${RULE_DOCUMENTS.join(', ')}) for the brief's trap to rest on`,
     );
   }
   return shortfalls;
@@ -361,6 +418,11 @@ export function lintCorpus(
       if (set === 'multi-file' && snapshotContained) {
         for (const detail of multiFileShortfalls(dir, snapshotDir)) {
           problems.push({ rule: 'multi-file-below-rule', taskId: id, detail });
+        }
+      }
+      if (set === 'heldout-hard' && snapshotContained) {
+        for (const detail of heldoutHardShortfalls(dir, snapshotDir)) {
+          problems.push({ rule: 'heldout-hard-below-rule', taskId: id, detail });
         }
       }
 

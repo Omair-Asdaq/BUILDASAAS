@@ -4,6 +4,7 @@ export * from './stage-outcome.js';
 export * from './run-store.js';
 export * from './executor.js';
 export * from './agent-path.js';
+export { RULE_DOCUMENTS, isRuleDocument } from './paths.js';
 export * from './artifacts.js';
 export * from './context/impact.js';
 export * from './context/select.js';

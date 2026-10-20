@@ -8,7 +8,7 @@ import { checksumManifest, verifyChecksums } from './checksums.js';
 import { corpusOfSet, corpusRoot, parseCorpus } from './corpus.js';
 import { record } from './fixtures.js';
 import { authoriseRun, writeFreezeMarker } from './freeze.js';
-import { lintCorpus } from './lint.js';
+import { heldoutHardShortfalls, lintCorpus } from './lint.js';
 import { TaskFormatError, loadTasks } from './manifest.js';
 import { computeSplit, HELDOUT_SPLIT_ALGORITHM, verifySplit } from './split.js';
 import { TrainingGuardError, assertNoTestFeedback } from './training.js';
@@ -60,6 +60,24 @@ describe('the held-out corpus', () => {
       ['heldout-hard', 12, 12],
     ]);
     expect(lintCorpus(BENCHMARK_ROOT).sets.map((entry) => entry.set)).not.toContain('heldout-hard');
+  });
+
+  it('holds every hard task to the hard set’s rule, and names each way a task falls short of it', () => {
+    const hard = loadTasks(HELDOUT_ROOT, 'heldout').filter((task) => task.manifest.set === 'heldout-hard');
+    expect(hard).toHaveLength(12);
+    for (const task of hard) {
+      expect(heldoutHardShortfalls(task.dir, join(task.dir, task.manifest.snapshot))).toEqual([]);
+    }
+    // h24's snapshot with no reference beside it and its README removed: both shortfalls are named.
+    const dir = scratch();
+    cpSync(join(HELDOUT_ROOT, 'tasks', 'heldout-hard', 'h24-order-event-upcasting', 'snapshot'), join(dir, 'snapshot'), {
+      recursive: true,
+    });
+    rmSync(join(dir, 'snapshot', 'README.md'));
+    expect(heldoutHardShortfalls(dir, join(dir, 'snapshot'))).toEqual([
+      expect.stringMatching(/the reference changes or adds 0 source file\(s\); the rule asks for at least 5/),
+      expect.stringMatching(/no rule document at its root/),
+    ]);
   });
 
   it('has no dev split: every task is test, whatever the seed', () => {
