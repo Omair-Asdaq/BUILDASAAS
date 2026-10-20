@@ -42,6 +42,7 @@ import { loadTasks } from './manifest.js';
 import { cleanOut, renderClean } from './housekeeping.js';
 import { lintCorpus, renderLint } from './lint.js';
 import { renderOfflineRoutes, routeTasksOffline } from './offline-route.js';
+import { fitFromRecords, outcomesOf, renderFit, renderOutcomes } from './outcomes.js';
 import { PASS_LEDGER_FILE, addToPassLedger, passPreflight, readPassLedger, writePassLedger } from './pass-budget.js';
 import { renderReport, writeReports } from './reporter.js';
 import { applyScore, runSplit } from './runner.js';
@@ -149,6 +150,8 @@ function usage(): string {
     '                           paired per-task difference, bootstrap 95% interval, sign test; each criterion MET, NOT MET',
     '                           or (left rate at the ceiling) NOT MEASURABLE',
     '  route --rules <file> [--sets a,b]   where a router rules file sends each dev task, offline: no model, no run',
+    '  outcomes --in <results.json>[,...] [--fit <out.json>]   what the routes of C and D runs led to, per router;',
+    '                           --fit writes a learned router table fitted on dev records only (LIVE_LEARNED_ROUTER)',
     '  self-test                run the harness self-test; exit 1 on any failure',
     '  verify-live              report what a live run would do here, and prove the wiring with a fake model',
     '',
@@ -1034,6 +1037,38 @@ function commandRoute(root: string, flags: Map<string, string>): number {
   return 0;
 }
 
+/**
+ * `outcomes --in <results.json>[,...] [--fit <out.json>]`: what the routing decisions in a pass's results led
+ * to, per router (`outcomes.ts`). With `--fit` it also writes a learned router table, fitted on dev records
+ * only, for D's `learned-router` ablation (`LIVE_LEARNED_ROUTER`). Nothing here changes a route.
+ */
+function commandOutcomes(root: string, flags: Map<string, string>): number {
+  const inFlag = flags.get('in');
+  if (inFlag === undefined || inFlag === 'true') {
+    console.error('outcomes refused — pass --in <results.json>[,...], the results of a C or D pass');
+    return 1;
+  }
+  const fitFlag = flags.get('fit');
+  if (fitFlag === 'true') {
+    console.error('outcomes refused — --fit needs the file to write the learned table to');
+    return 1;
+  }
+  const records = inFlag
+    .split(',')
+    .filter((path) => path.trim() !== '')
+    .flatMap((path) => readJsonFile<TaskRunRecord[]>(resolve(path.trim())));
+  const set = outcomesOf(records);
+  console.log(renderOutcomes(set));
+  if (fitFlag !== undefined) {
+    const fitted = fitFromRecords(records, readJsonFile<RecordedSplit>(join(root, SPLIT_FILE)));
+    console.log(renderFit(fitted, set.outcomes.length));
+    mkdirSync(dirname(resolve(fitFlag)), { recursive: true });
+    writeFileSync(resolve(fitFlag), `${JSON.stringify({ ...fitted.learned, decisions: fitted.decisions }, null, 2)}\n`, 'utf8');
+    console.log(`written: ${resolve(fitFlag)}`);
+  }
+  return 0;
+}
+
 function commandLint(at: CorpusAt): number {
   const report = lintCorpus(at.dir, { corpus: at.corpus });
   console.log(renderLint(report));
@@ -1090,6 +1125,8 @@ async function main(): Promise<number> {
       return commandCompare(flags);
     case 'route':
       return commandRoute(root, flags);
+    case 'outcomes':
+      return commandOutcomes(root, flags);
     case 'train':
       return commandTrain(root, flags);
     case 'self-test':

@@ -1275,9 +1275,11 @@ Each criterion is reported as MET, NOT MET or NOT MEASURABLE, whichever it is. T
 **Reported beside them, never instead of them:** for D − A and D − C on each set, the bootstrap interval
 (10,000 resamples of the tasks, seed `buildasaas-compare`), the ratio and the sign test; per configuration, the
 cost per success, wall clock, route-cap stops, null results and correct changes wrongly blocked; for D, the
-strategy each run took, its escalations and the revisions it used, from its outcome records. D's ablations
-(`always-reviewed`, `fixed-context`, `no-escalation`, `learned-router`) are descriptive. No ablation result is
-a verdict.
+strategy each run took, its escalations and the revisions it used, from its outcome records
+(`outcomes --in <results.json>`, one analysis per router). D's ablations (`always-reviewed`, `fixed-context`,
+`no-escalation`, `learned-router`) are descriptive. No ablation result is a verdict. The `learned-router`
+table is fitted from dev records only (`outcomes --in <dev results> --fit <table.json>`, read through
+`LIVE_LEARNED_ROUTER`); the command refuses any test or held-out record.
 
 **Fixed for the run:**
 
