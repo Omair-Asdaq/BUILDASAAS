@@ -216,6 +216,29 @@ describe('the alert consumer wiring', () => {
     expect(report.results[0]?.outcome).toBe('unresolved');
   });
 
+  it('settles a queued repair on a later pass, from the status of its run, before the loop decides', async () => {
+    const log = new FakeLog();
+    await log.raise('span.error', 'span.error: code');
+    const repair: RepairQueue = { request: () => Promise.resolve(), start: () => Promise.resolve() };
+    const statuses = new Map<string, string>();
+    const runs = { statusOf: (runId: string) => Promise.resolve(statuses.get(runId) ?? null) };
+
+    // The sweep runs before the loop: on the pass that queues the repair there is nothing to settle yet.
+    const first = await runAlertRemediation({ ...base(log), repair, runs });
+    expect(first.results[0]?.outcome).toBe('unresolved');
+    expect(first.settled).toEqual({ settled: [], pending: 0 });
+
+    const running = await runAlertRemediation({ ...base(log), repair, runs });
+    expect(running.settled).toEqual({ settled: [], pending: 1 });
+
+    statuses.set('remediation-1-1', 'succeeded');
+    const second = await runAlertRemediation({ ...base(log), repair, runs });
+    expect(second.settled?.settled).toEqual([
+      expect.objectContaining({ reference: 'remediation-1-1', outcome: 'remediated' }),
+    ]);
+    expect(log.entries.some((entry) => entry.type === 'remediation.settled')).toBe(true);
+  });
+
   it('records the outcome as knowledge through the governor, labelled untrusted', async () => {
     const log = new FakeLog();
     await log.raise('span.error', 'span.error: code');

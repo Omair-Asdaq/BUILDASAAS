@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import type { ReactElement } from 'react';
 import { Link, useParams } from 'react-router-dom';
@@ -6,8 +6,8 @@ import { Link, useParams } from 'react-router-dom';
 import { ApiError } from '../api/client';
 import { useClient } from '../api/context';
 import { ApprovalCard, ErrorNote, StatusChip, Time } from '../components';
-import { formatUsd, summarizeUsage } from '../usage';
-import type { RunUsage } from '../usage';
+import { declinedParts, formatUsd, relatedRunCandidates, summarizeUsage } from '../usage';
+import type { DeclinedPart, RunUsage } from '../usage';
 
 type Tab = 'timeline' | 'approvals';
 
@@ -49,7 +49,7 @@ function UsagePanel({ usage }: { usage: RunUsage }): ReactElement {
           reported, so the total above leaves {usage.unknownCalls === 1 ? 'it' : 'them'} out.
         </p>
       ) : null}
-      <table>
+      <table aria-label="by stage">
         <thead>
           <tr>
             <th>Stage</th>
@@ -71,6 +71,51 @@ function UsagePanel({ usage }: { usage: RunUsage }): ReactElement {
           ))}
         </tbody>
       </table>
+      {usage.bySpecialist.length === 0 ? null : (
+        <table aria-label="by specialist" style={{ marginTop: 12 }}>
+          <thead>
+            <tr>
+              <th>Specialist</th>
+              <th>Calls</th>
+              <th>Cost</th>
+              <th>Tokens in</th>
+              <th>Tokens out</th>
+            </tr>
+          </thead>
+          <tbody>
+            {usage.bySpecialist.map((entry) => (
+              <tr key={entry.specialist}>
+                <td>{entry.specialist}</td>
+                <td>{entry.calls}</td>
+                <td>{formatUsd(entry.costUsd)}</td>
+                <td>{count(entry.tokensIn)}</td>
+                <td>{count(entry.tokensOut)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
+/** What the run was asked and did not do, because a rule of the repository forbids it. */
+function DeclinesPanel({ parts }: { parts: readonly DeclinedPart[] }): ReactElement {
+  return (
+    <section className="card" aria-label="declined parts" style={{ marginTop: 20 }}>
+      <h2>Declined by the rules guard</h2>
+      <p className="muted">
+        These parts of the brief conflict with a rule the repository states, so no specialist
+        implemented them. Change the rule, not the brief, if they should be built.
+      </p>
+      <ul>
+        {parts.map((part) => (
+          <li key={`${part.specification}|${part.rule}`}>
+            <q>{part.specification}</q> — conflicts with <q>{part.rule}</q>
+            {part.why === '' ? null : <span className="muted"> ({part.why})</span>}
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }
@@ -87,6 +132,15 @@ export function RunDetailPage(): ReactElement {
   const approvals = useQuery({
     queryKey: ['run', runId, 'approvals'],
     queryFn: () => client.runApprovals(runId),
+  });
+  // The research, build and release runs this one is linked to; a candidate that is not recorded is
+  // simply not shown (a 404 is not retried).
+  const candidates = run.data === undefined ? [] : relatedRunCandidates(run.data);
+  const related = useQueries({
+    queries: candidates.map((candidate) => ({
+      queryKey: ['run', candidate.runId],
+      queryFn: () => client.getRun(candidate.runId),
+    })),
   });
 
   if (run.error instanceof ApiError && run.error.status === 404) {
@@ -105,6 +159,11 @@ export function RunDetailPage(): ReactElement {
   const data = run.data;
   const pending = (approvals.data ?? []).filter((approval) => approval.decidedAt === null).length;
   const usage = summarizeUsage(events.data ?? []);
+  const declined = declinedParts(events.data ?? []);
+  const linked = candidates.flatMap((candidate, index) => {
+    const found = related[index]?.data;
+    return found === undefined ? [] : [{ ...candidate, status: found.status }];
+  });
 
   return (
     <>
@@ -163,6 +222,23 @@ export function RunDetailPage(): ReactElement {
           <dd>{data.reason ?? '—'}</dd>
         </div>
       </dl>
+      {linked.length === 0 ? null : (
+        <section className="card" aria-label="related runs" style={{ marginTop: 20 }}>
+          <h2>Related runs</h2>
+          <ul>
+            {linked.map((entry) => (
+              <li key={entry.runId}>
+                {entry.relation}:{' '}
+                <Link className="mono" to={`/runs/${encodeURIComponent(entry.runId)}`}>
+                  {entry.runId}
+                </Link>{' '}
+                <StatusChip status={entry.status} />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {declined.length === 0 ? null : <DeclinesPanel parts={declined} />}
       {usage === null ? null : <UsagePanel usage={usage} />}
 
       <div className="tabs" role="group" aria-label="run sections" style={{ marginTop: 20 }}>

@@ -13,7 +13,13 @@ import {
   RunExecutor,
 } from './index.js';
 import { StageOutcome } from './stage-outcome.js';
-import type { EffectLedger, MeshOrchestrator, RunRequest, StageHandler } from './index.js';
+import type {
+  ApprovalHandoff,
+  EffectLedger,
+  MeshOrchestrator,
+  RunRequest,
+  StageHandler,
+} from './index.js';
 
 function handler(detail: string): StageHandler {
   return { run: () => Promise.resolve({ detail }) };
@@ -24,6 +30,7 @@ function executor(options: {
   handlers: Record<string, StageHandler>;
   /** Provenance records the deployment can substantiate a `trusted` claim against (R18–R20). */
   provenance?: Record<string, TrustLabel>;
+  approvals?: ApprovalHandoff;
 }): { executor: RunExecutor; sink: InMemoryEventSink } {
   const sink = new InMemoryEventSink();
   const provenance = options.provenance;
@@ -40,8 +47,26 @@ function executor(options: {
         provenance === undefined
           ? NO_PROVENANCE
           : (id: string) => Promise.resolve(provenance[id] ?? null),
+      ...(options.approvals === undefined ? {} : { approvals: options.approvals }),
     }),
   };
+}
+
+/** An inbox whose operator answers every raised approval with `outcome`; each question is recorded. */
+function inbox(outcome: 'approved' | 'denied' | 'edited' | 'escalated', actor = 'ops') {
+  const raised: { stageId: string; gateKey: string; operations: string[]; evidence?: string[] }[] = [];
+  const approvals: ApprovalHandoff = {
+    raise: (input) => {
+      raised.push({
+        stageId: input.stageId,
+        gateKey: input.gateKey,
+        operations: input.operations,
+        ...(input.evidence === undefined ? {} : { evidence: input.evidence }),
+      });
+      return Promise.resolve({ record: { outcome, actor } });
+    },
+  };
+  return { raised, approvals };
 }
 
 const request: RunRequest = {
@@ -102,6 +127,63 @@ describe('run executor', () => {
       ],
     });
     expect(result.stages[0]?.status).toBe('blocked');
+  });
+
+  it('asks the inbox for a stage the policy holds, and runs it once an operator approves', async () => {
+    const { raised, approvals } = inbox('approved');
+    const { executor: exec, sink } = executor({
+      policy: new PolicyEngine({ allowedActions: ['sandbox_exec'], approvalThreshold: 'write' }),
+      handlers: { scaffold: handler('scaffolded') },
+      approvals,
+    });
+
+    const result = await exec.execute(request);
+
+    expect(raised).toEqual([
+      {
+        stageId: 'scaffold',
+        gateKey: 'policy',
+        operations: ['sandbox_exec on repo:x (stage scaffold)'],
+        evidence: ["write action 'sandbox_exec' is at or above the approval threshold (write)"],
+      },
+    ]);
+    expect(result.status).toBe('succeeded');
+    expect(result.stages[0]?.decision.reason).toMatch(/a recorded approval covers it/);
+    expect(sink.types()).toEqual(['run.started', 'stage.succeeded', 'run.finished']);
+  });
+
+  it('denies the stage when an operator denies it, and leaves it blocked when nobody decides', async () => {
+    const policy = new PolicyEngine({ allowedActions: ['sandbox_exec'], approvalThreshold: 'write' });
+    const denied = executor({
+      policy,
+      handlers: { scaffold: handler('should not run') },
+      approvals: inbox('denied', 'alice').approvals,
+    });
+    const refused = await denied.executor.execute(request);
+    expect(refused.status).toBe('failed');
+    expect(refused.stages[0]).toMatchObject({ status: 'denied' });
+    expect(refused.stages[0]?.detail).toMatch(/^alice denied the approval this stage needed/);
+
+    const undecided = executor({
+      policy,
+      handlers: { scaffold: handler('should not run') },
+      approvals: inbox('escalated').approvals,
+    });
+    const waiting = await undecided.executor.execute(request);
+    expect(waiting.status).toBe('unresolved');
+    expect(waiting.stages[0]?.status).toBe('blocked');
+  });
+
+  it('never asks the inbox about a refusal', async () => {
+    const { raised, approvals } = inbox('approved');
+    const { executor: exec } = executor({
+      policy: new PolicyEngine({ allowedActions: [] }),
+      handlers: { scaffold: handler('should not run') },
+      approvals,
+    });
+    const result = await exec.execute(request);
+    expect(result.stages[0]?.status).toBe('denied');
+    expect(raised).toEqual([]);
   });
 
   it('records a failed handler and halts, when the stage declares itself retry-safe', async () => {

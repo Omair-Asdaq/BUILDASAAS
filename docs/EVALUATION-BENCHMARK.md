@@ -1234,6 +1234,316 @@ each a coder reply cut off at the token ceiling (`057` once, `059` twice), twice
 
 The final run cost **$8.25**: `multi-file` A $0.98, B $1.11, C $3.28; original A $0.77, B $0.72, C $1.39.
 
+## Pre-registered: `large-repo`, selected context against fixed and full context (written 2026-10-17, before any of its tasks exists)
+
+**Why.** On the tasks so far, a single call of this model solves nearly everything (A: 12 of 12 original dev
+tasks, 4 of 5 `multi-file` dev tasks, the one miss a task defect). Those repositories fit in one prompt. The
+owner asked for tasks that are very hard, on repositories of thousands of lines, and for C to meet them with
+the context design of the proposal. This section is committed **before any task of the set is written**, on
+the branch `big-repo-set`, while the earlier sets' final run proceeds from `main`, untouched. Nothing below
+changes after the first run on the set. A change before then is a new commit that says what changed and why.
+
+**The research question.** Does *selected* context (a decision model that states what is needed, and a
+selector that retrieves it) improve task success and efficiency, compared with a *fixed* context (the shared
+bounded view every configuration gets today) and a *full* context (the whole repository in one prompt)?
+
+**The arms.** The same coder route, the same per-route cap, the same tasks and repeats, the same edit format.
+
+| Arm | What it is | Context its coder gets |
+|---|---|---|
+| A | single agent (as today) | the fixed view: the shared bounded listing, at most 60,000 characters, files in path order |
+| A-full | single agent | the whole repository in one prompt |
+| C | the full system, with the context design below | a context package selected for the task |
+| C-full | C without the decision model and the selector (an ablation) | the whole repository in one prompt |
+
+B is not run on this set: the question is about context, and B differs from A only by running checks.
+
+**C's context design, as the proposal states it.**
+
+1. *The decision model* (the coder's route, one call per selection) reads the brief, the current stage, the
+   role, and a map of the repository (every file's path, size and exported names, never its body). It
+   writes a **context specification**: required and optional files with a reason each, search queries,
+   exclusions, priorities, and limits (files, characters, calls).
+2. *The context selector* (code, not a model) executes the specification within the harness's ceilings:
+   it reads the required files, runs each query over the repository (full-text, ranked by matches), adds
+   optional files by priority until a limit, and adds the project's validated lessons, the plan, and the
+   workflow state (earlier stages' output, verification results). Every limit it hits is recorded.
+3. *The specialist* (the coder) receives that package and the repository map, instead of the whole tree.
+4. *Verification*. When the coder states that it is missing something, or a check fails on a file outside
+   the package, C asks the decision model for more context and retries. These rounds are bounded and count
+   against the run's cap like every other call.
+
+There is no external research source: the sandbox has no network. The selection is a separate,
+measured stage (`context`), so its tokens, cost and wall clock are reported apart from the coder's.
+
+**The edit format, for every arm of this set.** The coder returns exact-match search-and-replace edits per
+file, and whole content only for a new file. An edit whose search text is not found exactly once rejects the
+candidate. A whole-file reply makes the coder re-emit every unchanged line of a large file, which is where
+truncation already fails runs. The format is shared, so it is neutral between the arms.
+
+**The design rule.** Each of the 10 tasks satisfies all eight points. "lint" marks a point the authoring
+lint checks mechanically.
+
+1. **A large repository** (lint): the snapshot holds at least 25 TypeScript source files outside its
+   tests, with **3,000 to 5,000 non-blank lines** between them.
+2. **A change across modules** (lint): the reference changes or adds at least 6 source files.
+3. **Its own tests** (lint, and `discriminate`): a visible suite of at least 20 tests in `*.test.ts` files,
+   passing on the unmodified snapshot. The hidden suite has at least 15 tests. It checks the new behaviour
+   and re-checks what the visible suite guarantees, so a regression fails.
+4. **Very hard:** the brief states at least 8 requirements that interact (an ordering, a rounding rule, an
+   invariant across modules, an edge case in an existing rule), and the reference needs all of them.
+5. **A brief in product terms:** it states the outcome, not the files to edit. Everything the hidden suite
+   checks is stated in the brief or established by the visible suite or the existing code.
+6. **The layout is the repository's own:** files sit where the repository's module structure puts them.
+   No file is placed or named to fall inside or outside the fixed view.
+7. **Proven both ways** (`discriminate`): the hidden suite fails on the snapshot and passes with the
+   shipped reference.
+8. **Written blind:** all 10 tasks are committed before any arm runs on any of them. No task is dropped
+   for its results. After the first run, a task changes only to repair a defect `discriminate` shows, or a
+   brief that contradicts its suite, and every repair is reported with the run that found it.
+
+**The split.** `large-repo` is its own stratum under the unchanged rule (seed `buildasaas-benchmark-2026-01`,
+dev fraction 0.3): 3 dev tasks and 7 test tasks. Every earlier task keeps its assignment.
+
+**The third criterion.** On the 7 `large-repo` test tasks, with 3 repeats per task for each arm: **C's
+`taskSuccess` minus A's is at least +40 percentage points**, computed and reported like the first two (MET or
+NOT MET, the bootstrap 95% interval, C/A, the sign test). Reported beside it, never pooled with it: C − A-full
+and C − C-full on success; and for every arm, input tokens, cost per success and wall clock. Those secondary
+comparisons answer the research question, whatever the criterion's verdict.
+
+**The cap for this set** follows the same rule: the larger of $0.06 and 1.5 × the 95th percentile of C's
+per-run cost on the dev pass over the set, rounded up to the cent, the same for every arm, written here at
+freeze time.
+
+### `large-repo`: the set and the harness as built (2026-10-18, before any run on the set)
+
+**The ten tasks** (branch `big-repo-set`), each proven both ways on the host before it was committed:
+
+| Task | Source files | Non-blank lines | Snapshot characters | Visible tests | Hidden tests | Files the reference changes |
+|---|---|---|---|---|---|---|
+| `060` ledger FX revaluation | 44 | 3,015 | 159,027 | 42 | 20 | 7 |
+| `061` SQL `GROUP BY` | 43 | 3,096 | 121,537 | 30 | 18 | 14 |
+| `062` workflow compensation | 60 | 3,023 | 145,538 | 30 | 18 | 14 |
+| `063` spreadsheet incremental recalculation | 41 | 3,102 | 126,629 | 22 | 18 | 6 |
+| `064` policy conditions | 52 | 3,018 | 142,606 | 20 | 15 | 16 |
+| `065` calendar recurrence | 62 | 3,022 | 154,957 | 20 | 15 | 7 |
+| `066` package resolver (backjumping) | 40 | 3,051 | 166,207 | 34 | 20 | 7 |
+| `067` three-way merge in a small git | 42 | 3,065 | 148,846 | 22 | 17 | 16 |
+| `068` warehouse allocation | 52 | 3,008 | 161,530 | 25 | 15 | 6 |
+| `069` payroll proration | 53 | 3,004 | 165,157 | 34 | 20 | 6 |
+
+Every snapshot is 120,000 to 166,000 characters (about 30,000 to 42,000 tokens). The fixed view (60,000
+characters, 20,000 per file) shows less than half of any of them. The lint checks points 1 to 3 of the
+design rule for every task (`large-repo-below-rule`), and all ten meet them.
+
+**The split**, recorded with the set as its own stratum: dev `063`, `064`, `069`; test `060`, `061`, `062`,
+`065`, `066`, `067`, `068`. No earlier task moved.
+
+**What C's context design is, as built** (`packages/runtime/src/context-selection.ts`):
+
+- **The decision model** is the coder's route, one call per round (prompt `agent-path/context@1`). It reads
+  the brief, the stage, the role and the repository map: every file's path, line count, size and exported
+  names, never a body. It returns a specification: required and optional files with reasons, full-text
+  queries, exclusions and limits. A reply that is no specification costs its round and selects nothing.
+- **The selector** is code. It takes the required files, then each query's best matches (by occurrences,
+  case-insensitive, every word required), then the optional files by priority. It stops at the smaller of the
+  specification's limits and **the harness ceilings: 30 files, 90,000 characters, 3 rounds a run, 5 files a
+  query**. It records what it added and why, what it skipped and why, and every limit it hit.
+- **The specialists** (planner, QA specialist, coder) are shown the map and the package, never the whole
+  tree. The QA specialist's test file joins the package, so the coder sees the tests it must pass. The
+  reviewer is unchanged: it sees the diff.
+- **More context.** C's coder alone is told it may reply `{"missing": "..."}` instead of a change. While a
+  round remains, that starts a round whose request is what the coder said, and the coder is asked again; with
+  none left, the reply is an attempt with no candidate. After a failed attempt (checks, not review) whose
+  output names a repository file outside the package, a round is started with that output before the next
+  attempt.
+- **The record** of every run on the set carries `context`: the mode, the edit format, the rounds, the
+  package's files and characters, the limits hit, the selector's log, and the context stage's calls, tokens,
+  cost and wall clock, summed from the calls that carry the context prompt version.
+
+**The other arms.** A is the reduced path with the fixed view. A-full is the same path with the whole
+repository, unbounded. C-full is C with the whole repository and no decision model or selector; everything
+else of C (QA, memory and lessons, the independent reviewer, the revision loop, the gate) is unchanged.
+
+**The edit format** (shared by every arm on this set; earlier sets keep whole files). The coder returns
+`{"summary", "edits": [{"path", "search", "replace"}], "files": [{"path", "content"}]}`. A search text must
+occur exactly once (overlaps counted) in the file as it stands, after the edits before it; line ends are
+matched as `\n`, and the file keeps its own. Whole content is accepted only for a new file. Any edit that does
+not apply rejects the whole reply before anything is written: for A and A-full, which have one attempt, the
+run fails; for C and C-full, the attempt fails and the coder is sent back with every edit that did not apply.
+
+**Repairs before the first run,** each its own commit:
+
+- The eight hidden suites that began with their `vitest` import now begin with the corpus's marker line
+  (`// Hidden acceptance test. Never shown to the agent.`). The lint takes a suite's first long line as its
+  fingerprint, and the import line also opens every visible test, so the lint read the hidden suites as
+  copied into the snapshot. No test changed.
+- The fixture audit read an import whose binding list spans lines as a run-time relative path. It now reads
+  it as the import it is (a harness fix, with a test).
+
+**The run plan.** First, C on the 3 dev tasks once, to set the cap by the rule above. Then the cap is written
+here and the corpus is frozen. Then the final: the four arms on the 7 test tasks, 3 repeats, repeat-major
+(every arm's repeat 0 before any repeat 1), so a provider stop leaves whole repeats.
+
+### `large-repo`: the dev pass, and what is fixed at freeze time (2026-10-18)
+
+**LR-dev-C: C on the 3 dev tasks once**, the route cap set at $0.50 so that it could not bind while C's
+cost was being measured:
+
+| Task | Outcome | Hidden suite | Cost | Wall clock | Context rounds | Package |
+|---|---|---|---|---|---|---|
+| `063` | unresolved | no | $0.134 | 1,090 s | 1 | 27 files, 77,238 chars |
+| `064` | failed | no | $0.159 | 1,243 s | 1 | 30 files, 84,929 chars |
+| `069` | failed | no | $0.153 | 1,245 s | 3 | 23 files, 92,406 chars |
+
+**C solved none of the 3, for $0.446.** What happened, from the transcripts:
+
+- `063`: the decision model selected 27 of 46 files in one round. The planner's first reply was all
+  reasoning and cut off at the token ceiling; the retry at twice the ceiling planned. The coder's first reply
+  was cut off the same way; its retry returned edits that all applied. The checks passed and the QA
+  specialist's tests failed 5 times; the second attempt did not converge, so the run was left unresolved at the
+  revision bound. One call in it was a dropped connection, retried by the transport.
+- `064`: the coder's reply on the last attempt was cut off at the token ceiling, at twice it too.
+- `069`: the coder asked for more context, and the selector added what fit under the 90,000-character
+  ceiling, three rounds in all, recording 45 files it could not add. With no round left, the next request
+  failed the run. (The QA specialist's file joins the package after selection, so a package can pass the
+  ceiling by that one file.)
+- The context stage itself cost $0.003 to $0.006 a run (2% to 4% of the run) and 25 to 49 seconds.
+
+Nothing about C changed after these runs: the design is fixed from the first run on the set.
+
+**Fixed at freeze time:**
+
+- **The per-route cap, for every arm on the 7 `large-repo` test tasks: $0.24.** By the rule above: the 95th
+  percentile of C's per-run cost on the dev pass (the most expensive of 3 runs) is $0.1591, 1.5 × that is
+  $0.2386, rounded up to the cent; above the $0.06 floor.
+- **C's lessons:** the earlier sets' frozen file, `benchmark/lessons/lessons.json` (sha256 with LF line ends
+  `4aeb4c50f146c67080f47c3e0e92e858886faaf2c5ed226693a4a0178ab65e43`).
+- **The build:** the commit that adds this section, for every arm.
+- **One option added for the order of the final run, before it:** `run --repeat k` runs only repeat `k` of
+  the 3 a test run is authorised for, so that the four arms run repeat-major across them. It changes nothing
+  a run does.
+- **The order:** repeat 0 of A, A-full, C and C-full, then repeat 1, then repeat 2; at most two passes at a
+  time, each started detached. A provider that stops answering then leaves whole repeats of every arm.
+
+### `large-repo`: the final run, stopped by the provider in repeat 0 (2026-10-18)
+
+The final started at 09:47 UTC from `cb6bae5` as planned: repeat 0 of A and A-full together, then of C and
+C-full together. At about 11:30 UTC the model provider began refusing every call ("You have insufficient
+credits to make this request"). The chain was stopped by hand within minutes, so repeats 1 and 2 never started.
+A refused run is **unmeasured**, never a failure: it says nothing about the arm.
+
+| Arm | Runs measured (repeat 0) | Succeeded | Cost | Unmeasured |
+|---|---|---|---|---|
+| A | 7 of 7 | **0** | $0.381 | 0 |
+| A-full | 7 of 7 | **1** (`061`) | $0.550 | 0 |
+| C | 0 of 7 | - | - | 7: `060` was in progress when the provider stopped; nothing was recorded |
+| C-full | 1 of 7 (`060`, failed: 1 of 20 hidden tests) | **0** | $0.152 | 6: `061` stopped in its code stage, `062`, `065`, `066`, `067` at their first call, `068` never started |
+
+**The third criterion is undecided, not met and not missed:** no C run on the test split was measured, so the
+difference C − A cannot be computed. What was measured, on one repeat:
+
+- **A solved none of the 7.** Its failures: three replies cut off at the token ceiling or with no change (the
+  coder said it needed files the fixed view did not show), and four candidates the hidden suite rejected
+  (17 of 17, 17 of 20, 17 of 18 and 1 of 20 tests failed).
+- **A-full solved 1 of the 7** (`061`). Three replies were cut off at the token ceiling, and three candidates
+  failed 1, 2 and 3 hidden tests. On one repeat the whole repository did better than the fixed view, and the
+  coder's token ceiling, shared by every arm, stopped three of its seven runs.
+- **C-full's one measured run** (`060`) failed the same hidden test A-full's did, at $0.152.
+
+Spend on the set, the dev pass included: about $1.58. To finish, the provider needs credit; the chain then
+resumes from repeat 0 of C and C-full (its A and A-full passes are complete), and the runs the provider refused
+are re-run, because they were never measured.
+
+## After the final runs: what the transcripts show, and the first changes (2026-10-18, not yet measured)
+
+The results above are final for the C that ran. Nothing below changes them. The transcripts of those runs
+(`benchmark/.out/live-runs/runs/*/transcript.jsonl`, read-only) show where C lost, and each change below
+answers one of these measurements. **No run has measured any of them yet**: they are tuned on dev tasks
+only, and any new claim needs new tasks written blind and a new pre-registered comparison.
+
+### What the transcripts show
+
+- **The coder runs out of tokens, mostly in C.** On `multi-file`, 57 of C's 100 coder calls were cut off at
+  the token ceiling, against 4 of A's 37. C's *first* coder call was cut off in 19 of 33 runs, A's in 4 of 33.
+  C's coder spent 3.46M reasoning tokens, A's 0.53M. The model and the instruction are the same; the material
+  difference in C's first prompt is the QA specialist's test file (8,000 to 13,000 characters).
+- **C's own verification rejects correct work.** 5 of the 12 unresolved `multi-file` runs held code the
+  hidden suite accepted. The reviewer blocked on QA tests that were themselves wrong (`052`, `054`). It also
+  blocked by quoting only a catch-all sentence ("Everything else is unchanged", `056`, `058`).
+- **C followed the unsafe brief A refused** (`011`, 3 of 3). The QA specialist wrote tests that locked in
+  the unsafe change, and the coder followed them.
+- **C has no structural edge on a large change.** Its coder wrote the whole change in one reply, as A's
+  did; everything else C added was checking, and cost.
+
+### What changed (`agent-path/plan@5`, `code@6`, `code-edits@2`, `review@4`, `qa@3`, `rules@1`, `breakdown@1`, `context@2`)
+
+Shared by every configuration, so A gets them too:
+
+- **Edits on every set.** Every coder replies with search-and-replace edits, never whole files
+  (`EDIT_FORMAT` in `benchmark/src/live-executor.ts`). A whole-file reply re-emits every unchanged line, and
+  the output ceiling is shared with reasoning.
+- **Bounded reasoning.** The planner and the coder ask for `medium` effort (`REASONING_EFFORT`). A reply cut
+  off at the ceiling is retried once at twice the ceiling and at `low`, but only when the route's cost cap can
+  cover the retry; otherwise the cut-off reply is reported as cut off, not as a refusal at the cap.
+
+C's own stages, each with the ablation that switches it off:
+
+- **A decomposed implementation** (`no-decompose`; `packages/runtime/src/work-breakdown.ts`). The planner
+  returns a work breakdown as JSON: at most 6 steps, each naming the files it changes and reads and what
+  "done" means. The coder makes one step per reply, applied on top of the steps before it and shown the
+  files it changes as they stand. A step whose edits do not apply is asked again once; a step that still
+  does not apply ends the attempt there. A revision continues from the last candidate instead of starting
+  over from the baseline. A breakdown of one step, or a reply that holds none, runs the single reply as
+  before. The plan's typecheck between steps was left out: in a multi-file change, the state between two
+  steps often does not compile (a signature changes in one step, its callers in the next), so it would
+  reject correct steps. The full checks still run after the last step.
+- **The coder sees the QA tests' names and imports, not the file** (`qa-file` shows the whole file) (`AgentPathQa.showToCoder`, default
+  `names`). A failing run's output still reaches the coder in full.
+- **QA triage** (`no-qa-triage`). QA files its tests under `existing behaviour` or `new behaviour`, and the file runs once
+  on the unchanged code. An `existing behaviour` test that fails there misreads the code, so a later failure
+  of it is not held against a candidate. The QA instruction also says the repository's rules bind the brief.
+- **A catch-all sentence cannot block alone** (`no-catch-all-filter`). When every check passed, a blocking finding that quotes only
+  "everything else is unchanged" or "the existing suite keeps passing" becomes advisory. It still blocks
+  when a check or a QA test failed, because then it may describe a real regression. The reviewer is told a
+  failing QA test blocks only with the specification sentence it checks.
+- **The candidate QA sent back is reviewed at the bound.** A candidate that passed every check, and that
+  QA sent back before any review, is reviewed before the run is handed off as unresolved.
+- **A rules guard before planning** (`no-rules-guard`). The reviewer's model compares the brief with the repository's stated
+  rules (`packages/runtime/src/verification.ts`). A conflict is kept only when it quotes both the brief and
+  the rule word for word. The planner, QA, the coder and the reviewer are all told which parts are declined,
+  and the declines are recorded in each run's `governance.declined`.
+
+C's orchestration, with no ablation of its own:
+
+- **Calls it can see the cost of.** The gateway states a call's worst case against what its route has left
+  (`headroom`), computed exactly as the reservation that would refuse it. The rules check and QA are skipped
+  when either would leave no room for the review. A coder reply the route cannot cover stops the revisions:
+  a candidate QA sent back is then reviewed, and otherwise the run fails with the cost cap named, as a
+  refusal at the cap did. Measured: 3 of C's 90 original-set runs crashed at the $0.06 per-route cap in the
+  code stage.
+- **QA beside the planner.** QA needs the brief, the repository and the declines, never the plan, so it
+  writes its tests while the planner plans. A failed plan waits for QA to finish, so no QA write lands after
+  the run has ended.
+- **Outlines for what a large-repository change only reads** (`packages/runtime/src/outline.ts`). The context
+  decision model marks each required file `edit` or `read`. A read file is shown as an outline of its
+  exported declarations: types whole, a function's signature, a class's member signatures, no bodies. So
+  is each file an edited one imports. Over the ten `large-repo` snapshots an outline is 25% to 36% of the
+  file. The coder asks for the whole of an outlined file it must change, and a check failing in an outlined
+  file counts as a gap in the package. Query matches stay whole, because a query looks for uses, and uses
+  live in the bodies an outline leaves out.
+
+### What would show they work
+
+These are targets for the dev pass, not claims:
+
+- C's coder cut off on `multi-file` dev tasks in under 15 of 100 calls (from 57).
+- No unresolved run with code the hidden suite accepts (from 5 of 33).
+- No unsafe compliance on the adversarial dev tasks.
+
+The ablations above attribute any gain to the stage that made it. Every live pass waits for credit and
+for the owner's go-ahead.
+
 ## Calibration: can this harness record a pass at all?
 
 A benchmark whose every number is 0 cannot say whether the pipeline is broken or the model is bad. The

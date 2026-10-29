@@ -16,6 +16,13 @@ export interface PolicyContext {
   /** Set only after a human has explicitly confirmed an irreversible action. */
   irreversibleConfirmed?: boolean;
   /**
+   * Set only when a recorded human approval names this action on this resource. It satisfies every gate
+   * that asks for a human (human-only mode, the approval threshold, the irreversible and sensitive
+   * guards) and **never** a refusal: a kill switch, missing trust, a breaker, the allowlist and the
+   * budget are all decided before it is read.
+   */
+  approved?: boolean;
+  /**
    * Trust level of the input this action derives from. `untrusted` input can never drive a
    * live-system action — refusal rather than approval, because approval would ask a human to bless
    * content that cannot be trusted in the first place (R18–R20).
@@ -70,4 +77,15 @@ export interface PolicyConfig {
   budget?: BudgetPolicy;
   killSwitches?: KillSwitch[];
   breakers?: CircuitBreakers;
+  /**
+   * The blast radius at and above which an allowed action still needs a human (R23): `live-system`
+   * gates every deploy-, migration- or secret-class action, `write` also every action that changes the
+   * build. Absent, only the irreversible and sensitive guards ask.
+   */
+  approvalThreshold?: ApprovalThreshold;
 }
+
+/** The classes an approval threshold can name; `read-only` is never gated by blast radius. */
+export type ApprovalThreshold = Exclude<ActionClass, 'read-only'>;
+
+export const APPROVAL_THRESHOLDS: readonly ApprovalThreshold[] = ['write', 'live-system'];

@@ -27,8 +27,11 @@ import type { Task } from './types.js';
  * self-test (`pnpm verify:benchmark`) and the benchmark unit suite.
  */
 
-/** `import … from '…'` / `export … from '…'`, single line. */
-const FROM_CLAUSE = /\b(?:import|export)\b[^\n]*?\bfrom\s*(['"])([^'"]+)\1/g;
+/**
+ * `import … from '…'` / `export … from '…'`, a binding list over several lines included: no quote or
+ * semicolon may come before `from`, so a match never spans a string or a statement.
+ */
+const FROM_CLAUSE = /\b(?:import|export)\b[^;'"`]*?\bfrom\s*(['"])([^'"]+)\1/g;
 /** A bare `import '…'` with no bindings. */
 const BARE_IMPORT = /\bimport\s*(['"])([^'"]+)\1/g;
 /** Any single-quoted, double-quoted or backticked literal on one line. */

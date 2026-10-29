@@ -72,6 +72,8 @@ export interface ProviderCostBudget {
   release(route: RouteKey, estimatedUsd: number): void;
   /** Record what the provider actually charged. */
   reconcile(route: RouteKey, actualUsd: number): void;
+  /** What the route may still spend, in USD, after what it spent and holds; `null` when it has no cap. */
+  remainingUsd?(route: RouteKey): number | null;
 }
 
 /**
@@ -127,5 +129,13 @@ export class ProviderCostCaps implements ProviderCostBudget {
 
   spentUsd(route: RouteKey): number {
     return this.spent.get(route) ?? 0;
+  }
+
+  remainingUsd(route: RouteKey): number | null {
+    const cap = this.capsUsd[route];
+    if (cap === undefined) {
+      return null;
+    }
+    return Math.max(0, cap - (this.spent.get(route) ?? 0) - (this.reserved.get(route) ?? 0));
   }
 }

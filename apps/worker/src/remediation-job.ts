@@ -7,7 +7,7 @@ import type {
   PostgresKillSwitchStore,
 } from '@buildasaas/memory';
 import type { DeploymentService } from '@buildasaas/deployment';
-import { runRemediation } from '@buildasaas/operations';
+import { runRemediation, settleRepairs } from '@buildasaas/operations';
 import type {
   ActionInput,
   ActionOutcome,
@@ -18,7 +18,9 @@ import type {
   RemediationKnowledgeEntry,
   RemediationKnowledgeSink,
   RemediationReport,
+  RepairRunReader,
   RollbackAction,
+  SettleRepairsReport,
   Verification,
 } from '@buildasaas/operations';
 import { AGENT_PATH_STAGE_SPECS } from '@buildasaas/runtime';
@@ -76,6 +78,11 @@ export interface RemediationJobDeps {
   };
   /** The repair path, present only when the agent path is configured. */
   repair?: RepairQueue;
+  /**
+   * Where a repair run's status is read, so a repair the loop handed off `unresolved` is settled once its
+   * run has ended (`settleRepairs`). `PostgresRunStore` satisfies it.
+   */
+  runs?: RepairRunReader;
   actor?: string;
 }
 
@@ -86,8 +93,21 @@ export interface RemediationJobDeps {
  * It is deliberately thin: all of the loop's rules live in `@buildasaas/operations` and are unit
  * tested there. This module's only jobs are to supply the real ports and to serialize the run.
  */
-export async function runAlertRemediation(deps: RemediationJobDeps): Promise<RemediationReport> {
-  return runRemediation(remediationDeps(deps));
+export async function runAlertRemediation(
+  deps: RemediationJobDeps,
+): Promise<RemediationReport & { settled?: SettleRepairsReport }> {
+  // Repairs settle first, so the loop's breaker reads what the earlier repairs turned out to be.
+  const settled =
+    deps.runs === undefined
+      ? undefined
+      : await settleRepairs({
+          log: deps.eventLog,
+          runs: deps.runs,
+          ...(deps.knowledge === undefined ? {} : { knowledge: knowledgeSink(deps.knowledge) }),
+          ...(deps.actor === undefined ? {} : { actor: deps.actor }),
+        });
+  const report = await runRemediation(remediationDeps(deps));
+  return settled === undefined ? report : { ...report, settled };
 }
 
 /**

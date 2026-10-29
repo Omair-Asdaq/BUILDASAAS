@@ -130,10 +130,11 @@ function usage(): string {
     '  self-test                run the harness self-test; exit 1 on any failure',
     '  verify-live              report what a live run would do here, and prove the wiring with a fake model',
     '',
-    'run flags: --split dev|test  --config A|B|C  --ablations a,b  --environment sandbox|real  --sets a,b',
-    '           --repeats <n>  --executor synthetic|replay:<file>|live  --out <dir>  --confirm-test',
+    'run flags: --split dev|test  --config A|B|C|A-full|C-full  --ablations a,b  --environment sandbox|real  --sets a,b',
+    '           --repeats <n>  --repeat <k> (only repeat k of the n)  --executor synthetic|replay:<file>|live',
+    '           --out <dir>  --confirm-test',
     '           --confirm-live (required with --executor live, and LIVE_MODEL=1 in the environment)',
-    'calibrate flags: --config A|B|C  --ablations a,b  --environment sandbox|real  --out <dir>',
+    'calibrate flags: --config A|B|C|A-full|C-full  --ablations a,b  --environment sandbox|real  --out <dir>',
     '           --confirm-live (always required: the calibration run is a live run, and it is never',
     '            scored into the benchmark; its result is reported on its own)',
     'capstone flags: --config A|B|C (C by default)  --confirm-live (only with LIVE_MODEL=1, and only',
@@ -257,6 +258,10 @@ async function commandRun(root: string, flags: Map<string, string>): Promise<num
   // different number of repeats than the owner typed. A bad value becomes `NaN`, which `runSplit`
   // rejects before anything runs — the refusal lives in one place.
   const repeats = Number(flags.get('repeats') ?? (splitName === 'test' ? String(TEST_RUN_REPEATS) : '1'));
+  // `--repeat k`: only repeat k of the `repeats` (see `RunOptions.onlyRepeat`); refused by the runner when
+  // it is not one of them.
+  const onlyRepeat = flags.has('repeat') ? Number(flags.get('repeat')) : undefined;
+  const runsPerTask = onlyRepeat === undefined ? repeats : 1;
   const environment = (flags.get('environment') ?? 'sandbox') as 'sandbox' | 'real';
 
   const tasks = loadTasks(root);
@@ -310,7 +315,7 @@ async function commandRun(root: string, flags: Map<string, string>): Promise<num
       // One invocation runs exactly one configuration; the rest of the pass is carried by the
       // ledger's recorded spend, which is what makes one ceiling hold over A, B and C together.
       configs: 1,
-      repeats,
+      repeats: runsPerTask,
       // An independent review has two independently-capped routes (`runBudget`), so its worst case is
       // twice the per-route cap; A and B use the coder route alone.
       routesPerRun: needsReviewerRoute(configuration) ? 2 : 1,
@@ -357,6 +362,7 @@ async function commandRun(root: string, flags: Map<string, string>): Promise<num
     splitName,
     configuration,
     repeats,
+    ...(onlyRepeat === undefined ? {} : { onlyRepeat }),
     executor,
     executorLabel: label,
     ...(scorer === undefined ? {} : { scorer }),

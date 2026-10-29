@@ -172,6 +172,13 @@ describe('a dev run', () => {
     expect(result.records.map((entry) => `${entry.taskId}#${String(entry.repeat)}`)).toEqual(expected);
   });
 
+  it('runs one chosen repeat of those authorised, and refuses one outside them', async () => {
+    const tasks = corpus(FIXTURES);
+    const result = await runSplit(options(tasks, { repeats: 3, onlyRepeat: 1 }));
+    expect(result.records.map((entry) => entry.repeat)).toEqual(options(tasks).split.dev.map(() => 1));
+    await expect(runSplit(options(tasks, { repeats: 3, onlyRepeat: 3 }))).rejects.toThrow(CorpusSplitMismatchError);
+  });
+
   it('reports the executor as synthetic, not as a model result', async () => {
     const result = await runSplit(options(corpus(FIXTURES)));
     expect(result.report.findings.join(' ')).toContain('not live model results');

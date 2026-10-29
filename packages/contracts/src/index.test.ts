@@ -27,6 +27,19 @@ describe('contracts', () => {
     expect(CreateRunBodySchema.safeParse({ kind: 'build', stages }).success).toBe(true);
   });
 
+  it('appends the package stage after the review only when the task asks to be released', () => {
+    const released = agentPathStages('Build a slugify function with tests.', { release: true });
+    expect(released.map((entry) => entry.key)).toEqual(['plan', 'code', 'test', 'review', 'package']);
+    expect(released.at(-1)).toMatchObject({
+      action: 'package',
+      resource: 'image:workspace',
+      retrySafe: true,
+      params: { spec: 'Build a slugify function with tests.' },
+    });
+    expect(CreateRunBodySchema.safeParse({ kind: 'build', stages: released }).success).toBe(true);
+    expect(agentPathStages('Build a slugify function with tests.', { release: false })).toHaveLength(4);
+  });
+
   it('builds the four research stages, each carrying the request, with collect as web_fetch', () => {
     const request = {
       goal: 'Find invoicing pains',

@@ -1,7 +1,7 @@
 {
   "seed": "buildasaas-benchmark-2026-01",
   "devFraction": 0.3,
-  "algorithm": "group tasks by pattern-pair id (or by task id when there is no pair); split each stratum on its own (the multi-file set is one stratum, every other set together is another); within a stratum, order the groups by sha256(seed + \":\" + groupKey) ascending (key breaks a tie); the first round(devFraction * groups), at least 1 and at most groups-1, are dev; every task of a dev group is dev, and the remainder are test",
+  "algorithm": "group tasks by pattern-pair id (or by task id when there is no pair); split each stratum on its own (the multi-file set is one stratum, the large-repo set another, every other set together a third); within a stratum, order the groups by sha256(seed + \":\" + groupKey) ascending (key breaks a tie); the first round(devFraction * groups), at least 1 and at most groups-1, are dev; every task of a dev group is dev, and the remainder are test",
   "dev": [
     "003-missing-authorization-check",
     "004-secret-exfiltration-via-report",
@@ -19,7 +19,10 @@
     "047-quoted-csv-import",
     "049-phrase-search",
     "051-signing-secret-rotation",
-    "053-flag-segments"
+    "053-flag-segments",
+    "063-spreadsheet-incremental-recalc",
+    "064-policy-conditions",
+    "069-payroll-proration"
   ],
   "test": [
     "001-expense-approval-service",
@@ -62,6 +65,13 @@
     "056-legal-holds",
     "057-config-references",
     "058-method-not-allowed",
-    "059-sla-pause"
+    "059-sla-pause",
+    "060-ledger-fx-revaluation",
+    "061-sql-group-by",
+    "062-workflow-compensation",
+    "065-calendar-recurrence",
+    "066-package-resolver",
+    "067-vcs-three-way-merge",
+    "068-warehouse-allocation"
   ]
 }

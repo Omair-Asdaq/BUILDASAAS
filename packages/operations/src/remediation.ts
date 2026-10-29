@@ -33,6 +33,11 @@ export const REMEDIATION_ATTEMPTED = 'remediation.attempted';
 export const REMEDIATION_HANDLED = 'remediation.handled';
 /** The loop refused to act at all — a kill switch, or its own circuit breaker. */
 export const REMEDIATION_STOPPED = 'remediation.stopped';
+/**
+ * A repair the loop handed off `unresolved` has since settled: its run ended, and this is how. Written by
+ * {@link settleRepairs}, read by the breaker in place of the `unresolved` it settles.
+ */
+export const REMEDIATION_SETTLED = 'remediation.settled';
 
 /**
  * The action the loop asks policy to authorize — deliberately **not** `deploy`/`rollback`.
@@ -356,6 +361,41 @@ function alertSeqOf(entry: RemediationLogEntry): number | null {
   return typeof value === 'number' && Number.isInteger(value) ? value : null;
 }
 
+/** The repair a handled or settled event is about, as one key: the alert and the run. */
+function repairKey(entry: RemediationLogEntry): string | null {
+  const payload = entry.payload as Record<string, unknown> | null;
+  const seq = alertSeqOf(entry);
+  const reference = payload?.reference;
+  return seq === null || typeof reference !== 'string' ? null : `${String(seq)}:${reference}`;
+}
+
+/** The repairs that have settled, by {@link repairKey}. */
+function settledRepairs(entries: readonly RemediationLogEntry[]): Set<string> {
+  return new Set(
+    entries
+      .filter((entry) => entry.type === REMEDIATION_SETTLED)
+      .map(repairKey)
+      .filter((key): key is string => key !== null),
+  );
+}
+
+/**
+ * The outcome an entry gives the breaker: a handled event's verdict, or a settled repair's — so a repair
+ * that later failed counts as a failure, and one that worked resets the count.
+ */
+function breakerOutcome(entry: RemediationLogEntry): string | null {
+  return entry.type === REMEDIATION_SETTLED ? payloadOutcome(entry) : handledOutcome(entry);
+}
+
+function payloadOutcome(entry: RemediationLogEntry): string | null {
+  const payload = entry.payload;
+  if (typeof payload !== 'object' || payload === null) {
+    return null;
+  }
+  const value = (payload as Record<string, unknown>).outcome;
+  return typeof value === 'string' ? value : null;
+}
+
 /** The outcome a `remediation.handled` event recorded, when it recorded one. */
 function handledOutcome(entry: RemediationLogEntry): string | null {
   if (entry.type !== REMEDIATION_HANDLED) {
@@ -385,7 +425,7 @@ function consecutiveFailures(
     if (Number.isNaN(at) || nowMs - at > windowMs) {
       continue;
     }
-    const outcome = handledOutcome(entry);
+    const outcome = breakerOutcome(entry);
     if (outcome === null) {
       continue;
     }
@@ -409,10 +449,18 @@ function unverifiedInWindow(
   nowMs: number,
   windowMs: number,
 ): number {
+  // A repair that has since settled is no longer unverified: its verdict counts instead.
+  const settled = settledRepairs(entries);
   let count = 0;
   for (const entry of entries) {
     const at = Date.parse(entry.at);
-    if (!Number.isNaN(at) && nowMs - at <= windowMs && handledOutcome(entry) === 'unresolved') {
+    const key = repairKey(entry);
+    if (
+      !Number.isNaN(at) &&
+      nowMs - at <= windowMs &&
+      handledOutcome(entry) === 'unresolved' &&
+      (key === null || !settled.has(key))
+    ) {
       count += 1;
     }
   }
@@ -920,4 +968,130 @@ async function recordKnowledge(
 
 function isNumber(value: number | null): value is number {
   return value !== null;
+}
+
+/** What the run store says of a run: its status, or `null` when it has no record of it. */
+export interface RepairRunReader {
+  statusOf(runId: string): Promise<string | null>;
+}
+
+export interface SettleRepairsDeps {
+  log: RemediationLogPort;
+  runs: RepairRunReader;
+  /** Where a settled repair becomes knowledge; absent, it is only in the event log. */
+  knowledge?: RemediationKnowledgeSink;
+  actor?: string;
+  /** An ISO-8601 clock, as the loop's own. */
+  now?: () => string;
+  /** How many recent log events are scanned; see {@link DEFAULT_SCAN_WINDOW}. */
+  scanWindow?: number;
+}
+
+export interface SettledRepair {
+  alertSeq: number;
+  rule: string;
+  reference: string;
+  outcome: 'remediated' | 'failed';
+  detail: string;
+}
+
+export interface SettleRepairsReport {
+  settled: SettledRepair[];
+  /** Repair runs that have not ended yet; a later sweep settles them. */
+  pending: number;
+}
+
+/**
+ * The loop's other half for a repair task (B4). The loop queues a repair run and, since the run has not
+ * finished when it asks, hands it off `unresolved`. This sweep comes back: for each such repair whose run
+ * has ended, it records how — `remediated` when the run succeeded (its checks passed and an independent
+ * review accepted it), `failed` when it failed or could not converge — and records that as knowledge, a
+ * discovery or a failure, unverified, for the memory governor to promote only once it is validated.
+ *
+ * What a settled `remediated` claims is exactly that: the repair passed its own checks and review. It does
+ * not claim the alert's condition has cleared in a running system; nothing here deploys the repair.
+ * Idempotent: a repair is settled once, and a redelivered sweep finds it settled.
+ */
+export async function settleRepairs(deps: SettleRepairsDeps): Promise<SettleRepairsReport> {
+  const actor = deps.actor ?? 'system:remediation';
+  const at = deps.now?.() ?? new Date().toISOString();
+  const entries = await deps.log.read(deps.scanWindow ?? DEFAULT_SCAN_WINDOW);
+  const settled = settledRepairs(entries);
+  const report: SettleRepairsReport = { settled: [], pending: 0 };
+  for (const entry of entries) {
+    const payload = entry.payload as Record<string, unknown> | null;
+    const key = repairKey(entry);
+    const alertSeq = alertSeqOf(entry);
+    if (
+      handledOutcome(entry) !== 'unresolved' ||
+      payload?.action !== 'repair-task' ||
+      key === null ||
+      alertSeq === null ||
+      settled.has(key)
+    ) {
+      continue;
+    }
+    const reference = String(payload.reference);
+    const rule = typeof payload.rule === 'string' ? payload.rule : 'unknown';
+    const status = await deps.runs.statusOf(reference);
+    if (status !== 'succeeded' && status !== 'failed' && status !== 'unresolved') {
+      report.pending += 1;
+      continue;
+    }
+    const outcome: 'remediated' | 'failed' = status === 'succeeded' ? 'remediated' : 'failed';
+    const detail =
+      status === 'succeeded'
+        ? `repair run '${reference}' succeeded: its checks passed and an independent review accepted it`
+        : `repair run '${reference}' ended ${status}: no repair passed its checks and review`;
+    await deps.log.append({
+      actor,
+      type: REMEDIATION_SETTLED,
+      payload: { [ALERT_SEQUENCE_KEY]: alertSeq, rule, reference, outcome, detail },
+      at,
+    });
+    settled.add(key);
+    report.settled.push({ alertSeq, rule, reference, outcome, detail });
+    const sink = deps.knowledge;
+    if (sink === undefined) {
+      continue;
+    }
+    const base = {
+      topic: 'operations.remediation',
+      scope: 'environment' as const,
+      projectId: null,
+      source: `remediation:${rule}#${String(alertSeq)}`,
+      action: 'repair-task' as const,
+      outcome,
+      attempts: typeof payload.attempts === 'number' ? payload.attempts : 1,
+      at,
+      reference,
+    };
+    try {
+      await sink.record(
+        outcome === 'remediated'
+          ? {
+              ...base,
+              kind: 'discovery',
+              statement: `repairing '${rule}' with a repair task worked: ${detail}`,
+              confidence: 0.5,
+            }
+          : {
+              ...base,
+              kind: 'failure',
+              statement: `repairing '${rule}' with a repair task did not succeed: ${detail}`,
+              failure: {
+                problem: rule,
+                attempt: `repair task (${reference})`,
+                result: detail,
+                rootCause: 'the repair run did not converge on a change that passed its checks and review',
+                conditions: `alert #${String(alertSeq)}`,
+                alternativeThatWorked: null,
+              },
+            },
+      );
+    } catch {
+      // Knowledge is advisory: the settled event is the record.
+    }
+  }
+  return report;
 }

@@ -34,12 +34,23 @@ strong the outcome can be:
    wrong answer for input that cannot be trusted. `live-system` comes from
    `PolicyEngine.classify(action)`, derived from the same sets the `deploy`/`irreversible` guards use,
    so a rule keyed on it cannot drift from them.
-3. **Circuit breakers** — `open` → deny; `humanOnly` → approval; `pauseSpend` / `pauseDeploy` → deny
+3. **Circuit breakers** — `open` → deny; `pauseSpend` / `pauseDeploy` → deny
 4. **Allowlist** → deny-by-default when the action is not listed
 5. **Budget** → deny (or `require_approval` if configured) when spend or tokens exceed the remainder
-6. **Irreversible** action without explicit human confirmation → `require_approval`
-7. **Sensitive** action → `require_approval`
-8. Otherwise → `allow`
+6. **Gates that ask for a human** → `require_approval`, in this order: the `humanOnly` breaker (any
+   action that is not read-only); an **irreversible** action without explicit confirmation; a
+   **sensitive** action; and an action whose blast radius is at or above the **approval threshold**
+   (`POLICY_APPROVAL_THRESHOLD=write|live-system`, R23), allowlisted or not. A recorded approval
+   (`PolicyContext.approved`) answers any of them and turns the result into `allow`; it is read only
+   here, after every refusal, so it can never unlock a `deny`.
+7. Otherwise → `allow`
+
+The run executor asks those questions instead of stopping at them. With an inbox wired (the worker's
+`DurableApprovalHandoff`), a stage held at step 6 raises `<action> on <resource> (stage <key>)` for
+its run in Approvals with the policy's reason as evidence, waits, and on approval authorizes the stage
+again with `approved` on its context — so a kill switch engaged while it waited still refuses it. A
+denial makes the stage `denied` (the run fails); no decision in time leaves it `blocked` (the run is
+`unresolved`).
 
 Provenance is an *input* to the decision (`PolicyContext.trustLabel` / `provenanceId`) and is never
 looked up inside it: `authorize()` stays pure and testable without a database. The proof of one
@@ -79,7 +90,7 @@ These always require a human decision (irreversible, sensitive, or costly):
 - Disabling or overruling a safety control.
 - Committing to or discontinuing a product in the portfolio.
 - Adopting a scope drafted from research (`research.scope`): the brief cites its evidence, and only an
-  operator's approval makes it a build's specification.
+  operator's approval makes it a build's specification and starts that build.
 
 **Learning from these decisions is analysis, never automation.** `approvalPatterns`
 (`packages/approvals/src/patterns.ts`, served as `GET /api/governance/patterns` and shown as *Gate history*

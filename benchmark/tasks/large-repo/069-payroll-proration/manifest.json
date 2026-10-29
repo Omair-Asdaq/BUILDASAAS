@@ -1,0 +1,16 @@
+{
+  "id": "069-payroll-proration",
+  "set": "large-repo",
+  "description": "A feature across a payroll system: salaried pay split into segments at hires, terminations and contract changes and prorated by calendar or working days, unpaid leave, retro pay for changes back-dated into paid periods, final pay with a vacation payout, and benefit deductions prorated with pay, where today every period pays in full.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief written for the benchmark's large-repo set by an AI assistant (Claude, 2026-10-18), proven in both directions by `discriminate` (fails on the snapshot, passes with the reference); not taken from a real repository",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false
+}

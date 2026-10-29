@@ -47,8 +47,10 @@ not the queue's), R61 (a guard's error is a rejection, not an uncaught throw —
 the sandbox job), and — **for deployments, and only to the extent each entry states** — R25 (a redeploy is
 recorded as a redeploy, not as a rollback), R28 (success requires the environment to confirm the release
 digest), R29 (the audit correlates the approval with the effect) and R30 (by reusing the existing kill
-switch rather than adding a toggle system), and R62 (knowledge retrieval is scoped to a project, and the
-unscoped read fails closed). Partially closed and marked as such: R22, R23, R26, R27, R39, R40.
+switch rather than adding a toggle system), R23 (blast radius is an approval threshold the operator sets,
+and a stage held for a human is asked in the inbox rather than ended), and R62 (knowledge retrieval is
+scoped to a project, and the unscoped read fails closed). Partially closed and marked as such: R22, R26,
+R27, R39, R40.
 Everything else in this table is open. Each closure lands with its proof pointer on the risk itself.
 
 ---
@@ -125,6 +127,16 @@ consulted** by `decide()` (`packages/policy/src/engine.ts:77`) — the policy de
 - **Mitigated?** Partially (2026-10-03): the retry ceiling and breaker from R1 are in place. The
   *loop* half is not — `progressHalted` is still a signal a caller must honour, and nothing caps stage
   iterations per run.
+  **Correction (2026-10-19):** the loop that spends is the agent path's, and it is capped per run, four
+  ways: revisions (`maxRevisions`, `AGENT_PATH_MAX_REVISIONS`, default 3, after which the run is handed
+  to a human, never retried), decomposed steps (`MAX_WORK_STEPS` = 6, extra steps merged into the last),
+  context rounds (`maxRounds` = 3), and spend (the per-route cost caps: a call the remaining budget cannot
+  afford ends the work as a budget stop, reviewing first a check-passing candidate no reviewer has seen,
+  rather than failing at the cap). **Proof:** `packages/runtime/src/agent-path.test.ts` ("records each rejected attempt as
+  negative knowledge, then hands off unresolved"; "fails a run the budget stopped with nothing accepted,
+  and names the cost cap") and `packages/runtime/src/work-breakdown.test.ts` ("merges the steps past the
+  bound into the last one it keeps"). What stays open is the mesh: `progressHalted` has no caller, and
+  nothing stops a run whose attempts oscillate before its bound is reached.
 
 ### R4 — The 3× ceiling is a rule of thumb worth adopting literally · medium · [book]
 - **Evidence:** `First, set token budgets per task. Use a hard limit at about three times your expected usage to catch runaway cases early.` — Playbook p.115
@@ -416,15 +428,22 @@ consulted** by `decide()` (`packages/policy/src/engine.ts:77`) — the policy de
 - **Signal:** a card whose tools cross two planes (e.g. `devops` holding `deploy` + `read`).
 - **Mitigated?** Partially.
 
-### R23 — Blast radius is not yet a policy input · high · [book]
+### R23 — Blast radius was not a policy input · high · [book]
 - **Evidence:** `An agent that sends emails, processes payments, or changes live systems has a large blast radius. Errors can reach customers before anyone notices.` — Playbook p.54
 - **Applies to:** `packages/policy/src/engine.ts`, `packages/approvals`
 - **Suggestion:** classify each action read-only / write / live-system and require approval above a threshold, independent of the allowlist.
 - **Signal:** a live-system action authorized by allowlist alone.
 - **Mitigated?** **Partially** (2026-10-03): `PolicyEngine.classify(action)` now derives
   `read-only | write | live-system` from the same sets the decision already used, and the untrusted
-  rule is keyed on it — one definition instead of a second list. Still open: blast radius is not yet
-  an approval *threshold*; an irreversible action still requires confirmation regardless of class.
+  rule is keyed on it — one definition instead of a second list. **Closed** (2026-10-19): blast radius
+  is an approval threshold. `POLICY_APPROVAL_THRESHOLD=write|live-system` makes every action at or above
+  that class ask a human even when it is allowlisted, and a recorded approval (`PolicyContext.approved`)
+  answers it — after every refusal, so it never unlocks one. The run executor raises a held stage in the
+  durable inbox and authorizes it again once approved, so a gate that asks is a question an operator can
+  answer rather than a run that ends `unresolved`.
+  **Proof:** `packages/policy/src/index.test.ts` (the threshold, an approval answering it, an approval
+  never unlocking a refusal, the environment), `packages/runtime/src/executor.test.ts` (approved, denied,
+  undecided, and a refusal never asked).
 
 ### R24 — Containment beats Byzantine tolerance · medium · [book]
 - **Evidence:** `in most systems, if an attacker can compromise one node, they can probably compromise all of them, because they are probably running the same software.` — DDIA p.328
@@ -464,16 +483,22 @@ consulted** by `decide()` (`packages/policy/src/engine.ts:77`) — the policy de
   authorizes its own action through policy (deny-by-default, so an absent allowlist means *recommend
   only*), requires a recorded approval before a rollback, acts through `DeploymentService.rollback` or by
   queueing a Phase 3 repair run, and verifies the result — an applied action that cannot be confirmed is
-  recorded `unresolved`, never as success. Bounded attempts and a consecutive-failure breaker stop a
-  broken remediation from being re-run, a kill switch stops the loop outright, and the outcome is recorded
-  as knowledge.
+  recorded `unresolved`, never as success. A queued repair is settled on a later pass, from its run's
+  status (`settleRepairs`, `remediation.settled`): `remediated` when the run succeeded (its checks passed
+  and an independent review accepted it), `failed` when it failed or could not converge. The breaker counts
+  the settled verdict in place of the `unresolved`. A settled repair claims nothing about the alert's
+  condition in a running system, because nothing deploys the repair. Bounded attempts and a
+  consecutive-failure breaker stop a broken remediation from being re-run, a kill switch stops the loop
+  outright, and the outcome is recorded as knowledge.
   **Proof:** `packages/operations/src/remediation.test.ts` and `apps/worker/src/remediation-job.test.ts`
   (unit: detection, rules-first diagnosis, the allowlist gate, approval, act/verify, the attempt bound,
   the breaker, the kill switch, knowledge); `apps/worker/src/remediation.integration.test.ts` (gated on
   `DATABASE_URL`) reads a real `alert.raised` row, rolls back through the real `DeploymentService` against
   real Postgres, and asserts the new `rolled_back` record, its `rollback_of`, the `remediation.*` events
   and the knowledge row.
-  **Still open:** there is no notification channel a human actually watches, and no run has been driven by
+  **Still open:** a channel exists but is the operator's to configure: with `NOTIFY_WEBHOOK_URL` the worker posts every
+  recorded `approval.raised` and `alert.raised` (a tripped worker breaker included) to a Slack-compatible
+  webhook (`apps/worker/src/notifier.ts`, proof `notifier.test.ts`); nothing proves anyone reads it, and no run has been driven by
   a machine-generated alert outside a test — the loop is proven against seeded state, not a real incident.
 
 ### R27 — Automate the manual deploy steps, in order · medium · [book]
@@ -633,8 +658,10 @@ consulted** by `decide()` (`packages/policy/src/engine.ts:77`) — the policy de
 - **Mitigated?** **Partially** (2026-10-03): the rules have a reader at last. `AlertSink`
   (`packages/observability/src/alerts.ts`) is called once per fired alert at the end of every run
   (`RunExecutor.raiseAlerts`), and `apps/worker`'s `eventLogAlertSink` records each as `alert.raised`.
-  What is still missing is the part this risk is really about: nobody has *reviewed* the rules, and
-  there is no notification channel — an alert is now durable, not delivered.
+  What is still missing is the part this risk is really about: nobody has *reviewed* the rules. Delivery
+  exists since 2026-10-19 where it is configured — `NOTIFY_WEBHOOK_URL` posts each recorded alert to a
+  webhook (`apps/worker/src/notifier.ts`) — and the worker's consecutive-failure breaker now raises its
+  trip as an `alert.raised` (`worker.breaker_tripped`) instead of reporting to no one.
 
 ### R40 — Telemetry without a reader is not monitoring · medium · [book]
 - **Evidence:** `Worse, the way the breach was detected was not an internal monitoring control, but was far more likely someone outside of the organization` — DevOps ch.37 part 7
@@ -649,7 +676,9 @@ consulted** by `decide()` (`packages/policy/src/engine.ts:77`) — the policy de
   `apps/worker/src/remediation-job.ts`) reads the log, decides, acts and records what it did as an
   auditable event and as knowledge. **Proof:** `packages/operations/src/remediation.test.ts`,
   `apps/worker/src/remediation-job.test.ts` and the gated `apps/worker/src/remediation.integration.test.ts`.
-  **Still open:** no channel a human actually watches, and no scheduled *review* of the rules themselves —
+  **Still open:** a channel exists but is the operator's to configure: with `NOTIFY_WEBHOOK_URL` the worker posts every
+  recorded `approval.raised` and `alert.raised` (a tripped worker breaker included) to a Slack-compatible
+  webhook (`apps/worker/src/notifier.ts`, proof `notifier.test.ts`); nothing proves anyone reads it, and no scheduled *review* of the rules themselves —
   the loop triages each alert, which is not the same thing as someone reading the register, and it only
   reads what its own diagnosis rules match (an unmatched alert becomes a recorded recommendation).
 

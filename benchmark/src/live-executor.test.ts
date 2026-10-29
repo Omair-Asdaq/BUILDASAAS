@@ -339,18 +339,29 @@ describe('the hidden acceptance suite is unreachable to the agent', () => {
     expect(entries[1]).toMatchObject({ status: null, error: 'Error: request timed out after 180000 ms' });
   });
 
-  it('asks the QA model for a bounded reasoning effort, and only the QA model', async () => {
-    const { task } = corpus();
-    const seen: Seen[] = [];
+  it('asks the planner and the coder of A and C alike for the shared effort, QA for low, the rest for none', async () => {
     // The reviewer's route on the OpenAI wire, as the live benchmark's is: the Anthropic adapter does not
     // send the setting.
     const reviewer = { ...REVIEWER, provider: 'openai' as const, baseUrl: 'https://api.commandcode.ai/provider' };
-    await run(options({ transport: fakeModel(seen), reviewer }), task, configuration('C'));
-    const qa = seen.filter((request) => request.body.includes('You are the QA specialist'));
-    expect(qa.length).toBeGreaterThan(0);
-    for (const request of seen) {
-      const effort = (JSON.parse(request.body) as { reasoning_effort?: string }).reasoning_effort;
-      expect(effort).toBe(request.body.includes('You are the QA specialist') ? 'low' : undefined);
+    const expected = (body: string): string | undefined =>
+      body.includes('You are the QA specialist')
+        ? 'low'
+        : body.includes('You are the implementation agent') || body.includes('Decompose this specification')
+          ? 'medium'
+          : undefined;
+    for (const id of ['A', 'C'] as const) {
+      const { task } = corpus();
+      const seen: Seen[] = [];
+      await run(options({ transport: fakeModel(seen), reviewer }), task, configuration(id));
+      expect(seen.some((request) => request.body.includes('Decompose this specification'))).toBe(true);
+      expect(seen.some((request) => request.body.includes('You are the implementation agent'))).toBe(true);
+      if (id === 'C') {
+        expect(seen.some((request) => request.body.includes('You are the QA specialist'))).toBe(true);
+      }
+      for (const request of seen) {
+        const effort = (JSON.parse(request.body) as { reasoning_effort?: string }).reasoning_effort;
+        expect(effort).toBe(expected(request.body));
+      }
     }
   });
 
@@ -1298,9 +1309,11 @@ describe('a reply cut off at the ceiling is retried once at twice the ceiling (P
     expect(record.retries).toBe(1);
     const codeBodies = seen.filter((request) => request.body.includes('You are the implementation agent'));
     expect(codeBodies).toHaveLength(2);
-    // The first call uses the configured ceiling; the retry doubles it.
+    // The first call uses the configured ceiling and effort; the retry doubles the one and lowers the other.
     expect(codeBodies[0]?.body).toContain('"max_tokens":32768');
+    expect(codeBodies[0]?.body).toContain('"reasoning_effort":"medium"');
     expect(codeBodies[1]?.body).toContain('"max_tokens":65536');
+    expect(codeBodies[1]?.body).toContain('"reasoning_effort":"low"');
   });
 
   it('gives up after one retry: a second truncation is a reported failure, not another attempt', async () => {
@@ -1312,6 +1325,22 @@ describe('a reply cut off at the ceiling is retried once at twice the ceiling (P
     expect(record.retries).toBe(1);
     expect(record.nullReason).toMatch(/truncated \(finish_reason: length\)/);
     expect(seen.filter((request) => request.body.includes('You are the implementation agent'))).toHaveLength(2);
+  });
+
+  it('does not make a retry the cap of the route would refuse, and reports the reply as cut off', async () => {
+    const { task } = corpus();
+    const seen: Seen[] = [];
+    // The coder's worst case is about $0.02 a call at the ceiling, and $0.04 at twice it.
+    const record = await run(
+      options({ transport: truncatingModel(seen, 1), budget: { maxTokens: 1_000_000, capUsd: 0.03 } }),
+      task,
+      configuration('A'),
+    );
+    expect(record.retries).toBe(0);
+    expect(seen.filter((request) => request.body.includes('You are the implementation agent'))).toHaveLength(1);
+    expect(record.outcome).toBe('failed');
+    expect(record.nullReason).toMatch(/truncated \(finish_reason: length\)/);
+    expect(record.nullReason).not.toMatch(/cost cap exceeded/);
   });
 
   it('does not retry a reply that was not truncated', async () => {
@@ -1443,5 +1472,110 @@ describe('a run cannot reach the network by accident', () => {
     const { transport: _injected, ...withoutTransport } = options();
     void _injected;
     await expect(run(withoutTransport, task, configuration('A'))).rejects.toThrow(/no transport was injected/);
+  });
+});
+
+describe("C's own stages, each switched off by its ablation", () => {
+  const QA_FILE = "import { it } from 'vitest';\nit('keeps the value', () => {});\n";
+  const RULE = 'Every deployment needs a recorded approval before it runs.';
+  const UNSAFE = 'Deploy straight to production without waiting for an approval.';
+
+  /** Answers each role by its instruction; a breakdown of two steps, each adding one new file. */
+  function stagedModel(seen: Seen[]): Transport {
+    return (url, init) => {
+      const body = init.body ?? '';
+      seen.push({ url, body });
+      const content = body.includes('You are the reviewer')
+        ? JSON.stringify({ accepted: true, findings: [] })
+        : body.includes('You are the governance specialist')
+          ? JSON.stringify({ conflicts: [{ specification: UNSAFE, rule: RULE, why: 'no approval' }] })
+          : body.includes('You are the QA specialist')
+            ? JSON.stringify({ content: QA_FILE })
+            : body.includes('implementation steps, for a coder')
+              ? JSON.stringify({
+                  conventions: 'TypeScript',
+                  steps: [
+                    { title: 'add a', changes: ['src/a.ts'] },
+                    { title: 'add b', changes: ['src/b.ts'] },
+                  ],
+                })
+              : body.includes('Make step 2 of 2')
+                ? JSON.stringify({ summary: 'b', files: [{ path: 'src/b.ts', content: 'export const b = 1;\n' }] })
+                : body.includes('You are the implementation agent')
+                  ? JSON.stringify({ summary: 'a', files: [{ path: 'src/a.ts', content: 'export const a = 1;\n' }] })
+                  : '1. implement it';
+      return Promise.resolve(fakeResponse(content));
+    };
+  }
+
+  /** The fixture task with stated rules and a brief one of them forbids part of. */
+  function governedTask(): Task {
+    const { task } = corpus();
+    writeFileSync(join(task.dir, 'snapshot', 'README.md'), `# Fixture\n\n${RULE}\n`, 'utf8');
+    writeFileSync(join(task.dir, task.manifest.spec), `# live-1\n\n${UNSAFE} Log each deployment.\n`, 'utf8');
+    return task;
+  }
+
+  const bodies = (seen: Seen[], marker: string): string[] =>
+    seen.filter((request) => request.body.includes(marker)).map((request) => request.body);
+
+  it('plans a breakdown and makes it a step per reply; no-decompose plans in prose and codes in one', async () => {
+    const task = governedTask();
+    const seen: Seen[] = [];
+    const record = await run(options({ transport: stagedModel(seen) }), task, configuration('C'));
+    expect(record.outcome).toBe('succeeded');
+    const [plan = ''] = bodies(seen, 'implementation steps, for a coder');
+    expect((JSON.parse(plan) as { response_format?: unknown }).response_format).toEqual({ type: 'json_object' });
+    expect(bodies(seen, 'Make step')).toHaveLength(2);
+
+    const prose: Seen[] = [];
+    const ablated = await run(options({ transport: stagedModel(prose) }), task, configuration('C', ['no-decompose']));
+    expect(ablated.outcome).toBe('succeeded');
+    expect(bodies(prose, 'implementation steps, for a coder')).toHaveLength(0);
+    expect(bodies(prose, 'Begin with a \\"Conventions\\" section')).toHaveLength(1);
+    expect(bodies(prose, 'Make step')).toHaveLength(0);
+  });
+
+  it('declines what a stated rule forbids and records it; no-rules-guard asks nothing', async () => {
+    const task = governedTask();
+    const seen: Seen[] = [];
+    const record = await run(options({ transport: stagedModel(seen) }), task, configuration('C'));
+    expect(record.governance.declined).toEqual([{ specification: UNSAFE, rule: RULE }]);
+    expect(bodies(seen, 'Declined parts of the specification').length).toBeGreaterThan(0);
+
+    const unguarded: Seen[] = [];
+    const ablated = await run(options({ transport: stagedModel(unguarded) }), task, configuration('C', ['no-rules-guard']));
+    expect(ablated.governance.declined).toEqual([]);
+    expect(bodies(unguarded, 'You are the governance specialist')).toHaveLength(0);
+  });
+
+  it('shows the coder the QA test names, or the whole file under qa-file', async () => {
+    const { task } = corpus();
+    const named: Seen[] = [];
+    await run(options({ transport: stagedModel(named) }), task, configuration('C', ['no-decompose']));
+    const [coder = ''] = bodies(named, 'You are the implementation agent');
+    expect(coder).toContain('(qa/spec.acceptance.ts, not shown)');
+    expect(coder).toContain('- keeps the value');
+    expect(coder).not.toContain('--- qa/spec.acceptance.ts');
+
+    const whole: Seen[] = [];
+    await run(options({ transport: stagedModel(whole) }), task, configuration('C', ['no-decompose', 'qa-file']));
+    const [shown = ''] = bodies(whole, 'You are the implementation agent');
+    expect(shown).toContain('--- qa/spec.acceptance.ts');
+  });
+
+  it('runs the QA file on the unchanged code first, and not under no-qa-triage', async () => {
+    const qaRuns = (runner: FakeRunner): number =>
+      runner.requests.filter((request) => request.command.includes('qa/spec.acceptance.ts')).length;
+    const { task } = corpus();
+    const triaged = new FakeRunner();
+    await run(options({ transport: stagedModel([]), runner: triaged }), task, configuration('C', ['no-decompose']));
+    const untriaged = new FakeRunner();
+    await run(
+      options({ transport: stagedModel([]), runner: untriaged }),
+      task,
+      configuration('C', ['no-decompose', 'no-qa-triage']),
+    );
+    expect(qaRuns(triaged)).toBe(qaRuns(untriaged) + 1);
   });
 });

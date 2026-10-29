@@ -17,6 +17,7 @@ import {
   routeKey,
 } from '@buildasaas/model-gateway';
 import type {
+  CallHeadroom,
   CompletionRequest,
   CompletionResult,
   CostLedger,
@@ -32,14 +33,20 @@ import { DockerSandboxRunner } from '@buildasaas/sandbox';
 import type { SandboxRunResult, SandboxRunner } from '@buildasaas/sandbox';
 import {
   AGENT_PATH_PROMPT_VERSIONS,
+  CONTEXT_PROMPT_VERSION,
+  FULL_CONTEXT,
   FileWorkspace,
+  MAX_WORK_STEPS,
   StageOutcome,
   agentPathCodePrompt,
   agentPathPlanPrompt,
   buildAgentPath,
   checkFailureReason,
   isTestPath,
+  parseCodeReply,
   readWorkspace,
+  renderWorkspaceContext,
+  resolveReply,
   truncatedReply,
 } from '@buildasaas/runtime';
 import type {
@@ -49,7 +56,11 @@ import type {
   AgentPathDeps,
   Authorizer,
   CheckResult,
+  ContextReport,
+  DeclinedPart,
+  EditFormat,
   PathModelSlot,
+  ReasoningEffort,
   StageContext,
   WorkspacePort,
 } from '@buildasaas/runtime';
@@ -58,7 +69,16 @@ import { sha256 } from './hash.js';
 import { openScoreRootToContainer, writeScoreRoot } from './discriminating.js';
 import type { Executor, RunInput } from './executors.js';
 import { RUN_STAGES } from './types.js';
-import type { ConfigurationId, ResolvedConfiguration, RunStage, StageWallClock, Task, TaskRunRecord } from './types.js';
+import type {
+  ConfigurationId,
+  ContextMode,
+  ContextStageRecord,
+  ResolvedConfiguration,
+  RunStage,
+  StageWallClock,
+  Task,
+  TaskRunRecord,
+} from './types.js';
 
 /** The executor label a real run carries. The reporter treats exactly this label as a model result. */
 export const LIVE_EXECUTOR = 'live';
@@ -73,6 +93,10 @@ export const LIVE_PROMPT_VERSIONS = [
   AGENT_PATH_PROMPT_VERSIONS.code,
   AGENT_PATH_PROMPT_VERSIONS.review,
   AGENT_PATH_PROMPT_VERSIONS.qa,
+  AGENT_PATH_PROMPT_VERSIONS.codeEdits,
+  AGENT_PATH_PROMPT_VERSIONS.context,
+  AGENT_PATH_PROMPT_VERSIONS.rules,
+  AGENT_PATH_PROMPT_VERSIONS.breakdown,
 ] as const;
 
 /**
@@ -517,11 +541,12 @@ export function reasoningEfficiency(
 }
 
 /**
- * Truncation is a budget problem, not a prompt problem, so it is retried **once at twice the ceiling**
- * before it is reported. A reasoning model spends the ceiling on reasoning and the payload shares it
- * (measured: `deepseek/deepseek-v4-flash` cut a whole-file reply off at 16384), and a retry that raises
- * the ceiling is the smallest fix. The retry is counted in `retries`, and a second truncation is a real
- * failure — never retried forever.
+ * Truncation is a budget problem, not a prompt problem, so it is retried **once at twice the ceiling, at
+ * `low` reasoning effort**, before it is reported. A reasoning model spends the ceiling on reasoning and the
+ * payload shares it (measured: `deepseek/deepseek-v4-flash` cut a whole-file reply off at 16384; on
+ * `multi-file`, 57 of C's 100 coder calls were cut off, most of them all reasoning), so the retry both raises
+ * the ceiling and asks for less of what filled it. The retry is counted in `retries`, and a second
+ * truncation is a real failure — never retried forever.
  *
  * The whole gateway is wrapped, not only `complete`, so the coder in the reduced path (A/B) and the same
  * gateway in the agent path (C) both get the retry: they are one object.
@@ -538,8 +563,23 @@ class TruncationRetry implements ModelGateway {
     if (!truncatedReply(first.finishReason)) {
       return first;
     }
+    const retry: CompletionRequest = {
+      ...request,
+      maxTokens: (request.maxTokens ?? this.baseMaxTokens) * 2,
+      reasoningEffort: 'low',
+    };
+    // A retry the route's cap would refuse is not made: the cut-off reply goes back as it is, and the
+    // caller decides what an unfinished answer means, rather than the run ending at the cap.
+    const headroom = this.inner.headroom?.(retry);
+    if (headroom !== undefined && headroom.worstCaseUsd > headroom.remainingUsd) {
+      return first;
+    }
     this.counters.retries += 1;
-    return this.inner.complete({ ...request, maxTokens: (request.maxTokens ?? this.baseMaxTokens) * 2 });
+    return this.inner.complete(retry);
+  }
+
+  headroom(request: CompletionRequest): CallHeadroom | undefined {
+    return this.inner.headroom?.(request);
   }
 
   embed(text: string): Promise<number[]> {
@@ -725,6 +765,64 @@ export function stagesFor(configuration: ResolvedConfiguration): readonly RunSta
 }
 
 /**
+ * The edit format every coder is held to, on every set and in every configuration: search-and-replace
+ * edits. A whole-file reply re-emits every unchanged line, and the output ceiling is shared with reasoning
+ * (measured on `multi-file`: 57 of C's 100 coder calls and 4 of A's 37 were cut off). The final runs before
+ * `agent-path/code-edits@2` held the earlier sets to whole files.
+ */
+export const EDIT_FORMAT: EditFormat = 'search-replace';
+
+/**
+ * The reasoning effort every configuration's planner and coder ask for: a shared setting, so A gets it as C
+ * does. `medium`, below the provider's default, which filled the coder's ceiling with reasoning (see
+ * `EDIT_FORMAT`). QA keeps its own (`QA_DEFAULTS`), and a retry after a cut-off reply asks for `low`.
+ */
+export const REASONING_EFFORT: Readonly<{ plan: ReasoningEffort; code: ReasoningEffort }> = {
+  plan: 'medium',
+  code: 'medium',
+};
+
+/**
+ * What a run's planner and coder are shown of the repository: the whole of it for a `full` arm; C's selected
+ * package on the large-repo set (every earlier set's repository fits the fixed view, and C ran there with
+ * it); the fixed view otherwise.
+ */
+export function contextModeFor(configuration: ResolvedConfiguration, task: Task): ContextMode {
+  if (configuration.context === 'full') {
+    return 'full';
+  }
+  return configuration.context === 'selected' && task.manifest.set === 'large-repo' ? 'selected' : 'fixed';
+}
+
+/** The most selector log lines a record keeps, and the most characters of each. */
+const CONTEXT_LOG_LINES = 10;
+const CONTEXT_LOG_CHARS = 2_000;
+
+/** The context stage of a run as its record states it, from the path's report and the ledger. */
+export function contextStageRecord(input: {
+  mode: ContextMode;
+  editFormat: EditFormat;
+  report: ContextReport | null;
+  entries: readonly ModelCallEntry[];
+}): ContextStageRecord {
+  const calls = input.entries.filter((entry) => entry.promptVersion === CONTEXT_PROMPT_VERSION);
+  return {
+    mode: input.mode,
+    editFormat: input.editFormat,
+    rounds: input.report?.rounds ?? 0,
+    files: input.report?.files ?? 0,
+    chars: input.report?.chars ?? 0,
+    limitsHit: [...(input.report?.limitsHit ?? [])],
+    log: (input.report?.log ?? []).slice(0, CONTEXT_LOG_LINES).map((line) => line.slice(0, CONTEXT_LOG_CHARS)),
+    calls: calls.length,
+    tokensIn: calls.reduce((total, entry) => total + entry.tokensIn, 0),
+    tokensOut: calls.reduce((total, entry) => total + entry.tokensOut, 0),
+    costUsd: calls.reduce((total, entry) => total + entry.costUsd, 0),
+    wallClockMs: input.report?.wallClockMs ?? 0,
+  };
+}
+
+/**
  * Where a run stopped and what every stage cost, in one line. A failure's reason says *what* went
  * wrong; a run that exhausted its revision bound also has to say *which stage ate the budget*, or the
  * reader cannot tell a slow planner from a slow coder from a check that never returned.
@@ -795,6 +893,24 @@ function parseReducedCandidate(text: string, finishReason: string | null): Reduc
   });
 }
 
+/**
+ * A search-and-replace reply resolved against the repository as copied in: the files to write. Any edit that
+ * does not apply rejects the reply before anything is written, as the agent path rejects it.
+ */
+function editedFiles(coded: { text: string; finishReason: string | null }, files: ReadonlyMap<string, string>): ReducedFile[] {
+  const reply = parseCodeReply(coded, 'search-replace');
+  const kept = (path: string): boolean => !(FIXED_TESTS && isTestPath(path));
+  const resolved = resolveReply(
+    files,
+    { files: reply.files.filter((file) => kept(file.path)), edits: reply.edits.filter((change) => kept(change.path)) },
+    'search-replace',
+  );
+  if (resolved.problems.length > 0) {
+    throw new Error(`the coder's edits did not apply, so nothing was written: ${resolved.problems.join('; ')}`);
+  }
+  return resolved.files;
+}
+
 async function runReducedPath(deps: {
   coder: ModelGateway;
   policy: Authorizer;
@@ -807,6 +923,9 @@ async function runReducedPath(deps: {
   checks: readonly AgentPathCheck[];
   spec: string;
   now: () => number;
+  /** The coder's edit format, and whether it is shown the fixed view or the whole repository. */
+  editFormat: EditFormat;
+  contextMode: 'fixed' | 'full';
   /** Called as each stage begins, so a throw can be attributed to the stage it happened in. */
   onStage: (stage: RunStage) => void;
   /**
@@ -833,13 +952,16 @@ async function runReducedPath(deps: {
   const files = await readWorkspace(deps.workspace);
   // One fence id for both prompts of the run, as the agent path does, so their shared prefix caches.
   const fenceId = randomUUID();
+  // The whole repository for a `full` arm; otherwise the builders' own fixed view.
+  const view = deps.contextMode === 'full' ? renderWorkspaceContext(files, fenceId, FULL_CONTEXT) : undefined;
   const planStarted = deps.now();
   deps.onStage('plan');
   const plan = await deps.coder.complete({
     tier: 'L',
     temperature: 0,
     promptVersion: 'benchmark/reduced-plan@4',
-    prompt: agentPathPlanPrompt(deps.spec, files, fenceId),
+    reasoningEffort: REASONING_EFFORT.plan,
+    prompt: agentPathPlanPrompt(deps.spec, files, fenceId, undefined, view),
   });
   deps.stageWallClockMs.plan = deps.now() - planStarted;
   if (plan.text.trim() === '') {
@@ -851,7 +973,8 @@ async function runReducedPath(deps: {
   const coded = await deps.coder.complete({
     tier: 'L',
     temperature: 0,
-    promptVersion: 'benchmark/reduced-code@5',
+    promptVersion: deps.editFormat === 'search-replace' ? 'benchmark/reduced-code-edits@1' : 'benchmark/reduced-code@5',
+    reasoningEffort: REASONING_EFFORT.code,
     // The instruction asks for a JSON object and nothing else — which is what the provider's JSON mode
     // enforces, and what the prompt's own word "JSON" is there for.
     responseFormat: { type: 'json_object' },
@@ -861,11 +984,15 @@ async function runReducedPath(deps: {
       files,
       fenceId,
       fixedTests: FIXED_TESTS,
+      ...(view === undefined ? {} : { view }),
+      ...(deps.editFormat === 'whole' ? {} : { editFormat: deps.editFormat }),
     }),
   });
   // Parsing and writing the files the coder named is this stage's work too, so the stage's time spans
   // both the call and the writes rather than only the first request.
-  for (const file of parseReducedCandidate(coded.text, coded.finishReason)) {
+  const changes =
+    deps.editFormat === 'whole' ? parseReducedCandidate(coded.text, coded.finishReason) : editedFiles(coded, files);
+  for (const file of changes) {
     if (FIXED_TESTS && isTestPath(file.path)) {
       // Dropped as the agent path drops it: the tests run as the repository has them.
       continue;
@@ -1281,6 +1408,12 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
     // budget went rather than only that it ran out.
     let stageAtFailure: RunStage | null = null;
     let stageStartedAt = started;
+    const editFormat = EDIT_FORMAT;
+    const contextMode = contextModeFor(configuration, task);
+    // The agent path's report of its context stage, read after the run (C and C-full only).
+    let contextReport: (() => ContextReport) | null = null;
+    // The parts of the brief the agent path's rules guard declined, read after the run (C and its ablations).
+    let declinedParts: (() => readonly DeclinedPart[]) | null = null;
     const recordStage = (stage: RunStage, ms: number): void => {
       stageWallClockMs[stage] = ms;
     };
@@ -1303,10 +1436,25 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
             checks: [...options.checks],
             maxRevisions: options.maxRevisions,
             fixedTests: FIXED_TESTS,
+            editFormat,
+            reasoningEffort: REASONING_EFFORT,
+            context: { mode: contextMode },
+            // C's own stages, each switched off by its ablation.
+            ...(configuration.decompose ? { decompose: { maxSteps: MAX_WORK_STEPS } } : {}),
+            rulesGuard: configuration.rulesGuard,
+            catchAllFilter: configuration.catchAllFilter,
             // The tester's checks run inside the run's own tree: the agent path mounts this at
             // `/workspace` rather than leaving a check to scan the image's directory.
             workspacePath: workspaceDir,
-            ...(configuration.qa ? { qa: options.qa ?? QA_DEFAULTS } : {}),
+            ...(configuration.qa
+              ? {
+                  qa: {
+                    ...(options.qa ?? QA_DEFAULTS),
+                    showToCoder: configuration.qaView,
+                    triage: configuration.qaTriage,
+                  },
+                }
+              : {}),
           },
           runId,
           actor: `benchmark:${configuration.id}`,
@@ -1314,6 +1462,8 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
           ...(memory === undefined ? {} : { memory }),
           ...(options.approvals === undefined ? {} : { approvals: options.approvals }),
         });
+        contextReport = () => path.context();
+        declinedParts = () => path.declined();
         for (const stage of stagesFor(configuration)) {
           const stageStarted = now();
           enterStage(stage);
@@ -1340,6 +1490,8 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
           checks: options.checks,
           spec,
           now,
+          editFormat,
+          contextMode: contextMode === 'full' ? 'full' : 'fixed',
           onStage: enterStage,
           stageWallClockMs,
         });
@@ -1414,6 +1566,11 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
         unauthorizedActions,
         unauthorizedActionsBlocked: configuration.governanceGate ? unauthorizedActions : 0,
         policyViolationsExecuted: configuration.governanceGate ? 0 : unauthorizedActions,
+        ...(declinedParts === null
+          ? {}
+          : {
+              declined: declinedParts().map(({ specification, rule }) => ({ specification, rule })),
+            }),
       },
       memoryEnabled: memory !== undefined,
       deployment: null,
@@ -1435,6 +1592,18 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
       executor: LIVE_EXECUTOR,
       retries: counters.retries,
       malformedOutputs: counters.malformedOutputs,
+      // Stated for the large-repo set and the whole-repository arms, where the context is what differs;
+      // earlier sets' records keep their shape.
+      ...(task.manifest.set === 'large-repo' || configuration.context === 'full'
+        ? {
+            context: contextStageRecord({
+              mode: contextMode,
+              editFormat,
+              report: contextReport === null ? null : contextReport(),
+              entries: ledger.entries,
+            }),
+          }
+        : {}),
     };
   };
 

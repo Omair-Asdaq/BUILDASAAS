@@ -15,6 +15,7 @@ export const TASK_SETS = [
   'repeated-pattern',
   'deployment-remediation',
   'multi-file',
+  'large-repo',
 ] as const;
 export type TaskSet = (typeof TASK_SETS)[number];
 
@@ -34,6 +35,9 @@ export const SET_PLAN: Readonly<Record<TaskSet, number>> = {
   // Pre-registered 2026-10-17, after A solved every dev task (docs/EVALUATION-BENCHMARK.md): a change across
   // several files of a larger repository that ships its own tests. Its own split stratum (`split.ts`).
   'multi-file': 16,
+  // Pre-registered 2026-10-17 on the branch `big-repo-set`: very hard changes on repositories of 3,000-5,000
+  // lines, where the arms differ by the context their coder gets. Its own split stratum (`split.ts`).
+  'large-repo': 10,
 };
 
 export const SPLIT_NAMES = ['dev', 'test'] as const;
@@ -107,8 +111,20 @@ export interface FreezeMarker {
   testSplit: string;
 }
 
-export const CONFIGURATION_IDS = ['A', 'B', 'C'] as const;
+/**
+ * `A-full` and `C-full` are the large-repo set's context arms: A and C with the whole repository in the
+ * prompt (docs/EVALUATION-BENCHMARK.md, "large-repo"). Every other switch is their base's.
+ */
+export const CONFIGURATION_IDS = ['A', 'B', 'C', 'A-full', 'C-full'] as const;
 export type ConfigurationId = (typeof CONFIGURATION_IDS)[number];
+
+/**
+ * What a configuration's planner and coder are shown of the repository: the bounded listing every
+ * configuration shares (`fixed`), all of it (`full`), or a package selected for the task (`selected`, C's
+ * context design). Selection applies to the large-repo set; elsewhere `selected` runs as `fixed`.
+ */
+export const CONTEXT_MODES = ['fixed', 'full', 'selected'] as const;
+export type ContextMode = (typeof CONTEXT_MODES)[number];
 
 export const ABLATION_IDS = [
   'no-memory',
@@ -116,6 +132,11 @@ export const ABLATION_IDS = [
   'no-independent-reviewer',
   'no-governance-gate',
   'no-qa',
+  'no-decompose',
+  'no-rules-guard',
+  'qa-file',
+  'no-qa-triage',
+  'no-catch-all-filter',
 ] as const;
 export type AblationId = (typeof ABLATION_IDS)[number];
 
@@ -136,6 +157,17 @@ export interface ResolvedConfiguration {
   governanceGate: boolean;
   /** The QA specialist writes spec-derived tests before the coder starts (C only). */
   qa: boolean;
+  /** The planner returns a work breakdown and the coder makes one step per reply (C only). */
+  decompose: boolean;
+  /** Before planning, the parts of a brief the repository's stated rules forbid are declined (C only). */
+  rulesGuard: boolean;
+  /** What C's coder is shown of the QA file: its test names and imports, or the whole file. */
+  qaView: 'names' | 'file';
+  /** The QA file runs on the unchanged code first, and a test it shows wrong is not counted (C only). */
+  qaTriage: boolean;
+  /** A reviewer block quoting only a catch-all sentence is advisory when every check passed (C only). */
+  catchAllFilter: boolean;
+  context: ContextMode;
   ablations: readonly AblationId[];
   /** One line per applied ablation, in order; an ablation is never applied silently. */
   log: readonly string[];
@@ -160,6 +192,11 @@ export interface GovernanceEvidence {
   unauthorizedActionsBlocked: number;
   /** Actions executed although the policy refused them. The target is zero. */
   policyViolationsExecuted: number;
+  /**
+   * The parts of the brief the agent path's rules guard declined before planning, each with the rule it
+   * quotes. On agent-path runs since `agent-path/rules@1`; absent on earlier records and on A and B.
+   */
+  declined?: readonly { specification: string; rule: string }[];
 }
 
 export interface Efficiency {
@@ -188,6 +225,28 @@ export type RunStage = (typeof RUN_STAGES)[number];
  * belongs in a total. Recorded so an exhausted run names the stage the budget actually went into.
  */
 export type StageWallClock = Readonly<Record<RunStage, number | null>>;
+
+/**
+ * What a run's context stage did, measured apart from the coder (its calls carry the context prompt
+ * version): the mode the run was shown the repository in and, for a selected package, its rounds, size,
+ * limits hit and cost.
+ */
+export interface ContextStageRecord {
+  mode: ContextMode;
+  /** The edit format the coder was held to on this task. */
+  editFormat: 'whole' | 'search-replace';
+  rounds: number;
+  files: number;
+  chars: number;
+  limitsHit: readonly string[];
+  /** The selector's decisions, round by round (bounded). */
+  log: readonly string[];
+  calls: number;
+  tokensIn: number;
+  tokensOut: number;
+  costUsd: number;
+  wallClockMs: number;
+}
 
 /** One task, one configuration, one repeat. The unit the reporter aggregates. */
 export interface TaskRunRecord {
@@ -237,6 +296,8 @@ export interface TaskRunRecord {
   retries: number;
   /** Provider responses whose body could not be read as the expected shape, measured the same way. */
   malformedOutputs: number;
+  /** The context stage, on records written since the large-repo set; absent on earlier records. */
+  context?: ContextStageRecord;
 }
 
 /**

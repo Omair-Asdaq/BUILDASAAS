@@ -1,8 +1,9 @@
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
   DeploymentService,
+  DockerImageBuilder,
   ENVIRONMENTS,
   createDeploymentProvider,
   deploymentStageHandlers,
@@ -27,7 +28,7 @@ import { Tracer, describeError } from '@buildasaas/observability';
 import { loadPolicyEngine } from '@buildasaas/policy';
 import { HttpSourceFetcher, PoliteFetcher } from '@buildasaas/research';
 import { RunExecutor } from '@buildasaas/runtime';
-import type { RunRequest, StageHandler } from '@buildasaas/runtime';
+import type { RunRequest, StageHandler, StageSpec } from '@buildasaas/runtime';
 import { BullMqEngine, WORKFLOW_QUEUE, createWorker, loadRedisUrl } from '@buildasaas/workflow';
 
 import {
@@ -36,14 +37,17 @@ import {
   defaultAgentPathPorts,
   loadAgentPathWorkerConfig,
   readList,
+  runWorkspaceSegment,
   validateAgentPathModelEnv,
 } from './agent-path.js';
+import { PACKAGE_STAGE, PACKAGE_STAGE_SPEC, createPackageHandler, loadReleaseConfig } from './release.js';
 import type { WorkerModelGateways } from './agent-path.js';
 import { createResearchHandlers, loadResearchConfig } from './research-path.js';
-import type { ResearchWorkerConfig } from './research-path.js';
+import type { BuildQueue, ResearchWorkerConfig } from './research-path.js';
 import { coveringApproval } from './approval-covers.js';
 import { DEFAULT_APPROVAL_TIMEOUT_MS, DurableApprovalHandoff } from './approval-handoff.js';
 import { buildProcessor, eventLogAlertSink } from './index.js';
+import { WebhookNotifier, breakerTripAlert, loadNotifyConfig, notifyingSink } from './notifier.js';
 import { KILL_SWITCH_REFRESH_MS, KillSwitchSnapshot } from './kill-switches.js';
 import { loadStageHandlers } from './handlers.js';
 import { MAINTENANCE_JOB, runScheduledMaintenance, scheduleMaintenance } from './maintenance.js';
@@ -112,6 +116,12 @@ export async function bootstrapWorker(
   const deploymentConfig = loadDeploymentConfigIfConfigured(env);
   const agentPathConfig = loadAgentPathWorkerConfig(env);
   const researchConfig = loadResearchConfig(env);
+  const releaseConfig = loadReleaseConfig(env);
+  if (releaseConfig !== undefined && (deploymentConfig === undefined || agentPathConfig === undefined)) {
+    // A release builds an agent-path workspace and hands it to the deployment subsystem: without either,
+    // a `package` stage could do nothing but fail, so the combination is refused at boot.
+    throw new Error('RELEASE_PROJECT_ID needs both DEPLOYMENT_PROVIDER and AGENT_PATH_ROOT configured');
+  }
   if (agentPathConfig !== undefined || researchConfig !== undefined) {
     // The MODEL_*/REVIEW_MODEL_* group both paths call through is validated here too, so a malformed
     // group does not surface only after the pool is open.
@@ -147,11 +157,18 @@ export async function bootstrapWorker(
     // One governor for both the remediation knowledge sink and the maintenance sweep.
     const knowledge = new MemoryGovernor({ store: new PostgresKnowledgeStore(pool) });
 
+    // What a human must see — a raised approval, an alert — is recorded on the event log and, where a
+    // webhook is configured, also posted to a channel someone watches (R26, R39/R40).
+    const notifyConfig = loadNotifyConfig(env);
+    const watched =
+      notifyConfig === undefined ? eventLog : notifyingSink(eventLog, new WebhookNotifier(notifyConfig));
+    const alertSink = eventLogAlertSink(watched);
+
     // Human decisions go through the durable inbox the operator console reads: a gate writes a
     // pending approval row, announces it on the event log and waits for the decision.
     const handoff = new DurableApprovalHandoff({
       records: approvalStore,
-      announce: eventLog,
+      announce: watched,
       timeoutMs: readApprovalTimeoutMs(env),
     });
 
@@ -196,8 +213,46 @@ export async function bootstrapWorker(
       gateways,
       eventLog,
     );
-    const research = buildResearchWiring(researchConfig, policy, gateways, knowledge, handoff);
-    for (const [stage, handler] of [...Object.entries(agentPath ?? {}), ...Object.entries(research ?? {})]) {
+    // One producer connection for the runs the worker itself starts — a build from an approved research
+    // scope, a repair from an alert — each enqueued on the same queue, under the invariant that the
+    // intent row is written first (R55) and the request travels in the payload (ADR 0010).
+    const producer = new BullMqEngine<RunRequest>(redisUrl, queueName);
+    cleanups.push(() => producer.close());
+    const runQueue: RepairQueue & BuildQueue = {
+      request: (input) => runs.request(input),
+      start: (input) => producer.start(input),
+    };
+    // A build starts from an approved scope only where the agent path can run it, and is released where
+    // this worker releases builds.
+    const research = buildResearchWiring(
+      researchConfig,
+      policy,
+      gateways,
+      knowledge,
+      handoff,
+      agentPath === undefined ? undefined : runQueue,
+      releaseConfig === undefined ? [] : [PACKAGE_STAGE_SPEC],
+    );
+    // From a reviewed build to a release run (B3): the image is built offline from the run's workspace,
+    // and the deployment subsystem decides, deploys and verifies.
+    const release =
+      releaseConfig === undefined || agentPathConfig === undefined || deploymentConfig === undefined
+        ? undefined
+        : {
+            [PACKAGE_STAGE]: createPackageHandler(releaseConfig, {
+              builder: new DockerImageBuilder(),
+              workspaceOf: (runId) =>
+                join(agentPathConfig.root, 'runs', runWorkspaceSegment(runId), 'workspace'),
+              events: eventLog,
+              queue: runQueue,
+              actor: deploymentConfig.actor,
+            }),
+          };
+    for (const [stage, handler] of [
+      ...Object.entries(agentPath ?? {}),
+      ...Object.entries(research ?? {}),
+      ...Object.entries(release ?? {}),
+    ]) {
       if (Object.hasOwn(handlers, stage)) {
         throw new Error(
           `worker: stage '${stage}' is registered by more than one subsystem or handler module`,
@@ -213,22 +268,18 @@ export async function bootstrapWorker(
       effects,
       runs,
       handlers,
-      alerts: eventLogAlertSink(eventLog),
+      alerts: alertSink,
       // Resolved, never declared: a stage's `trusted` claim is substantiated against the provenance
       // table, so an unsubstantiated claim reads as untrusted and a live-system action is refused
       // (R18–R20). Required on the executor, so the running system cannot omit it.
       resolveProvenance: (provenanceId) => provenance.taintOf(provenanceId),
+      // A stage the policy holds for a human (human-only mode, POLICY_APPROVAL_THRESHOLD, an
+      // irreversible action) is asked in the same inbox, instead of ending the run with nothing to approve.
+      approvals: handoff,
     });
 
-    // The alert consumer (R26/R40). A producer connection of its own, because a repair task is a new
-    // run: it is enqueued on the same queue, under the invariant that the intent row is written first
-    // (R55) and the request travels in the payload (ADR 0010).
-    const remediationEngine = new BullMqEngine<RunRequest>(redisUrl, queueName);
-    cleanups.push(() => remediationEngine.close());
-    const repairQueue: RepairQueue = {
-      request: (input) => runs.request(input),
-      start: (input) => remediationEngine.start(input),
-    };
+    // The alert consumer (R26/R40): a repair task is a new run, queued through the same producer.
+    const repairQueue: RepairQueue = runQueue;
     const remediationDeps: RemediationJobDeps = {
       eventLog,
       policy,
@@ -248,7 +299,8 @@ export async function bootstrapWorker(
                 : { provenanceId: deployment.provenanceId }),
             },
           }),
-      ...(agentPath === undefined ? {} : { repair: repairQueue }),
+      // A repair is settled from its run's status once the run has ended (B4).
+      ...(agentPath === undefined ? {} : { repair: repairQueue, runs }),
     };
 
     const namedJobs: Record<string, () => Promise<void>> = {
@@ -279,6 +331,9 @@ export async function bootstrapWorker(
       buildProcessor(executor, namedJobs, { beforeRun: () => liveSwitches.refresh() }),
       {
         queueName,
+        // A job name failing over and over is held by the breaker; the trip is an alert, so it reaches
+        // the log, the remediation loop and the watched channel instead of only the queue's state.
+        breaker: { onTrip: (trip) => alertSink.raise(breakerTripAlert(trip)) },
       },
     );
     cleanups.push(() => worker.close());
@@ -380,6 +435,8 @@ function buildResearchWiring(
   gateways: WorkerModelGateways | undefined,
   knowledge: MemoryGovernor,
   approvals: DurableApprovalHandoff,
+  builds: BuildQueue | undefined,
+  buildStages: readonly StageSpec[],
 ): Record<string, StageHandler> | undefined {
   if (config === undefined || gateways === undefined) {
     return undefined;
@@ -393,6 +450,9 @@ function buildResearchWiring(
     knowledge,
     // A scope drafted from the research waits in the same durable inbox as every other approval.
     approvals,
+    // An approved scope becomes a build run (Phase 4 → Phase 3), where the agent path can run one.
+    ...(builds === undefined ? {} : { builds }),
+    ...(buildStages.length === 0 ? {} : { buildStages }),
   });
 }
 

@@ -107,7 +107,8 @@ verified. `rollback` is a `live-system` action in policy, so it needs its own au
   `packages/operations/src/remediation.ts`), so an alert is read and a **rollback can be attempted** —
   but only when the loop's own action is allowlisted, the kill switch is off, the breaker is closed, and
   a recorded approval names both the alert and the operation. Nothing here *proves* an operator sees the
-  alert: there is still no notification channel (R26, R40 partially closed; see `docs/SYSTEM-RISKS.md`).
+  alert: `NOTIFY_WEBHOOK_URL` posts each alert to a webhook, but whether anyone reads it is the
+  deployment's to arrange (R26, R40 partially closed; see `docs/SYSTEM-RISKS.md`).
 - **No feature-toggle system.** R30 is answered by reusing the existing kill switch: a kill switch
   scoped to product or global makes the policy decision a denial before the provider is reached.
 - **No canary or progressive rollout.** `strategy` is recorded from the release plan and never
@@ -192,6 +193,45 @@ RELEASE_IMAGE=<previous-image> docker compose -f "$DEPLOYMENT_COMPOSE_FILE" \
 # 4. tear down
 docker compose -f "$DEPLOYMENT_COMPOSE_FILE" -p "$DEPLOYMENT_COMPOSE_PROJECT" down -v --remove-orphans
 ```
+
+### 7.3 From a build to a release
+
+A reviewed build becomes a running service without anyone copying files by hand, and without the build
+gaining any authority to deploy:
+
+1. **The build asks to be released.** A build run carries a fifth stage, `package`, after `review`: the
+   console adds it when "Release it after the review passes" is ticked (`agentPathStages(task, { release:
+   true })`), and every build an approved research scope starts carries it where the worker releases.
+2. **Only a reviewed build is packaged.** The `package` stage (`apps/worker/src/release.ts`) reads the
+   run's own event log and refuses unless its `review` stage succeeded. That record is the release's
+   `verification`, consumed rather than re-run.
+3. **The image is built offline.** `DockerImageBuilder` (`packages/deployment/src/image-builder.ts`) runs
+   `docker build --network none` on the run's workspace, using the workspace's own `Dockerfile` or
+   `RELEASE_DOCKERFILE` or the default Node image, written **outside** the workspace so the reviewed tree
+   is the build context unchanged. The tag is `<RELEASE_IMAGE_REPOSITORY>:<build run id>` and the digest is
+   the image id: the two things the Compose provider checks a running container against.
+4. **A release run asks to deploy it.** The stage queues run `release-<build run id>` (a fixed id, so a
+   redelivered stage cannot queue a second deployment) with one stage whose action is `request_deploy`:
+   a request, not a deploy. Its handler is the ordinary deployment stage, so `DeploymentService` asks the
+   four authorization questions on `deploy` — policy, the environment authority, a recorded approval,
+   substantiated trust — then verifies the running release and keeps the record a rollback returns to.
+
+| Variable | Meaning |
+|---|---|
+| `RELEASE_PROJECT_ID` | the deployment project builds are released to; unset, no `package` stage is registered |
+| `RELEASE_SERVICE` | the service in that project — required with the project |
+| `RELEASE_ENVIRONMENT` | `staging` by default; `DEPLOYMENT_ENVIRONMENTS` still decides whether it is allowed |
+| `RELEASE_IMAGE_REPOSITORY` | the repository images are tagged in; default `buildasaas/app` |
+| `RELEASE_DOCKERFILE` | a Dockerfile for workspaces that bring none; read at boot, a missing file is refused |
+| `RELEASE_PUSH` | `1` pushes each image to the registry its repository names; refused for a bare name like `app` |
+
+The worker refuses to boot with `RELEASE_PROJECT_ID` but without `DEPLOYMENT_PROVIDER` and
+`AGENT_PATH_ROOT`. The policy must allow `package` and `request_deploy` as well as `deploy`.
+
+Without `RELEASE_PUSH` the image lives in the worker host's Docker, so the Compose target must run on that
+same host. With it, the image is pushed after it is built (the host's Docker must already be logged in to
+the registry) and a target elsewhere pulls it by tag. The release's digest is the image id, which a push
+and a pull preserve, so the provider's identity check holds on the other host too.
 
 ## 8. Tests
 

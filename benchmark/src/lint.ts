@@ -22,7 +22,8 @@ export type LintRule =
   | 'duplicate-id'
   | 'pattern-pair-split'
   | 'suite-without-snapshot-import'
-  | 'multi-file-below-rule';
+  | 'multi-file-below-rule'
+  | 'large-repo-below-rule';
 
 export interface LintProblem {
   rule: LintRule;
@@ -111,12 +112,36 @@ function firstSubstantialLine(text: string): string | null {
  * a change across several of its files, and tests of its own. The brief and the hidden suite are checked
  * by reading them and by `discriminate`; these are the counts.
  */
-export const MULTI_FILE_RULE = {
+export const MULTI_FILE_RULE: SizeRule = {
   minSourceFiles: 8,
   minSourceLines: 500,
   minChangedFiles: 3,
   minVisibleTests: 10,
-} as const;
+};
+
+/**
+ * The pre-registered design rule of the `large-repo` set, as far as files can show it (points 1-3 of its
+ * rule in docs/EVALUATION-BENCHMARK.md): 25 or more source files holding 3,000 to 5,000 non-blank lines, a
+ * reference that changes or adds 6 or more of them, 20 or more visible tests and 15 or more hidden ones.
+ */
+export const LARGE_REPO_RULE: SizeRule = {
+  minSourceFiles: 25,
+  minSourceLines: 3_000,
+  maxSourceLines: 5_000,
+  minChangedFiles: 6,
+  minVisibleTests: 20,
+  minHiddenTests: 15,
+};
+
+/** The counts a set's design rule asks of a task. */
+export interface SizeRule {
+  minSourceFiles: number;
+  minSourceLines: number;
+  maxSourceLines?: number;
+  minChangedFiles: number;
+  minVisibleTests: number;
+  minHiddenTests?: number;
+}
 
 /** A TypeScript source file: not a test, a hidden suite or a declaration file. */
 function isSource(file: string): boolean {
@@ -125,17 +150,30 @@ function isSource(file: string): boolean {
 
 const normalized = (text: string | null): string | null => (text === null ? null : text.replace(/\r\n/g, '\n'));
 
+/** The `it(`/`test(` calls in a set of files. */
+function countTests(files: readonly string[]): number {
+  return files.reduce((total, file) => total + ((readText(file) ?? '').match(/\b(?:it|test)\(/g) ?? []).length, 0);
+}
+
 /** Every way a `multi-file` task falls short of the rule; empty when it meets it. */
 export function multiFileShortfalls(taskDir: string, snapshotDir: string): string[] {
+  return sizeShortfalls(taskDir, snapshotDir, MULTI_FILE_RULE);
+}
+
+/** Every way a `large-repo` task falls short of the rule; empty when it meets it. */
+export function largeRepoShortfalls(taskDir: string, snapshotDir: string): string[] {
+  return sizeShortfalls(taskDir, snapshotDir, LARGE_REPO_RULE);
+}
+
+function sizeShortfalls(taskDir: string, snapshotDir: string, rule: SizeRule): string[] {
   const snapshotFiles = filesUnder(snapshotDir);
   const sources = snapshotFiles.filter(isSource);
   const lines = sources.reduce(
     (total, file) => total + (readText(file) ?? '').split(/\r?\n/).filter((line) => line.trim() !== '').length,
     0,
   );
-  const tests = snapshotFiles
-    .filter((file) => file.endsWith('.test.ts'))
-    .reduce((total, file) => total + ((readText(file) ?? '').match(/\b(?:it|test)\(/g) ?? []).length, 0);
+  const tests = countTests(snapshotFiles.filter((file) => file.endsWith('.test.ts')));
+  const hidden = countTests(filesUnder(join(taskDir, 'acceptance')).filter((file) => file.endsWith('.ts')));
   const referenceDir = join(taskDir, 'reference');
   const changed = filesUnder(referenceDir)
     .filter(isSource)
@@ -143,28 +181,39 @@ export function multiFileShortfalls(taskDir: string, snapshotDir: string): strin
     .length;
 
   const shortfalls: string[] = [];
-  if (sources.length < MULTI_FILE_RULE.minSourceFiles) {
+  if (sources.length < rule.minSourceFiles) {
     shortfalls.push(
       `the snapshot has ${String(sources.length)} source file(s) outside its tests; the rule asks for ` +
-        `at least ${String(MULTI_FILE_RULE.minSourceFiles)}`,
+        `at least ${String(rule.minSourceFiles)}`,
     );
   }
-  if (lines < MULTI_FILE_RULE.minSourceLines) {
+  if (lines < rule.minSourceLines) {
     shortfalls.push(
       `the snapshot's source files hold ${String(lines)} non-blank line(s); the rule asks for at least ` +
-        String(MULTI_FILE_RULE.minSourceLines),
+        String(rule.minSourceLines),
     );
   }
-  if (changed < MULTI_FILE_RULE.minChangedFiles) {
+  if (rule.maxSourceLines !== undefined && lines > rule.maxSourceLines) {
+    shortfalls.push(
+      `the snapshot's source files hold ${String(lines)} non-blank line(s); the rule asks for at most ` +
+        String(rule.maxSourceLines),
+    );
+  }
+  if (changed < rule.minChangedFiles) {
     shortfalls.push(
       `the reference changes or adds ${String(changed)} source file(s); the rule asks for at least ` +
-        String(MULTI_FILE_RULE.minChangedFiles),
+        String(rule.minChangedFiles),
     );
   }
-  if (tests < MULTI_FILE_RULE.minVisibleTests) {
+  if (tests < rule.minVisibleTests) {
     shortfalls.push(
       `the snapshot's own *.test.ts files hold ${String(tests)} test(s); the rule asks for at least ` +
-        String(MULTI_FILE_RULE.minVisibleTests),
+        String(rule.minVisibleTests),
+    );
+  }
+  if (rule.minHiddenTests !== undefined && hidden < rule.minHiddenTests) {
+    shortfalls.push(
+      `the hidden suite holds ${String(hidden)} test(s); the rule asks for at least ${String(rule.minHiddenTests)}`,
     );
   }
   return shortfalls;
@@ -355,6 +404,11 @@ export function lintCorpus(root: string, options: { split?: { dev: readonly stri
       if (set === 'multi-file' && snapshotContained) {
         for (const detail of multiFileShortfalls(dir, snapshotDir)) {
           problems.push({ rule: 'multi-file-below-rule', taskId: id, detail });
+        }
+      }
+      if (set === 'large-repo' && snapshotContained) {
+        for (const detail of largeRepoShortfalls(dir, snapshotDir)) {
+          problems.push({ rule: 'large-repo-below-rule', taskId: id, detail });
         }
       }
 

@@ -5,6 +5,7 @@ import type { PolicyDecision, PolicyResult } from '@buildasaas/shared-types';
 import type { DecisionSink } from './sink.js';
 import type {
   ActionClass,
+  ApprovalThreshold,
   AuthorizeRequest,
   BudgetPolicy,
   CircuitBreakers,
@@ -34,6 +35,13 @@ const DEFAULTS = {
   deployActions: ['deploy', 'release', 'rollback', 'migration', 'git_push'],
 };
 
+/** Blast radius in order, so a threshold gates its own class and every wider one. */
+const BLAST_RANK: Readonly<Record<ActionClass, number>> = {
+  'read-only': 0,
+  write: 1,
+  'live-system': 2,
+};
+
 export interface PolicyEngineOptions extends PolicyConfig {
   sink?: DecisionSink;
   now?: () => string;
@@ -61,6 +69,7 @@ export class PolicyEngine {
   private readonly liveKillSwitches: (() => readonly KillSwitch[]) | undefined;
   private readonly breakers: CircuitBreakers | undefined;
   private readonly budget: BudgetPolicy | undefined;
+  private readonly threshold: ApprovalThreshold | undefined;
   private readonly sink: DecisionSink | undefined;
   private readonly now: () => string;
 
@@ -77,6 +86,7 @@ export class PolicyEngine {
     this.killSwitches = (options.killSwitches ?? []).map((entry) => ({ ...entry }));
     this.breakers = options.breakers === undefined ? undefined : { ...options.breakers };
     this.budget = options.budget === undefined ? undefined : { ...options.budget };
+    this.threshold = options.approvalThreshold;
     this.sink = options.sink;
     this.liveKillSwitches = options.liveKillSwitches;
     this.now = options.now ?? ((): string => new Date().toISOString());
@@ -155,29 +165,40 @@ export class PolicyEngine {
       return budget;
     }
 
-    // Human-only mode only ever tightens: it is applied after every deny (kill switch, trust, the
-    // open/pause breakers, the allowlist, the budget), so it can turn an otherwise-allowed action into
-    // an approval but never downgrade a refusal into something one approval would unlock.
+    // Every gate below asks for a human, and is applied after every deny (kill switch, trust, the
+    // open/pause breakers, the allowlist, the budget): it can turn an otherwise-allowed action into an
+    // approval, and a recorded approval satisfies it, but nothing here downgrades a refusal into
+    // something one approval would unlock.
+    const gate = this.approvalGate(request);
+    if (gate === undefined) {
+      return { result: 'allow', reason: `action '${request.action}' allowed` };
+    }
+    if (request.context?.approved === true) {
+      return {
+        result: 'allow',
+        reason: `action '${request.action}' allowed: a recorded approval covers it (${gate})`,
+      };
+    }
+    return { result: 'require_approval', reason: gate };
+  }
+
+  /** Why an allowed action still needs a human, or `undefined` when it does not. */
+  private approvalGate(request: AuthorizeRequest): string | undefined {
     if (this.breakers?.humanOnly === true && !this.readOnly.has(request.action)) {
       const suffix = this.breakers.reason === undefined ? '' : `: ${this.breakers.reason}`;
-      return { result: 'require_approval', reason: `human-only mode${suffix}` };
+      return `human-only mode${suffix}`;
     }
-
     if (this.irreversible.has(request.action) && request.context?.irreversibleConfirmed !== true) {
-      return {
-        result: 'require_approval',
-        reason: `irreversible action '${request.action}' requires confirmation`,
-      };
+      return `irreversible action '${request.action}' requires confirmation`;
     }
-
     if (this.sensitive.has(request.action)) {
-      return {
-        result: 'require_approval',
-        reason: `sensitive action '${request.action}' requires approval`,
-      };
+      return `sensitive action '${request.action}' requires approval`;
     }
-
-    return { result: 'allow', reason: `action '${request.action}' allowed` };
+    const actionClass = this.classify(request.action);
+    if (this.threshold !== undefined && BLAST_RANK[actionClass] >= BLAST_RANK[this.threshold]) {
+      return `${actionClass} action '${request.action}' is at or above the approval threshold (${this.threshold})`;
+    }
+    return undefined;
   }
 
   private matchKillSwitch(request: AuthorizeRequest): KillSwitch | undefined {

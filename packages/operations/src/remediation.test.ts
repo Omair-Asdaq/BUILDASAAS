@@ -5,9 +5,11 @@ import {
   ALERT_RAISED,
   REMEDIATION_ATTEMPTED,
   REMEDIATION_HANDLED,
+  REMEDIATION_SETTLED,
   REMEDIATION_STOPPED,
   diagnose,
   runRemediation,
+  settleRepairs,
 } from './remediation.js';
 import type {
   ActionInput,
@@ -633,5 +635,132 @@ describe('remediation loop — the outcome as knowledge', () => {
     expect(knowledge.recorded[0]?.kind).toBe('discovery');
     expect(knowledge.recorded[0]?.outcome).toBe('remediated');
     expect(knowledge.recorded[0]?.projectId).toBe('proj-2');
+  });
+});
+
+describe('a repair task, settled once its run has ended (B4)', () => {
+  /** A repair port that queues a run named after the alert, as the worker's does. */
+  const queuing = {
+    repair: (input: ActionInput) =>
+      Promise.resolve(applied('queued', { reference: `remediation-${String(input.alert.seq)}` })),
+  };
+  const runsOf = (statuses: Map<string, string>) => ({
+    statusOf: (runId: string) => Promise.resolve(statuses.get(runId) ?? null),
+  });
+
+  async function repairs(log: FakeLog, count: number): Promise<void> {
+    for (let i = 0; i < count; i += 1) {
+      await log.raise({ rule: 'span.error', severity: 'critical', message: `span.error: ${String(i)}` });
+    }
+    const report = await runRemediation({
+      ...baseDeps(log),
+      now: () => '2026-01-01T00:10:00.000Z',
+      actions: queuing,
+    });
+    expect(report.results.map((result) => result.outcome)).toEqual(Array(count).fill('unresolved'));
+  }
+
+  it('leaves a running repair pending, settles it once its run succeeded, and records what worked', async () => {
+    const log = new FakeLog();
+    await repairs(log, 1);
+    const statuses = new Map([['remediation-1', 'running']]);
+    const knowledge = new FakeKnowledge();
+    const at = () => '2026-01-01T00:20:00.000Z';
+
+    expect(await settleRepairs({ log, runs: runsOf(statuses), knowledge, now: at })).toEqual({
+      settled: [],
+      pending: 1,
+    });
+
+    statuses.set('remediation-1', 'succeeded');
+    const report = await settleRepairs({ log, runs: runsOf(statuses), knowledge, now: at });
+    expect(report.settled).toEqual([
+      {
+        alertSeq: 1,
+        rule: 'span.error',
+        reference: 'remediation-1',
+        outcome: 'remediated',
+        detail: "repair run 'remediation-1' succeeded: its checks passed and an independent review accepted it",
+      },
+    ]);
+    expect(log.entries.at(-1)).toMatchObject({ type: REMEDIATION_SETTLED, at: at() });
+    expect(knowledge.recorded).toEqual([
+      expect.objectContaining({ kind: 'discovery', outcome: 'remediated', reference: 'remediation-1', confidence: 0.5 }),
+    ]);
+
+    // Settled once: a redelivered sweep finds nothing to do.
+    expect(await settleRepairs({ log, runs: runsOf(statuses), knowledge, now: at })).toEqual({
+      settled: [],
+      pending: 0,
+    });
+    expect(knowledge.recorded).toHaveLength(1);
+  });
+
+  it('settles a failed or unconverged repair as a failure, which the breaker then counts', async () => {
+    const log = new FakeLog();
+    await repairs(log, 3);
+    const statuses = new Map([
+      ['remediation-1', 'failed'],
+      ['remediation-2', 'unresolved'],
+      ['remediation-3', 'failed'],
+    ]);
+    const knowledge = new FakeKnowledge();
+
+    // Before they settle, `unresolved` is not a failure, and the breaker stays closed.
+    await log.raise({ rule: 'span.error', severity: 'critical', message: 'span.error: before' });
+    const before = await runRemediation({
+      ...baseDeps(log),
+      now: () => '2026-01-01T00:15:00.000Z',
+      actions: queuing,
+      breakerThreshold: 3,
+    });
+    expect(before.breakerOpen).toBe(false);
+    const fourth = before.results[0]?.reference ?? '';
+    statuses.set(fourth, 'failed');
+
+    const report = await settleRepairs({ log, runs: runsOf(statuses), knowledge });
+    expect(report.settled.map((repair) => [repair.reference, repair.outcome])).toEqual([
+      ['remediation-1', 'failed'],
+      ['remediation-2', 'failed'],
+      ['remediation-3', 'failed'],
+      [fourth, 'failed'],
+    ]);
+    expect(report.settled[1]?.detail).toBe(
+      "repair run 'remediation-2' ended unresolved: no repair passed its checks and review",
+    );
+    expect(knowledge.recorded.every((entry) => entry.kind === 'failure')).toBe(true);
+
+    await log.raise({ rule: 'span.error', severity: 'critical', message: 'span.error: after' });
+    const after = await runRemediation({
+      ...baseDeps(log),
+      now: () => '2026-01-01T00:30:00.000Z',
+      actions: queuing,
+      breakerThreshold: 3,
+    });
+    expect(after.breakerOpen).toBe(true);
+  });
+
+  it('stops counting a settled repair as unverified, so repairs that worked do not stall the loop', async () => {
+    const log = new FakeLog();
+    await repairs(log, 5);
+    const statuses = new Map(
+      [1, 2, 3, 4, 5].map((seq) => [`remediation-${String(seq)}`, 'succeeded'] as [string, string]),
+    );
+    await settleRepairs({ log, runs: runsOf(statuses) });
+
+    await log.raise({ rule: 'span.error', severity: 'critical', message: 'span.error: next' });
+    let queued = 0;
+    const next = await runRemediation({
+      ...baseDeps(log),
+      now: () => '2026-01-01T00:20:00.000Z',
+      actions: {
+        repair: (input: ActionInput) => {
+          queued += 1;
+          return queuing.repair(input);
+        },
+      },
+    });
+    expect(next.breakerOpen).toBe(false);
+    expect(queued).toBe(1);
   });
 });

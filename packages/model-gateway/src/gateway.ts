@@ -132,12 +132,25 @@ function isRetryable(error: unknown): boolean {
   );
 }
 
+/** A call's worst-case cost against what its route may still spend. */
+export interface CallHeadroom {
+  /** The upper bound the gateway reserves for the call before it is made. */
+  worstCaseUsd: number;
+  remainingUsd: number;
+}
+
 export interface ModelGateway {
   complete(request: CompletionRequest): Promise<CompletionResult>;
   embed(text: string): Promise<number[]>;
   stream(request: CompletionRequest): AsyncIterable<string>;
   cacheStats(): GatewayCacheStats;
   embeddingCacheStats(): GatewayEmbeddingCacheStats;
+  /**
+   * The call's worst case against its primary route's remaining cost cap, computed as the reservation
+   * is; `undefined` when the route has no cap. A caller asks before a call it can do without, rather than
+   * learning of the cap from a refusal.
+   */
+  headroom?(request: CompletionRequest): CallHeadroom | undefined;
 }
 
 const MAX_TOKENS_PER_CALL = 1_000_000;
@@ -763,6 +776,27 @@ export class DefaultModelGateway implements ModelGateway {
       misses: this.embeddingMisses,
       rate: total === 0 ? 0 : this.embeddingHits / total,
       savedTokens: this.embeddingSavedTokens,
+    };
+  }
+
+  headroom(request: CompletionRequest): CallHeadroom | undefined {
+    const target = this.routes[request.tier]?.[0];
+    const caps = this.providerCaps;
+    if (target === undefined || caps?.remainingUsd === undefined) {
+      return undefined;
+    }
+    const remainingUsd = caps.remainingUsd(routeKey(target.provider, target.model));
+    if (remainingUsd === null) {
+      return undefined;
+    }
+    const price = boundingPrice(this.pricing, target.provider, target.model);
+    return {
+      // An unpriced route is refused under a cap, so its worst case is unbounded.
+      worstCaseUsd:
+        price === undefined
+          ? Number.POSITIVE_INFINITY
+          : upperBoundCost(price, estimateTokens(this.withDefaultMaxTokens(request))),
+      remainingUsd,
     };
   }
 

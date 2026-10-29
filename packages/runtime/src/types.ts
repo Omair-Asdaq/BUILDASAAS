@@ -3,6 +3,7 @@ import type { MemoryGovernor } from '@buildasaas/memory';
 import type { AlertRule, AlertSink, Span, Tracer } from '@buildasaas/observability';
 import type { PolicyDecision, RunKind, TrustLabel } from '@buildasaas/shared-types';
 
+import type { ApprovalHandoff } from './agent-path.js';
 import type { EffectLedger } from './effects.js';
 import type { RunStore, RunVerdict } from './run-store.js';
 
@@ -187,4 +188,11 @@ export interface RunExecutorDeps {
    * `() => Promise.resolve(null)`, which grants nothing.
    */
   resolveProvenance: ProvenanceResolver;
+  /**
+   * When present, a stage the policy holds for a human (`require_approval`) is raised in the durable
+   * inbox and waited on: approved, it is authorized again with the approval on its context; denied, the
+   * stage is `denied`; undecided, it stays `blocked`. Absent, a held stage is `blocked` and nobody is
+   * asked, so the run ends `unresolved` with nothing an operator could approve.
+   */
+  approvals?: ApprovalHandoff;
 }

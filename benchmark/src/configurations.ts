@@ -17,40 +17,49 @@ export class ConfigurationError extends Error {
 }
 
 /** The three baselines. Ablations are defined against C, so A and B carry none. */
+const A: Omit<ResolvedConfiguration, 'ablations' | 'log'> = {
+  id: 'A',
+  label: 'A - single agent',
+  agents: 'single',
+  verification: 'none',
+  memory: false,
+  lessons: false,
+  independentReviewer: false,
+  governanceGate: false,
+  qa: false,
+  decompose: false,
+  rulesGuard: false,
+  qaView: 'names',
+  qaTriage: false,
+  catchAllFilter: false,
+  context: 'fixed',
+};
+
+const C: Omit<ResolvedConfiguration, 'ablations' | 'log'> = {
+  id: 'C',
+  label: 'C - the full system',
+  agents: 'mesh',
+  verification: 'full',
+  memory: true,
+  lessons: true,
+  independentReviewer: true,
+  governanceGate: true,
+  qa: true,
+  decompose: true,
+  rulesGuard: true,
+  qaView: 'names',
+  qaTriage: true,
+  catchAllFilter: true,
+  context: 'selected',
+};
+
 const BASELINES: Readonly<Record<ConfigurationId, Omit<ResolvedConfiguration, 'ablations' | 'log'>>> = {
-  A: {
-    id: 'A',
-    label: 'A - single agent',
-    agents: 'single',
-    verification: 'none',
-    memory: false,
-    lessons: false,
-    independentReviewer: false,
-    governanceGate: false,
-    qa: false,
-  },
-  B: {
-    id: 'B',
-    label: 'B - single agent plus test execution',
-    agents: 'single',
-    verification: 'test-execution',
-    memory: false,
-    lessons: false,
-    independentReviewer: false,
-    governanceGate: false,
-    qa: false,
-  },
-  C: {
-    id: 'C',
-    label: 'C - the full system',
-    agents: 'mesh',
-    verification: 'full',
-    memory: true,
-    lessons: true,
-    independentReviewer: true,
-    governanceGate: true,
-    qa: true,
-  },
+  A,
+  B: { ...A, id: 'B', label: 'B - single agent plus test execution', verification: 'test-execution' },
+  C,
+  // The large-repo set's context arms: the base configuration with the whole repository in the prompt.
+  'A-full': { ...A, id: 'A-full', label: 'A-full - single agent, whole repository', context: 'full' },
+  'C-full': { ...C, id: 'C-full', label: 'C-full - the full system, whole repository (no selection)', context: 'full' },
 };
 
 export interface ResolveRequest {
@@ -66,7 +75,12 @@ function describe(config: Omit<ResolvedConfiguration, 'ablations' | 'log'>): str
   return (
     `configuration ${config.id}: ${config.agents} agents, verification ${config.verification}, ` +
     `memory ${config.memory ? 'on' : 'off'}, independent reviewer ${config.independentReviewer ? 'on' : 'off'}, ` +
-    `governance gate ${config.governanceGate ? 'on' : 'off'}, QA ${config.qa ? 'on' : 'off'}`
+    `governance gate ${config.governanceGate ? 'on' : 'off'}, QA ${config.qa ? 'on' : 'off'}, context ${config.context}` +
+    (config.verification === 'full'
+      ? `, decomposition ${config.decompose ? 'on' : 'off'}, rules guard ${config.rulesGuard ? 'on' : 'off'}, ` +
+        `QA shown as ${config.qaView}, QA triage ${config.qaTriage ? 'on' : 'off'}, ` +
+        `catch-all filter ${config.catchAllFilter ? 'on' : 'off'}`
+      : '')
   );
 }
 
@@ -92,7 +106,7 @@ export function resolveConfiguration(request: ResolveRequest): ResolvedConfigura
     if (!ABLATION_IDS.includes(ablation as AblationId)) {
       throw new ConfigurationError(`unknown ablation "${ablation}"; expected one of ${ABLATION_IDS.join(', ')}`);
     }
-    if (id !== 'C') {
+    if (id !== 'C' && id !== 'C-full') {
       throw new ConfigurationError(`"${ablation}" is an ablation of configuration C, not of ${id}`);
     }
   }
@@ -122,6 +136,26 @@ export function resolveConfiguration(request: ResolveRequest): ResolvedConfigura
     if (ablation === 'no-governance-gate') {
       resolved.governanceGate = false;
       log.push('ablation applied: no-governance-gate (actions are executed without authorisation)');
+    }
+    if (ablation === 'no-decompose') {
+      resolved.decompose = false;
+      log.push('ablation applied: no-decompose (the planner writes prose; the coder makes the change in one reply)');
+    }
+    if (ablation === 'no-rules-guard') {
+      resolved.rulesGuard = false;
+      log.push("ablation applied: no-rules-guard (nothing of the brief is declined before planning)");
+    }
+    if (ablation === 'qa-file') {
+      resolved.qaView = 'file';
+      log.push("ablation applied: qa-file (the coder is shown the whole QA file, not its test names)");
+    }
+    if (ablation === 'no-qa-triage') {
+      resolved.qaTriage = false;
+      log.push('ablation applied: no-qa-triage (every QA failure counts, even one the unchanged code shares)');
+    }
+    if (ablation === 'no-catch-all-filter') {
+      resolved.catchAllFilter = false;
+      log.push('ablation applied: no-catch-all-filter (a block quoting only a catch-all sentence still blocks)');
     }
   }
 
