@@ -36,6 +36,6 @@ The persisted statuses in `packages/memory/src/run-store.ts:9` do not include ca
 
 ## FA-005 — MEDIUM: startup documentation disagrees with package engine
 
-`README.md` Getting started said Node >=20 while root `package.json` requires Node `^22.22.2 || >=24.15.0`. Corrected the README to match the engine and pinned pnpm version. `node scripts/verify-docs.mjs`: PASS, exit 0; this checks code-owned documentation claims, not installation on every supported Node version. Commit reference: see Git history.
+`README.md` Getting started said Node >=20 while root `package.json` requires Node `^22.22.2 || >=24.15.0`. Corrected the README to match the engine and pinned package-manager version. `node scripts/verify-docs.mjs`: PASS, exit 0; this checks code-owned documentation claims, not installation on every supported Node version. Commit reference: see Git history.
 
 Historical benchmark results in `docs/EVALUATION-BENCHMARK.md:1200` report both preregistered superiority criteria NOT MET; they have not been independently reproduced in this audit.

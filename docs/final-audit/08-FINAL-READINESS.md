@@ -1,3 +1,3 @@
 # Preliminary readiness: NOT READY
 
-This is an initial assessment, not a final audit verdict. A real model-backed task, sandbox execution, service-backed failure scenarios and a clean-environment demonstration have not been verified. The reconciliation risk may misrepresent active work. See `PROGRESS.md` and `03-DEFECT-REGISTER.md` for evidence and next steps.
+This is a provisional assessment, not a final audit verdict. One small isolated model-backed task succeeded through the API, queue, worker, Docker checks and two declared model families; a separate post-run check passed. See `04-DEMO-RUNBOOK.md` for evidence and limits. It has not been repeated from a clean clone and does not prove reliability. The age-only reconciliation defect can misrepresent active work, failure scenarios and security boundaries are not fully tested, and the complete repository verification gate remains inconclusive. See `PROGRESS.md` and `03-DEFECT-REGISTER.md`.
