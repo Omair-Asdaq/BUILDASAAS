@@ -245,17 +245,20 @@ export class BullMqEngine<TRequest = unknown> implements WorkflowEngine<TRequest
    * A run's status. The durable run record is the authority when one is configured, because the queue
    * only knows about *delivery*: a job marked `completed` says nothing about whether the run
    * succeeded, and reading it as `succeeded` was wrong for every run the executor resolved as failed
-   * (R60). Without a record, the queue's state is all there is.
+   * (R60). When no resolver is configured, this reports queue delivery state only.
    */
   async status(runId: string): Promise<RunStatus> {
-    let recorded: RunStatus | null | undefined;
-    try {
-      recorded = await this.resolveRunStatus?.(runId);
-    } catch {
-      // A throwing resolver must not reject `status`: fall back to the queue's delivery state.
-      recorded = undefined;
-    }
-    if (recorded !== null && recorded !== undefined) {
+    if (this.resolveRunStatus !== undefined) {
+      let recorded: RunStatus | null;
+      try {
+        recorded = await this.resolveRunStatus(runId);
+      } catch {
+        // The database error can contain connection details; fail closed without exposing them.
+        throw new Error('run status unavailable');
+      }
+      if (recorded === null) {
+        throw new Error(`run '${runId}' not found`);
+      }
       return recorded;
     }
 

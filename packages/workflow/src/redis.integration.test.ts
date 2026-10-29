@@ -87,7 +87,7 @@ describe.skipIf(!enabled)('workflow <-> redis integration', () => {
       // amount of queue state may report it as succeeded.
       expect(await recording.status(runId)).toBe('unresolved');
       // Without a record, the queue's state is all there is.
-      expect(await recording.status(`run-absent-${Date.now()}`)).toBe('pending');
+      await expect(recording.status(`run-absent-${Date.now()}`)).rejects.toThrow(/not found/i);
     } finally {
       await recording.close();
     }
