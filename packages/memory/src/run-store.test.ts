@@ -19,3 +19,14 @@ describe('PostgresRunStore start boundary', () => {
     await expect(runs.start('pending')).resolves.toBeUndefined();
   });
 });
+
+describe('PostgresRunStore intent reservation', () => {
+  it('reports whether the atomic insert reserved the run ID', async () => {
+    const query = vi.fn().mockResolvedValueOnce({ rowCount: 1 }).mockResolvedValueOnce({ rowCount: 0 });
+    const runs = new PostgresRunStore({ query } as unknown as Pool);
+    const input = { runId: 'one', kind: 'build' as const, actor: 'operator' };
+    await expect(runs.requestNew(input)).resolves.toBe(true);
+    await expect(runs.requestNew(input)).resolves.toBe(false);
+    expect(query.mock.calls[0]?.[0]).toContain('ON CONFLICT (id) DO NOTHING');
+  });
+});

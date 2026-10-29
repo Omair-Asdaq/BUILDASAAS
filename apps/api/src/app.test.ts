@@ -101,6 +101,16 @@ describe('runs', () => {
     expect(plane.started).toHaveLength(1);
   });
 
+  it('accepts only one of two concurrent submissions sharing an ID', async () => {
+    const body = JSON.stringify({ runId: 'run-race', kind: 'build', stages: [stage] });
+    const responses = await Promise.all([
+      app.request('/api/runs', { method: 'POST', headers: json, body }),
+      app.request('/api/runs', { method: 'POST', headers: json, body }),
+    ]);
+    expect(responses.map((response) => response.status).sort()).toEqual([202, 409]);
+    expect(plane.started).toHaveLength(1);
+  });
+
   it('answers 404 for an unknown run, never a synthesized pending', async () => {
     expect((await app.request('/api/runs/nope', { headers: auth })).status).toBe(404);
     expect((await app.request('/api/runs/nope/events', { headers: auth })).status).toBe(404);

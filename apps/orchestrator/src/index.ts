@@ -60,12 +60,20 @@ export function createEngine(
  * app does not have to reach for the database package to enqueue a run.
  */
 export interface RunIntentStore {
-  request(input: {
+  requestNew(input: {
     runId: string;
     kind: RunKind;
     actor: string;
     productId?: string;
-  }): Promise<void>;
+  }): Promise<boolean>;
+}
+
+/** A caller-supplied ID is already reserved; no new work was enqueued. */
+export class RunAlreadyExistsError extends Error {
+  constructor(runId: string) {
+    super(`run '${runId}' already exists`);
+    this.name = 'RunAlreadyExistsError';
+  }
 }
 
 /**
@@ -74,19 +82,22 @@ export interface RunIntentStore {
  * The intent row is written **first**, and it is not something the worker reads — the request still
  * travels in the payload (ADR 0010) — so no write-then-enqueue race is reintroduced. It exists so
  * that a job lost between here and the worker leaves a `pending` run instead of no trace at all
- * (R55), which is what a reconciler can then find (R56). Starts are idempotent on `runId`.
+ * (R55), which is what a reconciler can then find (R56). A conflicting ID is rejected atomically.
  */
 export async function startRun(
   engine: WorkflowEngine<RunRequest>,
   runs: RunIntentStore,
   request: RunRequest,
 ): Promise<void> {
-  await runs.request({
+  const created = await runs.requestNew({
     runId: request.runId,
     kind: request.kind,
     actor: request.actor,
     ...(request.productId === undefined ? {} : { productId: request.productId }),
   });
+  if (!created) {
+    throw new RunAlreadyExistsError(request.runId);
+  }
   await engine.start({ runId: request.runId, request });
 }
 

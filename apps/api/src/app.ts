@@ -16,6 +16,7 @@ import {
 import type { StageSpecSchema } from '@buildasaas/contracts';
 import type { ChainedEvent } from '@buildasaas/memory';
 import { describeError } from '@buildasaas/observability';
+import { RunAlreadyExistsError } from '@buildasaas/orchestrator';
 import type { RunRequest, StageSpec } from '@buildasaas/runtime';
 
 import { bearerToken, tokenMatches } from './auth.js';
@@ -157,11 +158,6 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
       return body.response;
     }
     const runId = body.value.runId ?? `run-${randomUUID()}`;
-    // A repeat id is refused rather than silently ignored: `startRun` is idempotent on the intent row
-    // but would still enqueue a second job carrying this (possibly different) request.
-    if ((await deps.runs.get(runId)) !== null) {
-      return c.json({ error: `run '${runId}' already exists` }, 409);
-    }
     const request: RunRequest = {
       runId,
       actor: config.operator,
@@ -169,7 +165,14 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
       stages: body.value.stages.map(toStageSpec),
       ...(body.value.productId === undefined ? {} : { productId: body.value.productId }),
     };
-    await deps.startRun(request);
+    try {
+      await deps.startRun(request);
+    } catch (error) {
+      if (error instanceof RunAlreadyExistsError) {
+        return c.json({ error: error.message }, 409);
+      }
+      throw error;
+    }
     return c.json({ runId }, 202);
   });
 

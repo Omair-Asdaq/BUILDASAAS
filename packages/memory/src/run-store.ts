@@ -87,11 +87,17 @@ export class PostgresRunStore {
    * a `pending` row instead of no trace at all (R55). Idempotent on the run id.
    */
   async request(input: RequestRunInput): Promise<void> {
-    await this.pool.query(
+    await this.requestNew(input);
+  }
+
+  /** Atomically reserves a new ID; false means an existing run owns it. */
+  async requestNew(input: RequestRunInput): Promise<boolean> {
+    const result = await this.pool.query(
       `INSERT INTO run (id, kind, actor, product_id, status) VALUES ($1, $2, $3, $4, 'pending')
        ON CONFLICT (id) DO NOTHING`,
       [input.runId, input.kind, input.actor, input.productId ?? null],
     );
+    return (result.rowCount ?? 0) === 1;
   }
 
   /** Marks the run as executing, rejecting missing and terminal records before any effects run. */

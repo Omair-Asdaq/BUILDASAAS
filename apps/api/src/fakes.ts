@@ -11,6 +11,7 @@ import type {
   SetKillSwitchInput,
 } from '@buildasaas/memory';
 import type { RunRequest } from '@buildasaas/runtime';
+import { RunAlreadyExistsError } from '@buildasaas/orchestrator';
 
 import type { ApiDeps, AuditEntry, AuditSink, EventReader, RunReader } from './ports.js';
 
@@ -42,21 +43,22 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink {
 
   /** A `RunStarter`: records the pending intent row, as `startRun` does, and remembers the request. */
   readonly startRun = (request: RunRequest): Promise<void> => {
-    this.started.push(request);
-    if (!this.runRecords.has(request.runId)) {
-      this.runRecords.set(request.runId, {
-        runId: request.runId,
-        kind: request.kind,
-        actor: request.actor,
-        productId: request.productId ?? null,
-        status: 'pending',
-        attempt: null,
-        reason: null,
-        requestedAt: new Date(Date.now() + this.runRecords.size).toISOString(),
-        startedAt: null,
-        finishedAt: null,
-      });
+    if (this.runRecords.has(request.runId)) {
+      return Promise.reject(new RunAlreadyExistsError(request.runId));
     }
+    this.started.push(request);
+    this.runRecords.set(request.runId, {
+      runId: request.runId,
+      kind: request.kind,
+      actor: request.actor,
+      productId: request.productId ?? null,
+      status: 'pending',
+      attempt: null,
+      reason: null,
+      requestedAt: new Date(Date.now() + this.runRecords.size).toISOString(),
+      startedAt: null,
+      finishedAt: null,
+    });
     return Promise.resolve();
   };
 

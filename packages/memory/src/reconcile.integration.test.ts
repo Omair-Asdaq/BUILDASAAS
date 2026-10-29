@@ -106,4 +106,14 @@ describeDb('run reconciliation <-> postgres', () => {
     await expect(runs.start(`${runId}-missing`)).rejects.toThrow(/cannot start/i);
     expect((await runs.get(runId))?.status).toBe('failed');
   });
+
+  it('reserves a run ID for exactly one concurrent requester', async () => {
+    const runId = `run-reservation-${Date.now()}`;
+    const outcomes = await Promise.all([
+      runs.requestNew({ runId, kind: 'build', actor: 'first' }),
+      runs.requestNew({ runId, kind: 'research', actor: 'second' }),
+    ]);
+    expect(outcomes.filter(Boolean)).toHaveLength(1);
+    expect(outcomes.filter((created) => !created)).toHaveLength(1);
+  });
 });

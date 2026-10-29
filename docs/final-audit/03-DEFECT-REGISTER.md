@@ -14,9 +14,9 @@
 
 Simulated reproduction: Node 24.15.0 imported `packages/memory/dist/reconcile.js`, supplied a fake store returning an old `running` record with one unapplied effect, and observed `resolve('active', 'unresolved', ...)`; exit 0. This exercises the real reconciliation function but does not establish the timing of a real BullMQ delivery.
 
-## FA-002 — HIGH risk: concurrent submissions with the same ID
+## FA-002 — HIGH: concurrent submissions with the same ID
 
-`apps/api/src/app.ts:163` performs a separate read before submission, while `packages/memory/src/run-store.ts:90` silently ignores a conflicting insert. Concurrent requests can both pass the check; BullMQ job IDs deduplicate while retained, so a caller may receive acceptance for a request whose contents are not executed. Reproduction, exact queue behavior and a safe atomic fix remain NOT RUN. Confidence: strongly supported race, impact depends on concurrency.
+Previously `apps/api/src/app.ts` performed a separate read before submission, while `packages/memory/src/run-store.ts` silently ignored a conflicting insert. Concurrent requests could pass the read and both be accepted despite only one run ID. A dispatch regression using a simulated intent store failed on the original code: a duplicate request was enqueued. The fix uses `requestNew`, an atomic `INSERT ... ON CONFLICT DO NOTHING` whose row count determines ownership; `startRun` refuses the loser before enqueueing and the API returns HTTP 409. An in-memory concurrent API test, a concurrent producer test and a fake-pool test pass. A real concurrent Postgres test was added but is **SKIPPED**, so database behavior has not yet been validated in this environment. Existing internal `request` semantics are retained. Queue insertion can still fail after successful reservation (FA-003); the payload is not durably stored and the same ID cannot be submitted again. Commit reference: see Git history.
 
 ## FA-003 — HIGH risk: enqueue after intent is not atomic
 
