@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -84,6 +84,21 @@ describe.skipIf(!enabled)('docker sandbox integration', () => {
     // fails, which would make a broken egress test look green.
     expect(result.exitCode).toBe(7);
   }, 120_000);
+
+  it('terminates a timed-out command and removes its container before returning', async () => {
+    const name = `buildasaas-audit-timeout-${Date.now()}`;
+    const timed = new DockerSandboxRunner({ name });
+    const result = await timed.run({
+      image: IMAGE,
+      command: ['sh', '-c', 'sleep 30'],
+      timeoutMs: 2_000,
+    });
+    expect(result.timedOut).toBe(true);
+    expect(result.exitCode).not.toBe(0);
+    const inspect = spawnSync('docker', ['inspect', name], { encoding: 'utf8' });
+    expect(inspect.status).not.toBe(0);
+    expect(inspect.stderr).toMatch(/no such object|no such container/i);
+  }, 30_000);
 
   it('restores workspace state after untrusted work', async () => {
     const workspace = sandboxWorkspace();

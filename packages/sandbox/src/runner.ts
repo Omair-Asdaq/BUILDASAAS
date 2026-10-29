@@ -49,14 +49,33 @@ export class DockerSandboxRunner implements SandboxRunner {
       let stdout = '';
       let stderr = '';
       let timedOut = false;
+      let cleanup: Promise<void> | undefined;
 
       const timer = setTimeout(() => {
         timedOut = true;
         child.kill('SIGKILL');
-        // Force-remove the container; --rm only fires if the process exits cleanly. This spawn is
-        // fire-and-forget: without an `error` listener (e.g. docker missing) it would emit an
-        // unhandled 'error' event and crash the process that is already tearing down a runaway.
-        spawn(binary, ['rm', '-f', name], { stdio: 'ignore' }).on('error', () => {});
+        // Wait for Docker to remove the container: killing the CLI does not stop the workload, and
+        // returning while `docker rm -f` is still running falsely reports that the timeout is over.
+        cleanup = new Promise<void>((done, fail) => {
+          const removal = spawn(binary, ['rm', '-f', name], { stdio: ['ignore', 'ignore', 'pipe'] });
+          let errorText = '';
+          const cleanupTimer = setTimeout(() => {
+            removal.kill('SIGKILL');
+            fail(new Error('sandbox timed out and Docker cleanup did not finish'));
+          }, 15_000);
+          removal.stderr?.on('data', (chunk: Buffer) => { errorText = appendCapped(errorText, chunk.toString('utf8')); });
+          removal.on('error', () => {
+            clearTimeout(cleanupTimer);
+            fail(new Error('sandbox timed out and Docker cleanup could not be started'));
+          });
+          removal.on('close', (code) => {
+            clearTimeout(cleanupTimer);
+            if (code === 0 || /no such (container|object)/i.test(errorText)) done();
+            else fail(new Error('sandbox timed out and Docker cleanup failed'));
+          });
+        });
+        // Attach a rejection handler immediately, including when the Docker CLI has not yet closed.
+        cleanup.catch(() => {});
       }, timeoutMs);
 
       child.stdout?.on('data', (chunk: Buffer) => {
@@ -71,7 +90,9 @@ export class DockerSandboxRunner implements SandboxRunner {
       });
       child.on('close', (code) => {
         clearTimeout(timer);
-        resolve({ exitCode: code ?? -1, stdout, stderr, timedOut, durationMs: Date.now() - started });
+        const finish = (): void => resolve({ exitCode: code ?? -1, stdout, stderr, timedOut, durationMs: Date.now() - started });
+        if (cleanup === undefined) finish();
+        else cleanup.then(finish, reject);
       });
     });
   }
