@@ -2,11 +2,13 @@
 
 ## FA-001 — HIGH: age-only reconciliation can terminalize live work
 
-**Status:** confirmed by source inspection; operational reproduction and regression test NOT RUN. **Confidence:** high in the control-flow finding, not yet measured in a live deployment.
+**Status:** confirmed by source inspection and a simulated store; operational reproduction and regression test NOT RUN. **Confidence:** high in the control-flow finding, not yet measured in a live deployment.
 
 `packages/memory/src/run-store.ts:159` selects pending and running records by `requested_at` alone. `packages/memory/src/reconcile.ts:53` resolves them as `unresolved`, and `apps/worker/src/reconcile-job.ts:8` sets the threshold to ten minutes. No queue-state or lease check appears on that path. Thus a queued job older than the threshold, or a live execution on another worker, is eligible for terminalization. `PostgresRunStore.finish` only updates pending/running records, so a subsequent actual result cannot replace the premature terminal status; `packages/runtime/src/executor.ts:345` nevertheless emits its own completion event. This can make recorded status disagree with ongoing work or later events.
 
 **Expected:** never infer job loss or worker death from age alone; do not terminalize work that can still run. **Reproduction:** create an old pending/running row with a live or waiting job and run the sweep; a service-backed reproduction remains outstanding. **Root cause:** age is used as a liveness proof. **Fix candidate:** establish a reliable queue/worker liveness and concurrency protocol before terminalization; queue lookup alone has races and must not be presented as a complete fix. **Risk:** incorrect recovery or leaving lost runs pending. **Test:** add deterministic race and live service integration coverage. **Commit:** none.
+
+Simulated reproduction: Node 24.15.0 imported `packages/memory/dist/reconcile.js`, supplied a fake store returning an old `running` record with one unapplied effect, and observed `resolve('active', 'unresolved', ...)`; exit 0. This exercises the real reconciliation function but does not establish the timing of a real BullMQ delivery.
 
 ## FA-002 — HIGH risk: concurrent submissions with the same ID
 
