@@ -79,6 +79,23 @@ describe.skipIf(!gate.enabled)('concurrency <-> postgres + redis', () => {
     };
   }
 
+  it('does not emit a successful terminal event if another actor finalized the run', async () => {
+    const runId = `run-verdict-race-${Date.now()}`;
+    const runs = new PostgresRunStore(pool);
+    await runs.request({ runId, kind: 'build', actor: 'concurrency-audit' });
+    const executor = assemble(new PostgresEffectLedger(pool), {
+      run: async () => {
+        expect(await runs.resolve(runId, 'unresolved', 'simulated concurrent reconciliation')).toBe(true);
+        return { detail: 'effect completed after reconciliation' };
+      },
+    });
+
+    await expect(executor.execute(request(runId))).rejects.toThrow(/cannot finish/i);
+    expect((await runs.get(runId))?.status).toBe('unresolved');
+    const events = await new PostgresEventLog(pool).readByRun(runId);
+    expect(events.some((event) => event.type === 'run.finished')).toBe(false);
+  });
+
   it('runs the effect once when two executors race for the same claim', async () => {
     const effects = new PostgresEffectLedger(pool);
     const runId = `run-race-${Date.now()}`;

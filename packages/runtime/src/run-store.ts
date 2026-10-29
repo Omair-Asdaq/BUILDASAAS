@@ -15,7 +15,7 @@ export type RunVerdict = 'succeeded' | 'failed' | 'unresolved';
 export interface RunStore {
   /** Marks the run executing; rejects when the run cannot be started. */
   start(runId: string, attempt?: number): Promise<void>;
-  /** Records the verdict. Guarded the same way: the first one wins. */
+  /** Records the verdict or rejects when another verdict already won. */
   finish(runId: string, status: RunVerdict, reason?: string): Promise<void>;
 }
 
@@ -51,8 +51,8 @@ export class InMemoryRunStore implements RunStore {
 
   finish(runId: string, status: RunVerdict, reason?: string): Promise<void> {
     const existing = this.runs.get(runId);
-    if (this.isTerminal(existing?.status)) {
-      return Promise.resolve(); // the first verdict wins, as in the guarded Postgres update
+    if (existing === undefined || this.isTerminal(existing.status)) {
+      return Promise.reject(new Error(`cannot finish run '${runId}': missing or already terminal`));
     }
     this.runs.set(runId, {
       status,

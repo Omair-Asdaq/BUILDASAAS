@@ -77,6 +77,29 @@ const request: RunRequest = {
 };
 
 describe('run executor', () => {
+  it('does not report success when another actor already finalized the run', async () => {
+    const runs = new InMemoryRunStore();
+    const sink = new InMemoryEventSink();
+    const exec = new RunExecutor({
+      tracer: new Tracer(),
+      policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }),
+      eventLog: sink,
+      effects: new InMemoryEffectLedger(),
+      runs,
+      handlers: {
+        scaffold: { run: async () => {
+          await runs.finish(request.runId, 'unresolved', 'concurrent reconciliation');
+          return { detail: 'completed after the other verdict' };
+        } },
+      },
+      resolveProvenance: NO_PROVENANCE,
+    });
+
+    await expect(exec.execute(request)).rejects.toThrow(/cannot finish/i);
+    expect(runs.runs.get(request.runId)?.status).toBe('unresolved');
+    expect(sink.types()).not.toContain('run.finished');
+  });
+
   it('executes an authorized run and records every hop', async () => {
     const { executor: exec, sink } = executor({
       policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }),

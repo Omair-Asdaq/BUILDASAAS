@@ -104,6 +104,8 @@ describeDb('run reconciliation <-> postgres', () => {
 
     await expect(runs.start(runId)).rejects.toThrow(/cannot start/i);
     await expect(runs.start(`${runId}-missing`)).rejects.toThrow(/cannot start/i);
+    await expect(runs.finish(runId, 'succeeded')).rejects.toThrow(/cannot finish/i);
+    await expect(runs.finish(`${runId}-missing`, 'succeeded')).rejects.toThrow(/cannot finish/i);
     expect((await runs.get(runId))?.status).toBe('failed');
   });
 

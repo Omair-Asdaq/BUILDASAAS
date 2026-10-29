@@ -18,6 +18,12 @@ describe('PostgresRunStore start boundary', () => {
 
     await expect(runs.start('pending')).resolves.toBeUndefined();
   });
+
+  it('refuses a finish when the guarded update matched no run', async () => {
+    const query = vi.fn().mockResolvedValue({ rowCount: 0 });
+    const runs = new PostgresRunStore({ query } as unknown as Pool);
+    await expect(runs.finish('terminal', 'succeeded')).rejects.toThrow(/cannot finish/i);
+  });
 });
 
 describe('PostgresRunStore intent reservation', () => {

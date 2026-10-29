@@ -115,13 +115,16 @@ export class PostgresRunStore {
     }
   }
 
-  /** Records the terminal state. Guarded the same way, so the first verdict wins. */
+  /** Records the terminal state, rejecting if the guarded update did not win. */
   async finish(runId: string, status: TerminalRunStatus, reason?: string): Promise<void> {
-    await this.pool.query(
+    const result = await this.pool.query(
       `UPDATE run SET status = $2, reason = $3, finished_at = now()
         WHERE id = $1 AND status IN ('pending', 'running')`,
       [runId, status, reason ?? null],
     );
+    if ((result.rowCount ?? 0) === 0) {
+      throw new Error(`cannot finish run '${runId}': missing or already terminal`);
+    }
   }
 
   async get(runId: string): Promise<RunRecord | null> {
