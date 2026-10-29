@@ -1,0 +1,27 @@
+# Initial findings
+
+## FA-001 — HIGH: age-only reconciliation can terminalize live work
+
+**Status:** confirmed by source inspection; operational reproduction and regression test NOT RUN. **Confidence:** high in the control-flow finding, not yet measured in a live deployment.
+
+`packages/memory/src/run-store.ts:159` selects pending and running records by `requested_at` alone. `packages/memory/src/reconcile.ts:53` resolves them as `unresolved`, and `apps/worker/src/reconcile-job.ts:8` sets the threshold to ten minutes. No queue-state or lease check appears on that path. Thus a queued job older than the threshold, or a live execution on another worker, is eligible for terminalization. `PostgresRunStore.finish` only updates pending/running records, so a subsequent actual result cannot replace the premature terminal status; `packages/runtime/src/executor.ts:345` nevertheless emits its own completion event. This can make recorded status disagree with ongoing work or later events.
+
+**Expected:** never infer job loss or worker death from age alone; do not terminalize work that can still run. **Reproduction:** create an old pending/running row with a live or waiting job and run the sweep; a service-backed reproduction remains outstanding. **Root cause:** age is used as a liveness proof. **Fix candidate:** establish a reliable queue/worker liveness and concurrency protocol before terminalization; queue lookup alone has races and must not be presented as a complete fix. **Risk:** incorrect recovery or leaving lost runs pending. **Test:** add deterministic race and live service integration coverage. **Commit:** none.
+
+## FA-002 — HIGH risk: concurrent submissions with the same ID
+
+`apps/api/src/app.ts:163` performs a separate read before submission, while `packages/memory/src/run-store.ts:90` silently ignores a conflicting insert. Concurrent requests can both pass the check; BullMQ job IDs deduplicate while retained, so a caller may receive acceptance for a request whose contents are not executed. Reproduction, exact queue behavior and a safe atomic fix remain NOT RUN. Confidence: strongly supported race, impact depends on concurrency.
+
+## FA-003 — HIGH risk: enqueue after intent is not atomic
+
+`apps/orchestrator/src/index.ts:85` writes before enqueueing. Queue failure leaves an intent without a job; the request itself is carried in the job, so no request payload is retained by this path for automatic re-enqueue. Reconciliation is detection/terminalization, not replay. Failure injection NOT RUN. Confidence: high in source ordering; operational impact unverified.
+
+## FA-004 — HIGH risk: no demonstrated cancellation path
+
+The persisted statuses in `packages/memory/src/run-store.ts:9` do not include cancelled; initial search found no run-cancel route or executor cancellation propagation. Full audit and live cancellation test NOT RUN. Do not claim cancellation is supported.
+
+## FA-005 — MEDIUM: startup documentation disagrees with package engine
+
+`README.md` Getting started said Node >=20 while root `package.json` requires Node `^22.22.2 || >=24.15.0`. Corrected the README to match the engine and pinned pnpm version. `node scripts/verify-docs.mjs`: PASS, exit 0; this checks code-owned documentation claims, not installation on every supported Node version. Commit reference: see Git history.
+
+Historical benchmark results in `docs/EVALUATION-BENCHMARK.md:1200` report both preregistered superiority criteria NOT MET; they have not been independently reproduced in this audit.

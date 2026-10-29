@@ -65,7 +65,7 @@ authority over irreversible, sensitive, and budgeted actions.
 
 ## Getting started
 
-Requirements: Node >= 20, pnpm >= 9, Docker (for local services).
+Requirements: Node `^22.22.2 || >=24.15.0`, pnpm 12.6.0 (as pinned in `package.json`), and Docker for local services.
 
 ```bash
 pnpm install
