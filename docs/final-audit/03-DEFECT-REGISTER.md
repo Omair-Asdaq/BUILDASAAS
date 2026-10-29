@@ -1,5 +1,9 @@
 # Initial findings
 
+## FA-006 — HIGH: terminal run redelivery could execute new effects
+
+**Confirmed and repaired locally; PostgreSQL integration NOT RUN.** `packages/memory/src/run-store.ts` previously ignored whether the guarded `start` update matched a row, and `InMemoryRunStore.start` likewise returned success for a terminal run. The executor therefore continued to authorize and execute a stage even though its run had already reached a terminal state. A new test with a failed run and an unclaimed stage failed before the fix: the stage ran and returned success. Both stores now reject the start, preventing the executor from reaching the stage. Missing Postgres records also fail closed. Test: `packages/runtime/src/idempotency.test.ts`; Postgres-specific row-count behavior is unit-tested with a fake pool in `packages/memory/src/run-store.test.ts`, with a real Postgres case added but skipped pending isolated services. Runtime/worker build, typecheck and offline tests passed (163/3 skipped and 121/16 skipped); memory typecheck and tests passed (72/38 skipped). See progress for commands. **Residual risk:** this does not prevent simultaneous attempts that both begin while status is running, nor fix FA-001; a terminal redelivery is rejected as a failed queue delivery rather than acknowledged as an idempotent no-op. Review producer paths and real Redis retry behavior. Commit reference: see Git history.
+
 ## FA-001 — HIGH: age-only reconciliation can terminalize live work
 
 **Status:** confirmed by source inspection and a simulated store; operational reproduction and regression test NOT RUN. **Confidence:** high in the control-flow finding, not yet measured in a live deployment.

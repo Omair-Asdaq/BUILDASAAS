@@ -70,6 +70,7 @@ describe.skipIf(!gate.enabled)('worker bootstrap <-> postgres + redis', () => {
       });
     });
 
+    await runtime.runs.request({ runId: request.runId, kind: request.kind, actor: request.actor });
     await engine.start({ runId: request.runId, request });
     await done;
 

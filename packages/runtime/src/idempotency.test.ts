@@ -8,8 +8,7 @@ import type { EffectLedger, EventSink, RunRequest, StageHandler } from './index.
  * R6/R7: a job delivered twice must not apply its external effect twice.
  *
  * The first test was written before the ledger existed and failed with `expected 2 to be 1`. The
- * other two pin the semantics the fix relies on: a failed body is retried, and a claim that never
- * completed is refused *and reported* rather than re-applied or silently ignored.
+ * remaining tests pin terminal-run refusal and the handling of claims whose outcome is unknown.
  */
 describe('stage idempotency', () => {
   const request: RunRequest = {
@@ -33,6 +32,28 @@ describe('stage idempotency', () => {
     return { executor, sink };
   }
 
+  it('does not execute a new stage on redelivery after the run is terminal', async () => {
+    let invocations = 0;
+    const runs = new InMemoryRunStore();
+    await runs.start('run-1');
+    await runs.finish('run-1', 'failed');
+    const sink = new InMemoryEventSink();
+    const executor = new RunExecutor({
+      tracer: new Tracer(),
+      policy: { authorize: () => ({ result: 'allow', reason: 'ok', at: 'now' }) },
+      eventLog: sink,
+      handlers: { build: { run: () => { invocations++; return Promise.resolve({ detail: 'applied' }); } } },
+      effects: new InMemoryEffectLedger(),
+      runs,
+      resolveProvenance: NO_PROVENANCE,
+    });
+
+    await expect(executor.execute(request)).rejects.toThrow(/cannot start/i);
+    expect(invocations).toBe(0);
+    expect(sink.types()).not.toContain('run.started');
+    expect(runs.runs.get('run-1')?.status).toBe('failed');
+  });
+
   it('applies the effect once when the same job is delivered twice', async () => {
     let effects = 0;
     const { executor, sink } = build(
@@ -46,13 +67,13 @@ describe('stage idempotency', () => {
     );
 
     await executor.execute(request);
-    await executor.execute(request);
+    await expect(executor.execute(request)).rejects.toThrow(/cannot start/i);
 
     expect(effects).toBe(1);
-    expect(sink.types()).toContain('stage.idempotent_replay');
+    expect(sink.types()).not.toContain('stage.idempotent_replay');
   });
 
-  it('re-attempts an effect whose body failed, when the stage declares it retry-safe', async () => {
+  it('does not retry an effect after the run has already reached a failed verdict', async () => {
     let attempts = 0;
     const { executor } = build(
       {
@@ -71,11 +92,10 @@ describe('stage idempotency', () => {
     };
 
     const first = await executor.execute(retrySafe);
-    const second = await executor.execute(retrySafe);
+    await expect(executor.execute(retrySafe)).rejects.toThrow(/cannot start/i);
 
     expect(first.status).toBe('failed');
-    expect(second.status).toBe('succeeded');
-    expect(attempts).toBe(2);
+    expect(attempts).toBe(1);
   });
 
   it('refuses to re-apply a claim that never completed, and says so', async () => {
@@ -137,10 +157,8 @@ describe('stage idempotency', () => {
     expect(first.stages[0]?.status).toBe('unresolved');
 
     // The redelivery must not run the body again — the applied record survived the failed write.
-    const second = await executor.execute(request);
+    await expect(executor.execute(request)).rejects.toThrow(/cannot start/i);
 
     expect(invocations).toBe(1);
-    expect(second.stages[0]?.status).toBe('succeeded');
-    expect(second.stages[0]?.detail).toMatch(/already applied/);
   });
 });

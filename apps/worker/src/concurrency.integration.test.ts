@@ -82,6 +82,7 @@ describe.skipIf(!gate.enabled)('concurrency <-> postgres + redis', () => {
   it('runs the effect once when two executors race for the same claim', async () => {
     const effects = new PostgresEffectLedger(pool);
     const runId = `run-race-${Date.now()}`;
+    await new PostgresRunStore(pool).request({ runId, kind: 'build', actor: 'concurrency-audit' });
     let invocations = 0;
     const handler: StageHandler = {
       run: async () => {
@@ -108,6 +109,7 @@ describe.skipIf(!gate.enabled)('concurrency <-> postgres + redis', () => {
   it('refuses a second claim while the first owner is still executing (no lease, no takeover)', async () => {
     const effects = new PostgresEffectLedger(pool);
     const runId = `run-slow-owner-${Date.now()}`;
+    await new PostgresRunStore(pool).request({ runId, kind: 'build', actor: 'concurrency-audit' });
     let invocations = 0;
     // The owner is held inside its body by a gate the test controls, rather than by a sleep: under
     // parallel load a fixed sleep can expire before the late claimer arrives, which made an earlier
@@ -170,6 +172,7 @@ describe.skipIf(!gate.enabled)('concurrency <-> postgres + redis', () => {
 
     try {
       const runId = `run-two-workers-${Date.now()}`;
+      await new PostgresRunStore(pool).request({ runId, kind: 'build', actor: 'concurrency-audit' });
       const both = new Set<string>();
       const done = new Promise<void>((resolve, reject) => {
         // A rejected enqueue must reject `done` rather than being swallowed: swallowing it would make

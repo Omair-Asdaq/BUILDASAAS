@@ -13,7 +13,7 @@
 export type RunVerdict = 'succeeded' | 'failed' | 'unresolved';
 
 export interface RunStore {
-  /** Marks the run as executing. Guarded, so a redelivery cannot reopen a finished run. */
+  /** Marks the run executing; rejects when the run cannot be started. */
   start(runId: string, attempt?: number): Promise<void>;
   /** Records the verdict. Guarded the same way: the first one wins. */
   finish(runId: string, status: RunVerdict, reason?: string): Promise<void>;
@@ -39,7 +39,7 @@ export class InMemoryRunStore implements RunStore {
   start(runId: string, attempt?: number): Promise<void> {
     const existing = this.runs.get(runId);
     if (this.isTerminal(existing?.status)) {
-      return Promise.resolve(); // a redelivery cannot reopen a finished run
+      return Promise.reject(new Error(`cannot start run '${runId}': already terminal`));
     }
     this.runs.set(runId, {
       status: 'running',

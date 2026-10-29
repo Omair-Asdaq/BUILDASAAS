@@ -94,9 +94,9 @@ export class PostgresRunStore {
     );
   }
 
-  /** Marks the run as executing. Guarded so a redelivery cannot reopen a finished run. */
+  /** Marks the run as executing, rejecting missing and terminal records before any effects run. */
   async start(runId: string, attempt?: number): Promise<void> {
-    await this.pool.query(
+    const result = await this.pool.query(
       // COALESCE, not a bare assignment: an omitted attempt must leave the recorded value alone, not
       // overwrite it with NULL. A redelivery that does not know the attempt number must not erase it.
       `UPDATE run SET status = 'running', started_at = COALESCE(started_at, now()),
@@ -104,6 +104,9 @@ export class PostgresRunStore {
         WHERE id = $1 AND status IN ('pending', 'running')`,
       [runId, attempt ?? null],
     );
+    if ((result.rowCount ?? 0) === 0) {
+      throw new Error(`cannot start run '${runId}': missing or already terminal`);
+    }
   }
 
   /** Records the terminal state. Guarded the same way, so the first verdict wins. */

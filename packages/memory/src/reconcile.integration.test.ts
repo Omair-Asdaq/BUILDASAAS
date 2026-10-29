@@ -95,4 +95,15 @@ describeDb('run reconciliation <-> postgres', () => {
     // The verdict stands: the sweep does not overwrite what already happened.
     expect((await runs.get(runId))?.status).toBe('succeeded');
   });
+
+  it('refuses to start a terminal or missing run', async () => {
+    const runId = `run-terminal-${Date.now()}`;
+    await runs.request({ runId, kind: 'build', actor: 'tester' });
+    await runs.start(runId);
+    await runs.finish(runId, 'failed');
+
+    await expect(runs.start(runId)).rejects.toThrow(/cannot start/i);
+    await expect(runs.start(`${runId}-missing`)).rejects.toThrow(/cannot start/i);
+    expect((await runs.get(runId))?.status).toBe('failed');
+  });
 });

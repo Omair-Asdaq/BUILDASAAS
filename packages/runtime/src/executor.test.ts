@@ -322,13 +322,15 @@ describe('run executor memory wiring (G1)', () => {
 describe('declared stage outcomes', () => {
   function declaredExecutor(handlerForStage: StageHandler) {
     const sink = new InMemoryEventSink();
+    const effects = new InMemoryEffectLedger();
     return {
       sink,
+      effects,
       executor: new RunExecutor({
         tracer: new Tracer(),
         policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }),
         eventLog: sink,
-        effects: new InMemoryEffectLedger(),
+        effects,
         runs: new InMemoryRunStore(),
         handlers: { scaffold: handlerForStage },
         resolveProvenance: NO_PROVENANCE,
@@ -346,9 +348,9 @@ describe('declared stage outcomes', () => {
     };
   }
 
-  it('reports a declared failure as failed, and releases the claim so a retry may run', async () => {
+  it('reports a declared failure and releases its claim while preserving the terminal verdict', async () => {
     let runs = 0;
-    const { executor: exec, sink } = declaredExecutor({
+    const { executor: exec, sink, effects } = declaredExecutor({
       run: () => {
         runs += 1;
         return Promise.reject(new StageOutcome('failed', 'the provider refused the release'));
@@ -362,14 +364,15 @@ describe('declared stage outcomes', () => {
     expect(result.stages[0]?.detail).toBe('the provider refused the release');
     expect(sink.types()).toContain('stage.failed');
 
-    // The claim was released, so a redelivery is allowed to re-attempt it.
-    await exec.execute(stage(true));
-    expect(runs).toBe(2);
+    // The claim is released, but a terminal run cannot be restarted implicitly.
+    expect(await effects.claim({ runId: 'run-declared', stageKey: 'scaffold', effectKey: 'scaffold' }, 'sandbox_exec')).toBe('claimed');
+    await expect(exec.execute(stage(true))).rejects.toThrow(/cannot start/i);
+    expect(runs).toBe(1);
   });
 
   it('reports a declared unknown as unresolved, not failed, and keeps the claim', async () => {
     let runs = 0;
-    const { executor: exec, sink } = declaredExecutor({
+    const { executor: exec, sink, effects } = declaredExecutor({
       run: () => {
         runs += 1;
         return Promise.reject(new StageOutcome('unresolved', 'the provider never answered'));
@@ -384,9 +387,8 @@ describe('declared stage outcomes', () => {
     expect(sink.types()).toContain('stage.unresolved');
 
     // The claim is intact, so a redelivery does not silently re-attempt what may already have happened.
-    const again = await exec.execute(stage(true));
-    expect(again.stages[0]?.status).toBe('unresolved');
-    expect(again.stages[0]?.detail).toMatch(/holds this effect/);
+    expect(await effects.claim({ runId: 'run-declared', stageKey: 'scaffold', effectKey: 'scaffold' }, 'sandbox_exec')).toBe('stalled');
+    await expect(exec.execute(stage(true))).rejects.toThrow(/cannot start/i);
     expect(runs).toBe(1);
   });
 

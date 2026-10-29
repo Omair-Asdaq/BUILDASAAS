@@ -76,6 +76,7 @@ describe.skipIf(!gate.enabled)('effect integrity <-> postgres', () => {
     const log = new PostgresEventLog(pool);
     const effects = new PostgresEffectLedger(pool);
     const runId = `run-happy-${Date.now()}`;
+    await new PostgresRunStore(pool).request({ runId, kind: 'build', actor: 'effect-integrity' });
     let invocations = 0;
     const processor = buildProcessor(
       assemble(log, effects, {
@@ -89,7 +90,7 @@ describe.skipIf(!gate.enabled)('effect integrity <-> postgres', () => {
     );
 
     await processor({ runId, request: request(runId) });
-    await processor({ runId, request: request(runId) });
+    await expect(processor({ runId, request: request(runId) })).rejects.toThrow(/cannot start/i);
 
     // PROVEN: a redelivery of work already applied is refused rather than re-executed.
     expect(invocations).toBe(1);
@@ -108,6 +109,7 @@ describe.skipIf(!gate.enabled)('effect integrity <-> postgres', () => {
     const log = new PostgresEventLog(pool);
     const effects = new PostgresEffectLedger(pool);
     const runId = `run-audit-fail-${Date.now()}`;
+    await new PostgresRunStore(pool).request({ runId, kind: 'build', actor: 'effect-integrity' });
     let invocations = 0;
     const processor = buildProcessor(
       assemble(sinkFailingOn(log, 'stage.succeeded', 1), effects, {
@@ -128,7 +130,7 @@ describe.skipIf(!gate.enabled)('effect integrity <-> postgres', () => {
       .map((event) => event.type);
 
     // A redelivery of the same logical work — exactly what a worker crash or a re-run produces.
-    await processor({ runId, request: request(runId) });
+    await expect(processor({ runId, request: request(runId) })).rejects.toThrow(/cannot start/i);
     const secondTypes = (await log.read())
       .filter((event) => JSON.stringify(event.payload).includes(runId))
       .map((event) => event.type);
@@ -145,7 +147,7 @@ describe.skipIf(!gate.enabled)('effect integrity <-> postgres', () => {
     expect(rowAfterFirst?.applied).toBe(true);
     expect(firstTypes).toContain('stage.unresolved');
     expect(firstTypes).not.toContain('stage.succeeded');
-    expect(secondTypes).toContain('stage.idempotent_replay');
+    expect(secondTypes).not.toContain('stage.idempotent_replay');
   });
 
   /**
@@ -157,6 +159,7 @@ describe.skipIf(!gate.enabled)('effect integrity <-> postgres', () => {
     const log = new PostgresEventLog(pool);
     const effects = new PostgresEffectLedger(pool);
     const runId = `run-record-kept-${Date.now()}`;
+    await new PostgresRunStore(pool).request({ runId, kind: 'build', actor: 'effect-integrity' });
     const processor = buildProcessor(
       assemble(sinkFailingOn(log, 'stage.succeeded', 1), effects, {
         charge: { run: () => Promise.resolve({ detail: 'charged' }) },
@@ -179,6 +182,7 @@ describe.skipIf(!gate.enabled)('effect integrity <-> postgres', () => {
     const log = new PostgresEventLog(pool);
     const effects = new PostgresEffectLedger(pool);
     const runId = `run-stalled-${Date.now()}`;
+    await new PostgresRunStore(pool).request({ runId, kind: 'build', actor: 'effect-integrity' });
     let invocations = 0;
     const handlers = {
       charge: {
