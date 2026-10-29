@@ -121,6 +121,29 @@ describe('stage idempotency', () => {
     expect(sink.types()).toContain('stage.effect_stalled');
   });
 
+  it('does not close a possibly live owner when the stalled-effect event cannot be recorded', async () => {
+    const ledger = new InMemoryEffectLedger();
+    await ledger.claim({ runId: 'run-1', stageKey: 'build', effectKey: 'build' }, 'sandbox_exec');
+    const runs = new InMemoryRunStore();
+    const sink: EventSink = {
+      append: (input) => input.type === 'stage.effect_stalled'
+        ? Promise.reject(new Error('audit unavailable'))
+        : Promise.resolve({ seq: 1, hash: 'h' }),
+    };
+    const executor = new RunExecutor({
+      tracer: new Tracer(),
+      policy: { authorize: () => ({ result: 'allow', reason: 'ok', at: 'now' }) },
+      eventLog: sink,
+      handlers: { build: { run: () => Promise.resolve({ detail: 'must not run' }) } },
+      effects: ledger,
+      runs,
+      resolveProvenance: NO_PROVENANCE,
+    });
+
+    await expect(executor.execute(request)).rejects.toThrow('audit unavailable');
+    expect(runs.runs.get(request.runId)?.status).toBe('running');
+  });
+
   /**
    * F1, in the tier that runs without services. The order that matters: the body succeeds, the effect
    * is completed, and only then can the success event fail to persist. That failure must not release

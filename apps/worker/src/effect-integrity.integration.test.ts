@@ -202,8 +202,7 @@ describe.skipIf(!gate.enabled)('effect integrity <-> postgres', () => {
     const events = (await log.read()).filter((event) =>
       JSON.stringify(event.payload).includes(runId),
     );
-    const finished = events.find((event) => event.type === 'run.finished');
-    const status = (finished?.payload as { status?: string } | undefined)?.status;
+    const status = (await new PostgresRunStore(pool).get(runId))?.status;
     const row = await appliedRow(runId);
 
     console.log(
@@ -215,8 +214,8 @@ describe.skipIf(!gate.enabled)('effect integrity <-> postgres', () => {
     expect(invocations).toBe(0);
     // The claim survives with `applied = false`: an unresolved effect that nothing repairs.
     expect(row?.applied).toBe(false);
-    // The run is UNRESOLVED, not failed: the effect may have succeeded before the crash, and this is
-    // the state a reconciler can find and escalate (R56).
-    expect(status).toBe('unresolved');
+    // The claim could also belong to a live worker, so this attempt must not close the run.
+    expect(status).toBe('running');
+    expect(events.map((event) => event.type)).toContain('run.deferred');
   });
 });

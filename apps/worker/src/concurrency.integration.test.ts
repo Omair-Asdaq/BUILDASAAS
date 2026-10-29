@@ -132,8 +132,10 @@ describe.skipIf(!gate.enabled)('concurrency <-> postgres + redis', () => {
     const owner = slowOwner.execute(request(runId));
     await awaitClaimRow(pool, runId); // the owner has definitely claimed and is inside the body
     const late = await lateClaimer.execute(request(runId));
+    const during = await new PostgresRunStore(pool).get(runId);
     openGate();
     const owned = await owner;
+    const final = await new PostgresRunStore(pool).get(runId);
 
     console.log(
       `[stale] owner outcome: ${owned.status}; late claimer outcome: ${late.status} ` +
@@ -146,6 +148,8 @@ describe.skipIf(!gate.enabled)('concurrency <-> postgres + redis', () => {
     expect(late.status).toBe('unresolved');
     expect(late.stages[0]?.status).toBe('unresolved');
     expect(owned.status).toBe('succeeded');
+    expect(during?.status).toBe('running');
+    expect(final?.status).toBe('succeeded');
   });
 
   it('delivers one job to exactly one of two running workers', async () => {

@@ -51,9 +51,10 @@ export class RunExecutor {
   async execute(request: RunRequest, options: ExecuteOptions = {}): Promise<RunResult> {
     const trace = this.deps.tracer.startTrace(request.runId);
     const runSpan = trace.root('workflow', { kind: request.kind, actor: request.actor });
+    const attemptState = { heldByAnotherAttempt: false };
 
     try {
-      return await this.executeRun(request, options, trace, runSpan);
+      return await this.executeRun(request, options, trace, runSpan, attemptState);
     } catch (error) {
       // A rejection from `runs.start`, `policy.authorize`, `effects.claim` or a pre-termination
       // `eventLog.append` would otherwise escape with the run left `running` forever and the root span
@@ -61,7 +62,7 @@ export class RunExecutor {
       // stranded. The store's guarded `finish` means a verdict already recorded on the happy path wins.
       // Only on the final delivery: when a retry is coming, it records the verdict, and a terminal
       // `unresolved` written now would be the first verdict and win over the retry's real one.
-      if (options.finalAttempt === false) {
+      if (options.finalAttempt === false || attemptState.heldByAnotherAttempt) {
         throw error;
       }
       const reason = error instanceof Error ? error.message : 'unknown error';
@@ -85,6 +86,7 @@ export class RunExecutor {
     options: ExecuteOptions,
     trace: RunTrace,
     runSpan: Span,
+    attemptState: { heldByAnotherAttempt: boolean },
   ): Promise<RunResult> {
     // The record comes before the announcement, so a run that is visible in the log is also visible in
     // the run table — which is what makes a run that vanished detectable (R55, R56).
@@ -190,6 +192,7 @@ export class RunExecutor {
       if (claim !== 'claimed') {
         // A redelivery of work already done. Not running the body is the entire point (R6/R7).
         const replayed = claim === 'already-applied';
+        if (!replayed) attemptState.heldByAnotherAttempt = true;
         const detail = replayed
           ? 'effect already applied; redelivery skipped'
           : 'another attempt holds this effect and has not completed it; whether it was applied is unknown';
@@ -342,6 +345,17 @@ export class RunExecutor {
         ? 'unresolved'
         : 'failed';
     const reason = ok ? undefined : stages.find((stage) => stage.status !== 'succeeded')?.detail;
+    if (attemptState.heldByAnotherAttempt) {
+      // A claimed effect can belong to a still-live attempt. Do not let this observer win the
+      // terminal-state race; reconciliation must handle the genuinely abandoned case.
+      await this.deps.eventLog.append({
+        actor: request.actor,
+        type: 'run.deferred',
+        payload: { runId: request.runId, reason, ...(options.attempt === undefined ? {} : { attempt: options.attempt }) },
+      });
+      await this.raiseAlerts(trace, request.runId);
+      return { runId: request.runId, status, stages, traceId: trace.traceId };
+    }
     await this.deps.runs.finish(request.runId, status, reason);
     await this.deps.eventLog.append({
       actor: request.actor,
