@@ -1,0 +1,28 @@
+# Known limitations and failure matrix — preliminary
+
+This is an evolving record, not a claim that all failure paths have been audited. The real addition run and the controlled service tests are described in `PROGRESS.md` and `04-DEMO-RUNBOOK.md`. Automated tests with fakes are labeled simulated. A skipped or unrun scenario is not a pass.
+
+| Scenario | Current evidence and status |
+|---|---|
+| Valid request | **Executed and passed** for one small two-model addition task; repeatability is not established. |
+| Invalid request | **Simulated** by API tests; production HTTP failure matrix not yet exercised. |
+| Model API failure | **Not tested** end to end in this audit. |
+| Model timeout | **Not tested** end to end in this audit. |
+| Worker crash | **Not tested**; effect ownership and reconciliation remain unresolved. |
+| Duplicate job | **Partially tested** with real PostgreSQL and Redis, including a contended effect; other stage interleavings and crash windows remain untested. |
+| PostgreSQL outage | **Simulated** status-resolver failure; a live outage during execution is not tested. |
+| Redis outage | **Not tested**; enqueue after intent has a known failure window. |
+| Sandbox startup failure | **Not tested** end to end. |
+| Sandbox command timeout | **Executed and passed** in Docker for one controlled timeout; cleanup failure was simulated. Daemon failure and startup races remain open. |
+| Verification failure | **Not tested** end to end in this audit. |
+| Cancellation | **Not tested**; no complete cancellation path has been established. |
+| Approval denial | **Not tested** end to end in this audit. |
+| Missing approval | **Not tested** end to end in this audit. |
+| Budget exhaustion | **Not tested** end to end in this audit. |
+| Malformed model output | **Not tested** end to end in this audit. |
+| Malicious repository instruction | **Not tested** end to end; prompt instructions alone are not an isolation boundary. |
+| Cross-project access attempt | **Not tested** end to end in this audit. |
+| Revision-limit exhaustion | **Not tested** end to end in this audit. |
+| Process restart | **Not tested**; stage sessions and recovery require investigation. |
+
+Age-only reconciliation can close live work. Automatic retries are not exactly-once delivery; a claim with unknown outcome requires investigation. The model-backed demonstration used a manually seeded workspace and configuration-declared reviewer families. Its built-in checks shared a test file; the independent post-run test was separate. A clean-clone rehearsal, full security review and benchmark comparison on this commit are still outstanding.
