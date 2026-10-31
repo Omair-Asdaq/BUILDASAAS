@@ -1,0 +1,12 @@
+{
+  "runId": "audit-policy-model-20261101-bb7b1961",
+  "status": "succeeded",
+  "effects": {
+    "total": 4,
+    "applied": 4
+  },
+  "eventChain": {
+    "valid": true,
+    "brokenAtSeq": null
+  }
+}
