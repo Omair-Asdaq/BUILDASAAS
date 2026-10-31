@@ -77,6 +77,7 @@ describe('stage idempotency', () => {
     let attempts = 0;
     const { executor } = build(
       {
+        retrySafe: true,
         run: () => {
           attempts += 1;
           return attempts === 1 ? Promise.reject(new Error('boom')) : Promise.resolve({ detail: 'ok' });
@@ -84,8 +85,7 @@ describe('stage idempotency', () => {
       },
       new InMemoryEffectLedger(),
     );
-    // Retrying is now an explicit statement by the stage: without it a failed body is unresolved and
-    // the claim is kept, because the body may have applied an effect before throwing.
+    // Both the trusted handler and the request opt in; the terminal verdict still prevents redelivery.
     const retrySafe: RunRequest = {
       ...request,
       stages: [{ key: 'build', action: 'sandbox_exec', resource: 'repo', retrySafe: true }],
@@ -96,6 +96,50 @@ describe('stage idempotency', () => {
 
     expect(first.status).toBe('failed');
     expect(attempts).toBe(1);
+  });
+
+  it('does not trust a request that marks an unsafe handler as retry-safe', async () => {
+    const ledger = new InMemoryEffectLedger();
+    const storedRuns = new InMemoryRunStore();
+    let notifyFinishing!: () => void;
+    let continueFinishing!: () => void;
+    const finishing = new Promise<void>((resolve) => { notifyFinishing = resolve; });
+    const continuation = new Promise<void>((resolve) => { continueFinishing = resolve; });
+    let finishCount = 0;
+    let effects = 0;
+    const executor = new RunExecutor({
+      tracer: new Tracer(),
+      policy: { authorize: () => ({ result: 'allow', reason: 'ok', at: 'now' }) },
+      eventLog: new InMemoryEventSink(),
+      effects: ledger,
+      runs: {
+        start: (runId, attempt) => storedRuns.start(runId, attempt),
+        finish: async (runId, status, reason) => {
+          if (finishCount++ === 0) {
+            notifyFinishing();
+            await continuation;
+          }
+          await storedRuns.finish(runId, status, reason);
+        },
+      },
+      handlers: { build: { run: () => {
+        effects += 1; // a side effect may have happened before the error
+        return effects === 1 ? Promise.reject(new Error('outcome unknown')) : Promise.resolve({ detail: 'applied again' });
+      } } },
+      resolveProvenance: NO_PROVENANCE,
+    });
+    const claimedSafe: RunRequest = {
+      ...request,
+      stages: [{ key: 'build', action: 'sandbox_exec', resource: 'repo', retrySafe: true }],
+    };
+
+    const first = executor.execute(claimedSafe).catch((error: unknown) => error);
+    await finishing;
+    const duplicate = await executor.execute(claimedSafe);
+    continueFinishing();
+    await first;
+    expect(effects).toBe(1);
+    expect(duplicate.status).toBe('unresolved');
   });
 
   it('refuses to re-apply a claim that never completed, and says so', async () => {

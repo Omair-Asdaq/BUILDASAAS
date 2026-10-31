@@ -432,8 +432,8 @@ export interface AgentPathDeps {
 export interface AgentPathRun {
   handlers: Record<'plan' | 'code' | 'test' | 'review', StageHandler>;
   /**
-   * The stage specs the handlers expect, with their `retrySafe` declarations. `code` is **not**
-   * retry-safe: it may already have written files, so re-running it is not known to be harmless.
+   * The stage specs the handlers expect, including their requested retry settings. A request alone
+   * cannot establish retry safety; the registered handler must separately attest to it.
    */
   specs: readonly StageSpec[];
   /** What the context stage did in this run so far. */
@@ -1464,7 +1464,7 @@ export function checkFailureReason(result: {
 }
 
 /**
- * The stage specs the agent path registers, with their `retrySafe` declarations.
+ * The stage specs the agent path requests. Handler registration separately controls retry safety.
  *
  * Exported so a caller that must run the *same* stages — the worker's remediation loop — derives them
  * from here rather than copying them: a duplicate that drifts silently changes what a repair run is

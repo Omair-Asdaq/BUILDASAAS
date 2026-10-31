@@ -213,7 +213,7 @@ describe('run executor', () => {
     const { executor: exec, sink } = executor({
       policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }),
       handlers: {
-        scaffold: { run: () => Promise.reject(new Error('boom')) },
+        scaffold: { retrySafe: true, run: () => Promise.reject(new Error('boom')) },
       },
     });
 
@@ -374,6 +374,7 @@ describe('declared stage outcomes', () => {
   it('reports a declared failure and releases its claim while preserving the terminal verdict', async () => {
     let runs = 0;
     const { executor: exec, sink, effects } = declaredExecutor({
+      retrySafe: true,
       run: () => {
         runs += 1;
         return Promise.reject(new StageOutcome('failed', 'the provider refused the release'));
@@ -424,8 +425,21 @@ describe('declared stage outcomes', () => {
     const result = await exec.execute(stage(false));
     expect(result.stages[0]?.status).toBe('unresolved');
     expect(result.stages[0]?.detail).toBe(
-      'body failed and the stage is not declared retrySafe: plain boom',
+      'body failed and retry safety was not established: plain boom',
     );
+  });
+
+  it('keeps the claim when a trusted safe handler is not requested as retry-safe', async () => {
+    const { executor: exec, effects } = declaredExecutor({
+      retrySafe: true,
+      run: () => Promise.reject(new Error('uncertain')),
+    });
+    const result = await exec.execute(stage(false));
+    expect(result.stages[0]?.status).toBe('unresolved');
+    expect(await effects.claim(
+      { runId: 'run-declared', stageKey: 'scaffold', effectKey: 'scaffold' },
+      'sandbox_exec',
+    )).toBe('stalled');
   });
 });
 

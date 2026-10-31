@@ -21,14 +21,11 @@ export interface StageSpec {
   capability?: string;
   skillId?: string;
   /**
-   * Declares that re-running this stage's body cannot duplicate an external effect — a read, or a
-   * write keyed so that repeating it is harmless.
+   * Requests retry-safe handling. This caller-supplied value is not evidence of safety: the trusted
+   * local handler must independently opt in before the executor releases a claim after an error.
    *
-   * Only a stage that declares this is retried after its body throws: the claim is released so the
-   * retry may re-attempt it. Without the declaration a failed body leaves the claim in place and the
-   * stage is reported `unresolved`, because the body may have applied an effect before throwing and
-   * re-running it could duplicate that effect. The safe behaviour is the default; retrying is an
-   * explicit statement by whoever wrote the stage.
+   * Without both declarations a failed body leaves the claim in place, because it may have applied
+   * an effect before throwing. Mesh-dispatched and unannotated handlers are conservative by default.
    */
   retrySafe?: boolean;
   /**
@@ -108,6 +105,8 @@ export interface StageHandler {
    * supplying different stage metadata. Handlers without this binding retain the legacy behavior.
    */
   requiredAuthorization?: Readonly<{ action: string; resource: string }>;
+  /** Trusted registration asserts that repeating this handler cannot duplicate an external effect. */
+  retrySafe?: boolean;
   run(context: StageContext): Promise<{ detail: string }>;
 }
 

@@ -181,10 +181,11 @@ consulted** by `decide()` (`packages/policy/src/engine.ts:77`) — the policy de
   completion has its own failure path that never releases; the measured reproduction is the regression
   test in `apps/worker/src/effect-integrity.integration.test.ts` (it was `it.fails` while the defect
   existed). A third path closed on 2026-10-05: a body that throws *after* performing its own effect
-  used to be released and retried unconditionally. A failed body is now released for a retry **only**
-  when the stage declares `StageSpec.retrySafe`; otherwise the claim stays and the stage is reported
-  `unresolved`. Retrying is therefore an explicit statement by whoever wrote the stage, and no stage
-  can duplicate an effect by omitting a field.
+  used to be released and retried unconditionally. During final audit, the stage's caller-controlled
+  `retrySafe` flag was also found insufficient: a concurrent delivery could repeat an effect after the
+  flag released its claim. A failed body now releases a claim only when both the request and its trusted
+  local handler opt in; unannotated and mesh handlers retain uncertain claims. This does not establish
+  exactly-once effects or prove that a handler's own retry-safe declaration is correct.
 
 ### R7 — An ack lost in flight is a duplicate execution · **blocker** · [book]
 - **Evidence:** `then retrying the transaction causes it to be performed twice-unless you have an additional application-level deduplication mechanism in place.` — DDIA p.254
@@ -895,7 +896,7 @@ code in this pass, not from the corpus.
   orchestrator wires it to `PostgresRunStore.statusOf`, and `RunStatus` gained `unresolved`. It is
   injected rather than imported, so the control plane still does not depend on the database (ADR 0010).
   Demonstrated against the live system, one run, both engines: the record read
-  `unresolved | body failed and the stage is not declared retrySafe: no handler for stage 'stage-a'`
+  `unresolved | body failed and retry safety was not established: no handler for stage 'stage-a'`
   while the queue-only answer was `succeeded` — the defect and the fix in the same output. Pinned by
   the R60 test in `packages/workflow/src/redis.integration.test.ts`.
 

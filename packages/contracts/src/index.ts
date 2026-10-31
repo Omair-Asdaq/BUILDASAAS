@@ -74,8 +74,8 @@ export const AgentTaskSchema = z.string().trim().min(10).max(20_000);
  * The four agent-path stages for one task, as a worker with the agent path configured executes them.
  * Each stage carries the task as `params.spec` (every stage reads it, because a stage may be the first
  * to run on a redelivered job). Keys, actions, resources and `retrySafe` mirror the runtime's
- * `AGENT_PATH_STAGE_SPECS`: `code` may already have written files, so it is the one stage that is not
- * retry-safe.
+ * `AGENT_PATH_STAGE_SPECS`: `code` may already have written files, so it does not request retry-safe
+ * handling. The request flag does not itself establish safety; the registered handler must attest too.
  *
  * With `release`, a fifth stage, `package`, follows the review: a worker configured to release builds
  * (`RELEASE_PROJECT_ID`) builds the reviewed workspace into an image and queues a release run that asks the
@@ -159,7 +159,7 @@ export type ResearchRequest = z.infer<typeof ResearchRequestSchema>;
  *
  * With `draftSpec`, a fifth stage, `specify`, drafts a build brief from the top ranked problem — every
  * requirement citing the quotes it rests on — and waits for an operator to approve it as a scope. It is
- * retry-safe: a redelivered job resumes the pending approval rather than raising a second one.
+ * requested as retry-safe; actual retry handling also requires a trusted handler declaration.
  */
 export function researchStages(
   request: ResearchRequest,

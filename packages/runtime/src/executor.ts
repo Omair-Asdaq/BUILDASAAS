@@ -143,6 +143,9 @@ export class RunExecutor {
             ? this.deps.handlers[spec.key]
             : undefined;
       const required = localHandler?.requiredAuthorization;
+      // The request can ask for retries, but only trusted handler registration can assert safety.
+      // An unannotated handler or mesh dispatch keeps its claim if the body outcome is uncertain.
+      const retrySafe = spec.retrySafe === true && localHandler?.retrySafe === true;
       const mismatch =
         required !== undefined &&
         (required.action !== spec.action || required.resource !== spec.resource);
@@ -257,7 +260,7 @@ export class RunExecutor {
         // applies unchanged, so every existing stage behaves exactly as before.
         const declared = error instanceof StageOutcome ? error.outcome : undefined;
         const outcome: 'failed' | 'unresolved' =
-          declared ?? (spec.retrySafe === true ? 'failed' : 'unresolved');
+          declared ?? (retrySafe ? 'failed' : 'unresolved');
         stageSpan.setError(reason);
         stageSpan.end();
         if (outcome === 'failed') {
@@ -269,7 +272,7 @@ export class RunExecutor {
           // releasing a claim the stage never declared safe to repeat is the one thing that could
           // apply the effect twice, and the ledger cannot tell a body that failed cleanly from one that
           // failed after applying (audit F5).
-          if (spec.retrySafe === true) {
+          if (retrySafe) {
             await ledger.release(key);
           }
           await this.deps.eventLog.append({
@@ -293,7 +296,7 @@ export class RunExecutor {
           const detail =
             declared !== undefined
               ? reason
-              : `body failed and the stage is not declared retrySafe: ${reason}`;
+              : `body failed and retry safety was not established: ${reason}`;
           await this.deps.eventLog.append({
             actor: request.actor,
             type: 'stage.unresolved',

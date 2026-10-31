@@ -149,6 +149,55 @@ describe.skipIf(!gate.enabled)('concurrency <-> postgres + redis', () => {
     expect(invocations).toBe(1);
   });
 
+  it('keeps an unsafe effect claim despite a caller claiming retry safety', async () => {
+    const runId = `run-retry-claim-${Date.now()}`;
+    const runs = new PostgresRunStore(pool);
+    await runs.request({ runId, kind: 'build', actor: 'concurrency-audit' });
+    let notifyFinishing!: () => void;
+    let continueFinishing!: () => void;
+    const finishing = new Promise<void>((resolve) => { notifyFinishing = resolve; });
+    const continuation = new Promise<void>((resolve) => { continueFinishing = resolve; });
+    let finishCount = 0;
+    let invocations = 0;
+    const executor = new RunExecutor({
+      tracer: new Tracer(),
+      policy: new PolicyEngine({ allowedActions: ['read'] }),
+      eventLog: new PostgresEventLog(pool),
+      effects: new PostgresEffectLedger(pool),
+      runs: {
+        start: (id, attempt) => runs.start(id, attempt),
+        finish: async (id, status, reason) => {
+          if (finishCount++ === 0) {
+            notifyFinishing();
+            await continuation;
+          }
+          await runs.finish(id, status, reason);
+        },
+      },
+      handlers: { charge: { run: () => {
+        invocations += 1;
+        return invocations === 1
+          ? Promise.reject(new Error('effect outcome unknown'))
+          : Promise.resolve({ detail: 'effect repeated' });
+      } } },
+      resolveProvenance: NO_PROVENANCE,
+    });
+    const run = request(runId);
+    run.stages[0] = { key: 'charge', action: 'read', resource: 'billing', retrySafe: true };
+    const owner = executor.execute(run);
+    await finishing;
+    let duplicate;
+    try {
+      duplicate = await executor.execute(run);
+    } finally {
+      continueFinishing();
+    }
+    expect((await owner).status).toBe('unresolved');
+    expect(duplicate.status).toBe('unresolved');
+    expect(invocations).toBe(1);
+    expect((await runs.get(runId))?.status).toBe('unresolved');
+  });
+
   it('refuses a second claim while the first owner is still executing (no lease, no takeover)', async () => {
     const effects = new PostgresEffectLedger(pool);
     const runId = `run-slow-owner-${Date.now()}`;

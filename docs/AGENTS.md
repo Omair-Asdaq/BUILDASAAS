@@ -144,12 +144,14 @@ alternatives are in `docs/adr/0012-agent-path.md`.
 
 Four `StageHandler`s on the existing seam — the executor is unchanged. Because the executor invokes
 each stage exactly once, the **bounded revision loop lives inside the `code` stage**; `plan`, `test`
-and `review` are one-shot. `code` is declared not `retrySafe` (it may have written files); the other
-three are.
+and `review` are one-shot. The request template asks for retry-safe handling on the other three, but a
+request is not evidence that effects can be repeated. The registered handler must separately attest
+to safety; the built-in agent-path handlers do not currently do so and uncertain claims are retained.
 
-- **Every effect is authorised before it happens.** A completion, a write and a command are all
-  untrusted input, so each goes to `PolicyEngine.authorize` first and a denial stops the stage. The
-  sandbox's egress allowlist is the network control.
+- **Selected effect boundaries are authorised.** Workspace writes, sandbox commands and configured
+  install egress go through policy checks. Model calls are subject to gateway configuration and budget
+  controls, but this path does not independently authorize each completion as `model_call`; do not
+  infer complete policy coverage. The sandbox's egress allowlist is a separate network control.
 - **A skip is not a pass.** Every configured check *and* every acceptance case must have `passed`; a
   `skipped` case makes the evidence not-passed and names itself.
 - **Independence is declared, not inferred.** The coder and the reviewer each carry a `family`; an

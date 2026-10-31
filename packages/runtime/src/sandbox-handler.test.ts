@@ -9,9 +9,7 @@ const request: RunRequest = {
   runId: 'run-2',
   actor: 'agent:backend',
   kind: 'build',
-  // Declared retry-safe: a non-zero exit is a definite failure, and this is the operator stating that
-  // re-running the command cannot duplicate an external effect. Without the declaration a failed body
-  // is unresolved and is not retried.
+  // The request cannot independently establish that a real command is safe to repeat.
   stages: [{ key: 'test', action: 'sandbox_exec', resource: 'repo:y', retrySafe: true }],
 };
 
@@ -38,11 +36,12 @@ describe('sandbox stage handler', () => {
     const runner: SandboxRunner = {
       run: () => Promise.resolve({ exitCode: 2, stdout: '', stderr: '2 failing\n', timedOut: false, durationMs: 5 }),
     };
+    const effects = new InMemoryEffectLedger();
     const exec = new RunExecutor({
       tracer: new Tracer(),
       policy: { authorize: () => ({ result: 'allow', reason: 'ok', at: 'now' }) },
       eventLog: { append: () => Promise.resolve({ seq: 1, hash: 'h' }) },
-      effects: new InMemoryEffectLedger(),
+      effects,
       runs: new InMemoryRunStore(),
       handlers: { test: sandboxHandler(runner, { image: 'node:20', command: ['npm', 'test'] }) },
       resolveProvenance: NO_PROVENANCE,
@@ -51,6 +50,7 @@ describe('sandbox stage handler', () => {
     const result = await exec.execute(request);
     expect(result.stages[0]?.status).toBe('failed');
     expect(result.stages[0]?.detail).toMatch(/exited 2/);
+    expect(await effects.claim({ runId: 'run-2', stageKey: 'test', effectKey: 'test' }, 'sandbox_exec')).toBe('stalled');
   });
 
   it('names the cause from the stream that carries it, not stderr alone', async () => {
@@ -79,5 +79,23 @@ describe('sandbox stage handler', () => {
     const result = await exec.execute(request);
     expect(result.stages[0]?.status).toBe('failed');
     expect(result.stages[0]?.detail).toContain("Cannot find module 'knex'");
+  });
+
+  it('does not report success when the runner reports a timeout with a zero exit code', async () => {
+    const runner: SandboxRunner = {
+      run: () => Promise.resolve({ exitCode: 0, stdout: '', stderr: '', timedOut: true, durationMs: 5 }),
+    };
+    const exec = new RunExecutor({
+      tracer: new Tracer(),
+      policy: { authorize: () => ({ result: 'allow', reason: 'ok', at: 'now' }) },
+      eventLog: { append: () => Promise.resolve({ seq: 1, hash: 'h' }) },
+      effects: new InMemoryEffectLedger(),
+      runs: new InMemoryRunStore(),
+      handlers: { test: sandboxHandler(runner, { image: 'node:20', command: ['npm', 'test'] }) },
+      resolveProvenance: NO_PROVENANCE,
+    });
+    const result = await exec.execute(request);
+    expect(result.stages[0]?.status).toBe('unresolved');
+    expect(result.stages[0]?.detail).toMatch(/timed out/i);
   });
 });
