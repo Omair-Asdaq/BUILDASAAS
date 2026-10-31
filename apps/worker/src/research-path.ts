@@ -380,9 +380,9 @@ export function createResearchHandlers(
       return session.docs;
     }
     const actor = `research:${context.runId}`;
-    for (const source of session.sources) {
-      authorize(actor, 'web_fetch', `web:${new URL(source.url).host}`);
-    }
+    const projectId = typeof context.params.projectId === 'string' && context.params.projectId.trim() !== ''
+      ? context.params.projectId.trim()
+      : undefined;
     // The pipeline keeps only *that* a source failed; the reason is the finding, so it is recorded here.
     const reasons = new Map<string, string>();
     const recording: WebFetcher = {
@@ -400,6 +400,7 @@ export function createResearchHandlers(
     const pipeline = new ResearchPipeline({
       fetcher: recording,
       retries: 1,
+      beforeFetch: (url) => authorize(actor, 'web_fetch', `web:${new URL(url).host}`, projectId),
       ...(ports.now === undefined ? {} : { now: ports.now }),
     });
     const { docs, failures, deduped } = await pipeline.collect(session.sources);

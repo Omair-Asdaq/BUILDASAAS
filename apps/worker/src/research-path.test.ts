@@ -132,6 +132,51 @@ const allowWeb = new PolicyEngine({ allowedActions: ['web_fetch', 'model_call'] 
 const allowWebAndWrite = new PolicyEngine({ allowedActions: ['web_fetch', 'model_call', 'write'] });
 
 describe('the research path', () => {
+  it('stops fetching when a kill switch activates after the first source', async () => {
+    const sources = fetcher();
+    const policy = new PolicyEngine({ allowedActions: ['read', 'web_fetch'],
+      liveKillSwitches: () => sources.asked.length === 0 ? [] :
+        [{ enabled: true, scope: 'global', scopeRef: null, reason: 'fixture switch' }] });
+    const handlers = createResearchHandlers({ maxSources: 12 }, { fetcher: sources, model: model(), policy });
+    const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(),
+      effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
+    const result = await executor.execute({ runId: 'switch-research-fetch', actor: 'operator', kind: 'research',
+      stages: [{ key: 'collect', action: 'read', resource: 'research:collect', params }] });
+    expect({ fetched: sources.asked.length, status: result.stages[0]?.status }).toEqual({ fetched: 1, status: 'failed' });
+    expect(result.stages[0]?.detail).toMatch(/policy deny.*web_fetch.*fixture switch/);
+  });
+
+  it('does not retry a failed fetch after a kill switch activates', async () => {
+    let calls = 0;
+    const policy = new PolicyEngine({ allowedActions: ['read', 'web_fetch'],
+      liveKillSwitches: () => calls === 0 ? [] :
+        [{ enabled: true, scope: 'global', scopeRef: null, reason: 'fixture switch' }] });
+    const flaky: WebFetcher = { fetch: () => {
+      calls++;
+      return Promise.resolve({ ok: false, status: 500, contentType: '', body: 'fixture failure' });
+    } };
+    const handlers = createResearchHandlers({ maxSources: 12 }, { fetcher: flaky, model: model(), policy });
+    const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(),
+      effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
+    const result = await executor.execute({ runId: 'switch-research-fetch-retry', actor: 'operator', kind: 'research',
+      stages: [{ key: 'collect', action: 'read', resource: 'research:collect', params }] });
+    expect({ calls, status: result.stages[0]?.status }).toEqual({ calls: 1, status: 'failed' });
+    expect(result.stages[0]?.detail).toMatch(/policy deny.*web_fetch.*fixture switch/);
+  });
+
+  it('applies a supplied project kill switch before fetching sources', async () => {
+    const sources = fetcher();
+    const policy = new PolicyEngine({ allowedActions: ['read', 'web_fetch'],
+      liveKillSwitches: () => [{ enabled: true, scope: 'product', scopeRef: 'project-blocked', reason: 'fixture switch' }] });
+    const handlers = createResearchHandlers({ maxSources: 12 }, { fetcher: sources, model: model(), policy });
+    const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(),
+      effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
+    const result = await executor.execute({ runId: 'project-blocked-fetch', actor: 'operator', kind: 'research',
+      stages: [{ key: 'collect', action: 'read', resource: 'research:collect', params: { ...params, projectId: 'project-blocked' } }] });
+    expect({ fetched: sources.asked.length, status: result.stages[0]?.status }).toEqual({ fetched: 0, status: 'failed' });
+    expect(result.stages[0]?.detail).toMatch(/policy deny.*web_fetch.*fixture switch/);
+  });
+
   it('runs scope → collect → normalize → score and names a source for every ranked problem', async () => {
     const handlers = createResearchHandlers(
       { maxSources: 12 },

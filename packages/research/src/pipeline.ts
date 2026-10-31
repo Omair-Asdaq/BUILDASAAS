@@ -40,6 +40,8 @@ export interface ResearchDeps {
   rubric?: Rubric;
   retries?: number;
   clusterThreshold?: number;
+  /** Trusted caller's per-attempt authorization; rejection must abort, not be retried. */
+  beforeFetch?: (url: string) => void | Promise<void>;
 }
 
 /** Phase 1 pipeline: plan → sources → collect → normalize → problems → signals → opportunities → evidence. */
@@ -249,6 +251,7 @@ export class ResearchPipeline {
 
   private async fetchWithRetry(source: Source): Promise<string | null> {
     for (let attempt = 0; attempt <= this.retries; attempt += 1) {
+      await this.deps.beforeFetch?.(source.url);
       try {
         const result = await this.deps.fetcher.fetch(source.url);
         if (result.ok) {
