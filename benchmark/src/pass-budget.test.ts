@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { afterAll, describe, expect, it } from 'vitest';
 
-import { addToPassLedger, passPreflight, readPassLedger, writePassLedger } from './pass-budget.js';
+import { addToPassLedger, assertKnownPassUsage, passPreflight, readPassLedger, recordLivePassRun, writePassLedger } from './pass-budget.js';
 
 const dirs: string[] = [];
 
@@ -150,11 +150,48 @@ describe('the pass ledger', () => {
 
   it('adds a run to the ledger as it stands, so the runs of another invocation are kept', () => {
     const path = join(tempDir('pass-'), 'live-pass.json');
-    expect(addToPassLedger(path, 0.25, 1)).toEqual({ spentUsd: 0.25, runs: 1 });
+    expect(addToPassLedger(path, 0.25, 1)).toEqual({ spentUsd: 0.25, runs: 1, unknownUsage: false });
     // Another invocation records its run in between: it is on the file, so it is not lost.
-    writePassLedger(path, { spentUsd: 0.75, runs: 2 });
-    expect(addToPassLedger(path, 0.5, 1)).toEqual({ spentUsd: 1.25, runs: 3 });
-    expect(readPassLedger(path)).toEqual({ spentUsd: 1.25, runs: 3 });
+    writePassLedger(path, { spentUsd: 0.75, runs: 2, unknownUsage: false });
+    expect(addToPassLedger(path, 0.5, 1)).toEqual({ spentUsd: 1.25, runs: 3, unknownUsage: false });
+    expect(readPassLedger(path)).toEqual({ spentUsd: 1.25, runs: 3, unknownUsage: false });
+  });
+
+  it('persists unknown usage so a later invocation cannot treat the subtotal as a complete cost', () => {
+    const path = join(tempDir('pass-'), 'live-pass.json');
+    addToPassLedger(path, 0.1, 1, true);
+    expect(readPassLedger(path)).toMatchObject({ spentUsd: 0.1, runs: 1, unknownUsage: true });
+    addToPassLedger(path, 0.2, 1);
+    expect(readPassLedger(path)).toMatchObject({ runs: 2, unknownUsage: true });
+    expect(readPassLedger(path).spentUsd).toBeCloseTo(0.3);
+    expect(() => assertKnownPassUsage(readPassLedger(path))).toThrow(/unknown provider usage/);
+  });
+
+  it('refuses an invalid uncertainty marker', () => {
+    const path = join(tempDir('pass-'), 'live-pass.json');
+    writeFileSync(path, JSON.stringify({ spentUsd: 0, runs: 1, unknownUsage: 'false' }), 'utf8');
+    expect(() => readPassLedger(path)).toThrow(/invalid.*ledger/i);
+  });
+
+  it('does not infer complete usage from a nonempty legacy ledger', () => {
+    const path = join(tempDir('pass-'), 'live-pass.json');
+    writePassLedger(path, { spentUsd: 0.1, runs: 1 });
+    expect(() => assertKnownPassUsage(readPassLedger(path))).toThrow(/unknown provider usage/);
+    expect(addToPassLedger(path, 0.2, 1).unknownUsage).toBe(true);
+  });
+
+  it.each([undefined, [{ provider: 'fake' }]])('records incomplete live usage before refusing another run: %s', (unknownUsage) => {
+    const path = join(tempDir('pass-'), 'live-pass.json');
+    expect(() => recordLivePassRun(path, { costUsd: 0.02, ...(unknownUsage === undefined ? {} : { unknownUsage }) }))
+      .toThrow(/unknown provider usage/);
+    expect(readPassLedger(path)).toMatchObject({ spentUsd: 0.02, runs: 1, unknownUsage: true });
+    expect(() => assertKnownPassUsage(readPassLedger(path))).toThrow(/unknown provider usage/);
+  });
+
+  it('records a known-usage live run without blocking the pass', () => {
+    const path = join(tempDir('pass-'), 'live-pass.json');
+    recordLivePassRun(path, { costUsd: 0.02, unknownUsage: [] });
+    expect(() => assertKnownPassUsage(readPassLedger(path))).not.toThrow();
   });
 
   it('refuses a corrupt ledger instead of resetting recorded spend', () => {

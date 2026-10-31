@@ -19,6 +19,8 @@ export interface PassLedger {
   spentUsd: number;
   /** Runs recorded so far. Reported, never used to bound anything on its own. */
   runs: number;
+  /** At least one recorded attempt has unknown provider usage; `spentUsd` is only a subtotal. */
+  unknownUsage?: boolean;
 }
 
 const EMPTY_PASS: PassLedger = { spentUsd: 0, runs: 0 };
@@ -51,12 +53,21 @@ export function readPassLedger(path: string): PassLedger {
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error(`invalid pass ledger at ${path}`);
   }
-  const record = parsed as { spentUsd?: unknown; runs?: unknown };
+  const record = parsed as { spentUsd?: unknown; runs?: unknown; unknownUsage?: unknown };
   if (typeof record.spentUsd !== 'number' || !Number.isFinite(record.spentUsd) || record.spentUsd < 0 ||
-      typeof record.runs !== 'number' || !Number.isSafeInteger(record.runs) || record.runs < 0) {
+      typeof record.runs !== 'number' || !Number.isSafeInteger(record.runs) || record.runs < 0 ||
+      (record.unknownUsage !== undefined && typeof record.unknownUsage !== 'boolean')) {
     throw new Error(`invalid pass ledger at ${path}`);
   }
-  return { spentUsd: record.spentUsd, runs: record.runs };
+  return { spentUsd: record.spentUsd, runs: record.runs,
+    ...(record.unknownUsage === undefined ? {} : { unknownUsage: record.unknownUsage }) };
+}
+
+/** Refuse to start another pass when an earlier recorded attempt has an unknown charge. */
+export function assertKnownPassUsage(ledger: PassLedger): void {
+  if (ledger.unknownUsage === true || (ledger.runs > 0 && ledger.unknownUsage === undefined)) {
+    throw new Error('live pass ledger contains unknown provider usage; reconcile before further live calls');
+  }
 }
 
 export function writePassLedger(path: string, ledger: PassLedger): void {
@@ -70,11 +81,18 @@ export function writePassLedger(path: string, ledger: PassLedger): void {
  * an intervening completed update is retained. Concurrent read-modify-write operations are not atomic;
  * do not run live passes concurrently.
  */
-export function addToPassLedger(path: string, spentUsd: number, runs: number): PassLedger {
+export function addToPassLedger(path: string, spentUsd: number, runs: number, unknownUsage = false): PassLedger {
   const current = readPassLedger(path);
-  const next = { spentUsd: current.spentUsd + spentUsd, runs: current.runs + runs };
+  const next = { spentUsd: current.spentUsd + spentUsd, runs: current.runs + runs,
+    unknownUsage: current.unknownUsage === true || unknownUsage || (current.runs > 0 && current.unknownUsage === undefined) };
   writePassLedger(path, next);
   return next;
+}
+
+/** Persist a live run before stopping subsequent runs when its provider usage is incomplete. */
+export function recordLivePassRun(path: string, usage: { costUsd: number; unknownUsage?: readonly unknown[] }): void {
+  const incomplete = usage.unknownUsage === undefined || usage.unknownUsage.length > 0;
+  assertKnownPassUsage(addToPassLedger(path, usage.costUsd, 1, incomplete));
 }
 
 export interface PassPreflightInput {

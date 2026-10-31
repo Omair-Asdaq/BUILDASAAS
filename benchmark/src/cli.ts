@@ -37,7 +37,7 @@ import {
 import { loadTasks } from './manifest.js';
 import { cleanOut, renderClean } from './housekeeping.js';
 import { lintCorpus, renderLint } from './lint.js';
-import { PASS_LEDGER_FILE, addToPassLedger, passPreflight, readPassLedger, writePassLedger } from './pass-budget.js';
+import { PASS_LEDGER_FILE, addToPassLedger, assertKnownPassUsage, passPreflight, readPassLedger, recordLivePassRun, writePassLedger } from './pass-budget.js';
 import { renderReport, writeReports } from './reporter.js';
 import { applyScore, runSplit } from './runner.js';
 import type { TaskRunRecord } from './types.js';
@@ -310,6 +310,7 @@ async function commandRun(root: string, flags: Map<string, string>): Promise<num
     const routeCap = requiredPositive(process.env, 'LIVE_BUDGET_CAP_USD');
     const passPath = join(root, '.out', PASS_LEDGER_FILE);
     const ledger = readPassLedger(passPath);
+    assertKnownPassUsage(ledger);
     const decision = passPreflight({
       tasks: selected.length,
       // One invocation runs exactly one configuration; the rest of the pass is carried by the
@@ -376,7 +377,7 @@ async function commandRun(root: string, flags: Map<string, string>): Promise<num
       // invocation reads it. A killed pass keeps earlier recorded runs, but concurrent invocations
       // can lose updates and a run that throws before recording can have unaccounted spend.
       if (ledgerPath !== undefined) {
-        addToPassLedger(ledgerPath, entry.efficiency.costUsd, 1);
+        recordLivePassRun(ledgerPath, entry.efficiency);
       }
     },
   });
@@ -424,6 +425,7 @@ async function commandCalibrate(root: string, flags: Map<string, string>): Promi
   const routeCap = requiredPositive(process.env, 'LIVE_BUDGET_CAP_USD');
   const passPath = join(root, '.out', PASS_LEDGER_FILE);
   const ledger = readPassLedger(passPath);
+  assertKnownPassUsage(ledger);
   const decision = passPreflight({
     tasks: tasks.length,
     configs: 1,
@@ -500,6 +502,7 @@ async function commandCapstone(root: string, flags: Map<string, string>): Promis
     const routeCap = requiredPositive(process.env, 'LIVE_BUDGET_CAP_USD');
     const passPath = join(root, '.out', PASS_LEDGER_FILE);
     const ledger = readPassLedger(passPath);
+    assertKnownPassUsage(ledger);
     const decision = passPreflight({
       tasks: CAPSTONE_SCENARIOS,
       configs: 1,
@@ -588,6 +591,7 @@ async function commandLearn(root: string, flags: Map<string, string>): Promise<n
   const routeCap = requiredPositive(process.env, 'LIVE_BUDGET_CAP_USD');
   const passPath = join(root, '.out', PASS_LEDGER_FILE);
   const ledger = readPassLedger(passPath);
+  assertKnownPassUsage(ledger);
   // A validation is one C run (two capped routes) and one draft (one more): three routes per candidate.
   const decision = passPreflight({
     tasks: maxCandidates,

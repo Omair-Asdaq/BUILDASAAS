@@ -10,6 +10,7 @@ import { syntheticExecutor } from './executors.js';
 import { record, writeTaskFixture, type TaskFixtureInput } from './fixtures.js';
 import { TestSplitNotAuthorisedError } from './freeze.js';
 import { loadTasks } from './manifest.js';
+import { readPassLedger, recordLivePassRun } from './pass-budget.js';
 import { computeSplit } from './split.js';
 import { TASK_SETS, type Task } from './types.js';
 
@@ -112,6 +113,25 @@ describe('the test split is guarded before anything runs', () => {
 });
 
 describe('a dev run', () => {
+  it('stops before the next task when the recorded run has unknown provider usage', async () => {
+    const tasks = corpus(FIXTURES);
+    const ledgerPath = join(roots[roots.length - 1] ?? tmpdir(), 'fixture-pass.json');
+    const execute = syntheticExecutor();
+    let calls = 0;
+    await expect(runSplit(options(tasks, {
+      repeats: 2,
+      executor: async (input) => {
+        calls++;
+        const result = await execute(input);
+        return { ...result, efficiency: { ...result.efficiency, unknownUsage: [{ provider: 'openai', model: 'fixture',
+          estimatedTokens: 100, estimatedUsd: 0.01, latencyMs: 1, promptVersion: null }] } };
+      },
+      onRecord: (entry) => recordLivePassRun(ledgerPath, entry.efficiency),
+    }))).rejects.toThrow(/unknown provider usage/);
+    expect(calls).toBe(1);
+    expect(readPassLedger(ledgerPath)).toMatchObject({ runs: 1, unknownUsage: true });
+  });
+
   it('runs only the dev tasks, and records which family produced and reviewed', async () => {
     const tasks = corpus(FIXTURES);
     const devIds = options(tasks).split.dev;
