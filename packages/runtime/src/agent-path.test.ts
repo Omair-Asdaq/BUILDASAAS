@@ -32,6 +32,10 @@ import type {
   WorkspacePort,
 } from './agent-path.js';
 import { StageOutcome } from './stage-outcome.js';
+import { InMemoryEffectLedger } from './effects.js';
+import { InMemoryEventSink, RunExecutor } from './executor.js';
+import { InMemoryRunStore } from './run-store.js';
+import { NO_PROVENANCE } from './types.js';
 import type { Span } from '@buildasaas/observability';
 
 /** Runs nothing, records everything: the coder/test boundary without a container. */
@@ -395,6 +399,33 @@ describe('a skip is not a pass', () => {
 });
 
 describe('the revision loop', () => {
+  it('does not report a successful run when a human approves a candidate that failed acceptance', async () => {
+    const approvals = new FakeApprovals('approved');
+    const path = buildAgentPath(base({
+      acceptance: new FakeAcceptance([[FAILED]]),
+      approvals,
+      config: { image: 'node:20', checks: [{ name: 'build', command: ['pnpm', 'build'] }], maxRevisions: 1 },
+    }));
+    const events = new InMemoryEventSink();
+    const executor = new RunExecutor({
+      tracer: new Tracer(),
+      policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec'] }),
+      eventLog: events,
+      handlers: path.handlers,
+      effects: new InMemoryEffectLedger(),
+      runs: new InMemoryRunStore(),
+      resolveProvenance: NO_PROVENANCE,
+    });
+    const result = await executor.execute({
+      runId: 'run-path', actor: 'operator', kind: 'build', stages: [...path.specs],
+    });
+    expect(result.status).not.toBe('succeeded');
+    expect(approvals.raised).toHaveLength(1);
+    expect(approvals.raised[0]?.evidence).toContain('acceptance:export failed: expected 2, got 3');
+    expect(events.events.some((event) => event.type === 'run.finished' &&
+      (event.payload as { status?: string }).status === 'succeeded')).toBe(false);
+  });
+
   it('reverts a rejected revision before the next attempt, and accepts the revision', async () => {
     const workspace = new FakeWorkspace();
     const coder = new FakeModel((prompt) =>
@@ -468,13 +499,13 @@ describe('the revision loop', () => {
     expect(approvals.raised).toHaveLength(1);
     expect(approvals.raised[0]?.gateKey).toBe('agent_path.revision_exhausted');
     expect(approvals.raised[0]?.operations[0]).toMatch(
-      /accept the last candidate of run run-path despite failing/,
+      /acknowledge that run run-path exhausted 2 revisions and needs manual follow-up/,
     );
     // The operator is shown what did not pass, not only that something did not.
     expect(approvals.raised[0]?.evidence).toContain('acceptance:export failed: expected 2, got 3');
   });
 
-  it('returns the candidate when a human accepts the handoff', async () => {
+  it('keeps the run unresolved when a human acknowledges the handoff', async () => {
     const approvals = new FakeApprovals('approved');
     const acceptance = new FakeAcceptance([[FAILED]]);
     const { handlers } = buildAgentPath(
@@ -490,17 +521,18 @@ describe('the revision loop', () => {
     );
     await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
 
-    const result = await handlers.code.run({
+    const error = await handlers.code.run({
       runId: 'run-path',
       stageKey: 'code',
       params: {},
       span: span(),
-    });
+    }).catch((caught: unknown) => caught);
 
-    expect(result.detail).toMatch(/a human accepted/);
+    expect((error as StageOutcome).outcome).toBe('unresolved');
+    expect((error as StageOutcome).message).toMatch(/operator acknowledged.*verification or review did not pass/);
   });
 
-  it('completes the full path when a human approves an exhausted handoff', async () => {
+  it('does not bypass failed tests and review after a human acknowledges the handoff', async () => {
     const approvals = new FakeApprovals('approved');
     const acceptance = new FakeAcceptance([[FAILED]]);
     const runner = new FakeRunner();
@@ -523,34 +555,55 @@ describe('the revision loop', () => {
       stageKey: 'code',
       params: {},
       span: span(),
-    });
-    expect(coded.detail).toMatch(/a human accepted the last candidate/);
+    }).catch((caught: unknown) => caught);
+    expect((coded as StageOutcome).outcome).toBe('unresolved');
 
     const checksBeforeFollowUp = runner.commands.length;
 
-    // The `test` stage must not re-run the checks (which the accepted candidate failed) and re-fail it:
-    // an approved candidate that could never complete would make the acceptance meaningless.
+    // Cached failed evidence remains authoritative; acknowledging it must not turn it into a pass.
     const tested = await handlers.test.run({
       runId: 'run-path',
       stageKey: 'test',
       params: {},
       span: span(),
-    });
+    }).catch((caught: unknown) => caught);
     expect(runner.commands.length).toBe(checksBeforeFollowUp);
-    expect(tested.detail).toMatch(/did not pass/);
+    expect((tested as StageOutcome).outcome).toBe('failed');
 
-    // The `review` stage must not ask the reviewer to reject what a human already accepted.
+    // Review must not accept a candidate whose required tests failed.
     const reviewed = await handlers.review.run({
       runId: 'run-path',
       stageKey: 'review',
       params: {},
       span: span(),
-    });
-    expect(reviewed.detail).toMatch(/a human accepted/);
+    }).catch((caught: unknown) => caught);
+    expect((reviewed as StageOutcome).outcome).toBe('failed');
   });
 });
 
 describe('review independence', () => {
+  it('does not ask a reviewer to accept a stage without passing test evidence', async () => {
+    const reviewer = new FakeModel(() => JSON.stringify({ accepted: true, findings: [] }));
+    const { handlers } = buildAgentPath(base({ reviewer: { family: 'family-b', tier: 'L', model: reviewer } }));
+    const error = await handlers.review
+      .run({ runId: 'run-path', stageKey: 'review', params: {}, span: span() })
+      .catch((caught: unknown) => caught);
+    expect((error as StageOutcome).outcome).toBe('failed');
+    expect(reviewer.prompts).toHaveLength(0);
+  });
+
+  it('does not accept a review of tests that ran without a code candidate', async () => {
+    const reviewer = new FakeModel(() => JSON.stringify({ accepted: true, findings: [] }));
+    const { handlers } = buildAgentPath(base({ reviewer: { family: 'family-b', tier: 'L', model: reviewer } }));
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+    await handlers.test.run({ runId: 'run-path', stageKey: 'test', params: {}, span: span() });
+    const error = await handlers.review
+      .run({ runId: 'run-path', stageKey: 'review', params: {}, span: span() })
+      .catch((caught: unknown) => caught);
+    expect((error as StageOutcome).outcome).toBe('failed');
+    expect(reviewer.prompts).toHaveLength(0);
+  });
+
   it('fails fast, without burning the revision budget, on a same-family reviewer', async () => {
     const approvals = new FakeApprovals('denied');
     const runner = new FakeRunner();
@@ -597,6 +650,9 @@ describe('review independence', () => {
         },
       }),
     );
+
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+    await handlers.test.run({ runId: 'run-path', stageKey: 'test', params: {}, span: span() });
 
     const error = await handlers.review
       .run({ runId: 'run-path', stageKey: 'review', params: {}, span: span() })

@@ -51,9 +51,9 @@ import {
  * The real agent path — plan → code → test → review — on the existing `StageHandler` seam, so the
  * executor is unchanged. Four things it refuses to fake:
  *
- * - **Trust is resolved, never declared.** A model's output, a workspace write and a command are all
- *   untrusted input, so every one of them is authorised by the policy engine *before* it happens; a
- *   denial stops the stage rather than being recorded beside it.
+ * - **Selected effects are checked before execution.** Workspace writes, sandbox commands and
+ *   configured install egress are policy-checked. Model completions do not have an independent
+ *   `model_call` policy check in this path; gateway controls and limits are separate.
  * - **A skip is not a pass.** The tester runs its checks and the acceptance leg and requires every one
  *   to have *passed*; a `skipped` check makes the stage not-passed and says so.
  * - **A reviewer must be independent.** The reviewer is a declared `family`, and a reviewer whose
@@ -976,13 +976,6 @@ interface Session {
   baseline: Map<string, string> | null;
   evidence: TestEvidence | null;
   verdict: ReviewVerdict | null;
-  /**
-   * A human accepted the last candidate at the revision bound. Once set, the `test` and `review`
-   * stages short-circuit on the accepted evidence/verdict instead of re-running: the candidate failed
-   * the checks by construction, so re-running them would re-fail a work product a human already
-   * accepted, and no run could ever complete.
-   */
-  accepted: boolean;
   /** The lessons memory served this run (rendered), `null` when none; absent until retrieved. */
   lessons?: string | null;
   /** What the QA specialist did this run; absent until it ran. */
@@ -2265,7 +2258,6 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         baseline: null,
         evidence: null,
         verdict: null,
-        accepted: false,
       };
       sessions.set(deps.runId, session);
       const files = await readCurrent();
@@ -2293,7 +2285,6 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         baseline: null,
         evidence: null,
         verdict: null,
-        accepted: false,
       };
       sessions.set(deps.runId, session);
 
@@ -2643,12 +2634,12 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         // way a refusal at the cap was.
         throw new StageOutcome('failed', `${budgetStop}; no candidate passed every check and the review`);
       }
-      // The operation names what approving actually does — accept the last candidate although it did
-      // not pass — never a summary that reads as the opposite (Lies-in-the-Loop). Declining leaves the
-      // run unresolved.
+      // An operator may acknowledge the handoff, but that does not make failed checks pass or turn a
+      // rejected review into an accepted result. The run remains unresolved pending follow-up.
       const operations = [
-        `accept the last candidate of run ${deps.runId} despite failing checks or review after ${String(maxRevisions)} revisions`,
+        `acknowledge that run ${deps.runId} exhausted ${String(maxRevisions)} revisions and needs manual follow-up`,
       ];
+      let acknowledged = false;
       if (deps.approvals !== undefined) {
         const raised = await deps.approvals.raise({
           runId: deps.runId,
@@ -2663,18 +2654,13 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
                   ...(session.verdict === null ? [] : [`review ${session.verdict.detail}`]),
                 ],
         });
-        if (raised.record.outcome === 'approved') {
-          // Record the acceptance on the session so the later stages short-circuit: the candidate
-          // failed the checks, so re-running them would re-fail work a human already accepted.
-          session.accepted = true;
-          return { detail: `revision bound reached; a human accepted the last candidate` };
-        }
+        acknowledged = raised.record.outcome === 'approved';
       }
       // Not `failed`: the work did not converge, and whether the last candidate is acceptable is a
       // decision nobody has made. Collapsing that into a failure would assert a verdict we lack.
       throw new StageOutcome(
         'unresolved',
-        `revision bound of ${String(maxRevisions)} exhausted; handed off as ${operations[0]}`,
+        `revision bound of ${String(maxRevisions)} exhausted; ${acknowledged ? 'operator acknowledged the handoff; ' : ''}required verification or review did not pass`,
       );
     },
   };
@@ -2682,16 +2668,6 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
   const testHandler: StageHandler = {
     async run(context) {
       const session = sessions.get(deps.runId);
-      if (session?.accepted === true) {
-        // A human accepted the candidate at the revision bound. Re-running the checks (which it failed)
-        // would re-fail an accepted candidate and no run could ever complete, so the accepted evidence
-        // is reported as-is.
-        const accepted = session.evidence;
-        context.span.setAttribute('agent_path.checks', accepted?.checks.length ?? 0);
-        return {
-          detail: accepted?.detail ?? 'a human accepted the candidate at the revision bound',
-        };
-      }
       // Reuse the evidence the `code` stage already recorded for this candidate: the checks were run
       // there, and re-executing the sandbox for a fact already known only doubles the time and the
       // sandbox authorizations.
@@ -2708,36 +2684,39 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
   };
 
   const reviewHandler: StageHandler = {
-    async run() {
+    run() {
       const session = sessions.get(deps.runId) ?? {
         plan: '',
         baseline: null,
         evidence: null,
         verdict: null,
-        accepted: false,
       };
       sessions.set(deps.runId, session);
-      if (session.accepted === true) {
-        // The candidate was accepted by a human; the reviewer must not be asked to re-fail it.
-        return {
-          detail: session.verdict?.detail ?? 'a human accepted the candidate at the revision bound',
-        };
-      }
       // Reuse the verdict the `code` stage already computed, rather than asking the reviewer twice.
       const evidence = session.evidence ?? {
         checks: [],
         passed: false,
         detail: 'no test evidence was recorded',
       };
-      const verdict = session.verdict ?? (await review(session, evidence));
-      session.verdict = verdict;
+      if (!evidence.passed) {
+        return Promise.reject(new StageOutcome('failed', `review requires passing verification: ${evidence.detail}`));
+      }
+      if (deps.coder.family === deps.reviewer.family) {
+        return Promise.reject(new StageOutcome('failed', `reviewer family '${deps.reviewer.family}' equals the coder's — not independent`));
+      }
+      // The code stage produces the candidate and its review together. Passing tests for an existing
+      // workspace alone cannot be promoted into a successful review of a nonexistent candidate.
+      if (session.baseline === null || session.verdict === null) {
+        return Promise.reject(new StageOutcome('failed', 'review requires a candidate reviewed by the code stage'));
+      }
+      const verdict = session.verdict;
       if (!verdict.independent) {
-        throw new StageOutcome('failed', verdict.detail);
+        return Promise.reject(new StageOutcome('failed', verdict.detail));
       }
       if (!verdict.accepted) {
-        throw new StageOutcome('failed', verdict.detail);
+        return Promise.reject(new StageOutcome('failed', verdict.detail));
       }
-      return { detail: verdict.detail };
+      return Promise.resolve({ detail: verdict.detail });
     },
   };
 

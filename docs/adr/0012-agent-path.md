@@ -40,7 +40,9 @@ up to `maxRevisions` revisions inside one invocation.
   nonsense while spending it.
 - **Exhaustion is `unresolved`, not `failed`, and it hands off.** A run that did not converge has not
   been shown to be wrong — only to be undecided — so the last candidate is raised through the approval
-  gate; a human acceptance ends the stage, and a denial (or no gate) declares `unresolved`.
+  gate. The original implementation allowed human acceptance to complete the stage even with failing
+  checks; the final audit changed this: an operator can acknowledge the handoff, but the run remains
+  `unresolved` until required verification and review actually pass.
 - **Rejected revisions become negative knowledge.** Each rejected attempt is recorded through the
   governor as a `failure` observation with an `FailureRecord`, so a failed approach is never retried
   blindly (Rule 8).
@@ -48,8 +50,9 @@ up to `maxRevisions` revisions inside one invocation.
   every later attempt restores to it first, so attempt *n+1* starts from the specification's state
   rather than from attempt *n*'s leftovers.
 
-`code` is declared **not** retry-safe, because it may already have written files; `plan`, `test` and
-`review` are retry-safe.
+The request template asks for retry-safe handling on `plan`, `test` and `review`, but an untrusted
+request cannot establish that property: the registered handler must independently attest to safety.
+The built-in path currently retains ambiguous claims instead of automatically releasing them.
 
 ## Consequences
 

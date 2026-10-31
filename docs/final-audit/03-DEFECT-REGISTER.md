@@ -1,5 +1,11 @@
 # Initial findings
 
+## FA-018 — BLOCKER: failed acceptance could be reported as a successful run
+
+**Confirmed and repaired for the agent path.** At `981a9f2`, the revision-exhaustion approval could mark a candidate accepted after a required acceptance case failed. The `test` and `review` handlers then short-circuited and `RunExecutor` recorded `succeeded`. A regression through the actual executor with fake model, sandbox, acceptance and approval ports failed before the fix: the final status was `succeeded` despite a failed acceptance case. A separate standalone `review` stage could also return success without passing test evidence, and a plan → test → review sequence could do so without any code candidate.
+
+Approval now acknowledges the exhausted handoff for manual investigation; it does not override failed verification or review, and the run remains `unresolved`. Test and review no longer short-circuit. Review requires passing recorded evidence and a candidate verdict produced by the code stage. The runtime regression suite passes, and an isolated PostgreSQL/Redis worker test confirms an acknowledged failed candidate is persisted `unresolved` without a successful test-stage event. That integration uses fake model, sandbox, acceptance and approval ports; it is not a live model or real approval-inbox test. **Residual:** the agent session is in memory, so after restart a missing candidate verdict fails closed rather than resuming; there is no automatic recovery workflow. Configured QA is currently advisory and its final-result reporting requires separate review. Commit reference: see Git history.
+
 ## FA-017 — HIGH: sandbox stage could report a timeout as successful
 
 **Confirmed with simulated runners; fixed in the inspected sandbox and agent paths.** The generic sandbox handler checked the exit code but not `timedOut`. The agent path made the same assumption in dependency installation, build checks, QA, and the worker's sandbox acceptance leg. At `24200ad`, a fake result with `timedOut: true` and `exitCode: 0` made a required build check pass and the code stage return `review accepted`; four runtime regressions and one acceptance regression failed before the correction. This result combination is representable by the runner interface; its occurrence with the real Docker runner has not been demonstrated.

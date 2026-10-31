@@ -77,7 +77,7 @@ describe.skipIf(!gate.enabled)('agent path <-> postgres + redis', () => {
     return dir;
   }
 
-  function fakeHandlers(base: string): Record<string, StageHandler> {
+  function fakeHandlers(base: string, failAcceptance = false): Record<string, StageHandler> {
     const config: AgentPathWorkerConfig = {
       root: base,
       image: 'node:20',
@@ -101,7 +101,12 @@ describe.skipIf(!gate.enabled)('agent path <-> postgres + redis', () => {
       },
       policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec'] }),
       runner: new FakeRunner(),
-      acceptance: () => new PassedAcceptance(),
+      acceptance: () => failAcceptance
+        ? { results: () => Promise.resolve([{ name: 'acceptance:export', status: 'failed' as const, detail: 'fixture failure' }]) }
+        : new PassedAcceptance(),
+      ...(failAcceptance
+        ? { approvals: { raise: () => Promise.resolve({ record: { outcome: 'approved' as const } }) } }
+        : {}),
     });
   }
 
@@ -172,6 +177,43 @@ describe.skipIf(!gate.enabled)('agent path <-> postgres + redis', () => {
       expect(existsSync(join(base, 'runs', runWorkspaceSegment(runId), 'workspace', 'src', 'app.ts'))).toBe(
         true,
       );
+    } finally {
+      await runEngine.close();
+      await withHandlers.close();
+    }
+  }, 60_000);
+
+  it('persists an unresolved run when an acknowledged candidate fails required acceptance', async () => {
+    const base = root();
+    const queue = `${QUEUE}-failed-acceptance`;
+    const withHandlers = await bootstrapWorker(
+      { ...process.env, POLICY_ALLOWED_ACTIONS: ALLOWED },
+      { queueName: queue, handlers: fakeHandlers(base, true) },
+    );
+    const runEngine = new BullMqEngine<RunRequest>(redisUrl, queue);
+    try {
+      const runId = `run-agent-failed-${Date.now()}`;
+      const request: RunRequest = {
+        runId,
+        actor: 'agent-path-test',
+        kind: 'build',
+        stages: STAGES.map((stage) => ({ ...stage, params: { spec: 'add a PDF export endpoint' } })),
+      };
+      const done = new Promise<void>((resolve, reject) => {
+        withHandlers.worker.once('completed', () => resolve());
+        withHandlers.worker.once('failed', (_job, error) => reject(error));
+      });
+      await withHandlers.runs.request({ runId, kind: request.kind, actor: request.actor });
+      await runEngine.start({ runId, request });
+      await done;
+
+      expect(await withHandlers.runs.statusOf(runId)).toBe('unresolved');
+      const events = await withHandlers.eventLog.readByRun(runId);
+      expect(events.some((event) => event.type === 'stage.unresolved')).toBe(true);
+      expect(events.some((event) => event.type === 'run.finished' &&
+        (event.payload as { status?: string }).status === 'succeeded')).toBe(false);
+      expect(events.some((event) => event.type === 'stage.succeeded' &&
+        (event.payload as { key?: string }).key === 'test')).toBe(false);
     } finally {
       await runEngine.close();
       await withHandlers.close();

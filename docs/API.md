@@ -43,6 +43,8 @@ revision loop that ran out of revisions, writes a pending `approval` row naming 
 API records. An approved deployment resumes the same blocked record; a denial fails the stage; no decision
 within `APPROVAL_TIMEOUT_MS` (default 15 minutes) closes the row as a system denial and leaves the stage
 `unresolved` — silence is never consent.
+For an exhausted agent-path revision loop, approval acknowledges the handoff for manual follow-up; it
+does not convert failed required checks or review into a successful run.
 
 Every mutation is appended to the hash-chained `event_log` as the operator (`approval.decided`,
 `kill_switch.set`, `alert.acked`), so the audit trail of a human decision is the same chain that records
