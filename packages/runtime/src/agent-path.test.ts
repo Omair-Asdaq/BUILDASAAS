@@ -328,6 +328,24 @@ describe('the repository rules a reviewer reads', () => {
 });
 
 describe('a skip is not a pass', () => {
+  it('does not pass a timed-out build check even when its exit code is zero', async () => {
+    const runner: SandboxRunner = {
+      run: () => Promise.resolve({ exitCode: 0, stdout: 'ok', stderr: '', timedOut: true, durationMs: 1 }),
+    };
+    const { handlers } = buildAgentPath(base({ runner }));
+    await expect(handlers.test.run({ runId: 'run-path', stageKey: 'test', params: {}, span: span() }))
+      .rejects.toMatchObject({ outcome: 'failed' });
+  });
+
+  it('does not accept generated code when a required build check timed out', async () => {
+    const runner: SandboxRunner = {
+      run: () => Promise.resolve({ exitCode: 0, stdout: 'ok', stderr: '', timedOut: true, durationMs: 1 }),
+    };
+    const { handlers } = buildAgentPath(base({ runner }));
+    await expect(handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() }))
+      .rejects.toMatchObject({ outcome: 'unresolved' });
+  });
+
   it('fails closed on a skipped acceptance case and never reports success', async () => {
     const acceptance = new FakeAcceptance([[SKIPPED]]);
     const { handlers } = buildAgentPath(base({ acceptance }));
@@ -852,6 +870,26 @@ describe('declared dependencies are installed, never written (registry-only egre
     return handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() });
   }
 
+  it('does not pass a timed-out install or continue to checks when the exit code is zero', async () => {
+    const workspace = new FakeWorkspace();
+    workspace.seed({ 'package.json': '{}' });
+    const commands: string[] = [];
+    const runner: SandboxRunner = {
+      run: (request) => {
+        commands.push(request.command[0] ?? '');
+        return Promise.resolve({ exitCode: 0, stdout: 'ok', stderr: '', timedOut: request.command[0] === 'npm', durationMs: 1 });
+      },
+    };
+    const { handlers } = buildAgentPath(base({
+      workspace, runner,
+      policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'egress'] }),
+      config: { image: 'node:22', checks: [{ name: 'build', command: ['node', '--test'] }], maxRevisions: 1, install: INSTALL },
+    }));
+    await expect(handlers.test.run({ runId: 'run-path', stageKey: 'test', params: {}, span: span() }))
+      .rejects.toMatchObject({ outcome: 'failed' });
+    expect(commands).toEqual(['npm']);
+  });
+
   it('installs before the checks, through the egress allowlist, and records what landed', async () => {
     const { runner, requests } = scriptedRunner(() => ({
       exitCode: 0,
@@ -1306,6 +1344,23 @@ describe('the QA specialist writes the tests first', () => {
     await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
     return handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() });
   }
+
+  it('reports a timed-out QA command as failed to the reviewer even when its exit code is zero', async () => {
+    const reviewer = reviewerModel();
+    const runner: SandboxRunner = {
+      run: (request) => Promise.resolve({
+        exitCode: 0, stdout: 'ok', stderr: '', timedOut: request.command[0] === 'qa-run', durationMs: 1,
+      }),
+    };
+    await code(base({
+      reviewer: { family: 'family-b', tier: 'L', model: reviewer },
+      runner,
+      config: { image: 'node:22', checks: [{ name: 'build', command: ['tsc'] }], maxRevisions: 1, qa: QA },
+    }));
+    const prompt = reviewer.prompts.find((entry) => entry.includes('Diff (')) ?? '';
+    expect(prompt).toContain("QA specialist's spec-derived tests (qa/spec.test.ts): failed");
+    expect(prompt).toContain('the QA tests timed out');
+  });
 
   it('writes the spec-derived tests before the baseline, and shows the coder their names, not the file', async () => {
     const workspace = new FakeWorkspace();

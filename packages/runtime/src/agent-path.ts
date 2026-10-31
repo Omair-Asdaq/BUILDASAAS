@@ -1692,7 +1692,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       ...(install.tmpMb === undefined ? {} : { limits: { tmpMb: install.tmpMb } }),
       timeoutMs: install.timeoutMs ?? DEFAULT_INSTALL_TIMEOUT_MS,
     });
-    if (result.exitCode === 0) {
+    if (!result.timedOut && result.exitCode === 0) {
       // The package manager's own summary ("added 1 package in 2s"), so the evidence says what landed.
       const summary = result.stdout
         .trim()
@@ -1751,7 +1751,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
           ? {}
           : { egressAllowlist: [...deps.config.egressAllowlist] }),
       });
-      if (result.exitCode === 0) {
+      if (!result.timedOut && result.exitCode === 0) {
         checks.push({ name: check.name, status: 'passed', detail: result.stdout.trim() || 'ok' });
       } else {
         checks.push({
@@ -1775,7 +1775,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       command: [...qa.command],
       ...(deps.config.workspacePath === undefined ? {} : { workspace: deps.config.workspacePath }),
     });
-    if (result.exitCode === 0) {
+    if (!result.timedOut && result.exitCode === 0) {
       return { ...evidence, qa: { name: 'qa', status: 'passed', detail: 'every QA test passed' } };
     }
     if (result.timedOut) {

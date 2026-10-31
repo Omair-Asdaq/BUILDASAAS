@@ -940,6 +940,16 @@ describe('the acceptance leg', () => {
     expect((await acceptance.results())[0]?.status).toBe('failed');
   });
 
+  it('reports a timeout as a failure even when the exit code is zero', async () => {
+    const runner: SandboxRunner = {
+      run: () => Promise.resolve({ exitCode: 0, stdout: 'ok', stderr: '', timedOut: true, durationMs: 1 }),
+    };
+    const acceptance = new SandboxAcceptance(
+      runner, 'node:20', [{ name: 'export', command: ['node', 'acceptance.mjs'] }], workspace,
+    );
+    expect((await acceptance.results())[0]).toMatchObject({ status: 'failed', detail: 'export timed out' });
+  });
+
   it('names the cause a test runner printed on stdout, not only the exit code', async () => {
     const runner: SandboxRunner = {
       run: () =>

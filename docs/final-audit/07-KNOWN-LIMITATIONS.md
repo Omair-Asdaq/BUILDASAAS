@@ -14,7 +14,7 @@ This is an evolving record, not a claim that all failure paths have been audited
 | Redis outage | **Not tested**; enqueue after intent has a known failure window. |
 | Sandbox startup failure | **Not tested** end to end. |
 | Sandbox command timeout | **Executed and passed** in Docker for one controlled timeout; cleanup failure was simulated. Daemon failure and startup races remain open. |
-| Verification failure | **Not tested** end to end in this audit. |
+| Verification failure | **Partially simulated**: a timed-out required check cannot pass in agent-path tests; explicit human acceptance and the advisory QA/reviewer behavior require further review. Full live failure path not tested. |
 | Cancellation | **Not tested**; no complete cancellation path has been established. |
 | Approval denial | **Not tested** end to end in this audit. |
 | Missing approval | **Not tested** end to end in this audit. |

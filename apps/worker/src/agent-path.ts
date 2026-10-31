@@ -747,7 +747,7 @@ export class SandboxAcceptance implements AcceptancePort {
           : { egressAllowlist: [...this.egressAllowlist] }),
       });
       results.push(
-        result.exitCode === 0
+        !result.timedOut && result.exitCode === 0
           ? {
               name: `acceptance:${check.name}`,
               status: 'passed',
