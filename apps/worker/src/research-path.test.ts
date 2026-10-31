@@ -127,8 +127,8 @@ function context(
   };
 }
 
-const allowWeb = new PolicyEngine({ allowedActions: ['web_fetch'] });
-const allowWebAndWrite = new PolicyEngine({ allowedActions: ['web_fetch', 'write'] });
+const allowWeb = new PolicyEngine({ allowedActions: ['web_fetch', 'model_call'] });
+const allowWebAndWrite = new PolicyEngine({ allowedActions: ['web_fetch', 'model_call', 'write'] });
 
 describe('the research path', () => {
   it('runs scope → collect → normalize → score and names a source for every ranked problem', async () => {
@@ -204,7 +204,7 @@ describe('the research path', () => {
 
   it('does not write research findings when the policy permits reads and web access but denies writes', async () => {
     const observed: Observation[] = [];
-    const policy = new PolicyEngine({ allowedActions: ['read', 'web_fetch'] });
+    const policy = new PolicyEngine({ allowedActions: ['read', 'web_fetch', 'model_call'] });
     const handlers = createResearchHandlers(
       { maxSources: 12 },
       {
@@ -234,6 +234,71 @@ describe('the research path', () => {
     expect(result.stages[0]?.detail).toContain('policy deny');
   });
 
+  it('does not call the research model when model_call is not authorized', async () => {
+    const policy = new PolicyEngine({ allowedActions: ['read', 'web_fetch'] });
+    const base = model();
+    let modelCalls = 0;
+    const tracked: ExtractionModel = { complete: (input) => { modelCalls++; return base.complete(input); } };
+    const handlers = createResearchHandlers({ maxSources: 12 }, { fetcher: fetcher(), model: tracked, policy });
+    const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(),
+      effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
+    const result = await executor.execute({ runId: 'deny-research-model', actor: 'operator', kind: 'research',
+      stages: [{ key: 'normalize', action: 'read', resource: 'model:extractor', params }] });
+    expect({ modelCalls, status: result.stages[0]?.status }).toEqual({ modelCalls: 0, status: 'failed' });
+    expect(result.stages[0]?.detail).toMatch(/policy deny.*model_call/);
+  });
+
+  it('rechecks model policy between extraction calls', async () => {
+    let modelCalls = 0;
+    const basePolicy = new PolicyEngine({ allowedActions: ['read', 'web_fetch', 'model_call'] });
+    const policy = { authorize: (request: Parameters<PolicyEngine['authorize']>[0]) =>
+      request.action === 'model_call' && modelCalls > 0
+        ? { result: 'deny' as const, reason: 'fixture switch', at: new Date().toISOString() }
+        : basePolicy.authorize(request) };
+    const base = model();
+    const tracked: ExtractionModel = { complete: (input) => { modelCalls++; return base.complete(input); } };
+    const handlers = createResearchHandlers({ maxSources: 12 }, { fetcher: fetcher(), model: tracked, policy });
+    const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(),
+      effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
+    const result = await executor.execute({ runId: 'switch-research-model', actor: 'operator', kind: 'research',
+      stages: [{ key: 'normalize', action: 'read', resource: 'model:extractor', params }] });
+    expect({ modelCalls, status: result.stages[0]?.status }).toEqual({ modelCalls: 1, status: 'failed' });
+    expect(result.stages[0]?.detail).toMatch(/policy deny.*model_call.*fixture switch/);
+  });
+
+  it('does not call a model while the requested project kill switch is active', async () => {
+    const policy = new PolicyEngine({ allowedActions: ['read', 'web_fetch', 'model_call'],
+      liveKillSwitches: () => [{ enabled: true, scope: 'product', scopeRef: 'project-blocked', reason: 'fixture switch' }] });
+    const base = model();
+    let modelCalls = 0;
+    const tracked: ExtractionModel = { complete: (input) => { modelCalls++; return base.complete(input); } };
+    const handlers = createResearchHandlers({ maxSources: 12 }, { fetcher: fetcher(), model: tracked, policy });
+    const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(),
+      effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
+    const result = await executor.execute({ runId: 'project-blocked-model', actor: 'operator', kind: 'research',
+      stages: [{ key: 'normalize', action: 'read', resource: 'model:extractor', params: { ...params, projectId: 'project-blocked' } }] });
+    expect({ modelCalls, status: result.stages[0]?.status }).toEqual({ modelCalls: 0, status: 'failed' });
+    expect(result.stages[0]?.detail).toContain('fixture switch');
+  });
+
+  it('does not call a model when its internal authorization requires approval', async () => {
+    let modelCalls = 0;
+    const allow = new PolicyEngine({ allowedActions: ['read', 'web_fetch'] });
+    const policy = { authorize: (request: Parameters<PolicyEngine['authorize']>[0]) =>
+      request.action === 'model_call'
+        ? { result: 'require_approval' as const, reason: 'fixture hold', at: new Date().toISOString() }
+        : allow.authorize(request) };
+    const base = model();
+    const tracked: ExtractionModel = { complete: (input) => { modelCalls++; return base.complete(input); } };
+    const handlers = createResearchHandlers({ maxSources: 12 }, { fetcher: fetcher(), model: tracked, policy });
+    const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(),
+      effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
+    const result = await executor.execute({ runId: 'held-research-model', actor: 'operator', kind: 'research',
+      stages: [{ key: 'normalize', action: 'read', resource: 'model:extractor', params }] });
+    expect({ modelCalls, status: result.stages[0]?.status }).toEqual({ modelCalls: 0, status: 'failed' });
+    expect(result.stages[0]?.detail).toMatch(/policy require_approval.*model_call/);
+  });
+
   it('does not write while a knowledge operation requires approval', async () => {
     const observed: Observation[] = [];
     const policy = {
@@ -255,7 +320,7 @@ describe('the research path', () => {
   it('rechecks policy for each finding and stops when the project kill switch is enabled', async () => {
     const observed: Observation[] = [];
     const policy = new PolicyEngine({
-      allowedActions: ['web_fetch', 'write'],
+      allowedActions: ['web_fetch', 'model_call', 'write'],
       liveKillSwitches: () => observed.length === 0 ? [] : [{
         enabled: true, scope: 'product', scopeRef: 'p-1', reason: 'stop fixture writes',
       }],
@@ -436,6 +501,30 @@ describe('a build scope drafted from the research (Phase 4)', () => {
   const specify = (handlers: ReturnType<typeof createResearchHandlers>, runId: string) =>
     handlers[RESEARCH_SPEC_STAGE].run(context(runId, RESEARCH_SPEC_STAGE));
 
+  it.each([
+    { key: 'score', action: 'read', resource: 'research:score', allowedCalls: 2 },
+    { key: 'specify', action: 'generate', resource: 'research:specification', allowedCalls: 3 },
+  ])('does not bypass model policy during $key or substitute a fallback', async (stage) => {
+    let modelCalls = 0;
+    const basePolicy = new PolicyEngine({ allowedActions: ['read', 'generate', 'web_fetch', 'model_call'] });
+    const policy = { authorize: (request: Parameters<PolicyEngine['authorize']>[0]) =>
+      request.action === 'model_call' && modelCalls >= stage.allowedCalls
+        ? { result: 'deny' as const, reason: 'fixture switch', at: new Date().toISOString() }
+        : basePolicy.authorize(request) };
+    const base = drafting(draft);
+    const tracked: ExtractionModel = { complete: (input) => { modelCalls++; return base.complete(input); } };
+    const { calls, builds } = queue();
+    const handlers = createResearchHandlers({ maxSources: 12 },
+      { fetcher: fetcher(), model: tracked, policy, approvals: inbox('approved'), builds });
+    const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(),
+      effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
+    const result = await executor.execute({ runId: `stop-research-${stage.key}`, actor: 'operator', kind: 'research',
+      stages: [{ key: stage.key, action: stage.action, resource: stage.resource, params }] });
+    expect({ modelCalls, status: result.stages[0]?.status, builds: calls.length })
+      .toEqual({ modelCalls: stage.allowedCalls, status: 'failed', builds: 0 });
+    expect(result.stages[0]?.detail).toMatch(/policy deny.*model_call.*fixture switch/);
+  });
+
   it('drafts a brief whose every requirement cites the research, and adopts it only when approved', async () => {
     const approvals = inbox('approved');
     const handlers = createResearchHandlers(
@@ -522,7 +611,7 @@ describe('a build scope drafted from the research (Phase 4)', () => {
   });
 
   it('allows the correctly described specification when policy permits it', async () => {
-    const policy = new PolicyEngine({ allowedActions: ['generate', 'web_fetch'] });
+    const policy = new PolicyEngine({ allowedActions: ['generate', 'web_fetch', 'model_call'] });
     const { calls, builds } = queue();
     const handlers = createResearchHandlers(
       { maxSources: 12 },

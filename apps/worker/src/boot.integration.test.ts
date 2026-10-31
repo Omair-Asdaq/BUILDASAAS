@@ -40,7 +40,7 @@ describe.skipIf(!gate.enabled)('worker bootstrap <-> postgres + redis', () => {
       { maxSources: 1 },
       {
         policy: new PolicyEngine({ allowedActions: ['web_fetch'] }),
-        fetcher: { fetch: () => { sensitiveEffects.push('web'); return Promise.resolve({ ok: false, status: 0, contentType: '', body: '' }); } },
+        fetcher: { fetch: () => { sensitiveEffects.push('web'); return Promise.resolve({ ok: true, status: 200, contentType: 'text/plain', body: 'Fixture text for research.' }); } },
         model: { complete: () => { sensitiveEffects.push('model'); return Promise.resolve({ text: '{}' }); } },
       },
     ),
@@ -162,5 +162,26 @@ describe.skipIf(!gate.enabled)('worker bootstrap <-> postgres + redis', () => {
     const events = await runtime.eventLog.readByRun(runId);
     expect(events.map((event) => event.type)).toContain('stage.denied');
     expect(events.map((event) => event.type)).not.toContain('stage.succeeded');
+  }, 30_000);
+
+  it('records a failed research run when model calls are not allowed', async () => {
+    const runId = `run-research-model-policy-${Date.now()}`;
+    const request: RunRequest = { runId, actor: 'boot-test', kind: 'research',
+      stages: [{ key: 'normalize', action: 'read', resource: 'model:extractor',
+        params: { goal: 'fixture', market: 'fixture', geography: ['EU'],
+          sources: [{ url: 'https://example.invalid/', category: 'community' }] } }] };
+    const done = new Promise<void>((resolve, reject) => {
+      runtime.worker.once('completed', () => resolve());
+      runtime.worker.once('failed', (_job, error) => reject(error));
+    });
+    await runtime.runs.request({ runId, kind: request.kind, actor: request.actor });
+    await engine.start({ runId, request });
+    await done;
+    expect(await runtime.runs.statusOf(runId)).toBe('failed');
+    expect(sensitiveEffects).toEqual(['web']);
+    const events = await runtime.eventLog.readByRun(runId);
+    expect(events.map((event) => event.type)).toContain('stage.failed');
+    expect(events.map((event) => event.type)).not.toContain('stage.succeeded');
+    expect(JSON.stringify(events)).toMatch(/policy deny.*model_call/);
   }, 30_000);
 });

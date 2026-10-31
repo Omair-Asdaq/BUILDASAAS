@@ -217,12 +217,12 @@ export function createResearchHandlers(
 ): Record<(typeof RESEARCH_STAGES)[number] | typeof RESEARCH_SPEC_STAGE, StageHandler> {
   const sessions = new Map<string, Session>();
 
-  const authorize = (actor: string, action: string, resource: string): void => {
+  const authorize = (actor: string, action: string, resource: string, productId?: string): void => {
     const decision = ports.policy.authorize({
       actor,
       action,
       resource,
-      context: { trustLabel: 'untrusted' },
+      context: { trustLabel: 'untrusted', ...(productId === undefined ? {} : { productId }) },
     });
     if (decision.result !== 'allow') {
       throw new StageOutcome(
@@ -231,6 +231,18 @@ export function createResearchHandlers(
       );
     }
   };
+
+  // Each completion is a separately authorized effect: extraction and clustering may make multiple
+  // calls, and a policy or kill switch can change between them.
+  const authorizedModel = (context: StageContext): ExtractionModel => ({
+    complete: (request) => {
+      const projectId = typeof context.params.projectId === 'string' && context.params.projectId.trim() !== ''
+        ? context.params.projectId.trim()
+        : undefined;
+      authorize(`research:${context.runId}`, 'model_call', 'model:research', projectId);
+      return ports.model.complete(request);
+    },
+  });
 
   /**
    * Records the top ranked problems as unverified discoveries, each with its quotes and URLs. A finding is
@@ -402,12 +414,13 @@ export function createResearchHandlers(
     const records: ResearchRecord[] = [];
     for (const doc of docs) {
       try {
-        const outcome = await extractWithModel(doc, ports.model);
+        const outcome = await extractWithModel(doc, authorizedModel(context));
         records.push(...outcome.records);
         session.extraction.unsupported += outcome.unsupported;
         session.extraction.malformed += outcome.malformed;
         session.extraction.truncated += outcome.truncated ? 1 : 0;
       } catch (error) {
+        if (error instanceof StageOutcome) throw error;
         session.extraction.failed.push(
           `${doc.url}: ${error instanceof Error ? error.message : String(error)}`,
         );
@@ -438,7 +451,7 @@ export function createResearchHandlers(
     let members: Record<string, ResearchRecord[]> = {};
     let grouping: string;
     try {
-      const clustered = await clusterComplaints(records, ports.model);
+      const clustered = await clusterComplaints(records, authorizedModel(context));
       problems = clustered.problems;
       members = clustered.members;
       grouping =
@@ -448,6 +461,7 @@ export function createResearchHandlers(
           : '') +
         '.';
     } catch (error) {
+      if (error instanceof StageOutcome) throw error;
       problems = pipeline.mineProblems(records);
       grouping = `Model grouping failed (${error instanceof Error ? error.message : String(error)}); fell back to word-count clustering, which can merge unrelated complaints.`;
     }
@@ -631,7 +645,7 @@ export function createResearchHandlers(
               problem: top.title,
               evidence: ranking.evidenceOf(top, 12),
             },
-            ports.model,
+            authorizedModel(context),
           );
         } catch (error) {
           throw new StageOutcome(
