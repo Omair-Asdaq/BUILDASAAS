@@ -134,7 +134,7 @@ function isRetryable(error: unknown): boolean {
 
 /** A call's worst-case cost against what its route may still spend. */
 export interface CallHeadroom {
-  /** The upper bound the gateway reserves for the call before it is made. */
+  /** The estimated cost the gateway reserves for the call before it is made. */
   worstCaseUsd: number;
   remainingUsd: number;
 }
@@ -156,11 +156,9 @@ export interface ModelGateway {
 const MAX_TOKENS_PER_CALL = 1_000_000;
 
 /**
- * Conservative prompt-token count for the pre-call reservation. ASCII is ~4 characters per token,
- * but non-ASCII text (CJK, emoji) is closer to one token per code point, so a flat `/4` under-counts
- * it and would under-reserve past what the call actually spends. ASCII is charged at 1/4 and every
- * other code point at a full token: the estimate may over-reserve ASCII, never under-reserve
- * non-ASCII (fail closed).
+ * Heuristic prompt-token count for the pre-call reservation. ASCII is estimated at four characters
+ * per token and other code points at one each. Actual tokenization, system messages and provider
+ * framing can differ, so this is not a hard upper bound on a provider's eventual usage.
  */
 function estimatePromptTokens(prompt: string): number {
   let ascii = 0;
@@ -203,7 +201,7 @@ export class DefaultModelGateway implements ModelGateway {
   private readonly span: CacheSpan | undefined;
   private embeddingSavedTokens = 0;
   private embeddingHits = 0;
-  /** Ledger/cache writes that failed after a paid completion (the result was still returned). */
+  /** Ledger/cache writes that failed without changing the provider outcome. */
   private bookkeepingFailures = 0;
   private embeddingMisses = 0;
 
@@ -315,8 +313,8 @@ export class DefaultModelGateway implements ModelGateway {
 
       // The reservation is taken per *attempt* inside `callTarget` (not once per target), so a
       // retry's own tokens are bounded too. `estimateTokens` uses the defaulted request, so the
-      // reservation bounds the call that is actually made: with a large `defaultMaxTokens` the raw
-      // request would reserve `maxTokens ?? 1024` and under-bound the very call it exists to stop.
+      // reservation uses the same requested output limit as the call: with a large `defaultMaxTokens`
+      // the raw request would otherwise reserve `maxTokens ?? 1024` while sending a larger limit.
       const estimate = estimateTokens(this.withDefaultMaxTokens(request));
 
       const outcome = await this.callTarget(request, target, adapter, estimate, embedding);
@@ -331,9 +329,10 @@ export class DefaultModelGateway implements ModelGateway {
 
   /**
    * One target, retried up to `retry.maxAttempts` on a 429 or 5xx with exponential backoff. Every
-   * attempt settles its own reservation: a success is charged at its real cost, a failure that still
-   * reported usage is charged for those tokens, and an attempt that never reached the provider
-   * returns its reservation. A malformed body is never retried — it is a failed step, not a flake.
+   * attempt settles its own reservation: a success is charged at its reported cost, a failure that
+   * reports usage is charged for those tokens, and a failure before invoking the adapter returns its
+   * reservation. When usage is unknown after invocation, the reservation remains held in this process.
+   * A malformed body is never retried — it is a failed step, not a flake.
    */
   private async callTarget(
     request: CompletionRequest,
@@ -352,14 +351,15 @@ export class DefaultModelGateway implements ModelGateway {
       // through to the next provider.
       this.budget?.reserve(estimate);
       let reservation: number | undefined;
+      let providerInvoked = false;
       let response: ProviderCompletionResponse;
       let latencyMs: number;
       try {
-        // The reservation is an upper bound taken before the call, so this route's cap can only be
-        // crossed by rounding. A route whose cost cannot be bounded at all is refused rather than
-        // called unpriced — an unbounded call is the runaway the cap exists to stop (Phase 3b).
+        // Reserve against configured prices before invoking the adapter. This is an estimate rather
+        // than a guarantee of the provider's final usage or bill. An unpriced provider is refused.
         const effective = this.withDefaultMaxTokens(request);
         reservation = this.reserveProviderCost(effective, target);
+        providerInvoked = true;
         response = await adapter.complete(this.toProviderRequest(effective, target.model));
         latencyMs = this.now() - started;
       } catch (error) {
@@ -394,15 +394,19 @@ export class DefaultModelGateway implements ModelGateway {
             costUsd,
             promptVersion: request.promptVersion ?? null,
           });
-        } else {
-          // The attempt did not spend: return its reservation rather than leave it to occupy a later
-          // call's headroom.
+        } else if (!providerInvoked) {
+          // A pre-call refusal cannot have reached the provider.
           this.budget?.release(estimate);
           if (reservation !== undefined) {
             this.providerCaps?.release(route, reservation);
           }
+        } else {
+          // No usage is not proof of no spend: the provider may have processed a request whose
+          // response was lost. Keep the reservation without presenting it as an actual charge.
+          this.recordUnknownUsage(target, estimate, reservation, failedLatencyMs, request.promptVersion ?? null);
         }
         reason = error instanceof Error ? error.message : 'unknown error';
+        if (reported === null && providerInvoked) reason += '; provider usage unknown; any configured reservation remains held';
         if (!isRetryable(error) || attempt === this.retry.maxAttempts) {
           break;
         }
@@ -499,14 +503,14 @@ export class DefaultModelGateway implements ModelGateway {
     return { ok: true, result };
   }
 
-  /** Runs a bookkeeping write whose failure must not discard a completion that is already paid for. */
+  /** Bookkeeping errors must not change the provider outcome. */
   private bestEffort(what: string, write: () => void): void {
     try {
       write();
     } catch (error) {
       this.bookkeepingFailures += 1;
       console.warn(
-        `model-gateway: ${what} failed after a paid completion: ${error instanceof Error ? error.message : String(error)}`,
+        `model-gateway: ${what} bookkeeping failed: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
   }
@@ -650,10 +654,9 @@ export class DefaultModelGateway implements ModelGateway {
    *   - the final event settles at the real usage (budget, cost cap, ledger, cache);
    *   - a provider error that reported usage is charged for it and recorded as failed, as in
    *     `callTarget`;
-   *   - an attempt that delivered text and then stopped (the caller broke off, or the stream failed)
-   *     is charged its full reservation and recorded — what it really cost is unknown, and
-   *     under-counting is what the budget and the caps exist to prevent;
-   *   - an attempt that delivered nothing and reported nothing returns its reservation.
+   *   - an invoked attempt without reported usage keeps its reservation, whether or not it emitted
+   *     text; this holds headroom without recording an estimate as actual provider usage;
+   *   - a refusal before the adapter is invoked returns its reservation.
    */
   private async *streamTarget(
     request: CompletionRequest,
@@ -666,7 +669,7 @@ export class DefaultModelGateway implements ModelGateway {
     this.budget?.reserve(estimate);
     let reservation: number | undefined;
     let settled = false;
-    let emitted = false;
+    let providerInvoked = false;
     let text = '';
     const unfinished = (reported: ProviderUsage | null): void => {
       if (settled) {
@@ -674,27 +677,23 @@ export class DefaultModelGateway implements ModelGateway {
       }
       settled = true;
       const latencyMs = this.now() - started;
-      if (reported === null && !emitted) {
-        this.budget?.release(estimate);
-        if (reservation !== undefined) {
-          this.providerCaps?.release(routeKey(target.provider, target.model), reservation);
+      if (reported === null) {
+        if (!providerInvoked) {
+          this.budget?.release(estimate);
+          if (reservation !== undefined) {
+            this.providerCaps?.release(routeKey(target.provider, target.model), reservation);
+          }
+        } else {
+          this.recordUnknownUsage(target, estimate, reservation, latencyMs, request.promptVersion ?? null);
         }
         return;
       }
-      const tokensIn = reported?.tokensIn ?? 0;
-      const tokensOut = reported?.tokensOut ?? estimate;
-      const costUsd =
-        reported === null && reservation !== undefined
-          ? reservation
-          : computeCost(
-              this.pricing,
-              target.provider,
-              target.model,
-              tokensIn,
-              tokensOut,
-              reported?.cachedTokensIn ?? 0,
-            );
-      this.budget?.reconcile(estimate, reported === null ? estimate : tokensIn + tokensOut);
+      const tokensIn = reported.tokensIn;
+      const tokensOut = reported.tokensOut;
+      const costUsd = computeCost(
+        this.pricing, target.provider, target.model, tokensIn, tokensOut, reported.cachedTokensIn ?? 0,
+      );
+      this.budget?.reconcile(estimate, tokensIn + tokensOut);
       this.reconcileProviderCost(target, reservation, costUsd);
       this.bestEffort('ledger.record', () => {
         this.ledger.record({
@@ -702,7 +701,7 @@ export class DefaultModelGateway implements ModelGateway {
           model: target.model,
           tokensIn,
           tokensOut,
-          reasoningTokens: reported?.reasoningTokens ?? null,
+          reasoningTokens: reported.reasoningTokens ?? null,
           cached: false,
           cacheKind: 'none',
           outcome: 'failed',
@@ -717,9 +716,9 @@ export class DefaultModelGateway implements ModelGateway {
     };
     try {
       reservation = this.reserveProviderCost(effective, target);
+      providerInvoked = true;
       for await (const event of adapter.stream(this.toProviderRequest(effective, target.model))) {
         if (event.type === 'text') {
-          emitted = true;
           text += event.text;
           yield event.text;
           continue;
@@ -754,9 +753,28 @@ export class DefaultModelGateway implements ModelGateway {
     }
   }
 
-  /** How many ledger/cache writes failed after a paid completion; the completions were still returned. */
+  /** How many best-effort ledger/cache writes failed without changing the provider outcome. */
   bookkeepingFailureCount(): number {
     return this.bookkeepingFailures;
+  }
+
+  private recordUnknownUsage(
+    target: RouteTarget,
+    estimatedTokens: number,
+    estimatedUsd: number | undefined,
+    latencyMs: number,
+    promptVersion: string | null,
+  ): void {
+    this.bestEffort('ledger.recordUnknown', () => {
+      this.ledger.recordUnknown?.({
+        provider: target.provider, model: target.model, estimatedTokens,
+        estimatedUsd: estimatedUsd ?? null, latencyMs, promptVersion,
+      });
+    });
+    console.warn(
+      `model-gateway: ${target.provider}/${target.model} ended without reported usage; ` +
+        'actual cost is unknown and any budget reservation remains held in this process',
+    );
   }
 
   cacheStats(): GatewayCacheStats {
@@ -801,7 +819,7 @@ export class DefaultModelGateway implements ModelGateway {
   }
 
   /**
-   * Reserves a route's upper-bound cost, or `undefined` when no cap is configured. The bound uses
+   * Reserves an estimated route cost, or `undefined` when no cap is configured. The calculation uses
    * the model's own price when it has one and the provider's most expensive known rate otherwise, so
    * an unknown model cannot slip past the cap at a computed cost of zero. A route with no pricing
    * entry at all cannot be bounded, so it is refused rather than called unpriced.
@@ -823,7 +841,7 @@ export class DefaultModelGateway implements ModelGateway {
   }
 
   /**
-   * Replaces a reservation with what the provider actually charged. An **unpriced** model computes a
+   * Replaces a reservation with the cost estimated from reported usage. An **unpriced** model computes a
    * cost of 0 (`computeCost` has no price to use), which would let a per-route cap never accumulate
    * spend and never trip — so for a model with no pricing entry the cap is settled at the reserved
    * upper bound instead. The ledger still records the computed cost, so "unmeasured" stays distinct

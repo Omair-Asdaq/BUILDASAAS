@@ -74,7 +74,7 @@ export function boundingPrice(
   );
 }
 
-/** The upper bound of a call's cost, in USD: every estimated token priced at the output rate. */
+/** The cost of the supplied token estimate at the higher configured rate; actual usage may differ. */
 export function upperBoundCost(price: ModelPrice, estimatedTokens: number): number {
   return (estimatedTokens / 1_000_000) * Math.max(price.inputPerMillion, price.outputPerMillion);
 }

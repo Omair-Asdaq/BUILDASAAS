@@ -24,9 +24,9 @@ export interface BudgetCheck {
  * ceiling, so a runaway loop stops before spending more (see
  * `docs/ARCHITECTURE-IMPROVEMENTS.md` §4.1).
  *
- * A reservation is held until the attempt it belongs to settles: `reconcile` releases it and charges
- * the real usage, `release` returns it untouched. Without `release` a failed attempt's reservation
- * was never taken back, so a retry had to fit *beside* the abandoned reservation (Phase L1).
+ * A reservation is held until the attempt it belongs to settles: `reconcile` releases it and records
+ * reported usage, `release` returns it untouched. A provider attempt with unknown usage may retain its
+ * reservation for the life of the process; it must not be mistaken for reported usage.
  */
 export class TokenBudget implements BudgetCheck {
   private reserved = 0;
@@ -66,11 +66,11 @@ export class TokenBudget implements BudgetCheck {
 
 /** Two-phase cost control, in USD, tracked **per route** (`provider|model`). */
 export interface ProviderCostBudget {
-  /** Refuse a call whose upper-bound cost would cross that route's cap. */
+  /** Refuse a call whose estimated reservation would cross that route's configured cap. */
   reserve(route: RouteKey, estimatedUsd: number): void;
   /** Drop a reservation for a call that did not reach the provider. */
   release(route: RouteKey, estimatedUsd: number): void;
-  /** Record what the provider actually charged. */
+  /** Record an estimated cost based on reported usage and configured prices. */
   reconcile(route: RouteKey, actualUsd: number): void;
   /** What the route may still spend, in USD, after what it spent and holds; `null` when it has no cap. */
   remainingUsd?(route: RouteKey): number | null;
@@ -83,8 +83,8 @@ export interface ProviderCostBudget {
  * provider's spend could mask a runaway on another model.
  *
  * A route with no configured cap is unbounded (the map is the whole policy). Like `TokenBudget`,
- * the reservation is an upper bound taken before the call, so a cap can only be crossed by rounding,
- * never by an unbounded call.
+ * the reservation is an estimate taken before the call. Token estimation, provider behavior and
+ * configured prices may differ from the eventual bill; this in-memory cap is not a billing guarantee.
  */
 export class ProviderCostCaps implements ProviderCostBudget {
   private readonly spent = new Map<RouteKey, number>();

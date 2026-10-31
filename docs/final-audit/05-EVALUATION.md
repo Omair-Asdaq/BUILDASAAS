@@ -1,6 +1,8 @@
 # Evaluation — preliminary audit
 
-No new live benchmark or ablation was run in this audit. The one successful addition demo is an engineering smoke test, not a comparative evaluation. The frozen test tasks must not be used for development or prompt tuning; do not open or copy hidden answers into model context.
+No new live benchmark or ablation was run in this audit. The successful addition demonstrations are engineering smoke tests, not a comparative evaluation. The frozen test tasks must not be used for development or prompt tuning; do not open or copy hidden answers into model context.
+
+**Current cost-accounting blocker:** the gateway can now retain in-memory reservations for attempts whose provider usage is unknown, but the benchmark's pass ledger and aggregate cost metrics do not yet incorporate those uncertain attempts. Recorded cost totals can therefore be lower than the unknown actual cost. Do not run or interpret a new live comparison as a complete cost evaluation until that reporting gap is resolved. See FA-024.
 
 ## Historical results, not current-branch claims
 

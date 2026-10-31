@@ -37,8 +37,20 @@ export function cachedFromKind(kind: CacheKind): boolean {
   return kind !== 'none';
 }
 
+/** A provider attempt whose actual usage and charge were not reported. Estimates are not invoices. */
+export interface UnknownUsageAttempt {
+  provider: ProviderId;
+  model: string;
+  estimatedTokens: number;
+  estimatedUsd: number | null;
+  latencyMs: number;
+  promptVersion: string | null;
+}
+
 export interface CostLedger {
   record(entry: ModelCallEntry): void;
+  /** Optional for external ledgers; the gateway also warns when usage is unknown. */
+  recordUnknown?(entry: UnknownUsageAttempt): void;
   hits(): number;
   misses(): number;
   hitRate(): number;
@@ -48,11 +60,17 @@ export interface CostLedger {
 
 export class InMemoryCostLedger implements CostLedger {
   readonly entries: ModelCallEntry[] = [];
+  readonly unknownUsage: UnknownUsageAttempt[] = [];
 
   record(entry: ModelCallEntry): void {
     this.entries.push(entry);
   }
 
+  recordUnknown(entry: UnknownUsageAttempt): void {
+    this.unknownUsage.push(entry);
+  }
+
+  /** Sum priced entries only; incomplete when `unknownUsage` is nonempty. */
   totalUsd(): number {
     return this.entries.reduce((sum, entry) => sum + entry.costUsd, 0);
   }

@@ -103,15 +103,14 @@ the ones a human looked at, so their history cannot show that the next request i
 
 ## 4. Budgets
 
-- Scopes: run, product, portfolio; each with `limit_amount`, currency, period.
-- Every `model_call`, sandbox, and infra cost writes a `budget_entry`.
-- Approaching a cap raises an alert; exceeding it blocks further spend and requests
-  approval. No agent can raise its own budget.
-- **At the gateway**, the cap is per **route** (`provider|model`) and is a hard ceiling taken as an
-  upper bound *before* the call: a reservation that would cross it refuses the call rather than
-  spending. Every attempt settles its own reservation, and an attempt that failed after the provider
-  answered is charged for the usage it reported — so a retry is never free. Reasoning tokens count as
-  output tokens. A malformed response is a failed step, never a retried one
+- Run/product/portfolio budget entries and alerts are design goals, not established for every cost.
+- **At the gateway**, a configured cap is per **route** (`provider|model`); an estimated reservation
+  that would cross it refuses the call. The estimate and configured prices are not a guaranteed
+  provider bill. Reported usage is priced; an invoked attempt with unknown usage keeps its reservation
+  in memory and is warned about. The default in-memory ledger records it separately, but custom ledgers
+  can omit the hook. Holds reset on process restart, and live benchmark totals do not yet incorporate
+  this uncertainty. Reasoning tokens count as output tokens.
+  A malformed response is a failed step, never a retried one
   (`docs/adr/0014-real-provider-gateway.md`).
 
 ## 5. Secrets

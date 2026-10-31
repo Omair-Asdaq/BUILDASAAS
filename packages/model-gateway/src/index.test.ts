@@ -676,6 +676,72 @@ describe('429/5xx retry with backoff (Phase L1)', () => {
     } };
   }
 
+  it('holds budget when a provider attempt fails after sending without reported usage', async () => {
+    let calls = 0;
+    const transport: Transport = () => { calls++; return Promise.reject(new Error('connection lost after send')); };
+    const request = { tier: 'M' as const, prompt: 'hold', maxTokens: 16 };
+    const estimate = estimateTokens(request);
+    const budget = new TokenBudget(estimate);
+    const caps = new ProviderCostCaps({ [GPT]: upperBoundCost(PRICING[0]!, estimate) });
+    const ledger = new InMemoryCostLedger();
+    const gateway = new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport }) },
+      routes: { M: [{ provider: 'openai', model: 'gpt-4.1' }] },
+      budget, providerCaps: caps, ledger, pricing: PRICING,
+    });
+    await expect(gateway.complete(request)).rejects.toThrow(/connection lost after send.*usage unknown/);
+    expect({ calls, reservedTokens: budget.reservedTokens, spentTokens: budget.spentTokens,
+      remainingUsd: caps.remainingUsd(GPT), spentUsd: caps.spentUsd(GPT), entries: ledger.entries.length })
+      .toEqual({ calls: 1, reservedTokens: estimate, spentTokens: 0, remainingUsd: 0, spentUsd: 0, entries: 0 });
+    expect(ledger.unknownUsage).toMatchObject([{ provider: 'openai', model: 'gpt-4.1', estimatedTokens: estimate }]);
+    await expect(gateway.complete(request)).rejects.toThrow(/token budget exceeded/);
+    expect(calls).toBe(1);
+  });
+
+  it('releases the token reservation when the cost cap refuses before invoking the provider', async () => {
+    let calls = 0;
+    const transport: Transport = () => { calls++; return Promise.reject(new Error('unexpected call')); };
+    const budget = new TokenBudget(100);
+    const caps = new ProviderCostCaps({ [GPT]: 0 });
+    const ledger = new InMemoryCostLedger();
+    const gateway = new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport }) },
+      routes: { M: [{ provider: 'openai', model: 'gpt-4.1' }] },
+      budget, providerCaps: caps, ledger, pricing: PRICING,
+    });
+    await expect(gateway.complete({ tier: 'M', prompt: 'hold', maxTokens: 16 })).rejects.toThrow(/cost cap exceeded/);
+    expect({ calls, reserved: budget.reservedTokens, unknown: ledger.unknownUsage.length })
+      .toEqual({ calls: 0, reserved: 0, unknown: 0 });
+  });
+
+  it('retains an unknown attempt separately when a later fallback succeeds', async () => {
+    const fallback = routeKey('openai', 'gpt-4.1-mini');
+    const transport: Transport = (_url, init) => {
+      const body = JSON.parse(init.body ?? '{}') as { model?: string };
+      return body.model === 'gpt-4.1'
+        ? Promise.reject(new Error('connection lost after send'))
+        : Promise.resolve(ok(10, 5));
+    };
+    const budget = new TokenBudget(100);
+    const caps = new ProviderCostCaps({ [GPT]: 1, [fallback]: 1 });
+    const ledger = new InMemoryCostLedger();
+    const gateway = new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport }) },
+      routes: { M: [{ provider: 'openai', model: 'gpt-4.1' }, { provider: 'openai', model: 'gpt-4.1-mini' }] },
+      budget, providerCaps: caps, ledger,
+      pricing: [...PRICING, { provider: 'openai', model: 'gpt-4.1-mini', inputPerMillion: 2, outputPerMillion: 8 }],
+    });
+    const result = await gateway.complete({ tier: 'M', prompt: 'hold', maxTokens: 16 });
+    expect(result.model).toBe('gpt-4.1-mini');
+    expect(budget.reservedTokens).toBe(17);
+    expect(budget.spentTokens).toBe(15);
+    expect(caps.remainingUsd(GPT)).toBeLessThan(1);
+    expect(caps.spentUsd(GPT)).toBe(0);
+    expect(ledger.unknownUsage).toMatchObject([{ provider: 'openai', model: 'gpt-4.1' }]);
+    expect(ledger.entries).toHaveLength(1);
+    expect(ledger.entries[0]).toMatchObject({ model: 'gpt-4.1-mini', outcome: 'succeeded' });
+  });
+
   it('retries a 429, charges both attempts, and records both in the ledger and the cap', async () => {
     const { sleeps, sleep } = background();
     const calls: number[] = [];

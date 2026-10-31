@@ -125,6 +125,50 @@ describe('gateway streaming', () => {
     return { gateway: instance, ledger };
   }
 
+  it('holds budget when a stream fails before text but after a provider attempt', async () => {
+    let calls = 0;
+    const budget = new TokenBudget(17);
+    const route = routeKey('openai', 'gpt-4.1');
+    const caps = new ProviderCostCaps({ [route]: 17 * 8 / 1_000_000 });
+    const ledger = new InMemoryCostLedger();
+    const instance = new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport: () => {
+        calls++;
+        return Promise.reject(new Error('connection lost after send'));
+      } }) },
+      routes: { M: [{ provider: 'openai', model: 'gpt-4.1' }] },
+      budget, providerCaps: caps, ledger,
+      pricing: [{ provider: 'openai', model: 'gpt-4.1', inputPerMillion: 2, outputPerMillion: 8 }],
+    });
+    await expect(collect(instance.stream({ tier: 'M', prompt: 'hold', maxTokens: 16 }))).rejects.toThrow(/connection lost/);
+    expect({ calls, reservedTokens: budget.reservedTokens, spentTokens: budget.spentTokens,
+      remainingUsd: caps.remainingUsd(route), spentUsd: caps.spentUsd(route), entries: ledger.entries.length })
+      .toEqual({ calls: 1, reservedTokens: 17, spentTokens: 0, remainingUsd: 0, spentUsd: 0, entries: 0 });
+    expect(ledger.unknownUsage).toMatchObject([{ provider: 'openai', model: 'gpt-4.1', estimatedTokens: 17 }]);
+    await expect(collect(instance.stream({ tier: 'M', prompt: 'hold', maxTokens: 16 }))).rejects.toThrow(/token budget exceeded/);
+    expect(calls).toBe(1);
+  });
+
+  it('releases the stream reservation if the cost cap refuses before the provider call', async () => {
+    let calls = 0;
+    const budget = new TokenBudget(100);
+    const route = routeKey('openai', 'gpt-4.1');
+    const caps = new ProviderCostCaps({ [route]: 0 });
+    const ledger = new InMemoryCostLedger();
+    const instance = new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport: () => {
+        calls++;
+        return Promise.reject(new Error('unexpected call'));
+      } }) },
+      routes: { M: [{ provider: 'openai', model: 'gpt-4.1' }] },
+      budget, providerCaps: caps, ledger,
+      pricing: [{ provider: 'openai', model: 'gpt-4.1', inputPerMillion: 2, outputPerMillion: 8 }],
+    });
+    await expect(collect(instance.stream({ tier: 'M', prompt: 'hold', maxTokens: 16 }))).rejects.toThrow(/cost cap exceeded/);
+    expect({ calls, reserved: budget.reservedTokens, unknown: ledger.unknownUsage.length })
+      .toEqual({ calls: 0, reserved: 0, unknown: 0 });
+  });
+
   it('yields Anthropic deltas as they arrive and settles from the final usage', async () => {
     const budget = new TokenBudget(1_000_000);
     const { gateway: g, ledger } = gateway(
@@ -189,7 +233,7 @@ describe('gateway streaming', () => {
     expect(seen).toEqual(['Hel']);
   });
 
-  it('charges and clears the reservation when the caller stops early', async () => {
+  it('holds the reservation without claiming actual usage when the caller stops early', async () => {
     const budget = new TokenBudget(1_000_000);
     const { gateway: g } = gateway(() => Promise.resolve(streamed(ANTHROPIC_EVENTS)), budget);
 
@@ -198,9 +242,8 @@ describe('gateway streaming', () => {
       break;
     }
 
-    expect(budget.reservedTokens).toBe(0);
-    // A stopped stream still cost tokens: it is charged, not released for free.
-    expect(budget.spentTokens).toBeGreaterThan(0);
+    expect(budget.reservedTokens).toBeGreaterThan(0);
+    expect(budget.spentTokens).toBe(0);
   });
 
   it('reports every provider when all fail before streaming', async () => {
@@ -263,7 +306,7 @@ describe('gateway streaming', () => {
     expect(budget.reservedTokens).toBe(0);
   });
 
-  it('settles the route cost cap when the caller stops early', async () => {
+  it('holds route headroom without recording an estimated charge as actual', async () => {
     const route = routeKey('anthropic', 'claude-sonnet-4-5');
     const caps = new ProviderCostCaps({ [route]: 100 });
     const { gateway: g, ledger } = gateway(
@@ -277,7 +320,9 @@ describe('gateway streaming', () => {
       break;
     }
 
-    expect(caps.spentUsd(route)).toBeGreaterThan(0);
-    expect(ledger.entries.at(-1)).toMatchObject({ provider: 'anthropic', outcome: 'failed' });
+    expect(caps.spentUsd(route)).toBe(0);
+    expect(caps.remainingUsd(route)).toBeLessThan(100);
+    expect(ledger.entries).toEqual([]);
+    expect(ledger.unknownUsage).toHaveLength(1);
   });
 });

@@ -128,14 +128,17 @@ producer output before acceptance. See `docs/AGENTS.md`.
 
 Provider-agnostic access with routing, fallback, caching, and cost accounting.
 Model tiers (`L` reasoning, `M` mid, `S` small) are resolved to concrete models per
-provider. Every call is budget-checked before dispatch and recorded after.
+provider. Calls are checked against configured in-process budgets. Unknown usage is warned about;
+the default in-memory ledger records it separately from priced usage, and reservations can remain held.
 
-The cost ceiling is **per route** (`provider|model`), so two models behind one provider keep separate
-headrooms, and the reservation is an upper bound taken before each attempt. A `429` or a `5xx` is
-retried a bounded number of times with exponential backoff, and every attempt settles its own
-reservation: a failure that still reported usage is charged and recorded, so a retry is never free. A
-malformed body is a failed step, never a retry. Reasoning tokens count as output tokens. Each role of
-the agent path gets its own gateway pointed at its own model, sharing one budget per run
+The configured cost cap is **per route** (`provider|model`), so two models behind one provider keep
+separate headrooms. Reservations are estimates, not a guarantee of the provider's eventual bill. A
+`429` or a `5xx` is retried a bounded number of times; a failure with reported usage is priced, while
+an invoked attempt with unknown usage keeps its reservation in memory. Custom ledgers may omit the
+unknown-attempt hook. Those holds do not survive a process restart, and benchmark totals do not yet
+include their uncertainty. A malformed body is a
+failed step, never a retry. Reasoning tokens count as output tokens. Each role of
+the agent path gets its own gateway pointed at its own model, sharing configured route caps
 (`docs/adr/0014-real-provider-gateway.md`).
 
 ### 4.4 Knowledge plane
