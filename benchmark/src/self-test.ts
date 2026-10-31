@@ -928,10 +928,16 @@ export async function runHarnessSelfTest(options: SelfTestOptions): Promise<Self
       `recorded $${reread.spentUsd.toFixed(2)} over ${String(reread.runs)} run(s): ${thirdInvocation.allowed ? 'allowed' : 'refused'}`,
     );
     writeFileSync(passLedgerPath, 'not json at all', 'utf8');
+    let corruptRefused = false;
+    try {
+      readPassLedger(passLedgerPath);
+    } catch {
+      corruptRefused = true;
+    }
     add(
-      'a corrupt pass ledger reads as an empty pass rather than as authorisation to spend',
-      readPassLedger(passLedgerPath).spentUsd === 0,
-      `spent $${String(readPassLedger(passLedgerPath).spentUsd)}`,
+      'a corrupt pass ledger is refused instead of resetting recorded spend',
+      corruptRefused,
+      corruptRefused ? 'read refused' : 'corrupt ledger accepted',
     );
 
     // 44-45. housekeeping: run output goes, the pass ledger stays — deleting it would silently reset the

@@ -1,17 +1,18 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 /**
  * A **pass**: the live runs an owner makes back to back across configurations and repeats. `LiveBudget`
- * bounds each route **per run**, so N runs can spend N × the cap and no single run's ceiling bounds the
- * experiment. This is the ceiling over the whole pass, and — the important part — it is enforced
- * *before* the first call, from a ledger that survives between invocations.
+ * estimates a limit for each route **per run**, so N runs can spend much more than one route's cap.
+ * The pass preflight compares estimated limits to a ledger before the first call. The ledger can be
+ * incomplete after crashes, unknown usage or concurrent updates, so it is not a billing guarantee.
  *
  * The worst case is `tasks × configs × repeats × routes-per-run × per-route cap`, the formula a reader can
  * check by hand. A run whose review is independent has **two** independently-capped routes (coder +
  * reviewer), so charging the cap once per run would understate its worst case by up to 2×; `routesPerRun`
- * is the number of capped routes a run of *this* configuration uses (1 for A/B, 2 for C). The per-route
- * cap remains the hard bound on any single route; this is the bound on the pass.
+ * is the number of capped routes a run of *this* configuration uses (1 for A/B, 2 for C). The route
+ * cap uses estimates and is not a guarantee of the provider's bill. Crashes and concurrent runs can
+ * also leave this ledger incomplete; this preflight is not a hard spending limit.
  */
 export interface PassLedger {
   /** USD this pass has already been *measured* to spend, summed over the runs recorded so far. */
@@ -30,30 +31,32 @@ const EMPTY_PASS: PassLedger = { spentUsd: 0, runs: 0 };
 export const PASS_LEDGER_FILE = 'live-pass.json';
 
 /**
- * The pass ledger, or an empty pass when there is none. A ledger that cannot be read is **not** a licence
- * to spend: it reads as an empty pass, and the ceiling still applies to this run's own worst case.
+ * The pass ledger, or an empty pass when there is none. An unreadable or malformed existing ledger
+ * must stop the run: replacing unknown previous spend with zero would permit additional spending.
  */
 export function readPassLedger(path: string): PassLedger {
-  if (!existsSync(path)) {
-    return { ...EMPTY_PASS };
+  let contents: string;
+  try {
+    contents = readFileSync(path, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { ...EMPTY_PASS };
+    throw new Error(`invalid or unreadable pass ledger at ${path}`);
   }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(readFileSync(path, 'utf8'));
+    parsed = JSON.parse(contents);
   } catch {
-    return { ...EMPTY_PASS };
+    throw new Error(`invalid pass ledger at ${path}`);
   }
-  if (parsed === null || typeof parsed !== 'object') {
-    return { ...EMPTY_PASS };
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`invalid pass ledger at ${path}`);
   }
   const record = parsed as { spentUsd?: unknown; runs?: unknown };
-  const spentUsd =
-    typeof record.spentUsd === 'number' && Number.isFinite(record.spentUsd) && record.spentUsd >= 0
-      ? record.spentUsd
-      : 0;
-  const runs =
-    typeof record.runs === 'number' && Number.isInteger(record.runs) && record.runs >= 0 ? record.runs : 0;
-  return { spentUsd, runs };
+  if (typeof record.spentUsd !== 'number' || !Number.isFinite(record.spentUsd) || record.spentUsd < 0 ||
+      typeof record.runs !== 'number' || !Number.isSafeInteger(record.runs) || record.runs < 0) {
+    throw new Error(`invalid pass ledger at ${path}`);
+  }
+  return { spentUsd: record.spentUsd, runs: record.runs };
 }
 
 export function writePassLedger(path: string, ledger: PassLedger): void {
@@ -64,8 +67,8 @@ export function writePassLedger(path: string, ledger: PassLedger): void {
 /**
  * Adds one run's measured spend to the ledger **as it stands now**, re-read rather than remembered. A
  * live run records each run as it lands, so a pass that is killed keeps every earlier run's spend, and
- * two invocations running at once (A and C side by side) both reach the ledger instead of the last one
- * to finish overwriting the other.
+ * an intervening completed update is retained. Concurrent read-modify-write operations are not atomic;
+ * do not run live passes concurrently.
  */
 export function addToPassLedger(path: string, spentUsd: number, runs: number): PassLedger {
   const current = readPassLedger(path);

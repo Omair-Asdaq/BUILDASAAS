@@ -373,9 +373,8 @@ async function commandRun(root: string, flags: Map<string, string>): Promise<num
     onRecord: (entry) => {
       appendFileSync(partialPath, `${JSON.stringify(entry)}\n`, 'utf8');
       // The ceiling is only real if what a run was *measured* to cost is on the ledger before the next
-      // invocation reads it. It is added per run, to the ledger as it stands, so a killed pass keeps
-      // its earlier runs and invocations running side by side keep each other's. `LiveBudget`'s
-      // per-route cap remains the bound on a run that throws mid-way, which records nothing here.
+      // invocation reads it. A killed pass keeps earlier recorded runs, but concurrent invocations
+      // can lose updates and a run that throws before recording can have unaccounted spend.
       if (ledgerPath !== undefined) {
         addToPassLedger(ledgerPath, entry.efficiency.costUsd, 1);
       }

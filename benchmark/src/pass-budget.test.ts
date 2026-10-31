@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -157,15 +157,21 @@ describe('the pass ledger', () => {
     expect(readPassLedger(path)).toEqual({ spentUsd: 1.25, runs: 3 });
   });
 
-  it('reads a corrupt ledger as an empty pass rather than trusting it', () => {
+  it('refuses a corrupt ledger instead of resetting recorded spend', () => {
     const path = join(tempDir('pass-'), 'live-pass.json');
     writeFileSync(path, '{ this is not json', 'utf8');
-    expect(readPassLedger(path)).toEqual({ spentUsd: 0, runs: 0 });
+    expect(() => readPassLedger(path)).toThrow(/invalid.*ledger/i);
+    expect(() => addToPassLedger(path, 0.1, 1)).toThrow(/invalid.*ledger/i);
+    expect(readFileSync(path, 'utf8')).toBe('{ this is not json');
   });
 
   it('refuses a nonsense spend rather than counting it', () => {
     const path = join(tempDir('pass-'), 'live-pass.json');
     writeFileSync(path, JSON.stringify({ spentUsd: -5, runs: 'many' }), 'utf8');
-    expect(readPassLedger(path)).toEqual({ spentUsd: 0, runs: 0 });
+    expect(() => readPassLedger(path)).toThrow(/invalid.*ledger/i);
+  });
+
+  it('refuses an existing unreadable ledger path', () => {
+    expect(() => readPassLedger(tempDir('pass-directory-'))).toThrow(/invalid.*ledger/i);
   });
 });
