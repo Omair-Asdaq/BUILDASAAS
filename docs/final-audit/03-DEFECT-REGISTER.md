@@ -1,5 +1,13 @@
 # Initial findings
 
+## FA-020 — HIGH: research specification generation could be authorized as a read
+
+**Confirmed and fixed for this handler.** At `3898a4e`, the executor selected the research `specify` handler by key while authorizing the caller's action and resource. In `apps/worker/src/research-path.test.ts:459`, a request labelled `read` succeeded even though policy allowed only `read` and `web_fetch`, not `generate`. With fake ports it made two source fetches, four model calls and one follow-up build submission after a fake operator approval. The scope-approval gate was not bypassed in this reproduction. No real web, model, build or deployment was invoked.
+
+The handler now declares its required `generate` action and `research:specification` resource in `apps/worker/src/research-path.ts:614`; the existing executor binding refuses a mismatch before the handler or an approval is invoked. The public research request template already uses these exact values. Tests cover forged action, forged resource, a missing executor-level approval and a correctly authorized request. A real worker with isolated PostgreSQL/Redis persisted a denied event for a forged request, with source and model ports simulated. See `PROGRESS.md` for commands. Confidence: high for this handler and the tested path. Commit reference: see Git history.
+
+**Residual:** research's other handlers, custom handlers, mesh dispatch, the correctness of each declared action, and approval scope have not been comprehensively audited. Requests using nonstandard specification action/resource values now fail closed; any such integration must be updated rather than bypassing the binding. Passing these tests does not establish general prompt-injection or tool isolation.
+
 ## FA-019 — HIGH: advisory QA failures and omissions were hidden in success details
 
 **Confirmed and repaired for reporting; advisory QA remains non-blocking.** At `709b3ef`, a fake timed-out QA command was correctly shown to the reviewer as failed, but the resulting code-stage detail still read `2 check(s) passed; review accepted`. If the QA model produced no test file, the same success detail omitted that QA did not run. Both new regressions failed before the change. The run's code/test stage detail and timeline now state `advisory QA failed`, `skipped`, or `passed`, with bounded diagnostic text. Tests exercise the actual executor and event sink with simulated model, sandbox and workspace ports.
@@ -42,7 +50,7 @@ The package handler now supplies its own required action and resource (`apps/wor
 
 ## FA-013 — HIGH: other handler actions are caller-controlled
 
-**Confirmed by source; exploitation scope is not yet fully tested.** `packages/runtime/src/types.ts` makes the new handler binding optional, and most existing handlers do not declare it. `apps/api/src/app.ts:54` accepts the caller's stage action. Consequently the package-specific correction does not establish general enforcement. The separate research knowledge-write bypass is repaired at its write boundary (FA-014), and caller-only retry safety is no longer sufficient to release a claim (FA-016). **Next:** bind remaining handler authorities to trusted registrations without silently breaking custom handlers. Mesh dispatch and approval scope need separate review.
+**Confirmed; exploitation scope remains incompletely tested.** `packages/runtime/src/types.ts` makes handler binding optional, and most existing handlers do not declare it. `apps/api/src/app.ts:54` accepts the caller's stage action. The package and research specification handlers are now bound (FA-012 and FA-020), but those targeted fixes do not establish general enforcement. The separate research knowledge-write bypass is repaired at its write boundary (FA-014), and caller-only retry safety is no longer sufficient to release a claim (FA-016). **Next:** investigate remaining handler authorities without silently breaking custom handlers. Mesh dispatch and approval scope need separate review.
 
 ## FA-011 — HIGH: overlapping snapshot paths can delete the source tree
 

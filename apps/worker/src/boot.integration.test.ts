@@ -1,4 +1,5 @@
 import { createPool, runMigrations } from '@buildasaas/memory';
+import { PolicyEngine } from '@buildasaas/policy';
 import type { RunRequest, StageHandler } from '@buildasaas/runtime';
 import { BullMqEngine } from '@buildasaas/workflow';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -7,6 +8,7 @@ import { integrationGate } from './integration.js';
 import { bootstrapWorker } from './main.js';
 import type { WorkerRuntime } from './main.js';
 import { createPackageHandler } from './release.js';
+import { createResearchHandlers } from './research-path.js';
 
 const databaseUrl = process.env.DATABASE_URL ?? '';
 const redisUrl = process.env.REDIS_URL ?? '';
@@ -34,6 +36,14 @@ describe.skipIf(!gate.enabled)('worker bootstrap <-> postgres + redis', () => {
 
   const handlers: Record<string, StageHandler> = {
     'stage-a': { run: () => Promise.resolve({ detail: 'booted' }) },
+    ...createResearchHandlers(
+      { maxSources: 1 },
+      {
+        policy: new PolicyEngine({ allowedActions: ['web_fetch'] }),
+        fetcher: { fetch: () => { sensitiveEffects.push('web'); return Promise.resolve({ ok: false, status: 0, contentType: '', body: '' }); } },
+        model: { complete: () => { sensitiveEffects.push('model'); return Promise.resolve({ text: '{}' }); } },
+      },
+    ),
     package: createPackageHandler(
       { projectId: 'fixture', service: 'web', environment: 'staging', repository: 'fixture/app', deployStage: 'deploy' },
       {
@@ -123,6 +133,30 @@ describe.skipIf(!gate.enabled)('worker bootstrap <-> postgres + redis', () => {
     await engine.start({ runId, request });
     await done;
 
+    expect(await runtime.runs.statusOf(runId)).toBe('failed');
+    expect(sensitiveEffects).toEqual([]);
+    const events = await runtime.eventLog.readByRun(runId);
+    expect(events.map((event) => event.type)).toContain('stage.denied');
+    expect(events.map((event) => event.type)).not.toContain('stage.succeeded');
+  }, 30_000);
+
+  it('denies a forged read before starting specification generation', async () => {
+    const runId = `run-research-policy-${Date.now()}`;
+    const request: RunRequest = {
+      runId, actor: 'boot-test', kind: 'research',
+      stages: [{
+        key: 'specify', action: 'read', resource: 'research:specification',
+        params: { goal: 'fixture', market: 'fixture', geography: ['EU'],
+          sources: [{ url: 'https://example.invalid/', category: 'community' }] },
+      }],
+    };
+    const done = new Promise<void>((resolve, reject) => {
+      runtime.worker.once('completed', () => resolve());
+      runtime.worker.once('failed', (_job, error) => reject(error));
+    });
+    await runtime.runs.request({ runId, kind: request.kind, actor: request.actor });
+    await engine.start({ runId, request });
+    await done;
     expect(await runtime.runs.statusOf(runId)).toBe('failed');
     expect(sensitiveEffects).toEqual([]);
     const events = await runtime.eventLog.readByRun(runId);

@@ -456,6 +456,91 @@ describe('a build scope drafted from the research (Phase 4)', () => {
     expect(approvals.raised[0]?.evidence?.[0]).toContain('# Quick invoices');
   });
 
+  it('does not let a caller run specification generation under read-only stage authority', async () => {
+    const policy = new PolicyEngine({ allowedActions: ['read', 'web_fetch'] });
+    const web = fetcher();
+    const baseModel = drafting(draft);
+    let modelCalls = 0;
+    const trackedModel: ExtractionModel = {
+      complete: (input) => { modelCalls++; return baseModel.complete(input); },
+    };
+    const { calls, builds } = queue();
+    const handlers = createResearchHandlers(
+      { maxSources: 12 },
+      { fetcher: web, model: trackedModel, policy, approvals: inbox('approved'), builds },
+    );
+    const events = new InMemoryEventSink();
+    const executor = new RunExecutor({
+      tracer: new Tracer(), policy, eventLog: events, effects: new InMemoryEffectLedger(),
+      runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE,
+    });
+    const result = await executor.execute({
+      runId: 'forged-specification', actor: 'operator', kind: 'research',
+      stages: [{ key: RESEARCH_SPEC_STAGE, action: 'read', resource: 'research:specification', params }],
+    });
+    expect({ status: result.stages[0]?.status, fetches: web.asked.length, modelCalls, builds: calls.length })
+      .toEqual({ status: 'denied', fetches: 0, modelCalls: 0, builds: 0 });
+    expect(events.types()).toContain('stage.denied');
+  });
+
+  it('requires the expected resource even when generate is allowed', async () => {
+    const policy = new PolicyEngine({ allowedActions: ['generate', 'web_fetch'] });
+    const web = fetcher();
+    const handlers = createResearchHandlers(
+      { maxSources: 12 },
+      { fetcher: web, model: drafting(draft), policy, approvals: inbox('approved') },
+    );
+    const executor = new RunExecutor({
+      tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(), effects: new InMemoryEffectLedger(),
+      runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE,
+    });
+    const result = await executor.execute({
+      runId: 'forged-specification-resource', actor: 'operator', kind: 'research',
+      stages: [{ key: RESEARCH_SPEC_STAGE, action: 'generate', resource: 'unrelated', params }],
+    });
+    expect(result.stages[0]?.status).toBe('denied');
+    expect(web.asked).toEqual([]);
+  });
+
+  it('does not start specification work when generate requires an unavailable approval', async () => {
+    const policy = new PolicyEngine({ allowedActions: ['generate', 'web_fetch'], approvalThreshold: 'write' });
+    const web = fetcher();
+    const handlers = createResearchHandlers(
+      { maxSources: 12 },
+      { fetcher: web, model: drafting(draft), policy, approvals: inbox('approved') },
+    );
+    const executor = new RunExecutor({
+      tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(), effects: new InMemoryEffectLedger(),
+      runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE,
+    });
+    const result = await executor.execute({
+      runId: 'approval-held-specification', actor: 'operator', kind: 'research',
+      stages: [{ key: RESEARCH_SPEC_STAGE, action: 'generate', resource: 'research:specification', params }],
+    });
+    expect(result.stages[0]?.status).toBe('blocked');
+    expect(web.asked).toEqual([]);
+  });
+
+  it('allows the correctly described specification when policy permits it', async () => {
+    const policy = new PolicyEngine({ allowedActions: ['generate', 'web_fetch'] });
+    const { calls, builds } = queue();
+    const handlers = createResearchHandlers(
+      { maxSources: 12 },
+      { fetcher: fetcher(), model: drafting(draft), policy, approvals: inbox('approved'), builds },
+    );
+    const executor = new RunExecutor({
+      tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(), effects: new InMemoryEffectLedger(),
+      runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE,
+    });
+    const result = await executor.execute({
+      runId: 'allowed-specification', actor: 'operator', kind: 'research',
+      stages: [{ key: RESEARCH_SPEC_STAGE, action: 'generate', resource: 'research:specification', params }],
+    });
+    expect(result.status).toBe('succeeded');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.input).toMatchObject({ runId: 'build-allowed-specification', kind: 'build' });
+  });
+
   it('starts the build the operator approved: the agent path, with the cited brief as its spec', async () => {
     const { calls, builds } = queue();
     const handlers = createResearchHandlers(

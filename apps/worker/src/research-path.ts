@@ -609,6 +609,9 @@ export function createResearchHandlers(
       },
     },
     [RESEARCH_SPEC_STAGE]: {
+      // The stage may call models and record a follow-up build; caller-supplied metadata must not
+      // authorize it as a read. This matches the public researchStages request template.
+      requiredAuthorization: { action: 'generate', resource: 'research:specification' },
       run: async (context) => {
         const session = sessionFor(context);
         const ranking = await rank(context, session);
