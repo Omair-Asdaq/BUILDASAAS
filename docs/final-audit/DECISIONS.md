@@ -6,7 +6,7 @@
 
 **Decision:** Keep the sweep and record a throttled `run.reconciliation_suspected` event in the affected run's timeline after a database recheck. Do not automatically set a terminal run status from age alone. The event is an observation, not proof of a crash. The lower-level explicit resolver remains for trusted code, but no supported operator recovery workflow currently establishes that work has stopped.
 
-**Alternative:** Preserve automatic terminalization or rely on a one-time Redis lookup. Both can produce a false verdict or allow effects after a run was closed. A durable dispatch protocol plus worker ownership, fencing and explicit handling of external effects could support stronger recovery, but requires a broader design and failure testing; it is not claimed here.
+**Alternative:** Preserve automatic terminalization or rely on a one-time Redis lookup. Both can produce a false verdict or allow effects after a run was closed. The later pending-dispatch change covers requests that have not started; recovery of started work additionally needs worker ownership, fencing and explicit handling of external effects, and is not claimed here.
 
 **Consequence:** Live work is not closed by the sweep merely for being old. Truly lost work may remain pending or running indefinitely; notice generation and operator investigation are not automatic recovery. Audit events can recur once per stale run per hour. See FA-001 and `PROGRESS.md` for tests and residual risks.
 
@@ -21,3 +21,15 @@
 **Alternative:** Keep the previous override and add a warning. That would still present an unverified candidate as a successful run and can be mistaken for passing acceptance. A future exception mechanism would need a distinct, clearly labeled outcome and an explicitly defined policy; the current status model has no such verdict.
 
 **Consequence and rollback:** Existing workflows relying on approval to force success must now repair and reverify the candidate. A restart that loses in-memory candidate state fails closed; recovery remains incomplete. Reverting restores the demonstrated false-success path.
+
+## 2026-10-31 — retain pending requests until execution starts
+
+**Problem:** A producer could persist an intent, then fail or crash before enqueueing the only copy of its request. The remaining pending ID could neither be submitted again through the public API nor reconstructed.
+
+**Decision:** Store the request snapshot, target queue and retry settings atomically with the pending run; have each worker periodically dispatch a bounded batch for its own queue using the run ID as BullMQ's job ID. Clear the request at the guarded start transition. Internal retries accept only an identical serialized request on the same queue. Public duplicate IDs continue to receive HTTP 409. No cross-database transaction or exactly-once guarantee is claimed.
+
+**Alternatives:** Retrying only inside the API cannot recover an API crash, and marking old pending runs failed would make a claim about queue liveness that has not been established. A more general outbox with fenced worker leases would address more failure cases but adds unverified mechanisms beyond the immediate loss window.
+
+**Consequences:** Accepted requests can wait through a Redis outage and are eligible for later dispatch; they require a worker to be online. Payloads may contain sensitive task content and remain in PostgreSQL until start. Historical rows without payloads, started work, retained failed jobs, Redis connection shutdown and arbitrary external effects remain limitations. Retry equality is bytewise JSON serialization, so semantically equivalent reordered input can be rejected safely.
+
+**Rollback:** Reverting the application change restores the demonstrated loss window. The additive migration can remain in place if rolling back; no historical payload should be fabricated. See FA-003 for evidence and limitations.

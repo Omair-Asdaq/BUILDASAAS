@@ -197,13 +197,10 @@ describe('the alert consumer wiring', () => {
     const requested: string[] = [];
 
     const repair: RepairQueue = {
-      request: (input) => {
+      submit: (input) => {
         requested.push(input.runId);
-        return Promise.resolve();
-      },
-      start: (input) => {
-        started.push({ runId: input.runId, stages: input.request.stages.map((stage) => stage.key) });
-        return Promise.resolve();
+        started.push({ runId: input.runId, stages: input.stages.map((stage) => stage.key) });
+        return Promise.resolve('created');
       },
     };
 
@@ -219,7 +216,7 @@ describe('the alert consumer wiring', () => {
   it('settles a queued repair on a later pass, from the status of its run, before the loop decides', async () => {
     const log = new FakeLog();
     await log.raise('span.error', 'span.error: code');
-    const repair: RepairQueue = { request: () => Promise.resolve(), start: () => Promise.resolve() };
+    const repair: RepairQueue = { submit: () => Promise.resolve('created') };
     const statuses = new Map<string, string>();
     const runs = { statusOf: (runId: string) => Promise.resolve(statuses.get(runId) ?? null) };
 
@@ -254,8 +251,7 @@ describe('the alert consumer wiring', () => {
       ...base(log),
       knowledge: governor,
       repair: {
-        request: () => Promise.resolve(),
-        start: () => Promise.resolve(),
+        submit: () => Promise.resolve('created'),
       },
     });
 

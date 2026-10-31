@@ -57,7 +57,7 @@ audit record, and a failed audit append rolls the mutation back.
 | Route | Answer |
 |---|---|
 | `GET /api/health` | `200 {ok:true}`, or `503` when the database does not answer. Unauthenticated |
-| `POST /api/runs` | `202 {runId}`; records the intent row, then enqueues (`startRun`, ADR 0010). `409` on a repeated `runId`, `400` on a body that does not match `CreateRunBodySchema` |
+| `POST /api/runs` | `202 {runId}` means the intent and request were recorded for worker dispatch; it does not mean Redis accepted a job or that work started. `409` on a repeated `runId`, `400` on a body that does not match `CreateRunBodySchema` |
 | `GET /api/runs?status=&limit=&before=` | Newest first. `status` is one persisted state; there is no merged "done" |
 | `GET /api/runs/:id` | The run record. **`404` when absent** — never a synthesized `pending` |
 | `GET /api/runs/:id/events` | The run's timeline from `event_log` (index `event_log_run`) |

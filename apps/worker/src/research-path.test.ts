@@ -424,15 +424,11 @@ describe('a build scope drafted from the research (Phase 4)', () => {
   };
   /** The build queue: what was asked of it, in order. */
   const queue = () => {
-    const calls: { step: 'request' | 'start'; input: unknown }[] = [];
+    const calls: { step: 'submit'; input: unknown }[] = [];
     const builds: BuildQueue = {
-      request: (input) => {
-        calls.push({ step: 'request', input });
-        return Promise.resolve();
-      },
-      start: (input) => {
-        calls.push({ step: 'start', input });
-        return Promise.resolve();
+      submit: (input) => {
+        calls.push({ step: 'submit', input });
+        return Promise.resolve('created');
       },
     };
     return { calls, builds };
@@ -474,15 +470,13 @@ describe('a build scope drafted from the research (Phase 4)', () => {
     );
     const { detail } = await specify(handlers, 'run-b');
 
-    expect(detail).toContain('Scope approved by an operator; build run build-run-b started from it.');
-    // The intent row first (R55), then the immutable request.
-    expect(calls.map((call) => call.step)).toEqual(['request', 'start']);
-    expect(calls[0]?.input).toEqual({ runId: 'build-run-b', kind: 'build', actor: 'operator:ada' });
-    const started = calls[1]?.input as { runId: string; request: RunRequest };
+    expect(detail).toContain('Scope approved by an operator; build run build-run-b recorded for dispatch.');
+    expect(calls.map((call) => call.step)).toEqual(['submit']);
+    const started = calls[0]?.input as RunRequest;
     expect(started.runId).toBe('build-run-b');
-    expect(started.request).toMatchObject({ runId: 'build-run-b', actor: 'operator:ada', kind: 'build' });
-    expect(started.request.stages.map((stage) => stage.key)).toEqual(['plan', 'code', 'test', 'review']);
-    for (const stage of started.request.stages) {
+    expect(started).toMatchObject({ runId: 'build-run-b', actor: 'operator:ada', kind: 'build' });
+    expect(started.stages.map((stage) => stage.key)).toEqual(['plan', 'code', 'test', 'review']);
+    for (const stage of started.stages) {
       expect(stage.params?.researchRunId).toBe('run-b');
       // The evidence travels with the brief: every requirement still names the words it rests on.
       expect(String(stage.params?.spec)).toContain('1. Create an invoice from a saved client in one step.');
@@ -505,8 +499,8 @@ describe('a build scope drafted from the research (Phase 4)', () => {
       },
     );
     await specify(handlers, 'run-r');
-    const started = calls[1]?.input as { request: RunRequest };
-    expect(started.request.stages.map((stage) => stage.key)).toEqual(['plan', 'code', 'test', 'review', 'package']);
+    const started = calls[0]?.input as RunRequest;
+    expect(started.stages.map((stage) => stage.key)).toEqual(['plan', 'code', 'test', 'review', 'package']);
   });
 
   it('starts no build when the scope is declined, or when no build queue is configured', async () => {

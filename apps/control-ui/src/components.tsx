@@ -13,7 +13,7 @@ import { useClient } from './api/context';
  * most easily misread: the system cannot attest to the outcome, which is neither a failure nor a pass.
  */
 const STATUS_HELP: Record<RunStatus, string> = {
-  pending: 'Recorded and queued; no worker has started it',
+  pending: 'Recorded; waiting for dispatch or a worker to start it',
   running: 'A worker is executing it',
   succeeded: 'Every stage succeeded',
   failed: 'A stage failed or was denied',

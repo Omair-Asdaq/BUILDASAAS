@@ -4,7 +4,8 @@ import { ENVIRONMENTS, imageTag } from '@buildasaas/deployment';
 import type { Environment, ImageBuilder, ReleaseIdentity } from '@buildasaas/deployment';
 import { StageOutcome } from '@buildasaas/runtime';
 import type { RunRequest, StageHandler, StageSpec } from '@buildasaas/runtime';
-import type { RunKind } from '@buildasaas/shared-types';
+
+import type { PendingRunSubmitter } from './pending-dispatch.js';
 
 /**
  * From a reviewed build to a running release (Phase 5 after Phase 3): the `package` stage builds an image
@@ -50,11 +51,8 @@ export interface ReleaseConfig {
   push?: boolean;
 }
 
-/** The producer steps a release run needs: the intent row first (R55), then the immutable request. */
-export interface ReleaseQueue {
-  request(input: { runId: string; kind: RunKind; actor: string }): Promise<void>;
-  start(input: { runId: string; request: RunRequest }): Promise<void>;
-}
+/** Records a release request durably for the worker's dispatcher. */
+export type ReleaseQueue = PendingRunSubmitter;
 
 export interface ReleasePorts {
   builder: ImageBuilder;
@@ -166,34 +164,31 @@ export function createPackageHandler(config: ReleaseConfig, ports: ReleasePorts)
       };
       const releaseRunId = releaseRunIdFor(buildRunId);
       const target = `${config.projectId}/${config.environment}/${config.service}`;
-      await ports.queue.request({ runId: releaseRunId, kind: 'release', actor: ports.actor });
-      await ports.queue.start({
+      const request: RunRequest = {
         runId: releaseRunId,
-        request: {
-          runId: releaseRunId,
-          actor: ports.actor,
-          kind: 'release',
-          stages: [
-            {
-              key: config.deployStage,
-              action: REQUEST_DEPLOY_ACTION,
-              resource: `deployment:${target}`,
-              params: {
-                projectId: config.projectId,
-                environment: config.environment,
-                service: config.service,
-                release,
-              },
+        actor: ports.actor,
+        kind: 'release',
+        stages: [
+          {
+            key: config.deployStage,
+            action: REQUEST_DEPLOY_ACTION,
+            resource: `deployment:${target}`,
+            params: {
+              projectId: config.projectId,
+              environment: config.environment,
+              service: config.service,
+              release,
             },
-          ],
-        },
-      });
+          },
+        ],
+      };
+      const submission = await ports.queue.submit(request);
       return {
         detail:
           `Built ${built.reference} (sha256:${built.digest.slice(0, 12)}…, from ` +
           `${built.dockerfile === 'workspace' ? "the workspace's own Dockerfile" : 'the configured Dockerfile'}` +
           `${built.pushed ? ', pushed to its registry' : ''}); ` +
-          `release run ${releaseRunId} queued to deploy it to ${target}.`,
+          `release run ${releaseRunId} ${submission === 'created' ? 'recorded for dispatch' : 'already recorded'} to deploy it to ${target}.`,
       };
     },
   };

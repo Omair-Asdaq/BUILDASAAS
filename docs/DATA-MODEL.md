@@ -20,7 +20,7 @@ append-only and hash-chained. All identifiers are UUIDv7 unless noted. Timestamp
 ## 2. Execution
 
 ### run
-Implemented by migration `0012_run_state`.
+Implemented by migration `0012_run_state`, with pending-dispatch fields added by `0018_pending_dispatch`.
 
 | column | type | notes |
 |---|---|---|
@@ -33,8 +33,15 @@ Implemented by migration `0012_run_state`.
 | reason | text | why it ended in a non-succeeded state |
 | requested_at | timestamptz | written by the producer **before** the job is enqueued |
 | started_at, finished_at | timestamptz | |
+| dispatch_request, dispatch_options | jsonb | pending request snapshot and retry options; cleared when execution starts |
+| dispatch_queue | text | queue authorized to recover the pending request; retained after start |
+| dispatch_attempted_at | timestamptz | last confirmed dispatch attempt while pending; cleared at start |
+| dispatch_fingerprint | text | SHA-256 of the exact serialized request, retained for internal duplicate detection |
 
-Written before enqueueing, so a job lost in flight leaves a `pending` row instead of no trace (R55).
+The request and intent are inserted together before enqueueing; a worker can retry a pending request
+on its designated queue. Historical rows with no payload cannot be reconstructed. Request data can
+include sensitive task content: database access and retention must be treated accordingly. The
+retained fingerprint is not encryption and can reveal low-entropy input to a database reader.
 The executor updates the row. The reconciler reports old unfinished runs in their event timelines;
 age alone cannot establish whether a job is lost or a worker has died, so it does not automatically
 write a terminal verdict. An abandoned run can remain pending or running until investigated.

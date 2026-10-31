@@ -50,6 +50,7 @@ import { buildProcessor, eventLogAlertSink } from './index.js';
 import { WebhookNotifier, breakerTripAlert, loadNotifyConfig, notifyingSink } from './notifier.js';
 import { KILL_SWITCH_REFRESH_MS, KillSwitchSnapshot } from './kill-switches.js';
 import { loadStageHandlers } from './handlers.js';
+import { startPendingDispatcher, submitPendingRun } from './pending-dispatch.js';
 import { MAINTENANCE_JOB, runScheduledMaintenance, scheduleMaintenance } from './maintenance.js';
 import { RECONCILE_JOB, runReconciliation, scheduleReconciliation } from './reconcile-job.js';
 import {
@@ -213,14 +214,12 @@ export async function bootstrapWorker(
       gateways,
       eventLog,
     );
-    // One producer connection for the runs the worker itself starts — a build from an approved research
-    // scope, a repair from an alert — each enqueued on the same queue, under the invariant that the
-    // intent row is written first (R55) and the request travels in the payload (ADR 0010).
+    // Internal runs retain their complete request and queue identity in the same database insert.
+    // The dispatcher uses this producer to submit pending requests to the worker's queue.
     const producer = new BullMqEngine<RunRequest>(redisUrl, queueName);
     cleanups.push(() => producer.close());
-    const runQueue: RepairQueue & BuildQueue = {
-      request: (input) => runs.request(input),
-      start: (input) => producer.start(input),
+    const runQueue: RepairQueue = {
+      submit: (request) => submitPendingRun(runs, producer, request),
     };
     // A build starts from an approved scope only where the agent path can run it, and is released where
     // this worker releases builds.
@@ -352,6 +351,13 @@ export async function bootstrapWorker(
     }
     await scheduleRemediation(redisUrl, queueName);
     await scheduleMaintenance(redisUrl, queueName);
+
+    // This timer is independent of BullMQ scheduling: a pending request remains in PostgreSQL
+    // until a worker starts it, so queue loss or a producer crash can be retried after restart.
+    const stopPendingDispatcher = startPendingDispatcher(runs, producer, (error) => {
+      console.error(`worker: pending dispatch failed: ${describeError(error)}`);
+    });
+    cleanups.push(() => { stopPendingDispatcher(); return Promise.resolve(); });
 
     return {
       queueName,

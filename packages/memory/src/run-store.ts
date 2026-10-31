@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import type { Pool } from 'pg';
 
 import { appendChained } from './event-log.js';
@@ -17,6 +19,18 @@ export interface RequestRunInput {
   kind: string;
   actor: string;
   productId?: string;
+  /** JSON-serializable job request retained only until the run starts. */
+  dispatchRequest?: unknown;
+  /** Producer retry settings retained with the request for a recovery dispatch. */
+  dispatchOptions?: unknown;
+  /** Queue that is allowed to recover this request. */
+  dispatchQueue?: string;
+}
+
+export interface PendingDispatch {
+  runId: string;
+  request: unknown;
+  options: unknown;
 }
 
 export interface ListRunsFilter {
@@ -95,12 +109,32 @@ export class PostgresRunStore {
 
   /** Atomically reserves a new ID; false means an existing run owns it. */
   async requestNew(input: RequestRunInput): Promise<boolean> {
+    const request = input.dispatchRequest === undefined ? null : JSON.stringify(input.dispatchRequest);
+    const options = input.dispatchOptions === undefined ? null : JSON.stringify(input.dispatchOptions);
+    if ((input.dispatchRequest !== undefined && request === undefined) ||
+        (input.dispatchOptions !== undefined && options === undefined)) {
+      throw new Error('pending dispatch data must be JSON-serializable');
+    }
     const result = await this.pool.query(
-      `INSERT INTO run (id, kind, actor, product_id, status) VALUES ($1, $2, $3, $4, 'pending')
+      `INSERT INTO run (id, kind, actor, product_id, status, dispatch_request, dispatch_options, dispatch_queue, dispatch_fingerprint)
+       VALUES ($1, $2, $3, $4, 'pending', $5::jsonb, $6::jsonb, $7, $8)
        ON CONFLICT (id) DO NOTHING`,
-      [input.runId, input.kind, input.actor, input.productId ?? null],
+      [input.runId, input.kind, input.actor, input.productId ?? null, request, options, input.dispatchQueue ?? null,
+        request === null ? null : createHash('sha256').update(request).digest('hex')],
     );
     return (result.rowCount ?? 0) === 1;
+  }
+
+  /** Existing internal submissions are idempotent only for exactly the same serialized request. */
+  async matchesDispatchRequest(runId: string, request: unknown, queue: string): Promise<boolean> {
+    const serialized = JSON.stringify(request);
+    if (serialized === undefined) return false;
+    const fingerprint = createHash('sha256').update(serialized).digest('hex');
+    const rows = await this.pool.query<{ matches: boolean }>(
+      `SELECT (dispatch_fingerprint = $2 AND dispatch_queue = $3) AS matches FROM run WHERE id = $1`,
+      [runId, fingerprint, queue],
+    );
+    return rows.rows[0]?.matches === true;
   }
 
   /** Marks the run as executing, rejecting missing and terminal records before any effects run. */
@@ -109,13 +143,38 @@ export class PostgresRunStore {
       // COALESCE, not a bare assignment: an omitted attempt must leave the recorded value alone, not
       // overwrite it with NULL. A redelivery that does not know the attempt number must not erase it.
       `UPDATE run SET status = 'running', started_at = COALESCE(started_at, now()),
-                      attempt = COALESCE($2::integer, attempt)
+                      attempt = COALESCE($2::integer, attempt),
+                      dispatch_request = NULL, dispatch_options = NULL, dispatch_attempted_at = NULL
         WHERE id = $1 AND status IN ('pending', 'running')`,
       [runId, attempt ?? null],
     );
     if ((result.rowCount ?? 0) === 0) {
       throw new Error(`cannot start run '${runId}': missing or already terminal`);
     }
+  }
+
+  /** Oldest pending requests with durable payloads; historical rows without one cannot be replayed. */
+  async listPendingDispatches(queue: string, limit = 100, retryAfterMs = 30_000): Promise<PendingDispatch[]> {
+    if (!Number.isFinite(limit) || !Number.isFinite(retryAfterMs) || retryAfterMs < 0) {
+      throw new Error('pending dispatch limit and retry interval must be finite and non-negative');
+    }
+    const bounded = Math.min(Math.max(1, Math.trunc(limit)), 500);
+    const rows = await this.pool.query<{ id: string; dispatch_request: unknown; dispatch_options: unknown }>(
+      `SELECT id, dispatch_request, dispatch_options FROM run
+        WHERE status = 'pending' AND dispatch_request IS NOT NULL AND dispatch_queue = $1
+          AND (dispatch_attempted_at IS NULL OR dispatch_attempted_at < now() - make_interval(secs => $3::double precision))
+        ORDER BY dispatch_attempted_at ASC NULLS FIRST, requested_at ASC, id ASC LIMIT $2`,
+      [queue, bounded, retryAfterMs / 1000],
+    );
+    return rows.rows.map((row) => ({ runId: row.id, request: row.dispatch_request, options: row.dispatch_options }));
+  }
+
+  /** Prevent repeatedly dispatching an old queued run from starving newer pending requests. */
+  async markDispatchAttempt(runId: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE run SET dispatch_attempted_at = now() WHERE id = $1 AND status = 'pending'`,
+      [runId],
+    );
   }
 
   /** Records the terminal state, rejecting if the guarded update did not win. */

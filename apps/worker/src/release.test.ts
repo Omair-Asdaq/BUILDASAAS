@@ -69,13 +69,9 @@ function harness(events: { type: string; payload: unknown }[], fail?: Error) {
     workspaceOf: (runId) => join('/runs', runId, 'workspace'),
     events: { readByRun: () => Promise.resolve(events) },
     queue: {
-      request: (input) => {
-        queued.push({ step: 'request', input });
-        return Promise.resolve();
-      },
-      start: (input) => {
-        queued.push({ step: 'start', input });
-        return Promise.resolve();
+      submit: (input) => {
+        queued.push({ step: 'submit', input });
+        return Promise.resolve('created');
       },
     },
     actor: 'deployer',
@@ -148,7 +144,7 @@ describe('releasing a reviewed build', () => {
     const { result } = executePackage(handler, new PolicyEngine({ allowedActions: ['package'] }), PACKAGE_STAGE_SPEC);
     expect((await result).status).toBe('succeeded');
     expect(builds).toHaveLength(1);
-    expect(queued.map((call) => call.step)).toEqual(['request', 'start']);
+    expect(queued.map((call) => call.step)).toEqual(['submit']);
   });
 
   it('builds the workspace into an image and queues one release run that asks to deploy it', async () => {
@@ -156,9 +152,8 @@ describe('releasing a reviewed build', () => {
     const { detail } = await handler.run(context('build-1'));
 
     expect(builds).toEqual([{ contextDir: join('/runs', 'build-1', 'workspace'), tag: 'buildasaas/app:build-1' }]);
-    expect(queued.map((call) => call.step)).toEqual(['request', 'start']);
-    expect(queued[0]?.input).toEqual({ runId: 'release-build-1', kind: 'release', actor: 'deployer' });
-    const { request } = queued[1]?.input as { request: RunRequest };
+    expect(queued.map((call) => call.step)).toEqual(['submit']);
+    const request = queued[0]?.input as RunRequest;
     expect(request).toMatchObject({ runId: 'release-build-1', kind: 'release', actor: 'deployer' });
     expect(request.stages).toEqual([
       {
@@ -179,7 +174,7 @@ describe('releasing a reviewed build', () => {
         },
       },
     ]);
-    expect(detail).toContain('release run release-build-1 queued to deploy it to invoices/staging/web');
+    expect(detail).toContain('release run release-build-1 recorded for dispatch to deploy it to invoices/staging/web');
     expect(releaseRunIdFor('build-1')).toBe('release-build-1');
     expect(PACKAGE_STAGE_SPEC).toMatchObject({ key: 'package', action: 'package', retrySafe: true });
   });
@@ -187,7 +182,7 @@ describe('releasing a reviewed build', () => {
   it('queues a stage the deployment handler deploys, once an operator approves it', async () => {
     const { queued, handler } = harness(REVIEWED);
     await handler.run(context('build-1'));
-    const { request } = queued[1]?.input as { request: RunRequest };
+    const request = queued[0]?.input as RunRequest;
     const stage = request.stages[0];
     if (stage === undefined) {
       throw new Error('the release run has no stage');

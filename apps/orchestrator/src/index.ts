@@ -7,7 +7,7 @@ import { RunExecutor } from '@buildasaas/runtime';
 import type { RunExecutorDeps, RunRequest } from '@buildasaas/runtime';
 import type { RunKind } from '@buildasaas/shared-types';
 import { BullMqEngine, WORKFLOW_QUEUE } from '@buildasaas/workflow';
-import type { WorkflowEngine, WorkflowEngineOptions } from '@buildasaas/workflow';
+import type { WorkflowEngine, WorkflowEngineOptions, WorkflowJobOptions } from '@buildasaas/workflow';
 
 import { loadQueueConfig } from './config.js';
 
@@ -65,6 +65,9 @@ export interface RunIntentStore {
     kind: RunKind;
     actor: string;
     productId?: string;
+    dispatchRequest?: unknown;
+    dispatchOptions?: unknown;
+    dispatchQueue?: string;
   }): Promise<boolean>;
 }
 
@@ -77,28 +80,33 @@ export class RunAlreadyExistsError extends Error {
 }
 
 /**
- * The producer side of a run: record the intent, then enqueue the immutable request.
+ * The producer side of a run: atomically record intent and the immutable request for dispatch.
  *
- * The intent row is written **first**, and it is not something the worker reads — the request still
- * travels in the payload (ADR 0010). A job lost between here and the worker leaves a `pending` run
- * instead of no trace at all (R55); the reconciler can flag it but cannot recover the missing payload.
- * The write and enqueue are not atomic. A conflicting ID is rejected atomically.
+ * A worker dispatches pending requests with the same job ID and preserved producer settings. The
+ * payload remains on a pending row until a worker starts it; acceptance does not assert that Redis
+ * already has the job. A conflicting ID is rejected atomically.
  */
 export async function startRun(
   engine: WorkflowEngine<RunRequest>,
   runs: RunIntentStore,
   request: RunRequest,
 ): Promise<void> {
+  // Snapshot what will actually be serialized into the queue; a caller cannot mutate it while the
+  // intent write is awaiting PostgreSQL and change the subsequently enqueued request.
+  const snapshot = JSON.parse(JSON.stringify(request)) as RunRequest;
+  const dispatchOptions: WorkflowJobOptions = engine.getJobOptions?.() ?? {};
   const created = await runs.requestNew({
-    runId: request.runId,
-    kind: request.kind,
-    actor: request.actor,
-    ...(request.productId === undefined ? {} : { productId: request.productId }),
+    runId: snapshot.runId,
+    kind: snapshot.kind,
+    actor: snapshot.actor,
+    dispatchRequest: snapshot,
+    dispatchOptions,
+    dispatchQueue: engine.getQueueName?.() ?? WORKFLOW_QUEUE,
+    ...(snapshot.productId === undefined ? {} : { productId: snapshot.productId }),
   });
   if (!created) {
-    throw new RunAlreadyExistsError(request.runId);
+    throw new RunAlreadyExistsError(snapshot.runId);
   }
-  await engine.start({ runId: request.runId, request });
 }
 
 /**

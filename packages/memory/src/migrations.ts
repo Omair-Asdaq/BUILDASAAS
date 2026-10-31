@@ -676,4 +676,18 @@ SELECT 1, seq, hash FROM event_log ORDER BY seq DESC LIMIT 1
 ON CONFLICT (id) DO NOTHING;
 `,
   },
+  {
+    id: '0018_pending_dispatch',
+    sql: `
+-- A pending run must retain its request and retry policy until a worker actually starts it.
+-- Existing runs remain unchanged; no request is invented for historical pending rows.
+ALTER TABLE run ADD COLUMN IF NOT EXISTS dispatch_request jsonb;
+ALTER TABLE run ADD COLUMN IF NOT EXISTS dispatch_options jsonb;
+ALTER TABLE run ADD COLUMN IF NOT EXISTS dispatch_attempted_at timestamptz;
+ALTER TABLE run ADD COLUMN IF NOT EXISTS dispatch_queue text;
+ALTER TABLE run ADD COLUMN IF NOT EXISTS dispatch_fingerprint text;
+CREATE INDEX IF NOT EXISTS run_pending_dispatch ON run (dispatch_queue, requested_at)
+  WHERE status = 'pending' AND dispatch_request IS NOT NULL;
+`,
+  },
 ];

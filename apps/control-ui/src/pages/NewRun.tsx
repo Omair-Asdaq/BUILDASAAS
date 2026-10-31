@@ -181,7 +181,7 @@ export function NewRunPage(): ReactElement {
       <div className="page-head">
         <div>
           <h1>New run</h1>
-          <p>Recorded first, then queued for a worker. It runs as you, the operator.</p>
+          <p>Recorded for dispatch to a worker. It runs as you, the operator.</p>
         </div>
       </div>
       <form className="card stack" onSubmit={submit}>

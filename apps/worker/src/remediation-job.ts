@@ -25,10 +25,10 @@ import type {
 } from '@buildasaas/operations';
 import { AGENT_PATH_STAGE_SPECS } from '@buildasaas/runtime';
 import type { Authorizer, RunRequest, StageSpec } from '@buildasaas/runtime';
-import type { RunKind } from '@buildasaas/shared-types';
 import { BullMqEngine } from '@buildasaas/workflow';
 
 import { coveringApproval } from './approval-covers.js';
+import type { PendingRunSubmitter } from './pending-dispatch.js';
 
 export const REMEDIATION_JOB = 'alerts.remediate';
 /** How often the consumer looks for alerts nobody has acted on. */
@@ -49,11 +49,8 @@ export const REMEDIATION_STAGES: readonly StageSpec[] = AGENT_PATH_STAGE_SPECS.m
   ...spec,
 }));
 
-/** The producer steps a repair run needs: the intent row first (R55), then the immutable request. */
-export interface RepairQueue {
-  request(input: { runId: string; kind: RunKind; actor: string }): Promise<void>;
-  start(input: { runId: string; request: RunRequest }): Promise<void>;
-}
+/** Records a repair request durably for the worker's dispatcher. */
+export type RepairQueue = PendingRunSubmitter;
 
 export interface RemediationJobDeps {
   eventLog: PostgresEventLog;
@@ -292,11 +289,10 @@ function repairAction(repair: RepairQueue): (input: ActionInput) => Promise<Acti
       kind: 'build',
       stages: REMEDIATION_STAGES.map((stage) => ({ ...stage, params: { spec } })),
     };
-    await repair.request({ runId, kind: 'build', actor: input.actor });
-    await repair.start({ runId, request });
+    const submission = await repair.submit(request);
     return {
       status: 'applied',
-      detail: `repair run '${runId}' queued`,
+      detail: `repair run '${runId}' ${submission === 'created' ? 'recorded for dispatch' : 'already recorded'}`,
       reference: runId,
     };
   };

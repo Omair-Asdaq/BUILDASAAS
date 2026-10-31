@@ -5,8 +5,9 @@ At `e7fa6ba`, the monorepo contains 27 workspace packages plus the root, includi
 ```mermaid
 flowchart LR
   API[HTTP API] --> Producer[startRun]
-  Producer --> DB[(Postgres run intent)]
-  Producer --> Queue[(BullMQ / Redis)]
+  Producer --> DB[(Postgres run and pending request)]
+  DB --> Dispatcher[worker pending dispatcher]
+  Dispatcher --> Queue[(BullMQ / Redis)]
   Queue --> Worker[worker processor]
   Worker --> Runtime[RunExecutor]
   Runtime --> Policy[policy and approvals]
@@ -17,4 +18,4 @@ flowchart LR
   Agent --> Sandbox[Docker sandbox]
 ```
 
-This diagram represents source-level connections, not an executed integration. Agent handlers are registered only when `AGENT_PATH_ROOT` is configured (`apps/worker/src/agent-path.ts`). Compose defines Postgres/pgvector, Redis with AOF, and an egress proxy. `README.md` advertises Node >=20, whereas the authoritative root `package.json` requires `^22.22.2 || >=24.15.0`. Investigate installation, migrations, security boundaries and each package's callers further.
+The pending-dispatch path has been exercised with real PostgreSQL and Redis and a fixture handler, including acceptance while Redis was unavailable. Agent handlers are registered only when `AGENT_PATH_ROOT` is configured (`apps/worker/src/agent-path.ts`). Compose defines Postgres/pgvector, Redis with AOF, and an egress proxy. The README's earlier Node version discrepancy was corrected to match root `package.json`. The inventory of individual subsystem callers and security boundaries remains incomplete.

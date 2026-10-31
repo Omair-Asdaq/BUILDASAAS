@@ -16,10 +16,17 @@ export interface WorkflowStartOptions<TRequest = unknown> {
    * (ADR 0010).
    */
   request: TRequest;
+  /** Original producer policy when redispatching a durable pending request. */
+  jobOptions?: WorkflowJobOptions;
 }
 
 export interface WorkflowEngine<TRequest = unknown> {
+  /** Recovery submits the same run ID again; implementations must deduplicate retained job IDs. */
   start(options: WorkflowStartOptions<TRequest>): Promise<void>;
+  /** Retry settings to persist with a pending request, when the engine exposes them. */
+  getJobOptions?(): WorkflowJobOptions;
+  /** Queue identity persisted with pending requests for correctly scoped recovery. */
+  getQueueName?(): string;
   signal(runId: string, name: string, payload?: unknown): Promise<void>;
   status(runId: string): Promise<RunStatus>;
 }
@@ -204,18 +211,31 @@ export class BullMqEngine<TRequest = unknown> implements WorkflowEngine<TRequest
   }
 
   /** Retries a failed job with exponential backoff rather than dropping it. */
-  private retryOptions(): { attempts: number; backoff: { type: 'exponential'; delay: number } } {
+  private retryOptions(options: WorkflowJobOptions = {}): { attempts: number; backoff: { type: 'exponential'; delay: number } } {
+    const attempts = options.attempts ?? this.attempts;
+    const backoffMs = options.backoffMs ?? this.backoffMs;
+    if (!Number.isInteger(attempts) || attempts < 1 || !Number.isInteger(backoffMs) || backoffMs < 0) {
+      throw new Error('workflow: invalid retry settings for dispatch');
+    }
     return {
-      attempts: this.attempts,
-      backoff: { type: 'exponential', delay: this.backoffMs },
+      attempts,
+      backoff: { type: 'exponential', delay: backoffMs },
     };
+  }
+
+  getJobOptions(): WorkflowJobOptions {
+    return { attempts: this.attempts, backoffMs: this.backoffMs };
+  }
+
+  getQueueName(): string {
+    return this.queue.name;
   }
 
   async start(options: WorkflowStartOptions<TRequest>): Promise<void> {
     await this.queue.add(
       'run',
       { runId: options.runId, request: options.request },
-      { jobId: options.runId, ...this.retryOptions(), ...JOB_RETENTION },
+      { jobId: options.runId, ...this.retryOptions(options.jobOptions), ...JOB_RETENTION },
     );
   }
 

@@ -28,7 +28,7 @@ import type {
   StageHandler,
   StageSpec,
 } from '@buildasaas/runtime';
-import type { RunKind } from '@buildasaas/shared-types';
+import type { PendingRunSubmitter } from './pending-dispatch.js';
 
 /**
  * The research path: Phase 1 (`docs/ROADMAP.md`) as four stages a running worker executes —
@@ -169,11 +169,8 @@ export interface ResearchPorts {
   buildStages?: readonly StageSpec[];
 }
 
-/** The producer steps a build run needs: the intent row first (R55), then the immutable request. */
-export interface BuildQueue {
-  request(input: { runId: string; kind: RunKind; actor: string }): Promise<void>;
-  start(input: { runId: string; request: RunRequest }): Promise<void>;
-}
+/** Records a build request durably for the worker's dispatcher. */
+export type BuildQueue = PendingRunSubmitter;
 
 /**
  * The build run an approved scope starts: one per research run, so a redelivered `specify` stage queues
@@ -681,21 +678,18 @@ export function createResearchHandlers(
         // specification. The build is the agent path's four stages, authorized as any build is.
         const buildRunId = buildRunIdFor(context.runId);
         const actor = raised.record.actor ?? `research:${context.runId}`;
-        await ports.builds.request({ runId: buildRunId, kind: 'build', actor });
-        await ports.builds.start({
+        const request: RunRequest = {
           runId: buildRunId,
-          request: {
-            runId: buildRunId,
-            actor,
-            kind: 'build',
-            stages: [...AGENT_PATH_STAGE_SPECS, ...(ports.buildStages ?? [])].map((stage) => ({
-              ...stage,
-              params: { spec, researchRunId: context.runId },
-            })),
-          },
-        });
+          actor,
+          kind: 'build',
+          stages: [...AGENT_PATH_STAGE_SPECS, ...(ports.buildStages ?? [])].map((stage) => ({
+            ...stage,
+            params: { spec, researchRunId: context.runId },
+          })),
+        };
+        const submission = await ports.builds.submit(request);
         return {
-          detail: `Scope approved by an operator; build run ${buildRunId} started from it.${dropped}\n\n${spec}`,
+          detail: `Scope approved by an operator; build run ${buildRunId} ${submission === 'created' ? 'recorded for dispatch' : 'already recorded'}.${dropped}\n\n${spec}`,
         };
       },
     },

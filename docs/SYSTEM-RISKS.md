@@ -1,5 +1,10 @@
 # System risks, critical mistakes and suggestions
 
+**Historical assessment:** implementation and status statements below may predate later changes.
+For current dispatch and reconciliation evidence, use `docs/final-audit/03-DEFECT-REGISTER.md`
+and `docs/final-audit/02-EXECUTION-TRACE.md`; in particular, the original R8/R55 descriptions are
+not the current request-persistence behavior.
+
 What can go wrong in this builder, what it already gets wrong, and what to change — every claim
 traceable to a source. Companion to `docs/AGENT-PROFILES.md` (per-role rules),
 `docs/SECURITY-REVIEW.md` (security fixes already applied), `docs/ARCHITECTURE-IMPROVEMENTS.md`

@@ -125,7 +125,7 @@ async function main(): Promise<void> {
       }
       const request = JSON.parse(readFileSync(path, 'utf8')) as RunRequest;
       await runtime.startRun(request);
-      console.log(`enqueued run '${request.runId}'`);
+      console.log(`recorded run '${request.runId}' for dispatch`);
     }
   } finally {
     // Closed on every path: an error after bootstrap must not leave the ioredis/pool connection open,

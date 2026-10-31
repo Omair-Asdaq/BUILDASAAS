@@ -33,6 +33,29 @@ describe.skipIf(!enabled)('workflow <-> redis integration', () => {
     await engine?.close();
   });
 
+  it('deduplicates concurrent dispatches of the same job ID', async () => {
+    const queueName = `${QUEUE}-dedupe`;
+    const producer = new BullMqEngine(redisUrl, queueName, { attempts: 5, backoffMs: 50 });
+    const inspector = new Queue<WorkflowJobData>(queueName, { connection: redisConnection(redisUrl) });
+    const runId = `run-dedupe-${Date.now()}`;
+    const request = { runId, actor: 'fixture', kind: 'build', stages: [] };
+    try {
+      await Promise.all([
+        producer.start({ runId, request }),
+        producer.start({ runId, request }),
+      ]);
+      const waiting = await inspector.getJobs(['wait', 'active', 'completed', 'failed']);
+      expect(waiting.filter((job) => job.id === runId)).toHaveLength(1);
+      const job = await inspector.getJob(runId);
+      expect(job?.data.request).toEqual(request);
+      expect(job?.opts.attempts).toBe(5);
+      expect(job?.opts.backoff).toMatchObject({ type: 'exponential', delay: 50 });
+    } finally {
+      await inspector.close();
+      await producer.close();
+    }
+  }, 30_000);
+
   it('delivers a run job to a worker and reports status', async () => {
     const activeEngine = engine;
     if (activeEngine === undefined) {

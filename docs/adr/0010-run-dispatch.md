@@ -1,8 +1,12 @@
 # ADR 0010 — A run's request travels in the job payload
 
-Status: accepted.
+Status: partially superseded by the pending-dispatch decision in `docs/final-audit/DECISIONS.md`.
 Date: 2026-10-03.
 Related: `docs/SYSTEM-RISKS.md` R52 and R8, ADR 0002 (BullMQ control plane), `docs/VERIFYING.md`.
+
+The job still carries the request, but the producer now also stores the complete pending request
+with its run in PostgreSQL so an interrupted enqueue can be retried. The descriptions below record
+the historical decision and are not the current recovery guarantee.
 
 ## Context
 

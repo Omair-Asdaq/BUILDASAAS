@@ -44,8 +44,7 @@ describe.skipIf(!gate.enabled)('worker bootstrap <-> postgres + redis', () => {
         workspaceOf: () => 'unused-fixture-workspace',
         events: { readByRun: () => Promise.resolve([{ type: 'stage.succeeded', payload: { key: 'review' } }]) },
         queue: {
-          request: () => { sensitiveEffects.push('request'); return Promise.resolve(); },
-          start: () => { sensitiveEffects.push('enqueue'); return Promise.resolve(); },
+          submit: () => { sensitiveEffects.push('submit'); return Promise.resolve('created'); },
         },
         actor: 'fixture-deployer',
       },
