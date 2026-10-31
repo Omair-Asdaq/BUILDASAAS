@@ -267,6 +267,25 @@ describe('the research path', () => {
     expect(result.stages[0]?.detail).toMatch(/policy deny.*model_call.*fixture switch/);
   });
 
+  it('fails the stage when the model policy check errors during grouping', async () => {
+    let modelCalls = 0;
+    const basePolicy = new PolicyEngine({ allowedActions: ['read', 'web_fetch', 'model_call'] });
+    const policy = { authorize: (request: Parameters<PolicyEngine['authorize']>[0]) => {
+      if (request.action === 'model_call' && modelCalls >= 2) throw new Error('fixture policy unavailable');
+      return basePolicy.authorize(request);
+    } };
+    const base = model();
+    const tracked: ExtractionModel = { complete: (input) => { modelCalls++; return base.complete(input); } };
+    const handlers = createResearchHandlers({ maxSources: 12 }, { fetcher: fetcher(), model: tracked, policy });
+    const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(),
+      effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
+    const result = await executor.execute({ runId: 'error-research-model', actor: 'operator', kind: 'research',
+      stages: [{ key: 'score', action: 'read', resource: 'research:score', params }] });
+    expect({ modelCalls, status: result.stages[0]?.status }).toEqual({ modelCalls: 2, status: 'failed' });
+    expect(result.stages[0]?.detail).toMatch(/policy check failed/);
+    expect(result.stages[0]?.detail).not.toContain('fixture policy unavailable');
+  });
+
   it('does not retry a research provider after a model kill switch becomes active', async () => {
     let calls = 0;
     const policy = new PolicyEngine({ allowedActions: ['read', 'web_fetch', 'model_call'],

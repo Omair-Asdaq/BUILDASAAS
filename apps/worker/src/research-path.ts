@@ -218,12 +218,17 @@ export function createResearchHandlers(
   const sessions = new Map<string, Session>();
 
   const authorize = (actor: string, action: string, resource: string, productId?: string): void => {
-    const decision = ports.policy.authorize({
-      actor,
-      action,
-      resource,
-      context: { trustLabel: 'untrusted', ...(productId === undefined ? {} : { productId }) },
-    });
+    let decision: ReturnType<Authorizer['authorize']>;
+    try {
+      decision = ports.policy.authorize({
+        actor,
+        action,
+        resource,
+        context: { trustLabel: 'untrusted', ...(productId === undefined ? {} : { productId }) },
+      });
+    } catch {
+      throw new StageOutcome('failed', `research: policy check failed for ${action} on ${resource}`);
+    }
     if (decision.result !== 'allow') {
       throw new StageOutcome(
         'failed',
