@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { integrationGate } from './integration.js';
 import { bootstrapWorker } from './main.js';
 import type { WorkerRuntime } from './main.js';
+import { createPackageHandler } from './release.js';
 
 const databaseUrl = process.env.DATABASE_URL ?? '';
 const redisUrl = process.env.REDIS_URL ?? '';
@@ -29,9 +30,26 @@ describe.skipIf(!gate.enabled)('worker bootstrap <-> postgres + redis', () => {
   let runtime!: WorkerRuntime;
   let engine!: BullMqEngine<RunRequest>;
   let pool!: ReturnType<typeof createPool>;
+  const sensitiveEffects: string[] = [];
 
   const handlers: Record<string, StageHandler> = {
     'stage-a': { run: () => Promise.resolve({ detail: 'booted' }) },
+    package: createPackageHandler(
+      { projectId: 'fixture', service: 'web', environment: 'staging', repository: 'fixture/app', deployStage: 'deploy' },
+      {
+        builder: { build: (input) => {
+          sensitiveEffects.push('build');
+          return Promise.resolve({ reference: input.tag, digest: 'a'.repeat(64), dockerfile: 'configured', pushed: false });
+        } },
+        workspaceOf: () => 'unused-fixture-workspace',
+        events: { readByRun: () => Promise.resolve([{ type: 'stage.succeeded', payload: { key: 'review' } }]) },
+        queue: {
+          request: () => { sensitiveEffects.push('request'); return Promise.resolve(); },
+          start: () => { sensitiveEffects.push('enqueue'); return Promise.resolve(); },
+        },
+        actor: 'fixture-deployer',
+      },
+    ),
   };
 
   beforeAll(async () => {
@@ -87,5 +105,29 @@ describe.skipIf(!gate.enabled)('worker bootstrap <-> postgres + redis', () => {
     );
     expect(mine.map((event) => event.type)).toEqual(['run.started', 'stage.succeeded', 'run.finished']);
     expect(await runtime.eventLog.verify()).toEqual({ valid: true, brokenAtSeq: null });
+  }, 30_000);
+
+  it('denies a forged read before invoking a handler with a bound package action', async () => {
+    const runId = `run-policy-${Date.now()}`;
+    const request: RunRequest = {
+      runId,
+      actor: 'boot-test',
+      kind: 'build',
+      stages: [{ key: 'package', action: 'read', resource: 'image:workspace' }],
+    };
+    const done = new Promise<void>((resolve, reject) => {
+      runtime.worker.once('completed', () => resolve());
+      runtime.worker.once('failed', (_job, error) => reject(error));
+    });
+
+    await runtime.runs.request({ runId, kind: request.kind, actor: request.actor });
+    await engine.start({ runId, request });
+    await done;
+
+    expect(await runtime.runs.statusOf(runId)).toBe('failed');
+    expect(sensitiveEffects).toEqual([]);
+    const events = await runtime.eventLog.readByRun(runId);
+    expect(events.map((event) => event.type)).toContain('stage.denied');
+    expect(events.map((event) => event.type)).not.toContain('stage.succeeded');
   }, 30_000);
 });

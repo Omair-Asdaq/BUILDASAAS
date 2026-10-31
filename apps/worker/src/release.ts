@@ -134,6 +134,7 @@ function reviewSucceeded(events: readonly { type: string; payload: unknown }[]):
 
 export function createPackageHandler(config: ReleaseConfig, ports: ReleasePorts): StageHandler {
   return {
+    requiredAuthorization: { action: PACKAGE_STAGE_SPEC.action, resource: PACKAGE_STAGE_SPEC.resource },
     async run(context) {
       const buildRunId = context.runId;
       if (!reviewSucceeded(await ports.events.readByRun(buildRunId))) {

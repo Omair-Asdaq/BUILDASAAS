@@ -10,8 +10,14 @@ import {
 import type { ImageBuildInput } from '@buildasaas/deployment';
 import { Tracer } from '@buildasaas/observability';
 import { PolicyEngine } from '@buildasaas/policy';
-import { InMemoryEventSink } from '@buildasaas/runtime';
-import type { RunRequest, StageContext, StageOutcome } from '@buildasaas/runtime';
+import {
+  InMemoryEffectLedger,
+  InMemoryEventSink,
+  InMemoryRunStore,
+  NO_PROVENANCE,
+  RunExecutor,
+} from '@buildasaas/runtime';
+import type { RunRequest, StageContext, StageHandler, StageOutcome, StageSpec } from '@buildasaas/runtime';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import {
@@ -82,7 +88,69 @@ const REVIEWED = [
   { type: 'stage.succeeded', payload: { runId: 'build-1', key: 'review' } },
 ];
 
+function executePackage(handler: StageHandler, policy: PolicyEngine, stage: StageSpec) {
+  const events = new InMemoryEventSink();
+  const executor = new RunExecutor({
+    tracer: new Tracer(),
+    policy,
+    eventLog: events,
+    effects: new InMemoryEffectLedger(),
+    runs: new InMemoryRunStore(),
+    handlers: { [PACKAGE_STAGE]: handler },
+    resolveProvenance: NO_PROVENANCE,
+  });
+  return { events, result: executor.execute({
+    runId: 'build-1', actor: 'operator', kind: 'build', stages: [stage],
+  }) };
+}
+
 describe('releasing a reviewed build', () => {
+  it('does not let a caller describe packaging as a permitted read', async () => {
+    const { builds, queued, handler } = harness(REVIEWED);
+    const { result, events } = executePackage(handler, new PolicyEngine({ allowedActions: ['read'] }), {
+      key: PACKAGE_STAGE, action: 'read', resource: 'image:workspace',
+    });
+
+    expect((await result).stages[0]?.status).toBe('denied');
+    expect(events.types()).toContain('stage.denied');
+    expect(builds).toEqual([]);
+    expect(queued).toEqual([]);
+  });
+
+  it('rejects a different resource before building or asking for approval', async () => {
+    const { builds, queued, handler } = harness(REVIEWED);
+    const { result } = executePackage(
+      handler,
+      new PolicyEngine({ allowedActions: ['package'], approvalThreshold: 'write' }),
+      { ...PACKAGE_STAGE_SPEC, resource: 'harmless-looking' },
+    );
+    expect((await result).stages[0]?.status).toBe('denied');
+    expect(builds).toEqual([]);
+    expect(queued).toEqual([]);
+  });
+
+  it('still enforces policy and approval for a correctly described package', async () => {
+    const { builds, queued, handler } = harness(REVIEWED);
+    const denied = executePackage(handler, new PolicyEngine({ allowedActions: ['read'] }), PACKAGE_STAGE_SPEC);
+    expect((await denied.result).stages[0]?.status).toBe('denied');
+    const held = executePackage(
+      handler,
+      new PolicyEngine({ allowedActions: ['package'], approvalThreshold: 'write' }),
+      PACKAGE_STAGE_SPEC,
+    );
+    expect((await held.result).stages[0]?.status).toBe('blocked');
+    expect(builds).toEqual([]);
+    expect(queued).toEqual([]);
+  });
+
+  it('permits correctly described packaging when policy allows it', async () => {
+    const { builds, queued, handler } = harness(REVIEWED);
+    const { result } = executePackage(handler, new PolicyEngine({ allowedActions: ['package'] }), PACKAGE_STAGE_SPEC);
+    expect((await result).status).toBe('succeeded');
+    expect(builds).toHaveLength(1);
+    expect(queued.map((call) => call.step)).toEqual(['request', 'start']);
+  });
+
   it('builds the workspace into an image and queues one release run that asks to deploy it', async () => {
     const { builds, queued, handler } = harness(REVIEWED);
     const { detail } = await handler.run(context('build-1'));

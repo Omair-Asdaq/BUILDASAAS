@@ -102,6 +102,12 @@ export interface StageContext {
 }
 
 export interface StageHandler {
+  /**
+   * Trusted handler registration can bind its policy decision to the operation it performs. A run
+   * request must match both values; it cannot turn a sensitive handler into a permitted `read` by
+   * supplying different stage metadata. Handlers without this binding retain the legacy behavior.
+   */
+  requiredAuthorization?: Readonly<{ action: string; resource: string }>;
   run(context: StageContext): Promise<{ detail: string }>;
 }
 

@@ -133,7 +133,26 @@ export class RunExecutor {
         // `Object.keys(context).length === 0` guard was dead (the key set is never empty).
         context,
       };
-      let decision = this.deps.policy.authorize(authorizeRequest);
+      // The handler is chosen by key, while action/resource come from the request. Where a handler
+      // declares its actual operation, fail closed on a mismatch before policy or approval can treat
+      // a sensitive effect as a more permissive action. Mesh dispatch has a separate boundary.
+      const localHandler =
+        this.deps.orchestrator !== undefined && spec.capability !== undefined
+          ? undefined
+          : Object.hasOwn(this.deps.handlers, spec.key)
+            ? this.deps.handlers[spec.key]
+            : undefined;
+      const required = localHandler?.requiredAuthorization;
+      const mismatch =
+        required !== undefined &&
+        (required.action !== spec.action || required.resource !== spec.resource);
+      let decision = mismatch
+        ? {
+            result: 'deny' as const,
+            reason: `stage '${spec.key}' must request ${required.action} on ${required.resource}`,
+            at: new Date().toISOString(),
+          }
+        : this.deps.policy.authorize(authorizeRequest);
       let deniedBy: string | null = null;
       if (decision.result === 'require_approval' && this.deps.approvals !== undefined) {
         // The operation names exactly what approving does, so the inbox never asks a vaguer question
