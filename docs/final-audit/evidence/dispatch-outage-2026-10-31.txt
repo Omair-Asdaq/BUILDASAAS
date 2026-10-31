@@ -1,5 +1,5 @@
 ﻿2026-10-31; Windows, Node 24.15.0; branch final-audit, base c5d519c plus uncommitted pending-dispatch changes.
-Command actually executed: node $auditOutageScript, where $auditOutageScript was %TEMP%\buildasaas-dispatch-outage-check.mjs. An identical copy is preserved alongside this file as dispatch-outage-check-2026-10-31.mjs; execute it from the repository root with the listed isolated database available.
+Command actually executed: node $auditOutageScript, where $auditOutageScript was %TEMP%\buildasaas-dispatch-outage-check.mjs. An identical copy is preserved alongside this file as dispatch-outage-check-2026-10-31.mjs.txt. To reproduce, copy it to a temporary .mjs file and execute it from the repository root with the listed isolated database available.
 Exit: 0. Wall time reported by command tool: 6.78 seconds.
 Resources: isolated audit_recovery_20261031_v2 Postgres database at 127.0.0.1:55432; API at 127.0.0.1:18938; a new isolated redis:7 container at 127.0.0.1:56419. No model or sandbox was invoked. The handler was scripts/smoke-handlers.mjs.
 
