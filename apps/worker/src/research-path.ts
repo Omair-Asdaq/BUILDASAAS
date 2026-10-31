@@ -239,6 +239,9 @@ export function createResearchHandlers(
    * Records the top ranked problems as unverified discoveries, each with its quotes and URLs. A finding is
    * a user's claim read on a page, not a verified fact, so it enters memory as evidence and never as
    * knowledge to rely on. A failed write is reported in the stage's detail and never fails the research.
+   * Each write is separately authorized, because a kill switch may change while findings are being
+   * recorded. A refused or approval-held write stops recording and is reported in the stage detail;
+   * the ranking remains useful even when this optional memory operation cannot proceed.
    * `null` when no knowledge port is configured.
    */
   const recordFindings = async (
@@ -262,7 +265,21 @@ export function createResearchHandlers(
         : undefined;
     let recorded = 0;
     const failed: string[] = [];
+    let stopped: string | undefined;
     for (const opportunity of ranked.slice(0, RESEARCH_FINDINGS_RECORDED)) {
+      const decision = ports.policy.authorize({
+        actor: `research:${context.runId}`,
+        action: 'write',
+        resource: projectId === undefined ? 'knowledge:unattributed' : `knowledge:project:${projectId}`,
+        context: {
+          trustLabel: 'untrusted',
+          ...(projectId === undefined ? {} : { productId: projectId }),
+        },
+      });
+      if (decision.result !== 'allow') {
+        stopped = `Recording stopped: policy ${decision.result} for knowledge write — ${decision.reason}`;
+        break;
+      }
       const { problem, quotes, urls } = detailOf(opportunity);
       const first = urls[0];
       try {
@@ -313,7 +330,8 @@ export function createResearchHandlers(
       `Recorded ${String(recorded)} finding(s) in memory as unverified discoveries, each with its quotes and sources.` +
       (failed.length === 0
         ? ''
-        : ` ${String(failed.length)} could not be recorded: ${failed[0] ?? ''}`)
+        : ` ${String(failed.length)} could not be recorded: ${failed[0] ?? ''}`) +
+      (stopped === undefined ? '' : ` ${stopped}`)
     );
   };
 

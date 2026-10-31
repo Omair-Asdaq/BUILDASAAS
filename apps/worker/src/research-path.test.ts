@@ -5,6 +5,13 @@ import { PolicyEngine } from '@buildasaas/policy';
 import type { KnowledgeItem, Observation } from '@buildasaas/memory';
 import type { ExtractionModel, WebFetcher, WebFetchResult } from '@buildasaas/research';
 import type { StageOutcome } from '@buildasaas/runtime';
+import {
+  InMemoryEffectLedger,
+  InMemoryEventSink,
+  InMemoryRunStore,
+  NO_PROVENANCE,
+  RunExecutor,
+} from '@buildasaas/runtime';
 import type { RunRequest, StageContext } from '@buildasaas/runtime';
 
 import {
@@ -121,6 +128,7 @@ function context(
 }
 
 const allowWeb = new PolicyEngine({ allowedActions: ['web_fetch'] });
+const allowWebAndWrite = new PolicyEngine({ allowedActions: ['web_fetch', 'write'] });
 
 describe('the research path', () => {
   it('runs scope → collect → normalize → score and names a source for every ranked problem', async () => {
@@ -159,7 +167,7 @@ describe('the research path', () => {
       {
         fetcher: fetcher(),
         model: model(),
-        policy: allowWeb,
+        policy: allowWebAndWrite,
         now: () => Date.parse('2026-10-17T00:00:00.000Z'),
         knowledge: {
           observe: (input) => {
@@ -194,13 +202,83 @@ describe('the research path', () => {
     expect(observed[0]?.evidence?.every((item) => item.trustLabel === 'untrusted')).toBe(true);
   });
 
+  it('does not write research findings when the policy permits reads and web access but denies writes', async () => {
+    const observed: Observation[] = [];
+    const policy = new PolicyEngine({ allowedActions: ['read', 'web_fetch'] });
+    const handlers = createResearchHandlers(
+      { maxSources: 12 },
+      {
+        fetcher: fetcher(),
+        model: model(),
+        policy,
+        knowledge: { observe: (input) => { observed.push(input); return Promise.resolve({} as KnowledgeItem); } },
+      },
+    );
+    const executor = new RunExecutor({
+      tracer: new Tracer(),
+      policy,
+      eventLog: new InMemoryEventSink(),
+      effects: new InMemoryEffectLedger(),
+      runs: new InMemoryRunStore(),
+      handlers,
+      resolveProvenance: NO_PROVENANCE,
+    });
+    const result = await executor.execute({
+      runId: 'run-denied-write',
+      actor: 'operator',
+      kind: 'research',
+      stages: [{ key: 'score', action: 'read', resource: 'research:score', params: { ...params, projectId: 'p-1' } }],
+    });
+
+    expect(observed).toEqual([]);
+    expect(result.stages[0]?.detail).toContain('policy deny');
+  });
+
+  it('does not write while a knowledge operation requires approval', async () => {
+    const observed: Observation[] = [];
+    const policy = {
+      authorize: (request: Parameters<PolicyEngine['authorize']>[0]) =>
+        request.action === 'write'
+          ? { result: 'require_approval' as const, reason: 'operator approval required', at: new Date().toISOString() }
+          : allowWeb.authorize(request),
+    };
+    const handlers = createResearchHandlers(
+      { maxSources: 12 },
+      { fetcher: fetcher(), model: model(), policy,
+        knowledge: { observe: (input) => { observed.push(input); return Promise.resolve({} as KnowledgeItem); } } },
+    );
+    const result = await handlers.score.run(context('run-held-write', 'score', { ...params, projectId: 'p-1' }));
+    expect(observed).toEqual([]);
+    expect(result.detail).toContain('policy require_approval');
+  });
+
+  it('rechecks policy for each finding and stops when the project kill switch is enabled', async () => {
+    const observed: Observation[] = [];
+    const policy = new PolicyEngine({
+      allowedActions: ['web_fetch', 'write'],
+      liveKillSwitches: () => observed.length === 0 ? [] : [{
+        enabled: true, scope: 'product', scopeRef: 'p-1', reason: 'stop fixture writes',
+      }],
+    });
+    const handlers = createResearchHandlers(
+      { maxSources: 12 },
+      { fetcher: fetcher(), model: model(), policy,
+        knowledge: { observe: (input) => { observed.push(input); return Promise.resolve({} as KnowledgeItem); } } },
+    );
+    const result = await handlers.score.run(context('run-switch-write', 'score', { ...params, projectId: 'p-1' }));
+    expect(observed).toHaveLength(1);
+    expect(result.detail).toContain('Recorded 1 finding(s)');
+    expect(result.detail).toContain('policy deny');
+    expect(result.detail).toContain('stop fixture writes');
+  });
+
   it('reports a finding it could not record without failing the research', async () => {
     const handlers = createResearchHandlers(
       { maxSources: 12 },
       {
         fetcher: fetcher(),
         model: model(),
-        policy: allowWeb,
+        policy: allowWebAndWrite,
         knowledge: { observe: () => Promise.reject(new Error('database unavailable')) },
       },
     );
