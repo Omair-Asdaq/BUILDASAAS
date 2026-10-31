@@ -92,8 +92,8 @@ recency and feedback weight:
   to everyone: `layer IN ('global','external')`, or `layer IN ('working','project')` **and**
   `project_id = $1`. With no project id only the shared layers are returned, so a read that forgot
   its project **fails closed** rather than leaking another product's knowledge. The predicate lives in
-  `PostgresKnowledgeStore.scopedItems`; `allItems()` is the whole-corpus read kept for maintenance and
-  feedback. `RetrievalRequest.projectId` and the retrieval-cache key both carry the project, so a
+  `PostgresKnowledgeStore.scopedItems`; `allItems()` is the whole-corpus read kept for maintenance,
+  while feedback fetches explicitly supplied IDs. `RetrievalRequest.projectId` and the retrieval-cache key both carry the project, so a
   cached context is never served across projects either. Migration `0014_knowledge_project_scope`;
   the reasoning is in `docs/adr/0011-retrieval-project-scope.md`.
 - **Role profiles** — `coding | security | testing | research | default` set preferred tags, whether
@@ -103,9 +103,12 @@ recency and feedback weight:
 ### Retrieval feedback (§3.10)
 
 `applyRetrievalFeedback(records, outcome)` raises a retrieved item's `retrievalScore` when its lesson
-is borne out and lowers it when repeatedly irrelevant, narrowing a broad scope when unused. The
-governor **consumes** the retrieved set on each feedback call, so a later unrelated call cannot decay
-a previous run's items.
+is borne out and lowers it when repeatedly irrelevant, narrowing a broad scope when unused. Callers
+must pass the IDs belonging to their own retrieval: `feedback(used, outcome, retrieved)` defaults
+`retrieved` to `used` and does not keep a process-wide last-retrieval list. The agent path keeps its
+own IDs and clears them after reporting. Repeated calls with the same explicit IDs can still reapply
+feedback; callers own that lifecycle. IDs are trusted internal input, not a project-authorization
+boundary, and concurrent updates to the same item are not established to be atomic.
 
 ## 7. Governor API
 
@@ -115,7 +118,7 @@ evaluate(item, signals, to)   // pure decision, no mutation
 promote(item, to, signals)    // applies; global_knowledge → approval gate
 contradict(a, b, resolution)  // records, never overwrites
 retrieve(request)             // project-scoped ranked + minimized (R62), logs one batch
-feedback(used, outcome)       // adjusts weights/scopes
+feedback(used, outcome, retrieved = used) // adjusts only explicitly supplied IDs
 maintain()                    // dedupe/merge/stale/drop
 ```
 

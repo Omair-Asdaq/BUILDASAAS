@@ -1493,6 +1493,8 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
   const fixedTests = deps.config.fixedTests === true;
   const now = deps.now ?? ((): number => Date.now());
   const sessions = new Map<string, Session>();
+  // Each path belongs to one run. Keep its retrieved IDs here instead of in the shared governor.
+  let lessonIds: string[] = [];
   // One fence id for every planner and coder prompt of this path, so their shared prefix caches.
   const repositoryFence = randomUUID();
   const editFormat: EditFormat = deps.config.editFormat ?? 'whole';
@@ -1915,6 +1917,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         maxItems: 12,
         maxChars: 4000,
       });
+      lessonIds = [...context.items, ...context.negativeKnowledge].map((entry) => entry.item.id);
       rendered = renderLessons(context, deps.spec, repositoryFence);
     } catch {
       rendered = undefined;
@@ -1927,8 +1930,10 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
 
   /** Tells memory whether the lessons it served preceded a success (§3.10); never fails the stage. */
   const reportToMemory = async (success: boolean): Promise<void> => {
+    const retrieved = lessonIds;
+    lessonIds = [];
     try {
-      await deps.memory?.feedback([], { success });
+      await deps.memory?.feedback([], { success }, retrieved);
     } catch {
       // Memory is advisory everywhere.
     }

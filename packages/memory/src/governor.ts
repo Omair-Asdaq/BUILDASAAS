@@ -61,7 +61,6 @@ export class MemoryGovernor {
   private readonly now: () => number;
   private readonly approvalTimeoutMs: number;
   private readonly retentionDays: number;
-  private lastRetrieved: string[] = [];
 
   constructor(options: MemoryGovernorOptions = {}) {
     this.store = options.store ?? new InMemoryKnowledgeStore();
@@ -122,7 +121,6 @@ export class MemoryGovernor {
     // R62 — retrieval reads through the project-scoped path, never the whole corpus.
     const context = buildRetrievalContext(request, await this.store.scopedItems(request.projectId), now);
     const served = [...context.items, ...context.negativeKnowledge];
-    this.lastRetrieved = served.map((entry) => entry.item.id);
 
     const taskHash = createHash('sha256').update(request.task).digest('hex');
     const at = new Date(now).toISOString();
@@ -140,11 +138,15 @@ export class MemoryGovernor {
     return context;
   }
 
-  /** §3.10 — applies feedback to the most recently retrieved items (plus those the caller names). */
-  async feedback(used: readonly string[], outcome: RetrievalFeedbackInput): Promise<RetrievalUpdate[]> {
-    const ids = new Set([...used, ...this.lastRetrieved]);
-    // Consume the retrieval set: a later, unrelated feedback call must not decay these items again.
-    this.lastRetrieved = [];
+  /** §3.10 — applies feedback only to IDs explicitly supplied for this outcome. */
+  async feedback(
+    used: readonly string[],
+    outcome: RetrievalFeedbackInput,
+    retrieved: readonly string[] = used,
+  ): Promise<RetrievalUpdate[]> {
+    // A governor can serve several runs at once. Only the caller knows which retrieval this outcome
+    // belongs to, so never use mutable process-wide "last retrieval" state for feedback.
+    const ids = new Set([...used, ...retrieved]);
     // Fetch only the named items (one round-trip), rather than reading the whole corpus and filtering
     // it in memory — the corpus grows without bound and feedback names at most a retrieval's worth.
     const records = await this.store.getItems([...ids]);

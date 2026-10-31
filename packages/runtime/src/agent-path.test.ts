@@ -1215,6 +1215,28 @@ describe('lessons from memory reach the planner and the coder', () => {
     return coder.prompts;
   }
 
+  it('feeds back only the lessons retrieved by its own run when paths interleave', async () => {
+    const store = new InMemoryKnowledgeStore();
+    const memory = new MemoryGovernor({ store, now: () => Date.parse(at) });
+    for (const projectId of ['p1', 'p2']) {
+      await store.saveItem({
+        ...lessonItem({ id: projectId, statement: `Edit the repository module for ${projectId}.`,
+          topic: 'lesson', source: 'fixture', validatedAt: at }),
+        layer: 'project', status: 'project_knowledge', scope: 'project', projectId, retrievalScore: 0.5,
+      });
+    }
+    const first = buildAgentPath(base({ memory, projectId: 'p1', runId: 'run-a' }));
+    const second = buildAgentPath(base({ memory, projectId: 'p2', runId: 'run-b' }));
+    await first.handlers.plan.run({ runId: 'run-a', stageKey: 'plan', params: {}, span: span() });
+    await second.handlers.plan.run({ runId: 'run-b', stageKey: 'plan', params: {}, span: span() });
+    await first.handlers.code.run({ runId: 'run-a', stageKey: 'code', params: {}, span: span() });
+    expect((await store.getItem('p1', 'p1'))?.retrievalScore).toBeCloseTo(0.48, 6);
+    expect((await store.getItem('p2', 'p2'))?.retrievalScore).toBeCloseTo(0.5, 6);
+
+    await second.handlers.code.run({ runId: 'run-b', stageKey: 'code', params: {}, span: span() });
+    expect((await store.getItem('p2', 'p2'))?.retrievalScore).toBeCloseTo(0.48, 6);
+  });
+
   it('shows a relevant validated lesson, with its source, to both roles', async () => {
     const memory = await memoryWith(
       ['relevant', 'Edit the existing repository module in place rather than adding a new one.'],

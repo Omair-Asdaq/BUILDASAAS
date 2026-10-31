@@ -156,6 +156,26 @@ describe('MemoryGovernor.promote', () => {
 });
 
 describe('MemoryGovernor round trip', () => {
+  it('does not apply one project’s feedback to a different project’s later retrieval', async () => {
+    const store = new InMemoryKnowledgeStore();
+    const governor = new MemoryGovernor({ store });
+    const observedA = await governor.observe(observation({ projectId: 'p1', statement: 'project one retry lesson' }));
+    const observedB = await governor.observe(observation({ projectId: 'p2', statement: 'project two retry lesson' }));
+    const a = await governor.promote(observedA, 'project_knowledge', signals());
+    const b = await governor.promote(observedB, 'project_knowledge', signals());
+    await store.saveItem({ ...a, retrievalScore: 0.5 });
+    await store.saveItem({ ...b, retrievalScore: 0.5 });
+
+    const contextA = await governor.retrieve({ task: 'retry one', projectId: 'p1' });
+    const contextB = await governor.retrieve({ task: 'retry two', projectId: 'p2' });
+    expect(contextA.items.map((entry) => entry.item.id)).toContain(a.id);
+    expect(contextB.items.map((entry) => entry.item.id)).toContain(b.id);
+
+    await governor.feedback([a.id], { success: true });
+    expect((await store.getItem(a.id, 'p1'))?.retrievalScore).toBeCloseTo(0.6, 6);
+    expect((await store.getItem(b.id, 'p2'))?.retrievalScore).toBeCloseTo(0.5, 6);
+  });
+
   it('promote -> retrieve -> feedback -> maintain', async () => {
     const store = new InMemoryKnowledgeStore();
     const governor = new MemoryGovernor({ store });
@@ -199,8 +219,9 @@ describe('MemoryGovernor round trip', () => {
     // score of 0 the old assertion (`>= 0`) passed whether or not it decayed again — it was vacuous.
     await store.saveItem({ ...promoted, retrievalScore: 0.5 });
 
-    await governor.retrieve({ task: 'design payment retries', role: 'coding', projectId: 'p1' });
-    const [first] = await governor.feedback([], { success: false }); // decays the retrieved items once
+    const context = await governor.retrieve({ task: 'design payment retries', role: 'coding', projectId: 'p1' });
+    const ids = [...context.items, ...context.negativeKnowledge].map((entry) => entry.item.id);
+    const [first] = await governor.feedback([], { success: false }, ids); // explicit retrieval context
     expect(first?.delta).toBe(-0.02);
 
     const updates = await governor.feedback([], { success: false }); // must be a no-op

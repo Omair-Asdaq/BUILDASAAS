@@ -94,6 +94,19 @@ describeDb('knowledge project scope (R62) <-> postgres integration', () => {
     expect(idsA).not.toContain(projectB.id);
   });
 
+  it('does not update another project when retrievals and feedback interleave', async () => {
+    await store.saveItem({ ...projectA, retrievalScore: 0.5 });
+    await store.saveItem({ ...projectB, retrievalScore: 0.5 });
+    const contextA = await governor.retrieve({ task: `${SUITE}-feedback-a`, projectId: PROJECT_A, ...UNCAPPED });
+    const contextB = await governor.retrieve({ task: `${SUITE}-feedback-b`, projectId: PROJECT_B, ...UNCAPPED });
+    expect(contextA.items.map((entry) => entry.item.id)).toContain(projectA.id);
+    expect(contextB.items.map((entry) => entry.item.id)).toContain(projectB.id);
+
+    await governor.feedback([projectA.id], { success: true });
+    expect((await store.getItem(projectA.id, PROJECT_A))?.retrievalScore).toBeCloseTo(0.6, 6);
+    expect((await store.getItem(projectB.id, PROJECT_B))?.retrievalScore).toBeCloseTo(0.5, 6);
+  });
+
   it('serves the shared layer to every project', async () => {
     const contextB = await governor.retrieve({ task: `${SUITE}-task-b`, projectId: PROJECT_B, ...UNCAPPED });
     const idsB = contextB.items.map((entry) => entry.item.id);
