@@ -86,6 +86,23 @@ describe('parseSse', () => {
   });
 });
 
+describe('OpenAI-compatible streaming usage', () => {
+  it('accepts null usage detail objects and preserves the final token counts', async () => {
+    const wire = [
+      'data: {"choices":[{"delta":{"content":"hello"},"finish_reason":"stop"}]}\n\n',
+      'data: {"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":10,"completion_tokens_details":null,"prompt_tokens_details":null}}\n\n',
+      'data: [DONE]\n\n',
+    ];
+    const adapter = new OpenAiAdapter({ apiKey: 'fixture', transport: () => Promise.resolve(streamed(wire)) });
+    const events = [];
+    for await (const event of adapter.stream({ model: 'fixture', prompt: 'hi' })) events.push(event);
+    expect(events).toEqual([
+      { type: 'text', text: 'hello' },
+      { type: 'done', tokensIn: 100, tokensOut: 10, reasoningTokens: null, finishReason: 'stop' },
+    ]);
+  });
+});
+
 describe('gateway streaming', () => {
   function gateway(transport: Transport, budget?: TokenBudget, providerCaps?: ProviderCostCaps) {
     const ledger = new InMemoryCostLedger();

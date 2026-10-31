@@ -1,0 +1,10 @@
+# Clean-clone rehearsal evidence — 2026-10-31
+
+The local clone was at `6872983980f9340370d359c7028385ee94de4385`, on Windows with Node 24.15.0 and pnpm 12.6.0. It was cloned from the local audit worktree, not from GitHub. Frozen-lockfile installation used the existing local package cache and downloaded nothing. The API/worker build ran 20 uncached tasks. A no-model smoke request succeeded with three events against a new isolated Postgres database and a separate Redis container.
+
+Two real-provider attempts used the seeded addition fixture, the actual API/worker, isolated services, no sandbox network egress, at most one revision, a 2,048-token output limit, and a configured $0.02 estimated cap per model route. The two model families were declared in configuration; independence of upstream weights is not proven. The two `.mjs.txt` scripts preserve the exact configuration without credentials; they read a temporary environment variable containing the operator's key. Do not commit that key. The scripts' conservative price estimates are not provider invoices.
+
+- `laguna-*`: `poolside/laguna-s-2.1-free` with `reflection/beam:free`. The public catalog listed both, but the actual request rejected the Laguna model ID as unavailable. The persisted run is `unresolved`; there are no model-usage events. No paid fallback was enabled.
+- `ling-*`: `inclusionai/ling-3.1-flash-1019:free` with `reflection/beam:free`. The provider response reached the application, but the OpenAI-compatible adapter threw while reading a null usage-detail object. The persisted run is `unresolved`; the gateway recorded no model-usage event for that response, so neither token usage nor provider billing can be inferred from it.
+
+The provider's [model catalog](https://api.commandcode.ai/provider/v1/models) listed these IDs at the time. Its [pricing documentation](https://commandcode.ai/docs/provider) described these free offers as capacity-limited. Catalog presence did not establish that a particular model was actually available. Both failures are retained; neither is a completed code-change demonstration.

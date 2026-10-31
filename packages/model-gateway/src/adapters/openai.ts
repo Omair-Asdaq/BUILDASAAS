@@ -36,20 +36,20 @@ interface OpenAiUsage {
   prompt_tokens?: number;
   completion_tokens?: number;
   /** A breakdown of `completion_tokens`: the reasoning share of it, not tokens beside it. */
-  completion_tokens_details?: { reasoning_tokens?: number };
+  completion_tokens_details?: { reasoning_tokens?: number | null } | null;
   /** The share of `prompt_tokens` served from the provider's prompt cache. */
-  prompt_tokens_details?: { cached_tokens?: number };
+  prompt_tokens_details?: { cached_tokens?: number | null } | null;
 }
 
 interface ChatCompletionResponse {
   choices?: { message?: { content?: string }; finish_reason?: string }[];
-  usage?: OpenAiUsage;
+  usage?: OpenAiUsage | null;
   error?: { message?: string };
 }
 
 interface ChatCompletionChunk {
   choices?: { delta?: { content?: string }; finish_reason?: string | null }[];
-  usage?: OpenAiUsage;
+  usage?: OpenAiUsage | null;
   error?: { message?: string };
 }
 
@@ -60,12 +60,12 @@ interface EmbeddingResponse {
 
 /**
  * The reasoning tokens the response reported, or `null` when it reported no breakdown at all. An
- * absent `completion_tokens_details` is *not* the same fact as a reported zero: only the former means
- * the provider declined to separate reasoning from the payload.
+ * absent or null `completion_tokens_details` or `reasoning_tokens` is not the same fact as a reported
+ * zero: only the former means the provider declined to separate reasoning from the payload.
  */
 function reasoningOf(usage: OpenAiUsage): number | null {
-  const details = usage.completion_tokens_details;
-  return details === undefined ? null : toFiniteInt(details.reasoning_tokens);
+  const reasoning = usage.completion_tokens_details?.reasoning_tokens;
+  return reasoning === undefined || reasoning === null ? null : toFiniteInt(reasoning);
 }
 
 /**
@@ -78,7 +78,7 @@ function reasoningOf(usage: OpenAiUsage): number | null {
  * treated as reporting them beside it. Cached prompt tokens are a share of `prompt_tokens`, carried out
  * so they are priced at the cached rate.
  */
-function usageOf(usage: OpenAiUsage | undefined): ProviderUsage | null {
+function usageOf(usage: OpenAiUsage | null | undefined): ProviderUsage | null {
   if (usage === undefined || usage === null) {
     return null;
   }

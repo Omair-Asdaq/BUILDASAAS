@@ -597,6 +597,64 @@ describe('reasoning tokens (Phase L1)', () => {
     expect(result.reasoningTokens).toBeNull();
     expect(ledger.entries[0]?.reasoningTokens).toBeNull();
   });
+
+  it('accepts null usage detail objects without losing the response or its token accounting', async () => {
+    const transport: Transport = () => Promise.resolve(jsonResponse(200, {
+      choices: [{ message: { content: 'hello' }, finish_reason: 'stop' }],
+      usage: {
+        prompt_tokens: 100, completion_tokens: 10,
+        completion_tokens_details: null, prompt_tokens_details: null,
+      },
+    }));
+    const ledger = new InMemoryCostLedger();
+    const budget = new TokenBudget(1_000_000);
+    const gateway = new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport }) },
+      routes: { M: [{ provider: 'openai', model: 'gpt-4.1' }] },
+      ledger, budget, pricing: PRICING,
+    });
+
+    const result = await gateway.complete({ tier: 'M', prompt: 'hi' });
+    expect(result).toMatchObject({ text: 'hello', tokensIn: 100, tokensOut: 10, reasoningTokens: null });
+    expect(ledger.entries[0]).toMatchObject({ tokensIn: 100, tokensOut: 10, reasoningTokens: null });
+    expect(budget.spentTokens).toBe(110);
+    expect(result.costUsd).toBeCloseTo((100 * 2 + 10 * 8) / 1e6, 12);
+  });
+
+  it.each([{}, { reasoning_tokens: null }])('does not invent a reasoning count from %j', async (details) => {
+    const transport: Transport = () => Promise.resolve(jsonResponse(200, {
+      choices: [{ message: { content: 'ok' } }],
+      usage: { prompt_tokens: 3, completion_tokens: 2, completion_tokens_details: details },
+    }));
+    const result = await new OpenAiAdapter({ apiKey: 'k', transport }).complete({ model: 'fixture', prompt: 'hi' });
+    expect(result).toMatchObject({ tokensIn: 3, tokensOut: 2, reasoningTokens: null });
+  });
+
+  it('preserves an explicitly reported zero reasoning count', async () => {
+    const transport: Transport = () => Promise.resolve(jsonResponse(200, {
+      choices: [{ message: { content: 'ok' } }],
+      usage: { prompt_tokens: 3, completion_tokens: 2, completion_tokens_details: { reasoning_tokens: 0 } },
+    }));
+    const result = await new OpenAiAdapter({ apiKey: 'k', transport }).complete({ model: 'fixture', prompt: 'hi' });
+    expect(result.reasoningTokens).toBe(0);
+  });
+
+  it('accounts for reported usage on an error with null details', async () => {
+    const transport: Transport = () => Promise.resolve(jsonResponse(400, {
+      error: { message: 'provider refused the request' },
+      usage: { prompt_tokens: 100, completion_tokens: 10, completion_tokens_details: null },
+    }));
+    const ledger = new InMemoryCostLedger();
+    const budget = new TokenBudget(1_000_000);
+    const gateway = new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport }) },
+      routes: { M: [{ provider: 'openai', model: 'gpt-4.1' }] },
+      ledger, budget, pricing: PRICING,
+    });
+    await expect(gateway.complete({ tier: 'M', prompt: 'hi' })).rejects.toThrow(/provider refused/);
+    expect(ledger.entries[0]).toMatchObject({ outcome: 'failed', tokensIn: 100, tokensOut: 10, reasoningTokens: null });
+    expect(budget.spentTokens).toBe(110);
+  });
 });
 
 describe('429/5xx retry with backoff (Phase L1)', () => {

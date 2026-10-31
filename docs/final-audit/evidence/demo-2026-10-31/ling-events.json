@@ -1,0 +1,52 @@
+{
+  "events": [
+    {
+      "seq": 9,
+      "actor": "operator",
+      "type": "run.started",
+      "payload": {
+        "kind": "build",
+        "runId": "audit-clean-ling-free-20261031-90d76c2e",
+        "attempt": 0
+      },
+      "at": "2026-10-31T14:50:33.734Z"
+    },
+    {
+      "seq": 10,
+      "actor": "operator",
+      "type": "stage.unresolved",
+      "payload": {
+        "key": "plan",
+        "note": "the body failed; whether it applied an effect is unknown, so no retry is attempted",
+        "runId": "audit-clean-ling-free-20261031-90d76c2e",
+        "reason": "all providers failed: openai (Cannot read properties of null (reading 'reasoning_tokens'))"
+      },
+      "at": "2026-10-31T14:50:46.394Z"
+    },
+    {
+      "seq": 11,
+      "actor": "operator",
+      "type": "run.finished",
+      "payload": {
+        "runId": "audit-clean-ling-free-20261031-90d76c2e",
+        "reason": "body failed and retry safety was not established: all providers failed: openai (Cannot read properties of null (reading 'reasoning_tokens'))",
+        "status": "unresolved",
+        "attempt": 0
+      },
+      "at": "2026-10-31T14:50:46.407Z"
+    },
+    {
+      "seq": 12,
+      "actor": "system",
+      "type": "alert.raised",
+      "payload": {
+        "rule": "span.error",
+        "runId": "audit-clean-ling-free-20261031-90d76c2e",
+        "spanId": "f9d1016e-7e1a-483e-bcfe-e2e0523688b3",
+        "message": "span.error: stage:plan",
+        "severity": "critical"
+      },
+      "at": "2026-10-31T14:50:46.418Z"
+    }
+  ]
+}

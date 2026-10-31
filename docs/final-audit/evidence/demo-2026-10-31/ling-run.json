@@ -1,0 +1,12 @@
+{
+  "runId": "audit-clean-ling-free-20261031-90d76c2e",
+  "kind": "build",
+  "actor": "operator",
+  "productId": null,
+  "status": "unresolved",
+  "attempt": 0,
+  "reason": "body failed and retry safety was not established: all providers failed: openai (Cannot read properties of null (reading 'reasoning_tokens'))",
+  "requestedAt": "2026-10-31T14:50:32.109Z",
+  "startedAt": "2026-10-31T14:50:33.735Z",
+  "finishedAt": "2026-10-31T14:50:46.406Z"
+}

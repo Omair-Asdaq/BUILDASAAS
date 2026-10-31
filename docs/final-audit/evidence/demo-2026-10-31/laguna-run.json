@@ -1,0 +1,12 @@
+{
+  "runId": "audit-clean-free-20261031-d4532671",
+  "kind": "build",
+  "actor": "operator",
+  "productId": null,
+  "status": "unresolved",
+  "attempt": 0,
+  "reason": "body failed and retry safety was not established: all providers failed: openai ({\"error\":{\"message\":\"Model 'poolside/laguna-s-2.1-free' not found. If you were using its free tier, that has ended. Use 'poolside/laguna-s-2.1' for paid access, or set providerOptions.gateway.allowFallbackFromFree: true to keep this model id working at paid rates. To stay free-only, request 'poolside/laguna-s-2.1' with providerOptions.gateway.has: ['free'].\",\"type\":\"model_not_found\",\"param\":{\"modelId\":\"poolside/laguna-s-2.1-free\"}}})",
+  "requestedAt": "2026-10-31T14:49:53.127Z",
+  "startedAt": "2026-10-31T14:49:54.953Z",
+  "finishedAt": "2026-10-31T14:49:57.565Z"
+}

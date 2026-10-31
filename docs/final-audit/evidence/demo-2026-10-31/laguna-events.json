@@ -1,0 +1,52 @@
+{
+  "events": [
+    {
+      "seq": 4,
+      "actor": "operator",
+      "type": "run.started",
+      "payload": {
+        "kind": "build",
+        "runId": "audit-clean-free-20261031-d4532671",
+        "attempt": 0
+      },
+      "at": "2026-10-31T14:49:54.955Z"
+    },
+    {
+      "seq": 5,
+      "actor": "operator",
+      "type": "stage.unresolved",
+      "payload": {
+        "key": "plan",
+        "note": "the body failed; whether it applied an effect is unknown, so no retry is attempted",
+        "runId": "audit-clean-free-20261031-d4532671",
+        "reason": "all providers failed: openai ({\"error\":{\"message\":\"Model 'poolside/laguna-s-2.1-free' not found. If you were using its free tier, that has ended. Use 'poolside/laguna-s-2.1' for paid access, or set providerOptions.gateway.allowFallbackFromFree: true to keep this model id working at paid rates. To stay free-only, request 'poolside/laguna-s-2.1' with providerOptions.gateway.has: ['free'].\",\"type\":\"model_not_found\",\"param\":{\"modelId\":\"poolside/laguna-s-2.1-free\"}}})"
+      },
+      "at": "2026-10-31T14:49:57.551Z"
+    },
+    {
+      "seq": 6,
+      "actor": "operator",
+      "type": "run.finished",
+      "payload": {
+        "runId": "audit-clean-free-20261031-d4532671",
+        "reason": "body failed and retry safety was not established: all providers failed: openai ({\"error\":{\"message\":\"Model 'poolside/laguna-s-2.1-free' not found. If you were using its free tier, that has ended. Use 'poolside/laguna-s-2.1' for paid access, or set providerOptions.gateway.allowFallbackFromFree: true to keep this model id working at paid rates. To stay free-only, request 'poolside/laguna-s-2.1' with providerOptions.gateway.has: ['free'].\",\"type\":\"model_not_found\",\"param\":{\"modelId\":\"poolside/laguna-s-2.1-free\"}}})",
+        "status": "unresolved",
+        "attempt": 0
+      },
+      "at": "2026-10-31T14:49:57.563Z"
+    },
+    {
+      "seq": 7,
+      "actor": "system",
+      "type": "alert.raised",
+      "payload": {
+        "rule": "span.error",
+        "runId": "audit-clean-free-20261031-d4532671",
+        "spanId": "af71599c-747c-468c-8fa0-0ea576ce90a7",
+        "message": "span.error: stage:plan",
+        "severity": "critical"
+      },
+      "at": "2026-10-31T14:49:57.572Z"
+    }
+  ]
+}

@@ -1,5 +1,17 @@
 # Initial findings
 
+## FA-024 — HIGH risk: unknown provider failures release cost reservations
+
+**Confirmed by source; actual billing impact unverified.** In `packages/model-gateway/src/gateway.ts:398`, an error with no reported `ProviderError.usage` releases the token and route-cost reservations under the assumption that the attempt did not spend. A network failure or a parsing exception can occur after a provider has processed a request, so absence of returned usage does not prove zero usage or zero charge. The clean-clone Ling response hit this error path and produced no `model.usage` event (FA-023); the provider's bill and token count are unknown. Confidence is high in the code path, not in a specific monetary loss.
+
+**Next:** reproduce the reservation behavior with a simulated post-send failure, define how to account for unknown usage without presenting an estimate as an actual invoice, and verify retry/fallback and streaming behavior. Any conservative reservation can reduce availability or exhaust a cap after a non-billable failure; an unsafe release can permit spend beyond the intended cap. Do not claim the configured cap is a guaranteed provider billing limit. Regression test and fix: NOT YET RUN.
+
+## FA-023 — HIGH: null provider usage details abort a real model response
+
+**Confirmed and repaired locally.** A clean local clone at `6872983` reached the provider with `inclusionai/ling-3.1-flash-1019:free`, then the plan stage became `unresolved` with `Cannot read properties of null (reading 'reasoning_tokens')`. No usage event was recorded for that response. The exact provider response and billing are unavailable, so do not infer the number of tokens used or a successful model completion. A separate advertised free Laguna model was rejected as unavailable. Both runs and their events are preserved under `evidence/demo-2026-10-31/`.
+
+The OpenAI-compatible adapter at `packages/model-gateway/src/adapters/openai.ts:66` assumed `completion_tokens_details` was absent or an object. Offline regressions in `src/index.test.ts:601` and `src/stream.test.ts:90` reproduced the same error for null detail objects, including the streaming path. The adapter now treats absent/null reasoning details as unknown, retains reported total input/output counts, and preserves an explicitly reported zero. The complete offline gateway suite passed 106 tests; model-gateway build and targeted lint passed. **Residual:** the fixed code has not yet been retested with the live provider, and other malformed or usage-free errors may still release reservations (FA-024). Commit reference: see Git history.
+
 ## FA-022 — HIGH: network-enabled checks bypassed egress policy
 
 **Confirmed with simulated runner; targeted repair verified.** At `596f9c7`, `packages/runtime/src/agent-path.ts` authorized `sandbox_exec` for a build check but forwarded the configured check egress allowlist without authorizing `egress` for its hosts. The same allowlist reaches the worker's acceptance sandbox. In the regression at `packages/runtime/src/agent-path.test.ts:752`, a policy allowing `sandbox_exec` but denying `egress` still let a fake runner receive one network-enabled request and returned success. A second regression showed a fake acceptance port starting after egress became denied. Neither test opened a network connection.
