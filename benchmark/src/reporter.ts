@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { computeMetrics } from './metrics.js';
+import { computeMetrics, UNKNOWN_USAGE_REASON } from './metrics.js';
 import { RUN_STAGES } from './types.js';
 import type {
   BenchmarkMetrics,
@@ -106,9 +106,10 @@ function memoryCounterparts(
 
 function summarizeSeries(perRepeat: readonly BenchmarkMetrics[]): Series[] {
   const names = perRepeat.flatMap((metrics) => metrics.metrics.map((metric) => metric));
-  const byName = new Map<MetricName, { unit: MetricUnit; values: number[] }>();
+  const byName = new Map<MetricName, { unit: MetricUnit; values: number[]; incomplete: boolean }>();
   for (const metric of names) {
-    const entry = byName.get(metric.name) ?? { unit: metric.unit, values: [] };
+    const entry = byName.get(metric.name) ?? { unit: metric.unit, values: [], incomplete: false };
+    if (metric.reason === UNKNOWN_USAGE_REASON) entry.incomplete = true;
     if (metric.value !== null) {
       entry.values.push(metric.value);
     }
@@ -119,9 +120,9 @@ function summarizeSeries(perRepeat: readonly BenchmarkMetrics[]): Series[] {
       metric,
       unit: entry.unit,
       repeats: entry.values.length,
-      mean: entry.values.length === 0 ? null : entry.values.reduce((a, b) => a + b, 0) / entry.values.length,
-      min: entry.values.length === 0 ? null : Math.min(...entry.values),
-      max: entry.values.length === 0 ? null : Math.max(...entry.values),
+      mean: entry.incomplete || entry.values.length === 0 ? null : entry.values.reduce((a, b) => a + b, 0) / entry.values.length,
+      min: entry.incomplete || entry.values.length === 0 ? null : Math.min(...entry.values),
+      max: entry.incomplete || entry.values.length === 0 ? null : Math.max(...entry.values),
     }))
     .sort((a, b) => (a.metric < b.metric ? -1 : a.metric > b.metric ? 1 : 0));
 }

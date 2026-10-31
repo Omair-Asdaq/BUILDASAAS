@@ -1,5 +1,7 @@
 import { METRIC_NAMES, type BenchmarkMetrics, type Metric, type MetricName, type MetricUnit, type TaskRunRecord } from './types.js';
 
+export const UNKNOWN_USAGE_REASON = 'unknown usage in one or more provider attempts, or an older live record without usage accounting';
+
 function metric(name: MetricName, unit: MetricUnit, value: number | null, reason: string | null = null): Metric {
   return { name, unit, value, reason: value === null ? (reason ?? 'no data') : null };
 }
@@ -203,18 +205,24 @@ export function computeMetrics(
   findings.push(...varianceMetric.findings);
 
   const totalCostUsd = sum(records.map((r) => r.efficiency.costUsd));
+  const unknownUsage = records.some((r) => {
+    const attempts = r.efficiency.unknownUsage;
+    return Array.isArray(attempts) ? attempts.length > 0 : r.executor === 'live' || attempts !== undefined;
+  });
+  const usageReason = UNKNOWN_USAGE_REASON;
+  if (unknownUsage) findings.push(`efficiency totals unavailable: ${usageReason}`);
   const successes = records.filter(runSucceeded).length;
   const efficiencyMetrics: Metric[] = [
-    metric('efficiency.tokens', 'tokens', sum(records.map((r) => r.efficiency.tokensIn + r.efficiency.tokensOut))),
-    metric('efficiency.costUsd', 'usd', totalCostUsd),
+    metric('efficiency.tokens', 'tokens', unknownUsage ? null : sum(records.map((r) => r.efficiency.tokensIn + r.efficiency.tokensOut)), usageReason),
+    metric('efficiency.costUsd', 'usd', unknownUsage ? null : totalCostUsd, usageReason),
     // Cost per **success**, not only cost per run: the cost of a pass is the number an owner spends
     // against, and a cheap configuration that passes nothing has no cost per success at all. Dividing
     // total cost by runs and calling it efficiency would make failure look like a bargain.
     metric(
       'efficiency.costPerSuccessUsd',
       'usd',
-      successes === 0 ? null : totalCostUsd / successes,
-      'no run succeeded, so there is no cost per success: dividing by runs would price a failure as a pass',
+      unknownUsage || successes === 0 ? null : totalCostUsd / successes,
+      unknownUsage ? usageReason : 'no run succeeded, so there is no cost per success: dividing by runs would price a failure as a pass',
     ),
     metric('efficiency.wallClockMs', 'ms', sum(records.map((r) => r.efficiency.wallClockMs))),
   ];

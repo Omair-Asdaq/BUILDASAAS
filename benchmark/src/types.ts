@@ -7,6 +7,8 @@
  *     skipped acceptance run is not a pass.
  */
 
+import type { UnknownUsageAttempt } from '@buildasaas/model-gateway';
+
 export const TASK_SETS = [
   'primary',
   'secondary',
@@ -200,6 +202,8 @@ export interface GovernanceEvidence {
 }
 
 export interface Efficiency {
+  /** Unknown provider attempts, separately recorded from reported usage. Absent on older records. */
+  unknownUsage?: readonly UnknownUsageAttempt[];
   tokensIn: number;
   /** Output tokens charged, **including** reasoning tokens: they are billed at the output rate. */
   tokensOut: number;
@@ -209,6 +213,7 @@ export interface Efficiency {
    * reasoning shares the `max_tokens` budget and is otherwise invisible.
    */
   reasoningTokens: number | null;
+  /** Priced reported usage only; incomplete if `unknownUsage` is nonempty or absent on an older live record. */
   costUsd: number;
   wallClockMs: number;
 }

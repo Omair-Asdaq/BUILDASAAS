@@ -69,6 +69,21 @@ describe('a run that did not satisfy its acceptance', () => {
 });
 
 describe('the summary', () => {
+  it('does not hide an incomplete repeat behind a complete cost mean', () => {
+    const base = record({ taskId: 'a', executor: 'live' });
+    const complete = { ...base, repeat: 0, efficiency: { ...base.efficiency, unknownUsage: [] } };
+    const incomplete = { ...base, repeat: 1, efficiency: { ...base.efficiency, unknownUsage: [{
+      provider: 'openai' as const, model: 'fixture', estimatedTokens: 10, estimatedUsd: null,
+      latencyMs: 1, promptVersion: null,
+    }] } };
+    const report = summarize([complete, incomplete], META);
+    const cost = report.configurations[0]?.series.find((series) => series.metric === 'efficiency.costUsd');
+    expect(cost?.mean).toBeNull();
+    expect(cost?.min).toBeNull();
+    expect(cost?.max).toBeNull();
+    expect(report.configurations[0]?.findings.join(' ')).toMatch(/unknown usage/i);
+  });
+
   it('groups by configuration and reports a mean and a range over the repeats', () => {
     const report = summarize(twoRepeats(), META);
     expect(report.configurations).toHaveLength(1);

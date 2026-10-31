@@ -1577,6 +1577,7 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
       remediation: null,
       audit: { eventsRecorded: 0, eventsExpected: 0 },
       efficiency: {
+        unknownUsage: ledger.unknownUsage.map((attempt) => ({ ...attempt })),
         tokensIn: ledger.entries.reduce((total, entry) => total + entry.tokensIn, 0),
         tokensOut: ledger.entries.reduce((total, entry) => total + entry.tokensOut, 0),
         // Summed over the calls that reported a breakdown; `null` when none did, so an absent number is

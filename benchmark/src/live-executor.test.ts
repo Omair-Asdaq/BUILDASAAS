@@ -239,6 +239,19 @@ describe('configuration maps to stages, never beyond them', () => {
 });
 
 describe('the budget is one value for every configuration', () => {
+  it('retains unknown provider usage in the per-run record', async () => {
+    const { task } = corpus();
+    const transport: Transport = () => Promise.resolve({
+      ok: false, status: 400,
+      json: () => Promise.resolve({ error: { message: 'fixture provider error' } }),
+      text: () => Promise.resolve('fixture provider error'),
+    });
+    const result = await run(options({ transport }), task, configuration('A'));
+    expect(result.outcome).toBe('failed');
+    expect(result.efficiency.unknownUsage).toMatchObject([{ provider: 'openai', model: CODER.model }]);
+    expect(result.efficiency.costUsd).toBe(0); // Known charges only; the unknown attempt remains separate.
+  });
+
   it('takes no configuration id, and enforces the same token ceiling and per-route cap', () => {
     const budget = runBudget({ budget: { maxTokens: 100, capUsd: 0.5 }, coder: CODER, reviewer: REVIEWER });
     budget.tokenBudget.reserve(100);

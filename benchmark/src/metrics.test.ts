@@ -15,6 +15,28 @@ function reason(metrics: BenchmarkMetrics, name: string): string | null {
 }
 
 describe('task success and requirement satisfaction', () => {
+  it('does not report a complete token or cost total when a provider attempt has unknown usage', () => {
+    const sample = record({ taskId: 'unknown', executor: 'live' });
+    const metrics = computeMetrics([{
+      ...sample,
+      efficiency: { ...sample.efficiency, unknownUsage: [{ provider: 'openai', model: 'fixture',
+        estimatedTokens: 100, estimatedUsd: 0.01, latencyMs: 1, promptVersion: null }] },
+    }]);
+    expect(value(metrics, 'efficiency.tokens')).toBeNull();
+    expect(value(metrics, 'efficiency.costUsd')).toBeNull();
+    expect(value(metrics, 'efficiency.costPerSuccessUsd')).toBeNull();
+    expect(reason(metrics, 'efficiency.costUsd')).toMatch(/unknown usage/i);
+  });
+
+  it('does not assume historical live records with no usage-accounting marker are complete', () => {
+    const old = record({ taskId: 'old', executor: 'live' });
+    const current = record({ taskId: 'current', executor: 'live',
+      efficiency: { ...old.efficiency, unknownUsage: [] } });
+    expect(value(computeMetrics([old]), 'efficiency.costUsd')).toBeNull();
+    expect(value(computeMetrics([current]), 'efficiency.costUsd')).toBe(0.02);
+    expect(value(computeMetrics([old, current]), 'efficiency.tokens')).toBeNull();
+  });
+
   it('counts a success only when the acceptance suite ran and passed', () => {
     expect(runSucceeded(record({ taskId: 'a' }))).toBe(true);
     expect(runSucceeded(record({ taskId: 'a', acceptance: { passed: true, skipped: true, detail: null } }))).toBe(false);

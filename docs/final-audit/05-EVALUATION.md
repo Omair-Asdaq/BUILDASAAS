@@ -2,7 +2,7 @@
 
 No new live benchmark or ablation was run in this audit. The successful addition demonstrations are engineering smoke tests, not a comparative evaluation. The frozen test tasks must not be used for development or prompt tuning; do not open or copy hidden answers into model context.
 
-**Current cost-accounting blocker:** the gateway can now retain in-memory reservations for attempts whose provider usage is unknown, but the benchmark's pass ledger and aggregate cost metrics do not yet incorporate those uncertain attempts. Recorded cost totals can therefore be lower than the unknown actual cost. Do not run or interpret a new live comparison as a complete cost evaluation until that reporting gap is resolved. See FA-024.
+**Current cost-accounting blocker:** the gateway retains in-memory reservations for attempts whose provider usage is unknown. New benchmark task records retain those attempts separately; aggregate token and cost metrics, and repeat summaries containing incomplete usage, are now unavailable rather than presented as complete. Older live records without the new marker are also treated as incomplete. The numeric per-task cost remains a subtotal of reported usage. The pass ledger still ignores unknown attempts and can understate actual spend. Do not run or interpret a new live comparison as a complete cost evaluation until pass accounting is repaired. See FA-024.
 
 The pass ledger refuses an existing malformed or unreadable file (FA-027), but a missing file still initializes an empty pass. Concurrent updates can overwrite one another, and a crash before recording can lose spend. Avoid concurrent live passes; the preflight and estimated route caps do not establish a hard provider-billing limit.
 
