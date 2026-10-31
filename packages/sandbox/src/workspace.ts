@@ -1,6 +1,7 @@
 import { cpSync, rmSync } from 'node:fs';
+import { isAbsolute, relative, sep } from 'node:path';
 
-import { assertInsideRoot } from './paths.js';
+import { assertInsideRoot, realpathOfNearestExisting } from './paths.js';
 
 export interface WorkspaceGuard {
   /** The only directory tree the sandbox may snapshot, restore or delete within. */
@@ -21,6 +22,15 @@ function assertDistinctPaths(source: string, destination: string, label: string)
   // about to read — a catastrophic loss for a no-op the caller clearly did not intend.
   if (source === destination) {
     throw new Error(`${label}: source and destination must differ (${source})`);
+  }
+  const sourceReal = realpathOfNearestExisting(source);
+  const destinationReal = realpathOfNearestExisting(destination);
+  const contains = (parent: string, child: string): boolean => {
+    const path = relative(parent, child);
+    return path === '' || (path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path));
+  };
+  if (contains(sourceReal, destinationReal) || contains(destinationReal, sourceReal)) {
+    throw new Error(`${label}: source and destination must not overlap`);
   }
 }
 

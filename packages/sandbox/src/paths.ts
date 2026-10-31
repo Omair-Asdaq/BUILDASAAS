@@ -9,7 +9,7 @@ export const SENSITIVE_PATH = /(docker\.sock|\.ssh|\.aws|\.kube|\.gnupg|id_rsa|i
  * existing ancestor is resolved with `realpathSync` and the missing tail is re-appended. This is
  * what closes the "symlinked parent directory" escape — `resolve()` alone is purely lexical.
  */
-function realpathOfNearestExisting(target: string): string {
+export function realpathOfNearestExisting(target: string): string {
   let current = resolve(target);
   const tail: string[] = [];
   for (;;) {

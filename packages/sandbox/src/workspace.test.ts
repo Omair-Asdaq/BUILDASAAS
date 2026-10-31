@@ -23,6 +23,18 @@ const symlinksSupported = ((): boolean => {
   }
 })();
 
+const directoryLinksSupported = ((): boolean => {
+  const probe = mkdtempSync(join(tmpdir(), 'buildasaas-dirlink-'));
+  try {
+    symlinkSync(probe, join(probe, 'link'), process.platform === 'win32' ? 'junction' : 'dir');
+    return true;
+  } catch {
+    return false;
+  } finally {
+    rmSync(probe, { recursive: true, force: true });
+  }
+})();
+
 afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
@@ -52,6 +64,59 @@ describe('workspace snapshot/restore', () => {
     // A no-op that would delete the tree it is about to read must be rejected, not performed.
     expect(() => snapshotWorkspace(same, same, guard)).toThrow(/must differ/);
     expect(() => restoreWorkspace(same, same, guard)).toThrow(/must differ/);
+  });
+
+  it('refuses overlapping snapshot paths before deleting either tree', () => {
+    const parent = join(root, 'snapshot-overlap');
+    const child = join(parent, 'workspace');
+    mkdirSync(child, { recursive: true });
+    writeFileSync(join(child, 'keep.txt'), 'preserve');
+
+    expect(() => snapshotWorkspace(child, parent, guard)).toThrow(/source and destination must not overlap/i);
+    expect(readFileSync(join(child, 'keep.txt'), 'utf8')).toBe('preserve');
+    expect(() => snapshotWorkspace(parent, child, guard)).toThrow(/source and destination must not overlap/i);
+    expect(readFileSync(join(child, 'keep.txt'), 'utf8')).toBe('preserve');
+  });
+
+  it('refuses overlapping restore paths before deleting either tree', () => {
+    const parent = join(root, 'restore-overlap');
+    const child = join(parent, 'snapshot');
+    mkdirSync(child, { recursive: true });
+    writeFileSync(join(child, 'keep.txt'), 'preserve');
+
+    expect(() => restoreWorkspace(child, parent, guard)).toThrow(/source and destination must not overlap/i);
+    expect(readFileSync(join(child, 'keep.txt'), 'utf8')).toBe('preserve');
+    expect(() => restoreWorkspace(parent, child, guard)).toThrow(/source and destination must not overlap/i);
+    expect(readFileSync(join(child, 'keep.txt'), 'utf8')).toBe('preserve');
+  });
+
+  (directoryLinksSupported ? it : it.skip)('detects overlapping paths hidden behind an in-root directory link', () => {
+    const parent = join(root, 'canonical-parent');
+    const alias = join(root, 'canonical-alias');
+    mkdirSync(join(parent, 'child'), { recursive: true });
+    writeFileSync(join(parent, 'child', 'keep.txt'), 'preserve');
+    symlinkSync(parent, alias, process.platform === 'win32' ? 'junction' : 'dir');
+
+    expect(() => snapshotWorkspace(parent, join(alias, 'child'), guard)).toThrow(/source and destination must not overlap/i);
+    expect(readFileSync(join(parent, 'child', 'keep.txt'), 'utf8')).toBe('preserve');
+  });
+
+  it('allows distinct sibling directories with a common name prefix', () => {
+    const workspace = join(root, 'prefix');
+    const snapshot = join(root, 'prefix-copy');
+    mkdirSync(workspace, { recursive: true });
+    writeFileSync(join(workspace, 'keep.txt'), 'preserve');
+    snapshotWorkspace(workspace, snapshot, guard);
+    expect(readFileSync(join(snapshot, 'keep.txt'), 'utf8')).toBe('preserve');
+  });
+
+  it('rejects an absent destination nested inside the source', () => {
+    const workspace = join(root, 'nested-missing');
+    mkdirSync(workspace, { recursive: true });
+    writeFileSync(join(workspace, 'keep.txt'), 'preserve');
+    expect(() => snapshotWorkspace(workspace, join(workspace, 'new', 'snapshot'), guard))
+      .toThrow(/source and destination must not overlap/i);
+    expect(readFileSync(join(workspace, 'keep.txt'), 'utf8')).toBe('preserve');
   });
 });
 
