@@ -1408,7 +1408,7 @@ describe('the QA specialist writes the tests first', () => {
         exitCode: 0, stdout: 'ok', stderr: '', timedOut: request.command[0] === 'qa-run', durationMs: 1,
       }),
     };
-    await code(base({
+    const result = await code(base({
       reviewer: { family: 'family-b', tier: 'L', model: reviewer },
       runner,
       config: { image: 'node:22', checks: [{ name: 'build', command: ['tsc'] }], maxRevisions: 1, qa: QA },
@@ -1416,6 +1416,50 @@ describe('the QA specialist writes the tests first', () => {
     const prompt = reviewer.prompts.find((entry) => entry.includes('Diff (')) ?? '';
     expect(prompt).toContain("QA specialist's spec-derived tests (qa/spec.test.ts): failed");
     expect(prompt).toContain('the QA tests timed out');
+    expect(result.detail).toContain('advisory QA failed: the QA tests timed out');
+  });
+
+  it('discloses when configured advisory QA produced no test file', async () => {
+    const reviewer = new FakeModel((prompt) => prompt.includes('You are the QA specialist')
+      ? '' : JSON.stringify({ accepted: true, findings: [] }));
+    const result = await code(base({
+      reviewer: { family: 'family-b', tier: 'L', model: reviewer },
+      runner: scriptedRunner([0]),
+      config: { image: 'node:22', checks: [{ name: 'build', command: ['tsc'] }], maxRevisions: 1, qa: QA },
+    }));
+    expect(result.detail).toContain('advisory QA skipped');
+    expect(result.detail).toContain('no QA tests');
+  });
+
+  it('records an advisory QA timeout in the successful run timeline', async () => {
+    const runner: SandboxRunner = {
+      run: (request) => Promise.resolve({
+        exitCode: 0, stdout: 'ok', stderr: '', timedOut: request.command[0] === 'qa-run', durationMs: 1,
+      }),
+    };
+    const path = buildAgentPath(base({
+      reviewer: { family: 'family-b', tier: 'L', model: reviewerModel() },
+      runner,
+      config: { image: 'node:22', checks: [{ name: 'build', command: ['tsc'] }], maxRevisions: 1, qa: QA },
+    }));
+    const events = new InMemoryEventSink();
+    const executor = new RunExecutor({
+      tracer: new Tracer(),
+      policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec'] }),
+      eventLog: events,
+      handlers: path.handlers,
+      effects: new InMemoryEffectLedger(),
+      runs: new InMemoryRunStore(),
+      resolveProvenance: NO_PROVENANCE,
+    });
+    const result = await executor.execute({ runId: 'run-path', actor: 'operator', kind: 'build', stages: [...path.specs] });
+    expect(result.status).toBe('succeeded');
+    expect(result.stages.find((stage) => stage.key === 'code')?.detail)
+      .toContain('advisory QA failed: the QA tests timed out');
+    const event = events.events.find((entry) => entry.type === 'stage.succeeded' &&
+      (entry.payload as { key?: string }).key === 'code');
+    expect((event?.payload as { detail?: string } | undefined)?.detail)
+      .toContain('advisory QA failed: the QA tests timed out');
   });
 
   it('writes the spec-derived tests before the baseline, and shows the coder their names, not the file', async () => {

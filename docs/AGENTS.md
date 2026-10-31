@@ -169,11 +169,13 @@ to safety; the built-in agent-path handlers do not currently do so and uncertain
   never saw the file it must change guesses a new one instead (measured: the benchmark's soft-delete
   pair). The prompts are built by `agentPathPlanPrompt`/`agentPathCodePrompt`, which the benchmark's
   reduced path (A and B) uses too, so a comparison never measures a prompt difference.
-- **QA writes the tests first.** When configured (`AgentPathConfig.qa`), the QA specialist — on the
-  reviewer's model, so independent of the coder — derives one test file from the spec before any code is
+- **QA writes advisory tests first.** When configured (`AgentPathConfig.qa`), the QA specialist — on the
+  reviewer's configured model family, whose independence is declared rather than proven — derives one test file from the spec before any code is
   written. It is part of the baseline (the coder sees it; a restored revision keeps it) and the coder may
   not edit it. A failing QA test sends the coder back while revisions remain; at the last attempt it is
-  evidence for the reviewer, because a QA test can itself misread the spec. Where the spec leaves a choice
+  evidence for the reviewer, because a QA test can itself misread the spec. A failed or missing advisory
+  QA test can therefore coexist with a successful run; the run's stage detail explicitly reports the QA
+  outcome and does not establish that the reviewer was correct to discount it. Where the spec leaves a choice
   open (how a refusal is signalled, an order, a message), QA asserts the convention the existing code
   already follows, never one of its own: measured, a QA test that pinned "a refused read returns `null`"
   led the coder away from the throwing check the hidden suite expected (`003`, 2026-10-17).

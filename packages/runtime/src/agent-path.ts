@@ -1719,6 +1719,14 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     return { checks, passed: notPassed.length === 0 && checks.length > 0, detail };
   };
 
+  // QA is advisory in this workflow, so its result must remain visible even when required checks
+  // and review pass. Keep the detail bounded before it reaches the run's event log.
+  const withQa = (evidence: TestEvidence, qa: CheckResult): TestEvidence => ({
+    ...evidence,
+    detail: `${evidence.detail}; advisory QA ${qa.status}: ${clipText(qa.detail, APPROVAL_DETAIL_MAX_CHARS)}`,
+    qa,
+  });
+
   const runChecks = async (): Promise<TestEvidence> => {
     const checks: CheckResult[] = [];
     const installed = await runInstall();
@@ -1759,8 +1767,18 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     }
     const evidence = summarize(checks);
     const qa = deps.config.qa;
-    if (qa === undefined || !evidence.passed || (await deps.workspace.read(qa.path)) === null) {
+    if (qa === undefined) {
       return evidence;
+    }
+    if (!evidence.passed) {
+      return withQa(evidence, { name: 'qa', status: 'skipped', detail: 'required checks did not pass' });
+    }
+    if ((await deps.workspace.read(qa.path)) === null) {
+      return withQa(evidence, {
+        name: 'qa',
+        status: 'skipped',
+        detail: sessions.get(deps.runId)?.qaNote ?? 'no QA test file was available',
+      });
     }
     authorize('sandbox_exec', 'sandbox:qa');
     const result = await deps.runner.run({
@@ -1769,36 +1787,30 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       ...(deps.config.workspacePath === undefined ? {} : { workspace: deps.config.workspacePath }),
     });
     if (!result.timedOut && result.exitCode === 0) {
-      return { ...evidence, qa: { name: 'qa', status: 'passed', detail: 'every QA test passed' } };
+      return withQa(evidence, { name: 'qa', status: 'passed', detail: 'every QA test passed' });
     }
     if (result.timedOut) {
-      return { ...evidence, qa: { name: 'qa', status: 'failed', detail: 'the QA tests timed out' } };
+      return withQa(evidence, { name: 'qa', status: 'failed', detail: 'the QA tests timed out' });
     }
     const wrong = new Set(sessions.get(deps.runId)?.qaWrong ?? []);
     const failing = failingTestNames(`${result.stdout}\n${result.stderr}`);
     const notCounted = failing.filter((name) => wrong.has(name));
     if (failing.length > 0 && notCounted.length === failing.length) {
-      return {
-        ...evidence,
-        qa: {
-          name: 'qa',
-          status: 'passed',
-          detail: `every QA test passed but ${String(notCounted.length)} that failed on the unchanged code too, so are wrong and not counted: ${notCounted.join('; ')}`,
-        },
-      };
-    }
-    return {
-      ...evidence,
-      qa: {
+      return withQa(evidence, {
         name: 'qa',
-        status: 'failed',
-        detail:
-          (notCounted.length === 0
-            ? ''
-            : `Not counted, because they failed on the unchanged code too: ${notCounted.join('; ')}.\n`) +
-          checkFailureReason(result),
-      },
-    };
+        status: 'passed',
+        detail: `every QA test passed but ${String(notCounted.length)} that failed on the unchanged code too, so are wrong and not counted: ${notCounted.join('; ')}`,
+      });
+    }
+    return withQa(evidence, {
+      name: 'qa',
+      status: 'failed',
+      detail:
+        (notCounted.length === 0
+          ? ''
+          : `Not counted, because they failed on the unchanged code too: ${notCounted.join('; ')}.\n`) +
+        checkFailureReason(result),
+    });
   };
 
   /**
