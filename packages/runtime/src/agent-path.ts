@@ -162,7 +162,8 @@ export interface TestEvidence {
  * `skipped`, and a run with any skipped case is not a pass (methodology M18).
  */
 export interface AcceptancePort {
-  results(): Promise<readonly CheckResult[]>;
+  /** An implementation that runs multiple cases should call this before each external effect. */
+  results(beforeCase?: () => void): Promise<readonly CheckResult[]>;
 }
 
 export interface ReviewVerdict {
@@ -1762,7 +1763,10 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         });
       }
     }
-    for (const result of await deps.acceptance.results()) {
+    // The worker's acceptance port executes separate sandbox commands. A policy change after the
+    // last build check must be consulted before those commands can start.
+    authorize('sandbox_exec', 'sandbox:acceptance');
+    for (const result of await deps.acceptance.results(() => authorize('sandbox_exec', 'sandbox:acceptance'))) {
       checks.push(result);
     }
     const evidence = summarize(checks);

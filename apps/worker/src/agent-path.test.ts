@@ -930,6 +930,20 @@ describe('the acceptance leg', () => {
     expect(runner.runs[0]?.workspace).toBe(workspace);
   });
 
+  it('consults the supplied authorization before every acceptance command', async () => {
+    const runner = new FakeRunner(() => 0);
+    const acceptance = new SandboxAcceptance(runner, 'node:20', [
+      { name: 'first', command: ['first'] },
+      { name: 'second', command: ['second'] },
+    ], workspace);
+    let checks = 0;
+    await expect(acceptance.results(() => {
+      checks++;
+      if (checks === 2) throw new Error('policy stopped acceptance');
+    })).rejects.toThrow('policy stopped acceptance');
+    expect(runner.commands).toEqual([['first']]);
+  });
+
   it('reports a non-zero exit as a failure', async () => {
     const acceptance = new SandboxAcceptance(
       new FakeRunner(() => 3),

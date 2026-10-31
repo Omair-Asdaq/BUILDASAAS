@@ -1,5 +1,13 @@
 # Initial findings
 
+## FA-021 — HIGH: acceptance commands were not reauthorized after checks
+
+**Confirmed with simulated policy and runner; targeted repair verified.** At `c82e136`, `packages/runtime/src/agent-path.ts` authorized each configured build check, then called the separate acceptance port without another policy decision. In `packages/runtime/src/agent-path.test.ts:697`, a fake global kill switch engaged when the build check completed; the old code still called fake acceptance once and returned success. The production worker's acceptance port can run Docker commands, but this reproduction did not run Docker or alter a real kill switch.
+
+The runtime now checks `sandbox_exec` on `sandbox:acceptance` before calling the acceptance port and supplies a callback for per-case checks. The built-in worker `SandboxAcceptance` calls it before each command (`apps/worker/src/agent-path.ts:728`). A simulated test verifies that a policy change between cases stops the next command; the existing normal-path worker integration with isolated PostgreSQL and Redis still passes using fake model, sandbox and acceptance ports. See `PROGRESS.md` for commands. Confidence is high for the reproduced timing and these paths. Commit reference: see Git history.
+
+**Residual:** the worker refreshes the database-backed kill-switch snapshot periodically, so a new switch is not instantaneous; these checks cannot cancel a command already started. A custom acceptance implementation can ignore the optional per-case callback, although the runtime still checks before entering that port. Standalone calls to `SandboxAcceptance.results()` without a callback do not gain this runtime authorization. An approval-required internal check fails closed rather than opening an approval inbox. Network egress authorization and other handlers require separate review.
+
 ## FA-020 — HIGH: research specification generation could be authorized as a read
 
 **Confirmed and fixed for this handler.** At `3898a4e`, the executor selected the research `specify` handler by key while authorizing the caller's action and resource. In `apps/worker/src/research-path.test.ts:459`, a request labelled `read` succeeded even though policy allowed only `read` and `web_fetch`, not `generate`. With fake ports it made two source fetches, four model calls and one follow-up build submission after a fake operator approval. The scope-approval gate was not bypassed in this reproduction. No real web, model, build or deployment was invoked.

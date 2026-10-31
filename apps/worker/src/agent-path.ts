@@ -725,7 +725,7 @@ export class SandboxAcceptance implements AcceptancePort {
     }
   }
 
-  async results(): Promise<readonly CheckResult[]> {
+  async results(beforeCase?: () => void): Promise<readonly CheckResult[]> {
     if (this.checks.length === 0) {
       return [
         {
@@ -737,6 +737,7 @@ export class SandboxAcceptance implements AcceptancePort {
     }
     const results: CheckResult[] = [];
     for (const check of this.checks) {
+      beforeCase?.();
       const result = await this.runner.run({
         image: this.image,
         command: [...check.command],

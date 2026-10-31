@@ -693,6 +693,61 @@ describe('authority', () => {
     expect((error as StageOutcome).message).toMatch(/policy deny for sandbox_exec/);
     expect(runner.commands).toEqual([]);
   });
+
+  it('rechecks policy before acceptance if a kill switch engages after a build check', async () => {
+    let stopped = false;
+    let acceptanceCalls = 0;
+    const policy = new PolicyEngine({
+      allowedActions: ['sandbox_exec'],
+      liveKillSwitches: () => stopped
+        ? [{ scope: 'global', scopeRef: null, enabled: true, reason: 'operator stopped work' }]
+        : [],
+    });
+    const runner: SandboxRunner = {
+      run: () => {
+        stopped = true;
+        return Promise.resolve({ exitCode: 0, stdout: 'ok', stderr: '', timedOut: false, durationMs: 1 });
+      },
+    };
+    const acceptance: AcceptancePort = {
+      results: () => { acceptanceCalls++; return Promise.resolve([PASSED]); },
+    };
+    const { handlers } = buildAgentPath(base({ runner, acceptance, policy }));
+    const error = await handlers.test
+      .run({ runId: 'run-path', stageKey: 'test', params: {}, span: span() })
+      .catch((caught: unknown) => caught);
+
+    expect({ status: error instanceof StageOutcome ? error.outcome : 'succeeded', acceptanceCalls })
+      .toEqual({ status: 'failed', acceptanceCalls: 0 });
+    expect((error as StageOutcome).message).toMatch(/policy deny for sandbox_exec on sandbox:acceptance/);
+  });
+
+  it('passes a live policy check to each acceptance case', async () => {
+    let stopped = false;
+    let casesRun = 0;
+    const policy = new PolicyEngine({
+      allowedActions: ['sandbox_exec'],
+      liveKillSwitches: () => stopped
+        ? [{ scope: 'global', scopeRef: null, enabled: true, reason: 'operator stopped work' }]
+        : [],
+    });
+    const acceptance: AcceptancePort = {
+      results: (beforeCase) => {
+        beforeCase?.();
+        casesRun++;
+        stopped = true;
+        beforeCase?.();
+        casesRun++;
+        return Promise.resolve([PASSED]);
+      },
+    };
+    const { handlers } = buildAgentPath(base({ acceptance, policy }));
+    const error = await handlers.test
+      .run({ runId: 'run-path', stageKey: 'test', params: {}, span: span() })
+      .catch((caught: unknown) => caught);
+    expect((error as StageOutcome).message).toMatch(/policy deny for sandbox_exec on sandbox:acceptance/);
+    expect(casesRun).toBe(1);
+  });
 });
 
 describe('a check runs in the run’s workspace (Phase L fix)', () => {
