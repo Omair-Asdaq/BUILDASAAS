@@ -8,6 +8,7 @@ import { PolicyEngine } from '@buildasaas/policy';
 import { Tracer } from '@buildasaas/observability';
 import type { Span } from '@buildasaas/observability';
 import { routeKey } from '@buildasaas/model-gateway';
+import { InMemoryEffectLedger, InMemoryEventSink, InMemoryRunStore, NO_PROVENANCE, RunExecutor } from '@buildasaas/runtime';
 import type { ProviderCostBudget, Transport } from '@buildasaas/model-gateway';
 import type {
   AcceptancePort,
@@ -393,6 +394,74 @@ describe('agent-path worker configuration', () => {
 });
 
 describe('the four stages are registered in the worker registry', () => {
+  it('denies a forged read action before the code handler calls the model', async () => {
+    const policy = new PolicyEngine({ allowedActions: ['read'] });
+    const coder = new FakeModel(() => patch('unauthorized'));
+    const handlers = createAgentPathHandlers(config(), ports({
+      policy, coder: { family: 'family-a', tier: 'L', model: coder },
+    }));
+    const events = new InMemoryEventSink();
+    const executor = new RunExecutor({
+      tracer: new Tracer(), policy, eventLog: events, effects: new InMemoryEffectLedger(),
+      runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE,
+    });
+    const result = await executor.execute({
+      runId: 'forged-agent-code', actor: 'operator', kind: 'build',
+      stages: [{ key: 'code', action: 'read', resource: 'workspace', params: { spec: 'make a change' } }],
+    });
+    expect({ status: result.stages[0]?.status, modelCalls: coder.requests.length })
+      .toEqual({ status: 'denied', modelCalls: 0 });
+    expect(events.types()).toContain('stage.denied');
+  });
+
+  it.each([
+    { key: 'plan', action: 'read', resource: 'other' },
+    { key: 'test', action: 'read', resource: 'sandbox:tests' },
+    { key: 'review', action: 'read', resource: 'other' },
+  ])('denies altered authority for $key before invoking its handler', async (stage) => {
+    const policy = new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec'] });
+    const coder = new FakeModel(() => 'plan');
+    const reviewer = new FakeModel(() => '{"accepted":true,"findings":[]}');
+    const runner = new FakeRunner();
+    const handlers = createAgentPathHandlers(config(), ports({ policy, runner,
+      coder: { family: 'family-a', tier: 'L', model: coder },
+      reviewer: { family: 'family-b', tier: 'L', model: reviewer } }));
+    const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(),
+      effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
+    const result = await executor.execute({ runId: `forged-${stage.key}`, actor: 'operator', kind: 'build',
+      stages: [{ ...stage, params: { spec: 'fixture' } }] });
+    expect(result.stages[0]?.status).toBe('denied');
+    expect(coder.requests).toHaveLength(0);
+    expect(reviewer.requests).toHaveLength(0);
+    expect(runner.commands).toHaveLength(0);
+  });
+
+  it('lets a correctly described and authorized plan reach the model', async () => {
+    const policy = new PolicyEngine({ allowedActions: ['read'] });
+    const coder = new FakeModel(() => 'make a plan');
+    const handlers = createAgentPathHandlers(config(), ports({ policy,
+      coder: { family: 'family-a', tier: 'L', model: coder } }));
+    const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(),
+      effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
+    const result = await executor.execute({ runId: 'authorized-plan', actor: 'operator', kind: 'build',
+      stages: [{ key: 'plan', action: 'read', resource: 'model:planner', params: { spec: 'fixture' } }] });
+    expect(result.stages[0]?.status).toBe('succeeded');
+    expect(coder.requests).toHaveLength(1);
+  });
+
+  it('holds the correctly described code stage when its approval is missing', async () => {
+    const policy = { authorize: () => ({ result: 'require_approval' as const, reason: 'fixture hold', at: new Date().toISOString() }) };
+    const coder = new FakeModel(() => patch('unauthorized'));
+    const handlers = createAgentPathHandlers(config(), ports({ policy,
+      coder: { family: 'family-a', tier: 'L', model: coder } }));
+    const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(),
+      effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
+    const result = await executor.execute({ runId: 'held-code', actor: 'operator', kind: 'build',
+      stages: [{ key: 'code', action: 'write', resource: 'workspace', params: { spec: 'fixture' } }] });
+    expect(result.stages[0]?.status).toBe('blocked');
+    expect(coder.requests).toHaveLength(0);
+  });
+
   it('exposes exactly plan/code/test/review, each with a run function', () => {
     const handlers = createAgentPathHandlers(config(), ports());
     expect(Object.keys(handlers).sort()).toEqual([...AGENT_PATH_STAGES].sort());

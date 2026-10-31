@@ -24,7 +24,7 @@ import type {
 } from '@buildasaas/model-gateway';
 import { isEgressAllowed } from '@buildasaas/sandbox';
 import type { DockerRunnerConfig, SandboxRunner } from '@buildasaas/sandbox';
-import { FileWorkspace, MAX_WORK_STEPS, buildAgentPath, checkFailureReason } from '@buildasaas/runtime';
+import { AGENT_PATH_STAGE_SPECS, FileWorkspace, MAX_WORK_STEPS, buildAgentPath, checkFailureReason } from '@buildasaas/runtime';
 import type {
   AcceptancePort,
   AgentPathCheck,
@@ -680,22 +680,32 @@ export function createAgentPathHandlers(
     }
   };
 
+  const authorizationFor = (key: (typeof AGENT_PATH_STAGES)[number]): NonNullable<StageHandler['requiredAuthorization']> => {
+    const spec = AGENT_PATH_STAGE_SPECS.find((entry) => entry.key === key);
+    if (spec === undefined) throw new Error(`missing canonical authorization for agent stage '${key}'`);
+    return { action: spec.action, resource: spec.resource };
+  };
+
   // Each `run` is async so a synchronous failure inside `pathFor` (a missing spec, a bad run id)
   // becomes a rejected promise, which is what every caller's `.catch` expects.
   return {
     plan: {
+      requiredAuthorization: authorizationFor('plan'),
       run: async (context) =>
         inStage(context, () => pathFor(context.runId, context.params).handlers.plan),
     },
     code: {
+      requiredAuthorization: authorizationFor('code'),
       run: async (context) =>
         inStage(context, () => pathFor(context.runId, context.params).handlers.code),
     },
     test: {
+      requiredAuthorization: authorizationFor('test'),
       run: async (context) =>
         inStage(context, () => pathFor(context.runId, context.params).handlers.test),
     },
     review: {
+      requiredAuthorization: authorizationFor('review'),
       run: async (context) =>
         inStage(context, () => pathFor(context.runId, context.params).handlers.review),
     },

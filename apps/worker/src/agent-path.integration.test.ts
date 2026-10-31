@@ -77,7 +77,7 @@ describe.skipIf(!gate.enabled)('agent path <-> postgres + redis', () => {
     return dir;
   }
 
-  function fakeHandlers(base: string, failAcceptance = false): Record<string, StageHandler> {
+  function fakeHandlers(base: string, failAcceptance = false, coderModel?: PathModel): Record<string, StageHandler> {
     const config: AgentPathWorkerConfig = {
       root: base,
       image: 'node:20',
@@ -92,7 +92,7 @@ describe.skipIf(!gate.enabled)('agent path <-> postgres + redis', () => {
       coder: {
         family: 'family-a',
         tier: 'L',
-        model: new FakeModel((prompt) => (prompt.includes('Decompose') ? '1. add the export' : patch('first'))),
+        model: coderModel ?? new FakeModel((prompt) => (prompt.includes('Decompose') ? '1. add the export' : patch('first'))),
       },
       reviewer: {
         family: 'family-b',
@@ -125,6 +125,42 @@ describe.skipIf(!gate.enabled)('agent path <-> postgres + redis', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('persists denial of a forged code-stage read before a model call', async () => {
+    const base = root();
+    const queue = `${QUEUE}-forged-code`;
+    let calls = 0;
+    const fake: PathModel = { complete: () => {
+      calls++;
+      return Promise.resolve({ text: patch('unauthorized'), provider: 'fake', model: 'fake', cached: false, finishReason: null });
+    } };
+    const withHandlers = await bootstrapWorker(
+      { ...process.env, POLICY_ALLOWED_ACTIONS: 'read' },
+      { queueName: queue, handlers: fakeHandlers(base, false, fake) },
+    );
+    const runEngine = new BullMqEngine<RunRequest>(redisUrl, queue);
+    try {
+      const runId = `run-agent-forged-${Date.now()}`;
+      const request: RunRequest = { runId, actor: 'agent-path-test', kind: 'build',
+        stages: [{ key: 'code', action: 'read', resource: 'workspace', params: { spec: 'fixture' } }] };
+      const done = new Promise<void>((resolve, reject) => {
+        withHandlers.worker.once('completed', () => resolve());
+        withHandlers.worker.once('failed', (_job, error) => reject(error));
+      });
+      await withHandlers.runs.request({ runId, kind: request.kind, actor: request.actor });
+      await runEngine.start({ runId, request });
+      await done;
+      expect(await withHandlers.runs.statusOf(runId)).toBe('failed');
+      expect(calls).toBe(0);
+      const events = await withHandlers.eventLog.readByRun(runId);
+      expect(events.map((event) => event.type)).toContain('stage.denied');
+      expect(events.map((event) => event.type)).not.toContain('stage.succeeded');
+      expect(existsSync(join(base, 'runs', runWorkspaceSegment(runId)))).toBe(false);
+    } finally {
+      await runEngine.close();
+      await withHandlers.close();
+    }
+  }, 60_000);
 
   it('runs plan -> code -> test -> review and records all four effects applied', async () => {
     const base = root();
