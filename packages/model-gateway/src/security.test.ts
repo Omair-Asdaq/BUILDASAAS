@@ -105,6 +105,12 @@ describe('untrusted provider numbers', () => {
     // ASCII keeps the ~4-chars-per-token estimate.
     expect(estimateTokens({ tier: 'M', prompt: 'abcd', maxTokens: 0 })).toBe(1);
   });
+
+  it('includes the system message in the pre-call estimate', () => {
+    const base = { tier: 'M' as const, prompt: 'hello', maxTokens: 16 };
+    expect(estimateTokens({ ...base, system: 'x'.repeat(4000) }))
+      .toBe(estimateTokens(base) + 1000);
+  });
 });
 
 describe('token budget validation', () => {

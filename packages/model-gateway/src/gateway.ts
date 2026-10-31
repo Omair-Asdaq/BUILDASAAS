@@ -157,7 +157,7 @@ const MAX_TOKENS_PER_CALL = 1_000_000;
 
 /**
  * Heuristic prompt-token count for the pre-call reservation. ASCII is estimated at four characters
- * per token and other code points at one each. Actual tokenization, system messages and provider
+ * per token and other code points at one each. Actual tokenization and provider
  * framing can differ, so this is not a hard upper bound on a provider's eventual usage.
  */
 function estimatePromptTokens(prompt: string): number {
@@ -179,7 +179,7 @@ export function estimateTokens(request: CompletionRequest): number {
   if (!Number.isFinite(requested) || requested < 0) {
     throw new GatewayError(`invalid maxTokens: ${String(requested)}`);
   }
-  const promptTokens = estimatePromptTokens(request.prompt);
+  const promptTokens = estimatePromptTokens(request.prompt) + estimatePromptTokens(request.system ?? '');
   return Math.max(1, Math.min(MAX_TOKENS_PER_CALL, promptTokens + requested));
 }
 
