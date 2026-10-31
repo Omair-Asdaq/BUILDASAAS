@@ -1,13 +1,12 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { Pool } from 'pg';
 
-import { PostgresEffectLedger, PostgresRunStore, createPool, reconcileRuns, runMigrations } from './index.js';
+import { PostgresEffectLedger, PostgresEventLog, PostgresRunStore, createPool, reconcileRuns, runMigrations } from './index.js';
 import type { ReconciliationFinding } from './index.js';
 import { describeDb, databaseUrl } from './test-gate.js';
 
 /**
- * R56 at the database: runs that never reached a terminal state are resolved to `unresolved` and
- * reported, never re-run.
+ * Stale runs are reported for investigation, not terminalized on age alone.
  *
  * The sweep is a global query, and sibling gated suites run in parallel against this database, so the
  * tests age their **own** rows past a threshold that fresh runs cannot reach. Without that, the sweep
@@ -40,7 +39,7 @@ describeDb('run reconciliation <-> postgres', () => {
     await reconcileRuns({
       runs,
       staleAfterMs: STALE_AFTER_MS,
-      onResolved: (finding) => {
+      onSuspected: (finding) => {
         findings.push(finding);
         return Promise.resolve();
       },
@@ -48,7 +47,7 @@ describeDb('run reconciliation <-> postgres', () => {
     return findings;
   }
 
-  it('resolves a run whose job was never consumed, and says so', async () => {
+  it('reports an old pending run without asserting that it was lost', async () => {
     const runId = `run-lost-${Date.now()}`;
     await runs.request({ runId, kind: 'build', actor: 'tester' });
     await ageRequestedAt(runId);
@@ -57,12 +56,12 @@ describeDb('run reconciliation <-> postgres', () => {
 
     const mine = findings.find((finding) => finding.runId === runId);
     expect(mine?.previousStatus).toBe('pending');
-    expect(mine?.reason).toMatch(/never consumed/);
+    expect(mine?.reason).toMatch(/may be queued, dispatching, or lost/);
     expect(mine?.unappliedEffects).toBe(0);
-    expect((await runs.get(runId))?.status).toBe('unresolved');
+    expect((await runs.get(runId))?.status).toBe('pending');
   });
 
-  it('resolves a delivery that died, flagging the effects whose outcome is unknown', async () => {
+  it('reports an old running delivery and its unknown effects without closing it', async () => {
     const runId = `run-dead-${Date.now()}`;
     await runs.request({ runId, kind: 'build', actor: 'tester' });
     await runs.start(runId);
@@ -79,7 +78,7 @@ describeDb('run reconciliation <-> postgres', () => {
     expect(mine?.previousStatus).toBe('running');
     expect(mine?.unappliedEffects).toBe(1);
     expect(mine?.reason).toMatch(/whether they were applied is unknown/);
-    expect((await runs.get(runId))?.status).toBe('unresolved');
+    expect((await runs.get(runId))?.status).toBe('running');
   });
 
   it('leaves a run that reached a terminal state alone', async () => {
@@ -117,5 +116,35 @@ describeDb('run reconciliation <-> postgres', () => {
     ]);
     expect(outcomes.filter(Boolean)).toHaveLength(1);
     expect(outcomes.filter((created) => !created)).toHaveLength(1);
+  });
+
+  it('writes one throttled notice when concurrent sweepers observe the same run', async () => {
+    const runId = `run-notice-${Date.now()}`;
+    await runs.request({ runId, kind: 'build', actor: 'tester' });
+    await ageRequestedAt(runId);
+    const finding = (await sweep()).find((item) => item.runId === runId);
+    expect(finding).toBeDefined();
+    if (finding === undefined) throw new Error('expected a stale finding');
+
+    const recorded = await Promise.all([
+      runs.recordReconciliationNotice(finding, STALE_AFTER_MS, 3_600_000),
+      runs.recordReconciliationNotice(finding, STALE_AFTER_MS, 3_600_000),
+    ]);
+    expect(recorded.filter(Boolean)).toHaveLength(1);
+    const log = new PostgresEventLog(pool);
+    expect((await log.readByRun(runId)).filter((event) => event.type === 'run.reconciliation_suspected')).toHaveLength(1);
+    expect(await log.verify()).toEqual({ valid: true, brokenAtSeq: null });
+    expect(await new PostgresRunStore(pool).recordReconciliationNotice(finding, STALE_AFTER_MS, 3_600_000)).toBe(false);
+    expect((await runs.get(runId))?.status).toBe('pending');
+    await runs.start(runId);
+    await runs.finish(runId, 'succeeded');
+    expect(await runs.recordReconciliationNotice(finding, STALE_AFTER_MS, 3_600_000)).toBe(false);
+  });
+
+  it('retains explicit resolution for an independently investigated run', async () => {
+    const runId = `run-manual-${Date.now()}`;
+    await runs.request({ runId, kind: 'build', actor: 'tester' });
+    expect(await runs.resolve(runId, 'unresolved', 'operator investigated the delivery')).toBe(true);
+    expect((await runs.get(runId))?.status).toBe('unresolved');
   });
 });

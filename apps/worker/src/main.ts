@@ -304,7 +304,7 @@ export async function bootstrapWorker(
     };
 
     const namedJobs: Record<string, () => Promise<void>> = {
-      [RECONCILE_JOB]: () => runReconciliation({ runs, eventLog }).then(() => undefined),
+      [RECONCILE_JOB]: () => runReconciliation({ runs }).then(() => undefined),
       ...(deployment === undefined
         ? {}
         : {

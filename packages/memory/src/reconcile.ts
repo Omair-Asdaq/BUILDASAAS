@@ -1,11 +1,7 @@
-import type { PersistedRunStatus, TerminalRunStatus, UnfinishedRun } from './run-store.js';
+import type { PersistedRunStatus, UnfinishedRun } from './run-store.js';
 
 /**
- * What the reconciler decided about one run.
- *
- * It never re-runs anything: the point is to reach a truthful, terminal state — `unresolved`, because
- * the system cannot attest to an outcome it never recorded — and to make that state visible. Re-running
- * work is what the effect ledger exists to prevent, not something recovery should attempt.
+ * A stale run observed by the reconciler. Age does not establish whether the job or worker is dead.
  */
 export interface ReconciliationFinding {
   runId: string;
@@ -17,55 +13,42 @@ export interface ReconciliationFinding {
 
 export interface ReconciliationReport {
   scanned: number;
-  resolved: ReconciliationFinding[];
+  suspected: ReconciliationFinding[];
 }
 
 /** The slice of the run store the reconciler needs, so it can be driven by a fake in tests. */
 export interface ReconcilableRunStore {
   listUnfinished(olderThanMs: number): Promise<UnfinishedRun[]>;
   countUnappliedEffects(runId: string): Promise<number>;
-  resolve(runId: string, status: TerminalRunStatus, reason: string): Promise<boolean>;
 }
 
 export interface ReconcileOptions {
   runs: ReconcilableRunStore;
-  /** How long a run may sit unfinished before it counts as lost or dead. */
+  /** How long a run may sit unfinished before it is reported for investigation. */
   staleAfterMs: number;
   now?: () => number;
-  /** Called for each run that was resolved — to append an event, raise an alert, or log it. */
-  onResolved?: (finding: ReconciliationFinding) => Promise<void>;
+  /** Called for each observation; a caller can record it without changing the run verdict. */
+  onSuspected?: (finding: ReconciliationFinding) => Promise<void>;
 }
 
 /**
- * Resolves runs that never reached a terminal state (R56).
- *
- * Two shapes of unfinished run, and they mean different things:
- *  - `pending` — the job was never consumed. The producer recorded the intent and the queue lost it
- *    (R55's detectable half): the effect certainly did not run.
- *  - `running` — the delivery died mid-run. Any effect it claimed but never completed may or may not
- *    have been applied, which is exactly what cannot be inferred and must be surfaced.
- *
- * Both become `unresolved` rather than `failed`: a failure is a claim about the world, and the system
- * has no evidence for it (M39).
+ * Reports stale runs for investigation without asserting that a queued or running job is dead.
+ * A queue lookup alone also races with dispatch and cannot fence a worker that lost its queue lease.
+ * Automatic terminalization requires an ownership protocol this implementation does not yet have.
  */
 export async function reconcileRuns(options: ReconcileOptions): Promise<ReconciliationReport> {
   const now = options.now?.() ?? Date.now();
   const unfinished = await options.runs.listUnfinished(options.staleAfterMs);
-  const resolved: ReconciliationFinding[] = [];
+  const suspected: ReconciliationFinding[] = [];
 
   for (const run of unfinished) {
     const unappliedEffects = await options.runs.countUnappliedEffects(run.runId);
     const reason =
       run.status === 'pending'
-        ? 'the job was never consumed: recorded as intent, then lost in flight'
+        ? 'the run has remained pending past the threshold; it may be queued, dispatching, or lost'
         : unappliedEffects > 0
-          ? `${unappliedEffects} effect(s) claimed but never completed — whether they were applied is unknown`
-          : 'the delivery died before recording an outcome';
-
-    const didResolve = await options.runs.resolve(run.runId, 'unresolved', reason);
-    if (!didResolve) {
-      continue; // another worker finished or resolved it first
-    }
+          ? `${unappliedEffects} effect(s) claimed but not recorded complete — whether they were applied is unknown`
+          : 'the run has remained running past the threshold; it may still be active or interrupted';
 
     const finding: ReconciliationFinding = {
       runId: run.runId,
@@ -74,9 +57,9 @@ export async function reconcileRuns(options: ReconcileOptions): Promise<Reconcil
       unappliedEffects,
       reason,
     };
-    resolved.push(finding);
-    await options.onResolved?.(finding);
+    suspected.push(finding);
+    await options.onSuspected?.(finding);
   }
 
-  return { scanned: unfinished.length, resolved };
+  return { scanned: unfinished.length, suspected };
 }

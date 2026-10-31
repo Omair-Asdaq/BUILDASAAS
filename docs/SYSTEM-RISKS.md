@@ -40,7 +40,7 @@ prompt guard absent), R21 (every named AI threat class is mapped to a control, a
 test in `docs/SECURITY-MATRIX.md`), R51 (the gate runs in CI, covers by discovery, and can fail), R52 (the
 run path is wired — ADR 0010), R53 (doc claims are checked by a gate that can fail), R54 (a dropped
 database connection is survivable), R55 (queued work survives an ungraceful Redis restart, and a lost job
-is detectable), R56 (the reconciler resolves runs that never reached a terminal state), R57 (a delivery is
+is detectable), R57 (a delivery is
 identifiable in the log), R58 (a fail-closed boot explains itself), R59 (the event log read returns the
 recent window, and verification covers the whole chain), R60 (the control plane reports the run's verdict,
 not the queue's), R61 (a guard's error is a rejection, not an uncaught throw — found by actually running
@@ -272,8 +272,8 @@ consulted** by `decide()` (`packages/policy/src/engine.ts:77`) — the policy de
   `docker kill`, restart — now preserves **both** (`waiting: 2 → 2`, both job keys present) where it
   previously lost one. Loss is also now **detectable** rather than merely rarer: the producer records
   the run's intent in the `run` table *before* enqueueing (migration `0012_run_state`), so a job lost
-  in flight leaves a `pending` row, and the reconciler resolves it and writes `run.reconciled`
-  (proven live: a seeded `pending` run was swept to `unresolved` with "the job was never consumed").
+  in flight leaves a `pending` row. The 2026-10-31 audit found that age-only automatic resolution
+  could close live work; the current sweep records a suspected stale run for investigation instead.
   **Residual:** AOF defaults to `appendfsync everysec`, so an ungraceful kill can still lose up to a
   second of writes; the difference is that such a job no longer disappears silently. A second, smaller
   consequence: the gated suites use unique queue names (correctness — a stalled job would otherwise
@@ -293,23 +293,19 @@ consulted** by `decide()` (`packages/policy/src/engine.ts:77`) — the policy de
   is the first half — and add a reconciler over `stage_effect WHERE applied_at IS NULL` that resolves
   or escalates each one.
 - **Signal:** a `stage.effect_stalled` row that nobody ever resolves.
-- **Mitigated?** **Yes** (2026-10-05). Three parts:
-  1. The stage and the run are reported `unresolved` rather than `failed` — an effect whose outcome is
-     unknown is not a failure, and `RunResult.status` now carries the third verdict.
+- **Mitigated?** **Partially; reopened 2026-10-31.** Three parts:
+  1. An unknown effect is not reported as a confirmed failure. An attempt blocked by an existing
+     claim returns `unresolved` but leaves the run open because another owner may still be active.
   2. The `run` table records the outcome durably (migration `0012_run_state`), so a run that never
      reached a terminal state is a query rather than an inference.
-  3. `reconcileRuns` (`packages/memory/src/reconcile.ts`) sweeps unfinished runs, and the worker
-     registers it as a scheduled job (`runs.reconcile`, every 5 minutes, threshold 10) whose verdict
-     is appended as `run.reconciled`. It resolves **state**, never work: it does not re-run a stage,
-     because re-running is what the effect ledger exists to prevent.
-  Proven live against the deployed worker: a seeded `pending` run (job never consumed) and a seeded
-  `running` run with one unapplied claim were both swept to `unresolved` with reasons naming which
-  case it was, and two `run.reconciled` events were written. Pinned by
-  `packages/memory/src/reconcile.integration.test.ts`.
-  **Residual:** the sweep resolves an unknown outcome to `unresolved`; it does not *determine* whether
-  the effect happened, and nothing does — that remains a human question, now with a durable record
-  pointing at it. And `BullMqEngine.status()` still reports the **queue's** state, not the run's
-  verdict; the run table is the authority (see R60).
+  3. `reconcileRuns` (`packages/memory/src/reconcile.ts`) identifies old unfinished runs, and the
+     scheduled worker records a throttled `run.reconciliation_suspected` event after rechecking the
+     run. It no longer closes the run based on age. The earlier live result that marked seeded rows
+     `unresolved` demonstrated that old behavior, not safe worker-death detection.
+  **Residual:** a genuinely abandoned run remains pending or running until investigated; the system
+  has no lease/fencing protocol that proves an active worker cannot continue. An unapplied effect's
+  outcome is unknown. `BullMqEngine.status()` uses the run record when a resolver is configured and
+  fails closed when it is unavailable; resolver-free mode reports delivery state only (see R60).
 
 ---
 

@@ -80,9 +80,9 @@ export class RunAlreadyExistsError extends Error {
  * The producer side of a run: record the intent, then enqueue the immutable request.
  *
  * The intent row is written **first**, and it is not something the worker reads — the request still
- * travels in the payload (ADR 0010) — so no write-then-enqueue race is reintroduced. It exists so
- * that a job lost between here and the worker leaves a `pending` run instead of no trace at all
- * (R55), which is what a reconciler can then find (R56). A conflicting ID is rejected atomically.
+ * travels in the payload (ADR 0010). A job lost between here and the worker leaves a `pending` run
+ * instead of no trace at all (R55); the reconciler can flag it but cannot recover the missing payload.
+ * The write and enqueue are not atomic. A conflicting ID is rejected atomically.
  */
 export async function startRun(
   engine: WorkflowEngine<RunRequest>,

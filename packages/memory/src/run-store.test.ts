@@ -36,3 +36,22 @@ describe('PostgresRunStore intent reservation', () => {
     expect(query.mock.calls[0]?.[0]).toContain('ON CONFLICT (id) DO NOTHING');
   });
 });
+
+describe('reconciliation notice transaction', () => {
+  it('rolls back if the audit event cannot be appended', async () => {
+    const query = vi.fn()
+      .mockResolvedValueOnce({ rowCount: null }) // BEGIN
+      .mockResolvedValueOnce({ rowCount: 1 }) // stale run under row lock
+      .mockResolvedValueOnce({ rowCount: 0 }) // no recent notice
+      .mockRejectedValueOnce(new Error('audit unavailable')) // chain lock
+      .mockResolvedValueOnce({ rowCount: null }); // ROLLBACK
+    const release = vi.fn();
+    const runs = new PostgresRunStore({ connect: () => Promise.resolve({ query, release }) } as unknown as Pool);
+
+    await expect(runs.recordReconciliationNotice({
+      runId: 'run-1', previousStatus: 'running', ageMs: 120_000, unappliedEffects: 1, reason: 'unknown',
+    }, 60_000, 3_600_000)).rejects.toThrow('audit unavailable');
+    expect(query.mock.calls.at(-1)?.[0]).toBe('ROLLBACK');
+    expect(release).toHaveBeenCalledOnce();
+  });
+});

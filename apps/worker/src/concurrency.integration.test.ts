@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { buildProcessor } from './index.js';
 import { integrationGate } from './integration.js';
+import { runReconciliation } from './reconcile-job.js';
 
 const databaseUrl = process.env.DATABASE_URL ?? '';
 const redisUrl = process.env.REDIS_URL ?? '';
@@ -94,6 +95,31 @@ describe.skipIf(!gate.enabled)('concurrency <-> postgres + redis', () => {
     expect((await runs.get(runId))?.status).toBe('unresolved');
     const events = await new PostgresEventLog(pool).readByRun(runId);
     expect(events.some((event) => event.type === 'run.finished')).toBe(false);
+  });
+
+  it('reports an old live run without finalizing it during reconciliation', async () => {
+    const runId = `run-live-sweep-${Date.now()}`;
+    const runs = new PostgresRunStore(pool);
+    await runs.request({ runId, kind: 'build', actor: 'concurrency-audit' });
+    let release = (): void => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const executor = assemble(new PostgresEffectLedger(pool), {
+      run: async () => { await gate; return { detail: 'completed' }; },
+    });
+    const owner = executor.execute(request(runId));
+    try {
+      await awaitClaimRow(pool, runId);
+      await pool.query(`UPDATE run SET requested_at = now() - interval '20 minutes' WHERE id = $1`, [runId]);
+      const report = await runReconciliation({ runs, staleAfterMs: 60_000 });
+      expect(report.suspected.some((finding) => finding.runId === runId)).toBe(true);
+      expect((await runs.get(runId))?.status).toBe('running');
+      const events = await new PostgresEventLog(pool).readByRun(runId);
+      expect(events.some((event) => event.type === 'run.reconciliation_suspected')).toBe(true);
+    } finally {
+      release();
+    }
+    expect((await owner).status).toBe('succeeded');
+    expect((await runs.get(runId))?.status).toBe('succeeded');
   });
 
   it('runs the effect once when two executors race for the same claim', async () => {

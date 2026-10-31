@@ -1,5 +1,8 @@
 import type { Pool } from 'pg';
 
+import { appendChained } from './event-log.js';
+import type { ReconciliationFinding } from './reconcile.js';
+
 /**
  * Persisted run state (migration `0012_run_state`).
  *
@@ -164,9 +167,7 @@ export class PostgresRunStore {
   }
 
   /**
-   * Runs that never reached a terminal state and are older than the threshold — the reconciler's work
-   * list. A `pending` row this old is a job the worker never saw; a `running` row this old is a
-   * delivery that died.
+   * Unfinished runs requested before the threshold. Age alone does not establish job or worker death.
    */
   async listUnfinished(olderThanMs: number): Promise<UnfinishedRun[]> {
     const rows = await this.pool.query<Pick<RunRow, 'id' | 'status' | 'requested_at' | 'started_at'>>(
@@ -184,7 +185,56 @@ export class PostgresRunStore {
     }));
   }
 
-  /** Records the reconciler's verdict. Returns false when the run had already reached a terminal state. */
+  /**
+   * Records a bounded, durable observation without changing run state. The row lock serializes
+   * concurrent sweepers and rechecks that the observed state is still unfinished and old.
+   */
+  async recordReconciliationNotice(
+    finding: ReconciliationFinding,
+    staleAfterMs: number,
+    repeatAfterMs: number,
+  ): Promise<boolean> {
+    if (!Number.isFinite(staleAfterMs) || staleAfterMs < 0 || !Number.isFinite(repeatAfterMs) || repeatAfterMs <= 0) {
+      throw new Error('reconciliation notice intervals must be finite and non-negative, with a positive repeat interval');
+    }
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const current = await client.query(
+        `SELECT 1 FROM run WHERE id = $1 AND status = $2 AND status IN ('pending', 'running')
+          AND requested_at < now() - make_interval(secs => $3::double precision) FOR UPDATE`,
+        [finding.runId, finding.previousStatus, staleAfterMs / 1000],
+      );
+      if ((current.rowCount ?? 0) === 0) {
+        await client.query('COMMIT');
+        return false;
+      }
+      const recent = await client.query(
+        `SELECT 1 FROM event_log WHERE type = 'run.reconciliation_suspected'
+          AND payload->>'runId' = $1 AND at > now() - make_interval(secs => $2::double precision)
+          LIMIT 1`,
+        [finding.runId, repeatAfterMs / 1000],
+      );
+      if ((recent.rowCount ?? 0) > 0) {
+        await client.query('COMMIT');
+        return false;
+      }
+      await appendChained(client, {
+        actor: 'system',
+        type: 'run.reconciliation_suspected',
+        payload: finding,
+      });
+      await client.query('COMMIT');
+      return true;
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  /** Records an explicit verdict. The caller must establish that no live work can still act. */
   async resolve(runId: string, status: TerminalRunStatus, reason: string): Promise<boolean> {
     const result = await this.pool.query(
       `UPDATE run SET status = $2, reason = $3, finished_at = now()

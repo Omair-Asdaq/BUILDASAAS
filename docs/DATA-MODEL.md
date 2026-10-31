@@ -34,9 +34,10 @@ Implemented by migration `0012_run_state`.
 | requested_at | timestamptz | written by the producer **before** the job is enqueued |
 | started_at, finished_at | timestamptz | |
 
-Written before enqueueing, so a job lost in flight leaves a `pending` row instead of no trace (R55);
-updated by the executor, and swept by the reconciler, which resolves anything that never reached a
-terminal state (R56).
+Written before enqueueing, so a job lost in flight leaves a `pending` row instead of no trace (R55).
+The executor updates the row. The reconciler reports old unfinished runs in their event timelines;
+age alone cannot establish whether a job is lost or a worker has died, so it does not automatically
+write a terminal verdict. An abandoned run can remain pending or running until investigated.
 
 **Designed but not implemented:** `parent_run_id`, `budget_id` and `trace_id` are not columns of the
 implemented table, and `blocked_on_approval` / `canceled` are not among the statuses its `CHECK`
