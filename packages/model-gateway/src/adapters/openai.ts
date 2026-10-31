@@ -82,14 +82,15 @@ function usageOf(usage: OpenAiUsage | null | undefined): ProviderUsage | null {
   if (usage === undefined || usage === null) {
     return null;
   }
+  if (!Number.isSafeInteger(usage.prompt_tokens) || (usage.prompt_tokens ?? -1) < 0 ||
+      !Number.isSafeInteger(usage.completion_tokens) || (usage.completion_tokens ?? -1) < 0) {
+    return null;
+  }
   const tokensIn = toFiniteInt(usage.prompt_tokens);
   const reasoning = reasoningOf(usage);
   const completion = toFiniteInt(usage.completion_tokens);
   const tokensOut = reasoning !== null && reasoning > completion ? completion + reasoning : completion;
   const cachedTokensIn = Math.min(toFiniteInt(usage.prompt_tokens_details?.cached_tokens), tokensIn);
-  if (tokensIn === 0 && tokensOut === 0) {
-    return null;
-  }
   return {
     tokensIn,
     tokensOut,
@@ -138,6 +139,9 @@ export class OpenAiAdapter implements ProviderAdapter {
     const choice = data.choices?.[0];
     const content = choice?.message?.content;
     const usage = usageOf(data.usage);
+    if (usage === null) {
+      throw new ProviderError('openai', response.status, 'missing or invalid usage in response', null, true);
+    }
     return {
       text: typeof content === 'string' ? content : '',
       tokensIn: usage?.tokensIn ?? 0,
@@ -217,6 +221,9 @@ export class OpenAiAdapter implements ProviderAdapter {
       // The body ended without `[DONE]`: a dropped connection, not an answer. Reported with whatever
       // usage arrived, so the attempt is charged rather than cached as complete.
       throw new ProviderError('openai', 0, 'stream ended before [DONE]', usage);
+    }
+    if (usage === null) {
+      throw new ProviderError('openai', response.status, 'missing or invalid usage in stream', null, true);
     }
     yield {
       type: 'done',

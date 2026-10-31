@@ -135,3 +135,11 @@ The persisted statuses in `packages/memory/src/run-store.ts:9` do not include ca
 `README.md` Getting started said Node >=20 while root `package.json` requires Node `^22.22.2 || >=24.15.0`. Corrected the README to match the engine and pinned package-manager version. `node scripts/verify-docs.mjs`: PASS, exit 0; this checks code-owned documentation claims, not installation on every supported Node version. Commit reference: see Git history.
 
 Historical benchmark results in `docs/EVALUATION-BENCHMARK.md:1200` report both preregistered superiority criteria NOT MET; they have not been independently reproduced in this audit.
+
+## FA-025 — HIGH: missing successful-response usage was recorded as zero
+
+**Confirmed and mitigated for the OpenAI-compatible adapter.** At `9349d63`, offline normal-response tests with null or incomplete usage and a streaming test with no usage all failed: the gateway accepted the response, and the normal path returned zero cost and zero tokens for missing usage. Expected: unknown usage must not be presented as reported zero. Actual: a provider could have processed and billed the request while the ledger and reservations treated it as free. Root cause: `packages/model-gateway/src/adapters/openai.ts` substituted zero when parsing yielded no usage. No actual provider billing was measured in this reproduction.
+
+The adapter now rejects success responses and completed streams without both valid nonnegative integer token counts; the gateway's existing unknown-usage path retains configured reservations and records uncertainty. Explicitly reported zero remains distinguishable from absent usage. The offline suite covers null, partial, negative and fractional normal usage and a missing-usage stream. Commands and results are in `PROGRESS.md`; commit reference: see Git history.
+
+**Limitations:** providers omitting usage can no longer successfully complete through this adapter; an already-streamed partial answer cannot be retracted. The check trusts reported counts and does not establish billing accuracy. A later configured fallback may still execute; process-local holds and benchmark reporting limitations remain under FA-024. Other adapters have not been established to enforce the same invariant.

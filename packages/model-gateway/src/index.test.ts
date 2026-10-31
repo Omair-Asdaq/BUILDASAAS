@@ -698,6 +698,39 @@ describe('429/5xx retry with backoff (Phase L1)', () => {
     expect(calls).toBe(1);
   });
 
+  it.each([null, { prompt_tokens: 12 }, { prompt_tokens: -1, completion_tokens: 2 },
+    { prompt_tokens: 1, completion_tokens: 1.5 }])('holds budget when a successful response has missing usage: %s', async (usage) => {
+    const request = { tier: 'M' as const, prompt: 'hold', maxTokens: 16 };
+    const estimate = estimateTokens(request);
+    const budget = new TokenBudget(estimate);
+    const caps = new ProviderCostCaps({ [GPT]: upperBoundCost(PRICING[0]!, estimate) });
+    const ledger = new InMemoryCostLedger();
+    const transport: Transport = () => Promise.resolve(jsonResponse(200, {
+      choices: [{ message: { content: 'hello' } }], usage,
+    }));
+    const gateway = new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport }) },
+      routes: { M: [{ provider: 'openai', model: 'gpt-4.1' }] },
+      budget, providerCaps: caps, ledger, pricing: PRICING,
+    });
+    await expect(gateway.complete(request)).rejects.toThrow(/missing.*usage/);
+    expect(budget.reservedTokens).toBe(estimate);
+    expect(caps.remainingUsd(GPT)).toBe(0);
+    expect(ledger.entries).toEqual([]);
+    expect(ledger.unknownUsage).toHaveLength(1);
+  });
+
+  it('accepts explicitly reported zero usage', async () => {
+    const transport: Transport = () => Promise.resolve(jsonResponse(200, {
+      choices: [{ message: { content: 'hello' } }],
+      usage: { prompt_tokens: 0, completion_tokens: 0 },
+    }));
+    const adapter = new OpenAiAdapter({ apiKey: 'k', transport });
+    await expect(adapter.complete({ model: 'fixture', prompt: 'hi' })).resolves.toMatchObject({
+      tokensIn: 0, tokensOut: 0,
+    });
+  });
+
   it('releases the token reservation when the cost cap refuses before invoking the provider', async () => {
     let calls = 0;
     const transport: Transport = () => { calls++; return Promise.reject(new Error('unexpected call')); };

@@ -104,6 +104,26 @@ describe('OpenAI-compatible streaming usage', () => {
 });
 
 describe('gateway streaming', () => {
+  it('holds budget when a successful stream has missing usage', async () => {
+    const budget = new TokenBudget(17);
+    const route = routeKey('openai', 'gpt-4.1');
+    const caps = new ProviderCostCaps({ [route]: 17 * 8 / 1_000_000 });
+    const ledger = new InMemoryCostLedger();
+    const instance = new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport: () => Promise.resolve(streamed([
+        'data: {"choices":[{"delta":{"content":"hello"}}]}\n\n', 'data: [DONE]\n\n',
+      ])) }) },
+      routes: { M: [{ provider: 'openai', model: 'gpt-4.1' }] },
+      budget, providerCaps: caps, ledger,
+      pricing: [{ provider: 'openai', model: 'gpt-4.1', inputPerMillion: 2, outputPerMillion: 8 }],
+    });
+    await expect(collect(instance.stream({ tier: 'M', prompt: 'hold', maxTokens: 16 }))).rejects.toThrow(/missing.*usage/);
+    expect(budget.reservedTokens).toBe(17);
+    expect(caps.remainingUsd(route)).toBe(0);
+    expect(ledger.entries).toEqual([]);
+    expect(ledger.unknownUsage).toHaveLength(1);
+  });
+
   function gateway(transport: Transport, budget?: TokenBudget, providerCaps?: ProviderCostCaps) {
     const ledger = new InMemoryCostLedger();
     const instance = new DefaultModelGateway({
