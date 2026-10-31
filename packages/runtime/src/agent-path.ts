@@ -999,6 +999,9 @@ const STEP_REPLIES = 2;
  */
 class BudgetStop extends Error {}
 
+/** A policy refusal is not a malformed model reply and must not be retried or hidden by fallbacks. */
+class AgentPolicyRefusal extends StageOutcome {}
+
 /** A call's worst case against what is left, for a reason a reader can check. */
 function headroomText(headroom: { worstCaseUsd: number; remainingUsd: number } | undefined): string {
   return headroom === undefined
@@ -1542,13 +1545,14 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       return;
     }
     try {
-      const completion = await deps.reviewer.model.complete(request);
+      const completion = await completeModel('reviewer', request);
       if (truncatedReply(completion.finishReason)) {
         return;
       }
       declined = parseConflicts(completion.text, deps.spec, rules);
       declinedText = renderDeclined(declined);
-    } catch {
+    } catch (error) {
+      if (error instanceof AgentPolicyRefusal) throw error;
       // Advisory: the run continues without the guard.
     }
   };
@@ -1578,7 +1582,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     const round = contextReport.rounds;
     const started = now();
     try {
-      const completion = await deps.coder.model.complete({
+      const completion = await completeModel('coder', {
         tier: deps.coder.tier,
         temperature: 0,
         promptVersion: CONTEXT_PROMPT_VERSION,
@@ -1636,15 +1640,26 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
 
   /** Trust is resolved, never declared: model output and workspace writes are untrusted input. */
   const authorize = (action: string, resource: string): void => {
-    const context: PolicyContext = { trustLabel: 'untrusted' };
+    const context: PolicyContext = { trustLabel: 'untrusted',
+      ...(action === 'model_call' && deps.projectId !== undefined ? { productId: deps.projectId } : {}) };
     const request: AuthorizeRequest = { actor: deps.actor, action, resource, context };
-    const decision = deps.policy.authorize(request);
+    let decision: ReturnType<AgentPathDeps['policy']['authorize']>;
+    try {
+      decision = deps.policy.authorize(request);
+    } catch {
+      throw new AgentPolicyRefusal('failed', `agent path: policy check failed for ${action} on ${resource}`);
+    }
     if (decision.result !== 'allow') {
-      throw new StageOutcome(
+      throw new AgentPolicyRefusal(
         'failed',
         `agent path: policy ${decision.result} for ${action} on ${resource} — ${decision.reason}`,
       );
     }
+  };
+
+  const completeModel = (role: 'coder' | 'reviewer', request: PathCompletionRequest): Promise<PathCompletion> => {
+    authorize('model_call', `model:${role}`);
+    return deps[role].model.complete(request);
   };
 
   /** Check every configured host before starting a network-enabled check or acceptance case. */
@@ -1891,7 +1906,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         session.qaNote = `no QA tests: the reviewer's route keeps room for the review, not for QA (${headroomText(deps.reviewer.model.headroom?.(request))})`;
         return;
       }
-      const completion = await deps.reviewer.model.complete(request);
+      const completion = await completeModel('reviewer', request);
       const parsed = parseJsonObject(completion.text, completion.finishReason, 'the QA specialist');
       if (typeof parsed.content !== 'string' || parsed.content.trim() === '') {
         session.qaNote = 'the QA specialist returned no test file';
@@ -1984,7 +1999,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     const fence = `<<<DIFF-${randomUUID()}>>>`;
     const rules = repositoryRules(baseline);
     const rulesFence = `<<<RULES-${randomUUID()}>>>`;
-    const completion = await deps.reviewer.model.complete({
+    const completion = await completeModel('reviewer', {
       tier: deps.reviewer.tier,
       temperature: 0,
       promptVersion: REVIEW_PROMPT_VERSION,
@@ -2174,7 +2189,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         `the coder's cost cap cannot cover another reply: ${headroomText(deps.coder.model.headroom?.(request))}`,
       );
     }
-    const completion = await deps.coder.model.complete(request);
+    const completion = await completeModel('coder', request);
     return parseCodeReply(completion, editFormat, contextMode === 'selected');
   };
 
@@ -2232,7 +2247,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     const effort = deps.config.reasoningEffort?.plan;
     const lessons = await lessonsFor(session);
     const view = viewOf(files);
-    const completion = await deps.coder.model.complete({
+    const completion = await completeModel('coder', {
       tier: deps.coder.tier,
       temperature: 0,
       promptVersion: decompose === undefined ? PLAN_PROMPT_VERSION : AGENT_PATH_PROMPT_VERSIONS.breakdown,
@@ -2276,8 +2291,8 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
 
   /**
    * The plan, and the QA specialist's tests beside it: QA's inputs are the brief, the repository and the
-   * declines, never the plan, so it works while the planner plans. A failed plan waits for QA to settle
-   * before it fails the stage, so no QA write lands after the run has ended.
+   * declines, never the plan, so it works while the planner plans. Both settle before the stage ends:
+   * a QA policy refusal must not be hidden, and no QA write may land after a failed plan ends.
    */
   const planHandler: StageHandler = {
     async run(context) {
@@ -2294,11 +2309,13 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       await selectRound(files, undefined, undefined);
       if (qaWriting === null) {
         qaWriting = writeQaTests(session);
-        // Settled by the code stage; a rejection here is never left unhandled in between.
+        // Attach a handler immediately; the plan stage awaits it below.
         qaWriting.catch(() => undefined);
       }
       try {
-        return await writePlan(context, session, files);
+        const result = await writePlan(context, session, files);
+        await qaWriting;
+        return result;
       } catch (error) {
         await qaWriting.catch(() => undefined);
         throw error;
@@ -2402,7 +2419,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
                 },
               );
             } catch (error) {
-              if (!(error instanceof StageOutcome)) {
+              if (!(error instanceof StageOutcome) || error instanceof AgentPolicyRefusal) {
                 throw error;
               }
               problems = [`${error.message}. ${NO_CANDIDATE_GUIDANCE}`];
@@ -2493,7 +2510,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         try {
           drafted = await draft(findings, step);
         } catch (error) {
-          if (!(error instanceof StageOutcome)) {
+          if (!(error instanceof StageOutcome) || error instanceof AgentPolicyRefusal) {
             throw error;
           }
           if (sentBack !== null) {

@@ -6,6 +6,8 @@ No new live benchmark or ablation was run in this audit. The successful addition
 
 The pass ledger refuses an existing malformed or unreadable file (FA-027), but a missing file still initializes an empty pass. Concurrent updates can overwrite one another, and a crash before recording can lose spend. Avoid concurrent live passes; the preflight and estimated route caps do not establish a hard provider-billing limit.
 
+The agent path now checks logical model calls, and the reduced benchmark path performs the same type of check. The gated policy hash includes its action list, distinguishing new gated records from the earlier gate-only hash. Concurrent QA is now awaited before the plan stage completes. These changes alter the method and timing; historical results cannot be assumed comparable. The hash is not a complete fingerprint of the implementation or experiment.
+
 ## Historical results, not current-branch claims
 
 The repository's `docs/EVALUATION-BENCHMARK.md` reports live runs against build `eb53631`, three repeats per task, with A as the single-agent baseline and C as the orchestrated configuration. We inspected the matching aggregate summaries in the separate pre-existing `BUILDASAAS/benchmark/.out/` directory, without rerunning the tasks or inspecting hidden answers. The summaries identify their executor as `live` and split as `test`; their recorded task-success and cost totals agree with the reported table:

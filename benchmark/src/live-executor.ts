@@ -511,8 +511,10 @@ const AUTHORISE_ALL: Authorizer = {
  * Exported so the capstone can ask the *same* allowlist about an action the path never performs, and
  * show the refusal branch rather than asserting it exists.
  */
+const GATED_ACTIONS = ['read', 'write', 'sandbox_exec', 'model_call'] as const;
+
 export function createGatedAuthorizer(): Authorizer {
-  const allowed = new Set(['read', 'write', 'sandbox_exec']);
+  const allowed: ReadonlySet<string> = new Set(GATED_ACTIONS);
   return {
     authorize: (request) =>
       allowed.has(request.action)
@@ -956,6 +958,7 @@ async function runReducedPath(deps: {
   const view = deps.contextMode === 'full' ? renderWorkspaceContext(files, fenceId, FULL_CONTEXT) : undefined;
   const planStarted = deps.now();
   deps.onStage('plan');
+  authorize('model_call', 'model:coder');
   const plan = await deps.coder.complete({
     tier: 'L',
     temperature: 0,
@@ -970,6 +973,7 @@ async function runReducedPath(deps: {
 
   const codeStarted = deps.now();
   deps.onStage('code');
+  authorize('model_call', 'model:coder');
   const coded = await deps.coder.complete({
     tier: 'L',
     temperature: 0,
@@ -1304,7 +1308,7 @@ function promptHash(configuration: ResolvedConfiguration): string {
 }
 
 function policyHash(configuration: ResolvedConfiguration): string {
-  return sha256(`gate=${configuration.governanceGate ? 'on' : 'off'}`).slice(0, 16);
+  return sha256(configuration.governanceGate ? `gate=on;actions=${GATED_ACTIONS.join(',')}` : 'gate=off').slice(0, 16);
 }
 
 /**

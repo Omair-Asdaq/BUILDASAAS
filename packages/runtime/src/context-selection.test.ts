@@ -277,7 +277,7 @@ function deps(coder: RoleModel, workspace: Workspace, overrides: Partial<AgentPa
   return {
     coder: { family: 'family-a', tier: 'L', model: coder },
     reviewer: { family: 'family-b', tier: 'L', model: new RoleModel(() => '{"accepted": true, "findings": []}') },
-    policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec'] }),
+    policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'model_call'] }),
     workspace,
     runner: new Runner(() => OK),
     acceptance: { results: () => Promise.resolve([]) },

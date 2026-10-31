@@ -18,7 +18,7 @@ const redisUrl = process.env.REDIS_URL ?? '';
 /** Unique per run: a stale job on a reused queue name would make these assertions ambiguous. */
 const QUEUE = `buildasaas-agent-path-${Date.now()}`;
 
-const ALLOWED = 'read,write,sandbox_exec';
+const ALLOWED = 'read,write,sandbox_exec,model_call';
 
 /** Deterministic and offline: the point of this leg is the durable path, not a provider. */
 class FakeModel implements PathModel {
@@ -77,7 +77,7 @@ describe.skipIf(!gate.enabled)('agent path <-> postgres + redis', () => {
     return dir;
   }
 
-  function fakeHandlers(base: string, failAcceptance = false, coderModel?: PathModel): Record<string, StageHandler> {
+  function fakeHandlers(base: string, failAcceptance = false, coderModel?: PathModel, policy?: PolicyEngine): Record<string, StageHandler> {
     const config: AgentPathWorkerConfig = {
       root: base,
       image: 'node:20',
@@ -99,7 +99,7 @@ describe.skipIf(!gate.enabled)('agent path <-> postgres + redis', () => {
         tier: 'L',
         model: new FakeModel(() => JSON.stringify({ accepted: true, findings: [] })),
       },
-      policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec'] }),
+      policy: policy ?? new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'model_call'] }),
       runner: new FakeRunner(),
       acceptance: () => failAcceptance
         ? { results: () => Promise.resolve([{ name: 'acceptance:export', status: 'failed' as const, detail: 'fixture failure' }]) }
@@ -156,6 +156,41 @@ describe.skipIf(!gate.enabled)('agent path <-> postgres + redis', () => {
       expect(events.map((event) => event.type)).toContain('stage.denied');
       expect(events.map((event) => event.type)).not.toContain('stage.succeeded');
       expect(existsSync(join(base, 'runs', runWorkspaceSegment(runId)))).toBe(false);
+    } finally {
+      await runEngine.close();
+      await withHandlers.close();
+    }
+  }, 60_000);
+
+  it('records a model-call denial after accepting a correctly described plan stage', async () => {
+    const base = root();
+    const queue = `${QUEUE}-denied-model`;
+    let calls = 0;
+    const fake: PathModel = { complete: () => {
+      calls++;
+      return Promise.resolve({ text: 'plan', provider: 'fake', model: 'fake', cached: false, finishReason: null });
+    } };
+    const withHandlers = await bootstrapWorker(
+      { ...process.env, POLICY_ALLOWED_ACTIONS: 'read' },
+      { queueName: queue, handlers: fakeHandlers(base, false, fake, new PolicyEngine({ allowedActions: ['read'] })) },
+    );
+    const runEngine = new BullMqEngine<RunRequest>(redisUrl, queue);
+    try {
+      const runId = `run-agent-denied-model-${Date.now()}`;
+      const request: RunRequest = { runId, actor: 'agent-path-test', kind: 'build',
+        stages: [{ key: 'plan', action: 'read', resource: 'model:planner', params: { spec: 'fixture' } }] };
+      const done = new Promise<void>((resolve, reject) => {
+        withHandlers.worker.once('completed', () => resolve());
+        withHandlers.worker.once('failed', (_job, error) => reject(error));
+      });
+      await withHandlers.runs.request({ runId, kind: request.kind, actor: request.actor });
+      await runEngine.start({ runId, request });
+      await done;
+      expect(await withHandlers.runs.statusOf(runId)).toBe('failed');
+      expect(calls).toBe(0);
+      const events = await withHandlers.eventLog.readByRun(runId);
+      expect(events.map((event) => event.type)).toContain('stage.failed');
+      expect(JSON.stringify(events)).toMatch(/policy deny.*model_call/);
     } finally {
       await runEngine.close();
       await withHandlers.close();

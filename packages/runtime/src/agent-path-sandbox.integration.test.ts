@@ -96,7 +96,7 @@ function span(): Span {
 describe.skipIf(!enabled)('agent path tester in the docker sandbox', () => {
   const runner = new DockerSandboxRunner();
   // Shared by the path's checks and the acceptance port, so both authorize against the same policy.
-  const policy = new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec'] });
+  const policy = new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'model_call'] });
 
   beforeAll(async () => {
     await new Promise<void>((resolve, reject) => {

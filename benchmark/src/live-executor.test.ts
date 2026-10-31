@@ -10,6 +10,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 
 import { resolveConfiguration } from './configurations.js';
 import { CONFIGURATION_C, writeTaskFixture } from './fixtures.js';
+import { sha256 } from './hash.js';
 import {
   ACCEPTANCE_IMAGE,
   LIVE_EXECUTOR,
@@ -239,6 +240,20 @@ describe('configuration maps to stages, never beyond them', () => {
 });
 
 describe('the budget is one value for every configuration', () => {
+  it('observes a model-call policy decision before each reduced-path call', async () => {
+    const { task } = corpus();
+    const actions: string[] = [];
+    const result = await run(options({ observePolicyDecision: (decision) => actions.push(decision.action) }), task, configuration('A'));
+    expect(result.outcome).toBe('succeeded');
+    expect(actions.filter((action) => action === 'model_call')).toHaveLength(2);
+  });
+
+  it('distinguishes the revised gated policy from the earlier gate-only hash', async () => {
+    const { task } = corpus();
+    const result = await run(options(), task, configuration('C'));
+    expect(result.policyHash).not.toBe(sha256('gate=on').slice(0, 16));
+  });
+
   it('retains unknown provider usage in the per-run record', async () => {
     const { task } = corpus();
     const transport: Transport = () => Promise.resolve({

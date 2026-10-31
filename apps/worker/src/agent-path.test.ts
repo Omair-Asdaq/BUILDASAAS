@@ -137,7 +137,7 @@ function ports(overrides: Partial<AgentPathPorts> = {}): AgentPathPorts {
       tier: 'L',
       model: new FakeModel(() => JSON.stringify({ accepted: true, findings: [] })),
     },
-    policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec'] }),
+    policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'model_call'] }),
     runner: new FakeRunner(),
     acceptance: () => new FakeAcceptance([PASSED]),
     ...overrides,
@@ -437,7 +437,7 @@ describe('the four stages are registered in the worker registry', () => {
   });
 
   it('lets a correctly described and authorized plan reach the model', async () => {
-    const policy = new PolicyEngine({ allowedActions: ['read'] });
+    const policy = new PolicyEngine({ allowedActions: ['read', 'model_call'] });
     const coder = new FakeModel(() => 'make a plan');
     const handlers = createAgentPathHandlers(config(), ports({ policy,
       coder: { family: 'family-a', tier: 'L', model: coder } }));

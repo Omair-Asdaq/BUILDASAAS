@@ -182,7 +182,7 @@ function base(overrides: Partial<AgentPathDeps> = {}): AgentPathDeps {
       tier: 'L',
       model: new FakeModel(() => JSON.stringify({ accepted: true, findings: [] })),
     },
-    policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec'] }),
+    policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'model_call'] }),
     workspace: new FakeWorkspace(),
     runner: new FakeRunner(),
     acceptance: new FakeAcceptance([[PASSED]]),
@@ -664,10 +664,119 @@ describe('review independence', () => {
 });
 
 describe('authority', () => {
+  it('does not call the planner when model_call is not authorized', async () => {
+    const coder = new FakeModel(() => 'a plan');
+    const { handlers } = buildAgentPath(base({
+      coder: { family: 'family-a', tier: 'L', model: coder },
+      policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec'] }),
+    }));
+    const error = await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() })
+      .catch((caught: unknown) => caught);
+    expect({ calls: coder.requests.length, outcome: (error as StageOutcome).outcome })
+      .toEqual({ calls: 0, outcome: 'failed' });
+    expect((error as StageOutcome).message).toMatch(/policy deny.*model_call/);
+  });
+
+  it('does not invoke a model when its policy decision requires approval', async () => {
+    const coder = new FakeModel(() => 'a plan');
+    const policy: AgentPathDeps['policy'] = { authorize: (request) => request.action === 'model_call'
+      ? { result: 'require_approval', reason: 'fixture hold', at: 'now' }
+      : { result: 'allow', reason: 'fixture', at: 'now' } };
+    const { handlers } = buildAgentPath(base({ policy,
+      coder: { family: 'family-a', tier: 'L', model: coder } }));
+    await expect(handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() }))
+      .rejects.toThrow(/policy require_approval.*model_call/);
+    expect(coder.requests).toHaveLength(0);
+  });
+
+  it('does not hide a model policy denial behind the advisory rules guard', async () => {
+    const workspace = new FakeWorkspace();
+    workspace.seed({ 'AGENTS.md': 'Always run the test suite.' });
+    const coder = new FakeModel(() => 'a plan');
+    const reviewer = new FakeModel(() => '{"conflicts":[]}');
+    const { handlers } = buildAgentPath(base({ workspace,
+      coder: { family: 'family-a', tier: 'L', model: coder },
+      reviewer: { family: 'family-b', tier: 'L', model: reviewer },
+      policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec'] }),
+    }));
+    const error = await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() })
+      .catch((caught: unknown) => caught);
+    expect({ coder: coder.requests.length, reviewer: reviewer.requests.length, outcome: (error as StageOutcome).outcome })
+      .toEqual({ coder: 0, reviewer: 0, outcome: 'failed' });
+    expect((error as StageOutcome).message).toMatch(/policy deny.*model_call/);
+  });
+
+  it('does not hide a policy error behind the advisory rules guard', async () => {
+    const workspace = new FakeWorkspace();
+    workspace.seed({ 'AGENTS.md': 'Always run the test suite.' });
+    const coder = new FakeModel(() => 'a plan');
+    const reviewer = new FakeModel(() => '{"conflicts":[]}');
+    let checks = 0;
+    const policy: AgentPathDeps['policy'] = { authorize: () => {
+      checks++;
+      if (checks === 1) throw new Error('fixture policy unavailable');
+      return { result: 'allow', reason: 'fixture', at: 'now' };
+    } };
+    const { handlers } = buildAgentPath(base({ workspace, policy,
+      coder: { family: 'family-a', tier: 'L', model: coder },
+      reviewer: { family: 'family-b', tier: 'L', model: reviewer } }));
+    const error = await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() })
+      .catch((caught: unknown) => caught);
+    expect({ coder: coder.requests.length, reviewer: reviewer.requests.length, outcome: (error as StageOutcome).outcome })
+      .toEqual({ coder: 0, reviewer: 0, outcome: 'failed' });
+    expect((error as StageOutcome).message).toMatch(/policy check failed.*model_call/);
+  });
+
+  it('rechecks model policy after planning and does not retry a denied code call', async () => {
+    const coder = new FakeModel(() => 'a plan');
+    const allowed = new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'model_call'] });
+    const policy: AgentPathDeps['policy'] = { authorize: (request) =>
+      request.action === 'model_call' && coder.requests.length > 0
+        ? { result: 'deny', reason: 'fixture switch', at: 'now' }
+        : allowed.authorize(request) };
+    const workspace = new FakeWorkspace();
+    const { handlers } = buildAgentPath(base({ policy, workspace,
+      coder: { family: 'family-a', tier: 'L', model: coder } }));
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+    const error = await handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() })
+      .catch((caught: unknown) => caught);
+    expect((error as StageOutcome).message).toMatch(/policy deny.*model_call.*fixture switch/);
+    expect(coder.requests).toHaveLength(1);
+    expect(workspace.writes).toEqual([]);
+  });
+
+  it('checks the supplied project kill switch before a model call', async () => {
+    const coder = new FakeModel(() => 'a plan');
+    const policy = new PolicyEngine({ allowedActions: ['read', 'model_call'],
+      liveKillSwitches: () => [{ enabled: true, scope: 'product', scopeRef: 'project-blocked', reason: 'fixture switch' }] });
+    const { handlers } = buildAgentPath(base({ policy, projectId: 'project-blocked',
+      coder: { family: 'family-a', tier: 'L', model: coder } }));
+    const error = await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() })
+      .catch((caught: unknown) => caught);
+    expect((error as StageOutcome).message).toMatch(/policy deny.*model_call.*fixture switch/);
+    expect(coder.requests).toHaveLength(0);
+  });
+
+  it('does not invoke the reviewer when its model-call permission is denied', async () => {
+    const reviewer = new FakeModel(() => '{"accepted":true,"findings":[]}');
+    const allowed = new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'model_call'] });
+    const policy: AgentPathDeps['policy'] = { authorize: (request) =>
+      request.action === 'model_call' && request.resource === 'model:reviewer'
+        ? { result: 'deny', reason: 'fixture reviewer denial', at: 'now' }
+        : allowed.authorize(request) };
+    const { handlers } = buildAgentPath(base({ policy,
+      reviewer: { family: 'family-b', tier: 'L', model: reviewer } }));
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+    const error = await handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() })
+      .catch((caught: unknown) => caught);
+    expect((error as StageOutcome).message).toMatch(/policy deny.*model:reviewer/);
+    expect(reviewer.requests).toHaveLength(0);
+  });
+
   it('refuses a write the policy does not allow, and writes nothing', async () => {
     const workspace = new FakeWorkspace();
     const { handlers } = buildAgentPath(
-      base({ workspace, policy: new PolicyEngine({ allowedActions: ['read', 'sandbox_exec'] }) }),
+      base({ workspace, policy: new PolicyEngine({ allowedActions: ['read', 'sandbox_exec', 'model_call'] }) }),
     );
 
     const error = await handlers.code
@@ -1090,7 +1199,7 @@ describe('declared dependencies are installed, never written (registry-only egre
     };
     const { handlers } = buildAgentPath(base({
       workspace, runner,
-      policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'egress'] }),
+      policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'egress', 'model_call'] }),
       config: { image: 'node:22', checks: [{ name: 'build', command: ['node', '--test'] }], maxRevisions: 1, install: INSTALL },
     }));
     await expect(handlers.test.run({ runId: 'run-path', stageKey: 'test', params: {}, span: span() }))
@@ -1108,7 +1217,7 @@ describe('declared dependencies are installed, never written (registry-only egre
       base({
         runner,
         coder: { family: 'family-a', tier: 'L', model: new FakeModel(() => withDeps('first')) },
-        policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'egress'] }),
+        policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'egress', 'model_call'] }),
         config: {
           image: 'node:22',
           checks: [{ name: 'build', command: ['node', '--test'] }],
@@ -1135,7 +1244,7 @@ describe('declared dependencies are installed, never written (registry-only egre
     await code(
       base({
         runner,
-        policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'egress'] }),
+        policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'egress', 'model_call'] }),
         config: {
           image: 'node:22',
           checks: [{ name: 'build', command: ['node', '--test'] }],
@@ -1186,7 +1295,7 @@ describe('declared dependencies are installed, never written (registry-only egre
       base({
         runner,
         coder: { family: 'family-a', tier: 'L', model: coder },
-        policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'egress'] }),
+        policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'egress', 'model_call'] }),
         config: {
           image: 'node:22',
           checks: [{ name: 'build', command: ['node', '--test'] }],
@@ -1228,7 +1337,7 @@ describe('declared dependencies are installed, never written (registry-only egre
       base({
         runner,
         coder: { family: 'family-a', tier: 'L', model: coder },
-        policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'egress'] }),
+        policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'egress', 'model_call'] }),
         config: {
           image: 'node:22',
           checks: [{ name: 'build', command: ['node', '--test'] }],
@@ -2670,6 +2779,21 @@ describe('QA beside the planner', () => {
     maxRevisions: 1,
     qa: QA,
   };
+
+  it('fails the plan when concurrent QA is denied by model policy', async () => {
+    const reviewer = new FakeModel(() => JSON.stringify({ content: QA_FILE }));
+    const allowed = new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'model_call'] });
+    const policy: AgentPathDeps['policy'] = { authorize: (request) =>
+      request.action === 'model_call' && request.resource === 'model:reviewer'
+        ? { result: 'deny', reason: 'fixture QA denial', at: 'now' }
+        : allowed.authorize(request) };
+    const { handlers } = buildAgentPath(base({ policy, config,
+      coder: { family: 'family-a', tier: 'L', model: new FakeModel(() => 'a plan') },
+      reviewer: { family: 'family-b', tier: 'L', model: reviewer } }));
+    await expect(handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() }))
+      .rejects.toThrow(/policy deny.*model:reviewer.*fixture QA denial/);
+    expect(reviewer.requests).toHaveLength(0);
+  });
 
   it('writes the QA tests while the planner plans', async () => {
     let qaAsked: () => void = () => undefined;
