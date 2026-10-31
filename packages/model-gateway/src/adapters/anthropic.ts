@@ -7,7 +7,6 @@ import type {
   ProviderCompletionResponse,
   ProviderStreamEvent,
 } from '../types.js';
-import { toFiniteInt } from '../transport.js';
 import type { Transport } from '../transport.js';
 
 export interface AnthropicAdapterConfig {
@@ -19,7 +18,7 @@ export interface AnthropicAdapterConfig {
 interface AnthropicMessagesResponse {
   content?: { type?: string; text?: string }[];
   stop_reason?: string;
-  usage?: { input_tokens?: number; output_tokens?: number };
+  usage?: { input_tokens?: number; output_tokens?: number } | null;
   error?: { message?: string };
 }
 
@@ -32,13 +31,15 @@ interface AnthropicStreamEvent {
 }
 
 /** The usage a response reports, or `null` when it reports none. */
+function isTokenCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
 function usageOf(usage: AnthropicMessagesResponse['usage']): ProviderUsage | null {
-  if (usage === undefined || usage === null) {
+  if (usage === undefined || usage === null || !isTokenCount(usage.input_tokens) || !isTokenCount(usage.output_tokens)) {
     return null;
   }
-  const tokensIn = toFiniteInt(usage.input_tokens);
-  const tokensOut = toFiniteInt(usage.output_tokens);
-  return tokensIn === 0 && tokensOut === 0 ? null : { tokensIn, tokensOut };
+  return { tokensIn: usage.input_tokens, tokensOut: usage.output_tokens };
 }
 
 /** Anthropic Messages API adapter. */
@@ -81,10 +82,14 @@ export class AnthropicAdapter implements ProviderAdapter {
     const text = (data.content ?? [])
       .map((part) => (typeof part?.text === 'string' ? part.text : ''))
       .join('');
+    const usage = usageOf(data.usage);
+    if (usage === null) {
+      throw new ProviderError('anthropic', response.status, 'missing or invalid usage in response', null, true);
+    }
     return {
       text,
-      tokensIn: toFiniteInt(data.usage?.input_tokens),
-      tokensOut: toFiniteInt(data.usage?.output_tokens),
+      tokensIn: usage.tokensIn,
+      tokensOut: usage.tokensOut,
       // The Messages API reports no reasoning breakdown: `null` names that absence rather than
       // claiming a zero.
       reasoningTokens: null,
@@ -122,8 +127,8 @@ export class AnthropicAdapter implements ProviderAdapter {
         true,
       );
     }
-    let tokensIn = 0;
-    let tokensOut = 0;
+    let tokensIn: number | null = null;
+    let tokensOut: number | null = null;
     let finishReason: string | null = null;
     let complete = false;
     for await (const event of parseSse(response.body)) {
@@ -135,8 +140,7 @@ export class AnthropicAdapter implements ProviderAdapter {
       }
       switch (data.type) {
         case 'message_start':
-          tokensIn = toFiniteInt(data.message?.usage?.input_tokens);
-          tokensOut = toFiniteInt(data.message?.usage?.output_tokens);
+          tokensIn = isTokenCount(data.message?.usage?.input_tokens) ? data.message.usage.input_tokens : null;
           break;
         case 'content_block_delta':
           if (data.delta?.type === 'text_delta' && typeof data.delta.text === 'string') {
@@ -148,7 +152,9 @@ export class AnthropicAdapter implements ProviderAdapter {
             finishReason = data.delta.stop_reason;
           }
           // Cumulative: the output count so far, not an increment.
-          tokensOut = toFiniteInt(data.usage?.output_tokens, tokensOut);
+          if (data.usage?.output_tokens !== undefined) {
+            tokensOut = isTokenCount(data.usage.output_tokens) ? data.usage.output_tokens : null;
+          }
           break;
         case 'message_stop':
           complete = true;
@@ -158,7 +164,7 @@ export class AnthropicAdapter implements ProviderAdapter {
             'anthropic',
             500,
             data.error?.message ?? 'anthropic stream failed',
-            tokensIn === 0 && tokensOut === 0 ? null : { tokensIn, tokensOut },
+            null, // A cumulative count before an error is not necessarily final usage.
           );
         default:
           break;
@@ -170,8 +176,11 @@ export class AnthropicAdapter implements ProviderAdapter {
         'anthropic',
         0,
         'stream ended before message_stop',
-        tokensIn === 0 && tokensOut === 0 ? null : { tokensIn, tokensOut },
+        null, // The last observed cumulative count may omit work after the connection dropped.
       );
+    }
+    if (tokensIn === null || tokensOut === null) {
+      throw new ProviderError('anthropic', response.status, 'missing or invalid usage in stream', null, true);
     }
     yield { type: 'done', tokensIn, tokensOut, reasoningTokens: null, finishReason };
   }

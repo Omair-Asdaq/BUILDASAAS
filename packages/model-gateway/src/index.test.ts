@@ -219,6 +219,37 @@ describe('model-gateway secret hygiene', () => {
   });
 });
 
+describe('Anthropic usage accounting', () => {
+  it.each([null, { input_tokens: 10 }, { input_tokens: -1, output_tokens: 2 }])(
+    'holds its reservation when a successful response has missing usage: %s', async (usage) => {
+      const budget = new TokenBudget(100);
+      const ledger = new InMemoryCostLedger();
+      const transport: Transport = () => Promise.resolve(jsonResponse(200, {
+        content: [{ type: 'text', text: 'hello' }], usage,
+      }));
+      const gateway = new DefaultModelGateway({
+        providers: { anthropic: new AnthropicAdapter({ apiKey: 'k', transport }) },
+        routes: { M: [{ provider: 'anthropic', model: 'claude-sonnet-4-5' }] },
+        budget, ledger,
+      });
+      await expect(gateway.complete({ tier: 'M', prompt: 'hold', maxTokens: 16 })).rejects.toThrow(/missing.*usage/);
+      expect(budget.reservedTokens).toBe(17);
+      expect(ledger.entries).toEqual([]);
+      expect(ledger.unknownUsage).toHaveLength(1);
+    },
+  );
+
+  it('accepts explicitly reported zero counts', async () => {
+    const transport: Transport = () => Promise.resolve(jsonResponse(200, {
+      content: [{ type: 'text', text: 'hello' }], usage: { input_tokens: 0, output_tokens: 0 },
+    }));
+    const adapter = new AnthropicAdapter({ apiKey: 'k', transport });
+    await expect(adapter.complete({ model: 'fixture', prompt: 'hi' })).resolves.toMatchObject({
+      tokensIn: 0, tokensOut: 0,
+    });
+  });
+});
+
 describe('model-gateway embeddings', () => {
   it('embeds via the first provider that supports it', async () => {
     const transport: Transport = (url) => {

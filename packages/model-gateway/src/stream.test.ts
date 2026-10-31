@@ -104,6 +104,24 @@ describe('OpenAI-compatible streaming usage', () => {
 });
 
 describe('gateway streaming', () => {
+  it('holds budget when an Anthropic stream finishes without final output usage', async () => {
+    const budget = new TokenBudget(17);
+    const ledger = new InMemoryCostLedger();
+    const instance = new DefaultModelGateway({
+      providers: { anthropic: new AnthropicAdapter({ apiKey: 'k', transport: () => Promise.resolve(streamed([
+        'data: {"type":"message_start","message":{"usage":{"input_tokens":12,"output_tokens":0}}}\n\n',
+        'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"hello"}}\n\n',
+        'data: {"type":"message_stop"}\n\n',
+      ])) }) },
+      routes: { M: [{ provider: 'anthropic', model: 'claude-sonnet-4-5' }] },
+      budget, ledger,
+    });
+    await expect(collect(instance.stream({ tier: 'M', prompt: 'hold', maxTokens: 16 }))).rejects.toThrow(/missing.*usage/);
+    expect(budget.reservedTokens).toBe(17);
+    expect(ledger.entries).toEqual([]);
+    expect(ledger.unknownUsage).toHaveLength(1);
+  });
+
   it('holds budget when a successful stream has missing usage', async () => {
     const budget = new TokenBudget(17);
     const route = routeKey('openai', 'gpt-4.1');
@@ -274,7 +292,8 @@ describe('gateway streaming', () => {
   });
 
   it('never caches or completes a stream that was cut off before its end marker', async () => {
-    const cut = ANTHROPIC_EVENTS.slice(0, 4);
+    // Even an observed cumulative output count may precede unobserved work after a disconnect.
+    const cut = ANTHROPIC_EVENTS.slice(0, 5);
     let calls = 0;
     const { gateway: g, ledger } = gateway((url) => {
       calls += 1;
@@ -284,7 +303,8 @@ describe('gateway streaming', () => {
     await expect(collect(g.stream({ tier: 'M', prompt: 'cut' }))).rejects.toThrow(
       /ended before message_stop/,
     );
-    expect(ledger.entries.at(-1)).toMatchObject({ provider: 'anthropic', outcome: 'failed' });
+    expect(ledger.entries).toEqual([]);
+    expect(ledger.unknownUsage.at(-1)).toMatchObject({ provider: 'anthropic' });
 
     // Nothing truncated was cached: the repeat calls a provider again.
     await collect(g.stream({ tier: 'M', prompt: 'cut' })).catch(() => undefined);
@@ -305,7 +325,7 @@ describe('gateway streaming', () => {
     expect(anthropicCalls).toBe(2);
   });
 
-  it('charges a provider error that reported usage before any token', async () => {
+  it('holds the reservation when a stream errors with only initial usage', async () => {
     const budget = new TokenBudget(1_000_000);
     const errored = [
       ANTHROPIC_EVENTS[0] ?? '',
@@ -319,11 +339,10 @@ describe('gateway streaming', () => {
 
     await collect(g.stream({ tier: 'M', prompt: 'charged' }));
 
-    expect(ledger.entries.find((entry) => entry.provider === 'anthropic')).toMatchObject({
-      outcome: 'failed',
-      tokensIn: 12,
-    });
-    expect(budget.reservedTokens).toBe(0);
+    expect(ledger.entries.find((entry) => entry.provider === 'anthropic')).toBeUndefined();
+    expect(ledger.unknownUsage).toHaveLength(3);
+    expect(ledger.unknownUsage.every((attempt) => attempt.provider === 'anthropic')).toBe(true);
+    expect(budget.reservedTokens).toBeGreaterThan(0);
   });
 
   it('holds route headroom without recording an estimated charge as actual', async () => {
