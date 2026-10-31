@@ -239,8 +239,9 @@ export function createResearchHandlers(
       const projectId = typeof context.params.projectId === 'string' && context.params.projectId.trim() !== ''
         ? context.params.projectId.trim()
         : undefined;
-      authorize(`research:${context.runId}`, 'model_call', 'model:research', projectId);
-      return ports.model.complete(request);
+      const check = (): void => authorize(`research:${context.runId}`, 'model_call', 'model:research', projectId);
+      check();
+      return ports.model.complete({ ...request, beforeProviderAttempt: check });
     },
   });
 

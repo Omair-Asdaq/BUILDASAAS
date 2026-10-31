@@ -10,6 +10,8 @@ export interface ExtractionModel {
     temperature?: number;
     promptVersion?: string;
     responseFormat?: { type: 'json_object' };
+    /** Optional port contract: a gateway calls this before each provider attempt. */
+    beforeProviderAttempt?: (target: { provider: string; model: string }) => void | Promise<void>;
   }): Promise<{ text: string; finishReason?: string | null }>;
 }
 

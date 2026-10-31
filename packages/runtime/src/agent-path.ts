@@ -70,6 +70,8 @@ export interface PathCompletionRequest {
   maxTokens?: number;
   promptVersion?: string;
   cacheScope?: string;
+  /** Optional port contract: the gateway calls this before each provider attempt. */
+  beforeProviderAttempt?: (target: { provider: string; model: string }) => void | Promise<void>;
   /**
    * Explicit opt-in for the provider's JSON output mode, forwarded by the gateway to the adapter.
    * Absent means the provider's own default, so an existing caller is unchanged.
@@ -1658,8 +1660,9 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
   };
 
   const completeModel = (role: 'coder' | 'reviewer', request: PathCompletionRequest): Promise<PathCompletion> => {
-    authorize('model_call', `model:${role}`);
-    return deps[role].model.complete(request);
+    const check = (): void => authorize('model_call', `model:${role}`);
+    check();
+    return deps[role].model.complete({ ...request, beforeProviderAttempt: check });
   };
 
   /** Check every configured host before starting a network-enabled check or acceptance case. */

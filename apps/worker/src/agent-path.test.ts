@@ -7,7 +7,7 @@ import type { createPool } from '@buildasaas/memory';
 import { PolicyEngine } from '@buildasaas/policy';
 import { Tracer } from '@buildasaas/observability';
 import type { Span } from '@buildasaas/observability';
-import { routeKey } from '@buildasaas/model-gateway';
+import { DefaultModelGateway, OpenAiAdapter, routeKey } from '@buildasaas/model-gateway';
 import { InMemoryEffectLedger, InMemoryEventSink, InMemoryRunStore, NO_PROVENANCE, RunExecutor } from '@buildasaas/runtime';
 import type { ProviderCostBudget, Transport } from '@buildasaas/model-gateway';
 import type {
@@ -394,6 +394,26 @@ describe('agent-path worker configuration', () => {
 });
 
 describe('the four stages are registered in the worker registry', () => {
+  it('does not retry a provider after a model kill switch becomes active', async () => {
+    let calls = 0;
+    const policy = new PolicyEngine({ allowedActions: ['read', 'model_call'], liveKillSwitches: () => calls > 0
+      ? [{ enabled: true, scope: 'global', scopeRef: null, reason: 'fixture switch' }] : [] });
+    const transport: Transport = () => {
+      calls++;
+      const first = calls === 1;
+      const body = first ? { error: { message: 'temporary fixture error' } }
+        : { choices: [{ message: { content: 'plan' } }], usage: { prompt_tokens: 1, completion_tokens: 1 } };
+      return Promise.resolve({ ok: !first, status: first ? 500 : 200,
+        json: () => Promise.resolve(body), text: () => Promise.resolve('fixture') });
+    };
+    const gateway = new DefaultModelGateway({ providers: { openai: new OpenAiAdapter({ apiKey: 'fixture', transport }) },
+      routes: { L: [{ provider: 'openai', model: 'fixture' }] }, retry: { maxAttempts: 2, baseDelayMs: 0 } });
+    const handlers = createAgentPathHandlers(config(), ports({ policy,
+      coder: { family: 'family-a', tier: 'L', model: gateway } }));
+    await expect(handlers.plan.run(context('retry-policy'))).rejects.toThrow(/policy deny.*fixture switch/);
+    expect(calls).toBe(1);
+  });
+
   it('denies a forged read action before the code handler calls the model', async () => {
     const policy = new PolicyEngine({ allowedActions: ['read'] });
     const coder = new FakeModel(() => patch('unauthorized'));
@@ -843,7 +863,7 @@ describe('the reviewer route is wired to the reviewer’s model (Phase L1)', () 
       return Promise.resolve({
         ok: true,
         status: 200,
-        json: () => Promise.resolve({ choices: [{ message: { content: 'ok' } }], usage: {} }),
+        json: () => Promise.resolve({ choices: [{ message: { content: 'ok' } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }),
         text: () => Promise.resolve(''),
       });
     };

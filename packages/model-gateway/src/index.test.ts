@@ -729,6 +729,45 @@ describe('429/5xx retry with backoff (Phase L1)', () => {
     expect(calls).toBe(1);
   });
 
+  it('aborts before a retry when the per-attempt guard refuses', async () => {
+    let calls = 0;
+    let checks = 0;
+    const budget = new TokenBudget(100);
+    const ledger = new InMemoryCostLedger();
+    const transport: Transport = () => {
+      calls++;
+      return Promise.resolve(jsonResponse(500, { error: { message: 'fixture failure' } }));
+    };
+    const gateway = new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport }) },
+      routes: { M: [{ provider: 'openai', model: 'gpt-4.1' }] },
+      budget, ledger, retry: { maxAttempts: 2, baseDelayMs: 0 },
+    });
+    await expect(gateway.complete({ tier: 'M', prompt: 'hold', maxTokens: 16,
+      beforeProviderAttempt: () => { checks++; return checks === 2 ? Promise.reject(new Error('fixture guard denied')) : Promise.resolve(); } }))
+      .rejects.toThrow(/fixture guard denied/);
+    expect({ calls, checks, held: budget.reservedTokens, unknown: ledger.unknownUsage.length })
+      .toEqual({ calls: 1, checks: 2, held: 17, unknown: 1 });
+    expect(ledger.entries).toEqual([]);
+  });
+
+  it('checks a fallback target before calling it and aborts on refusal', async () => {
+    let calls = 0;
+    const seen: string[] = [];
+    const transport: Transport = () => { calls++; return Promise.resolve(jsonResponse(400, { error: { message: 'bad' } })); };
+    const gateway = new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport }) },
+      routes: { M: [{ provider: 'openai', model: 'first' }, { provider: 'openai', model: 'second' }] },
+      retry: { maxAttempts: 1, baseDelayMs: 0 },
+    });
+    await expect(gateway.complete({ tier: 'M', prompt: 'fallback', beforeProviderAttempt: (target) => {
+      seen.push(`${target.provider}/${target.model}`);
+      if (target.model === 'second') throw new Error('fixture fallback denied');
+    } })).rejects.toThrow(/fixture fallback denied/);
+    expect(calls).toBe(1);
+    expect(seen).toEqual(['openai/first', 'openai/second']);
+  });
+
   it.each([null, { prompt_tokens: 12 }, { prompt_tokens: -1, completion_tokens: 2 },
     { prompt_tokens: 1, completion_tokens: 1.5 }])('holds budget when a successful response has missing usage: %s', async (usage) => {
     const request = { tier: 'M' as const, prompt: 'hold', maxTokens: 16 };

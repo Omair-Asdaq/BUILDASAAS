@@ -33,6 +33,8 @@ export interface CompletionRequest {
   cacheScope?: string;
   /** Explicit opt-in for the semantic cache; the default is off. */
   semanticEligible?: boolean;
+  /** Trusted caller's pre-effect check, run before every provider attempt; never sent to the provider. */
+  beforeProviderAttempt?: (target: { provider: string; model: string }) => void | Promise<void>;
   /**
    * Explicit opt-in for the provider's JSON output mode. Absent — which is every existing caller —
    * leaves the request body unchanged and the provider on its own default.

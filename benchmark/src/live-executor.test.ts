@@ -245,7 +245,8 @@ describe('the budget is one value for every configuration', () => {
     const actions: string[] = [];
     const result = await run(options({ observePolicyDecision: (decision) => actions.push(decision.action) }), task, configuration('A'));
     expect(result.outcome).toBe('succeeded');
-    expect(actions.filter((action) => action === 'model_call')).toHaveLength(2);
+    // Two logical calls, each checked at dispatch and again at the provider boundary.
+    expect(actions.filter((action) => action === 'model_call')).toHaveLength(4);
   });
 
   it('distinguishes the revised gated policy from the earlier gate-only hash', async () => {

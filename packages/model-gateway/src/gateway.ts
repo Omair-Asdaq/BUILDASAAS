@@ -260,6 +260,9 @@ export class DefaultModelGateway implements ModelGateway {
 
     let embedding: number[] | undefined;
     if (this.semanticCache !== undefined && request.semanticEligible === true) {
+      if (request.beforeProviderAttempt !== undefined) {
+        throw new GatewayError('guarded completions cannot use semantic caching: embedding attempts are not guarded');
+      }
       embedding = await this.tryEmbed(request.prompt);
       if (embedding !== undefined) {
         // Scoped to the route that would answer this request: a near-duplicate prompt must not serve
@@ -345,6 +348,8 @@ export class DefaultModelGateway implements ModelGateway {
     let reason = 'unknown error';
 
     for (let attempt = 1; attempt <= this.retry.maxAttempts; attempt += 1) {
+      // Run outside provider-error handling: a refusal must abort the whole request, not retry or fall back.
+      await request.beforeProviderAttempt?.(target);
       const started = this.now();
       // Reserved per attempt, so a retry cannot run beside an abandoned reservation. A hard token
       // ceiling throws `BudgetExceededError` here, which aborts the whole call rather than falling
@@ -619,6 +624,8 @@ export class DefaultModelGateway implements ModelGateway {
       // caller has text, a retry or a fallback would splice a second answer onto the first.
       let lastReason = 'unknown error';
       for (let attempt = 1; attempt <= this.retry.maxAttempts; attempt += 1) {
+        // Keep refusal outside the retry/fallback catch and before any reservation or provider effect.
+        await request.beforeProviderAttempt?.(target);
         const run = this.streamTarget(request, target, adapter, estimate);
         let emitted = false;
         try {

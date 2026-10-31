@@ -961,6 +961,7 @@ async function runReducedPath(deps: {
   authorize('model_call', 'model:coder');
   const plan = await deps.coder.complete({
     tier: 'L',
+    beforeProviderAttempt: () => authorize('model_call', 'model:coder'),
     temperature: 0,
     promptVersion: 'benchmark/reduced-plan@4',
     reasoningEffort: REASONING_EFFORT.plan,
@@ -976,6 +977,7 @@ async function runReducedPath(deps: {
   authorize('model_call', 'model:coder');
   const coded = await deps.coder.complete({
     tier: 'L',
+    beforeProviderAttempt: () => authorize('model_call', 'model:coder'),
     temperature: 0,
     promptVersion: deps.editFormat === 'search-replace' ? 'benchmark/reduced-code-edits@1' : 'benchmark/reduced-code@5',
     reasoningEffort: REASONING_EFFORT.code,

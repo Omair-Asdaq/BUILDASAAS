@@ -66,6 +66,15 @@ function gatewayWith(adapter: FakeAdapter): DefaultModelGateway {
 const base = { tier: 'M' as const, promptVersion: 'p1', maxTokens: 100 };
 
 describe('cosineSimilarity', () => {
+  it('does not perform an unguarded embedding for a guarded completion', async () => {
+    const adapter = new FakeAdapter(() => [1, 0]);
+    const gateway = gatewayWith(adapter);
+    await expect(gateway.complete({ ...base, prompt: 'guarded', temperature: 0, semanticEligible: true,
+      beforeProviderAttempt: () => undefined })).rejects.toThrow(/embedding attempts are not guarded/);
+    expect(adapter.embedCalls).toBe(0);
+    expect(adapter.completeCalls).toBe(0);
+  });
+
   it('is 1 for identical vectors and 0 for orthogonal ones', () => {
     expect(cosineSimilarity([1, 0], [1, 0])).toBeCloseTo(1, 10);
     expect(cosineSimilarity([1, 0], [0, 1])).toBeCloseTo(0, 10);

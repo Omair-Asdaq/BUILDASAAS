@@ -104,6 +104,23 @@ describe('OpenAI-compatible streaming usage', () => {
 });
 
 describe('gateway streaming', () => {
+  it('aborts a stream before a retried provider attempt when the guard refuses', async () => {
+    let calls = 0;
+    let checks = 0;
+    const budget = new TokenBudget(100);
+    const ledger = new InMemoryCostLedger();
+    const instance = new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport: () => { calls++; return Promise.resolve(failed(500)); } }) },
+      routes: { M: [{ provider: 'openai', model: 'gpt-4.1' }] },
+      budget, ledger, retry: { maxAttempts: 2, baseDelayMs: 0 },
+    });
+    await expect(collect(instance.stream({ tier: 'M', prompt: 'hold', maxTokens: 16,
+      beforeProviderAttempt: () => { checks++; if (checks === 2) throw new Error('fixture guard denied'); } })))
+      .rejects.toThrow(/fixture guard denied/);
+    expect({ calls, checks, held: budget.reservedTokens, unknown: ledger.unknownUsage.length })
+      .toEqual({ calls: 1, checks: 2, held: 17, unknown: 1 });
+  });
+
   it('holds budget when an Anthropic stream finishes without final output usage', async () => {
     const budget = new TokenBudget(17);
     const ledger = new InMemoryCostLedger();

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { Tracer } from '@buildasaas/observability';
 import { PolicyEngine } from '@buildasaas/policy';
+import { DefaultModelGateway, OpenAiAdapter } from '@buildasaas/model-gateway';
 import type { KnowledgeItem, Observation } from '@buildasaas/memory';
 import type { ExtractionModel, WebFetcher, WebFetchResult } from '@buildasaas/research';
 import type { StageOutcome } from '@buildasaas/runtime';
@@ -263,6 +264,27 @@ describe('the research path', () => {
     const result = await executor.execute({ runId: 'switch-research-model', actor: 'operator', kind: 'research',
       stages: [{ key: 'normalize', action: 'read', resource: 'model:extractor', params }] });
     expect({ modelCalls, status: result.stages[0]?.status }).toEqual({ modelCalls: 1, status: 'failed' });
+    expect(result.stages[0]?.detail).toMatch(/policy deny.*model_call.*fixture switch/);
+  });
+
+  it('does not retry a research provider after a model kill switch becomes active', async () => {
+    let calls = 0;
+    const policy = new PolicyEngine({ allowedActions: ['read', 'web_fetch', 'model_call'],
+      liveKillSwitches: () => calls === 0 ? [] : [{ enabled: true, scope: 'global', scopeRef: null, reason: 'fixture switch' }] });
+    const gateway = new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'fixture', transport: () => {
+        calls++;
+        return Promise.resolve(new Response(JSON.stringify({ error: { message: 'fixture failure' } }), { status: 500 }));
+      } }) },
+      routes: { M: [{ provider: 'openai', model: 'fixture' }] },
+      retry: { maxAttempts: 2, baseDelayMs: 0 },
+    });
+    const handlers = createResearchHandlers({ maxSources: 12 }, { fetcher: fetcher(), model: gateway, policy });
+    const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(),
+      effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
+    const result = await executor.execute({ runId: 'retry-research-model', actor: 'operator', kind: 'research',
+      stages: [{ key: 'normalize', action: 'read', resource: 'model:extractor', params }] });
+    expect({ calls, status: result.stages[0]?.status }).toEqual({ calls: 1, status: 'failed' });
     expect(result.stages[0]?.detail).toMatch(/policy deny.*model_call.*fixture switch/);
   });
 
