@@ -1,0 +1,12 @@
+{
+  "runId": "audit-clean-ling-fixed-20261031-6ecadeaa",
+  "kind": "build",
+  "actor": "operator",
+  "productId": null,
+  "status": "unresolved",
+  "attempt": 0,
+  "reason": "body failed and retry safety was not established: all providers failed: openai ({\"code\":400,\"reason\":\"INVALID_REQUEST_BODY\",\"message\":\"model: inclusionai/ling-3.1-flash-1019 does not support feature: structured-outputs\",\"metadata\":{}})",
+  "requestedAt": "2026-10-31T15:03:07.236Z",
+  "startedAt": "2026-10-31T15:03:08.780Z",
+  "finishedAt": "2026-10-31T15:03:19.932Z"
+}

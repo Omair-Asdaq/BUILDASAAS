@@ -1,0 +1,155 @@
+﻿import { spawn, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { randomUUID, createHash } from 'node:crypto';
+import { mkdirSync, copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { connect } from 'node:net';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const run = promisify(execFile);
+const root = process.cwd();
+const modelKey = process.env.BUILDASAAS_DEMO_KEY?.trim();
+if (!modelKey) throw new Error('the configured demo key is empty');
+const output = join(root, '.audit-clean-deepseek-demo-20261031');
+if (existsSync(output)) throw new Error('demo output already exists; refusing to overwrite it');
+mkdirSync(output);
+const runId = 'audit-clean-deepseek-20261031-' + randomUUID().slice(0, 8);
+const { runWorkspaceSegment } = await import(pathToFileURL(join(root, 'apps', 'worker', 'dist', 'agent-path.js')).href);
+const workspace = join(output, 'runs', runWorkspaceSegment(runId), 'workspace');
+mkdirSync(join(workspace, 'src'), { recursive: true });
+const fixtures = join(root, 'docs', 'final-audit', 'evidence', 'demo-2026-10-30');
+copyFileSync(join(fixtures, 'baseline-add.mjs.txt'), join(workspace, 'src', 'add.mjs'));
+copyFileSync(join(fixtures, 'workspace-test.mjs.txt'), join(workspace, 'test.mjs'));
+
+const token = 'audit-clean-fixture-token-not-a-real-secret';
+const env = { ...process.env };
+for (const name of Object.keys(env)) {
+  if (/^(MODEL_|REVIEW_MODEL_|AGENT_PATH_|DEPLOYMENT_|RELEASE_|RESEARCH_|SANDBOX_EGRESS_|POLICY_|WORKER_HANDLERS$|BUILDASAAS_DEMO_KEY$)/.test(name)) delete env[name];
+}
+Object.assign(env, {
+  DATABASE_URL: 'postgres://audit:audit-only@127.0.0.1:55432/audit_clean_20261031',
+  REDIS_URL: 'redis://127.0.0.1:56381',
+  API_TOKEN: token, API_HOST: '127.0.0.1', API_PORT: '18940',
+  WORKER_HANDLERS: join(root, 'scripts', 'smoke-handlers.mjs'),
+  POLICY_ALLOWED_ACTIONS: 'read,write,sandbox_exec',
+  AGENT_PATH_ROOT: output, AGENT_PATH_IMAGE: 'node:20-bookworm-slim',
+  AGENT_PATH_CHECKS: JSON.stringify([{ name: 'unit', command: ['node', 'test.mjs'] }]),
+  AGENT_PATH_ACCEPTANCE: JSON.stringify([{ name: 'acceptance', command: ['node', 'test.mjs'] }]),
+  AGENT_PATH_CODER_FAMILY: 'deepseek', AGENT_PATH_REVIEWER_FAMILY: 'reflection',
+  AGENT_PATH_REASONING_EFFORT: 'provider', AGENT_PATH_EDIT_FORMAT: 'whole',
+  AGENT_PATH_MAX_STEPS: '0', AGENT_PATH_MAX_REVISIONS: '1', AGENT_PATH_MAX_TOKENS: '2048',
+  MODEL_PROVIDER: 'openai', MODEL_API_KEY: modelKey,
+  MODEL_BASE_URL: 'https://api.commandcode.ai/provider', MODEL_NAME: 'deepseek/deepseek-v4.1-flash',
+  REVIEW_MODEL_PROVIDER: 'openai', REVIEW_MODEL_API_KEY: modelKey,
+  REVIEW_MODEL_BASE_URL: 'https://api.commandcode.ai/provider', REVIEW_MODEL_NAME: 'reflection/beam:free',
+  MODEL_PRICE_IN: '0.30', MODEL_PRICE_OUT: '1.20',
+  REVIEW_MODEL_PRICE_IN: '0.30', REVIEW_MODEL_PRICE_OUT: '1.20',
+  MODEL_COST_CAP_USD: '0.02', MODEL_REQUEST_TIMEOUT_MS: '60000',
+});
+const children = [];
+let logs = '';
+const redact = (value) => String(value).split(modelKey).join('[redacted]').split(token).join('[redacted]');
+function start(name, entry) {
+  const child = spawn(process.execPath, [entry], { cwd: root, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  children.push(child);
+  for (const stream of [child.stdout, child.stderr]) {
+    stream.on('data', (data) => {
+      const safe = redact(data.toString());
+      if (logs.length < 100000) logs += '[' + name + '] ' + safe;
+    });
+  }
+  return child;
+}
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function portBusy(port) {
+  return await new Promise((resolve) => {
+    const socket = connect(port, '127.0.0.1');
+    socket.setTimeout(500);
+    socket.once('connect', () => { socket.destroy(); resolve(true); });
+    socket.once('error', () => resolve(false));
+    socket.once('timeout', () => { socket.destroy(); resolve(false); });
+  });
+}
+async function get(path, options = {}) {
+  return await fetch('http://127.0.0.1:18940' + path, { ...options, signal: AbortSignal.timeout(5000) });
+}
+const headers = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' };
+let recorded = false;
+try {
+  if (await portBusy(18940)) throw new Error('demo API port is already occupied');
+  const api = start('api', join(root, 'apps', 'api', 'dist', 'main.js'));
+  const worker = start('worker', join(root, 'apps', 'worker', 'dist', 'main.js'));
+  let ready = false;
+  for (let i = 0; i < 100 && !ready; i++) {
+    if (api.exitCode !== null || worker.exitCode !== null) throw new Error('API or worker exited during startup');
+    try { ready = (await get('/api/health')).ok; } catch {}
+    if (!ready) await sleep(250);
+  }
+  if (!ready) throw new Error('API did not become healthy');
+  const spec = 'Implement the existing add(a,b) export in src/add.mjs to return the arithmetic sum of two finite JavaScript numbers, including negatives and decimals. Preserve the tests in test.mjs.';
+  const stages = [
+    { key: 'plan', action: 'read', resource: 'model:planner', retrySafe: true },
+    { key: 'code', action: 'write', resource: 'workspace', retrySafe: false },
+    { key: 'test', action: 'sandbox_exec', resource: 'sandbox:tests', retrySafe: true },
+    { key: 'review', action: 'read', resource: 'model:reviewer', retrySafe: true },
+  ].map((stage) => ({ ...stage, params: { spec } }));
+  const created = await get('/api/runs', { method: 'POST', headers, body: JSON.stringify({ runId, kind: 'build', stages }) });
+  if (created.status !== 202) throw new Error('run submission returned HTTP ' + created.status);
+  recorded = true;
+  console.log('Submitted real-model run:', runId);
+  let status = 'pending';
+  let last = '';
+  const deadline = Date.now() + 240000;
+  while (Date.now() < deadline) {
+    if (api.exitCode !== null || worker.exitCode !== null) throw new Error('API or worker exited during run');
+    const response = await get('/api/runs/' + encodeURIComponent(runId), { headers });
+    if (!response.ok) throw new Error('status request returned HTTP ' + response.status);
+    status = (await response.json()).status;
+    if (status !== last) { console.log('Run status:', status); last = status; }
+    if (['succeeded', 'failed', 'unresolved'].includes(status)) break;
+    await sleep(1000);
+  }
+  const runResponse = await get('/api/runs/' + encodeURIComponent(runId), { headers });
+  const eventsResponse = await get('/api/runs/' + encodeURIComponent(runId) + '/events', { headers });
+  const record = await runResponse.json();
+  const eventBody = await eventsResponse.json();
+  if (!runResponse.ok || !eventsResponse.ok) throw new Error('failed to retrieve run evidence');
+  writeFileSync(join(output, 'run.json'), redact(JSON.stringify(record, null, 2)));
+  writeFileSync(join(output, 'events.json'), redact(JSON.stringify(eventBody, null, 2)));
+  const events = Array.isArray(eventBody.events) ? eventBody.events : [];
+  const usage = events.filter((event) => event.type === 'model.usage');
+  console.log('Recorded events:', events.length, '; real model usage records:', usage.length);
+  for (const event of usage) console.log('Model usage:', redact(JSON.stringify(event.payload)));
+  const produced = join(workspace, 'src', 'add.mjs');
+  if (existsSync(produced)) writeFileSync(join(output, 'generated-add.mjs.txt'), redact(readFileSync(produced, 'utf8')));
+  if (status !== 'succeeded') throw new Error('run ended or timed out with status ' + status);
+  if (usage.length < 2) throw new Error('run succeeded without expected model usage records');
+  const digest = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
+  if (digest(join(workspace, 'test.mjs')) !== digest(join(fixtures, 'workspace-test.mjs.txt'))) {
+    throw new Error('the seeded workspace test was modified');
+  }
+  const independent = await run('docker', [
+    'run', '--rm', '--pull=never', '--network', 'none', '--read-only', '--cap-drop', 'ALL',
+    '--security-opt', 'no-new-privileges', '--pids-limit', '64', '--memory', '128m', '--cpus', '0.5',
+    '--mount', 'type=bind,source=' + workspace + ',target=/workspace,readonly',
+    '--mount', 'type=bind,source=' + join(fixtures, 'independent-add-check.mjs.txt') + ',target=/audit-check.mjs,readonly',
+    'node:20-bookworm-slim', 'node', '/audit-check.mjs',
+  ], { timeout: 30000 });
+  writeFileSync(join(output, 'independent-check.txt'), redact(independent.stdout + independent.stderr));
+  console.log('Independent test:', redact(independent.stdout.trim()));
+  console.log('Workspace test hash:', digest(join(workspace, 'test.mjs')));
+  console.log('Evidence directory:', output);
+} catch (error) {
+  console.error('Real-model rehearsal did not pass:', redact(error.message));
+  if (recorded && !existsSync(join(output, 'events.json'))) {
+    try {
+      const r = await get('/api/runs/' + encodeURIComponent(runId) + '/events', { headers });
+      if (r.ok) writeFileSync(join(output, 'events.json'), redact(JSON.stringify(await r.json(), null, 2)));
+    } catch {}
+  }
+  process.exitCode = 1;
+} finally {
+  for (const child of children) if (child.exitCode === null) child.kill();
+  await sleep(400);
+  writeFileSync(join(output, 'service.log'), redact(logs));
+}

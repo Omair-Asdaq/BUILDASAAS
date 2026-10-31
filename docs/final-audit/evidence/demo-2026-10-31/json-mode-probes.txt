@@ -1,0 +1,8 @@
+2026-10-31 — provider JSON-output capability probes
+
+Command: node --input-type=module -e $auditProbe, with the key read into a temporary process environment variable and not printed. Two requests were sent in parallel to the provider's chat-completions endpoint. Each used a simple fixture prompt, max_tokens=128, response_format=json_object, and no paid fallback. The provider advertised both IDs as free at the time.
+
+stealth/glyph-cluster:free — HTTP 400; provider said structured output was unsupported; no usage was reported.
+reflection/beam:free — HTTP 200; response parsed as JSON; provider reported 58 input and 48 output tokens.
+
+These are capability probes, not benchmark tasks. Provider billing is not independently verified. The free Ling model had already returned an HTTP 400 for structured output in the application run recorded in ling-fixed-events.json.
