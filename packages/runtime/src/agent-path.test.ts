@@ -748,6 +748,103 @@ describe('authority', () => {
     expect((error as StageOutcome).message).toMatch(/policy deny for sandbox_exec on sandbox:acceptance/);
     expect(casesRun).toBe(1);
   });
+
+  it('refuses a network-enabled build check when egress is not authorized', async () => {
+    const runner = new FakeRunner();
+    const { handlers } = buildAgentPath(base({
+      runner,
+      policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }),
+      config: {
+        image: 'node:20', checks: [{ name: 'build', command: ['node', '--test'] }],
+        egressAllowlist: ['example.invalid'], maxRevisions: 1,
+      },
+    }));
+    const error = await handlers.test
+      .run({ runId: 'run-path', stageKey: 'test', params: {}, span: span() })
+      .catch((caught: unknown) => caught);
+    expect({ status: error instanceof StageOutcome ? error.outcome : 'succeeded', runs: runner.requests.length })
+      .toEqual({ status: 'failed', runs: 0 });
+    expect((error as StageOutcome).message).toMatch(/policy deny for egress on egress:example\.invalid/);
+  });
+
+  it('rechecks egress before network-enabled acceptance after a build check', async () => {
+    let checked = false;
+    let acceptanceCalls = 0;
+    const policy: AgentPathDeps['policy'] = {
+      authorize: (request) => ({
+        result: request.action === 'egress' && checked ? 'deny' : 'allow', reason: 'fixture', at: 'now',
+      }),
+    };
+    const runner: SandboxRunner = {
+      run: () => {
+        checked = true;
+        return Promise.resolve({ exitCode: 0, stdout: 'ok', stderr: '', timedOut: false, durationMs: 1 });
+      },
+    };
+    const acceptance: AcceptancePort = {
+      results: () => { acceptanceCalls++; return Promise.resolve([PASSED]); },
+    };
+    const { handlers } = buildAgentPath(base({
+      policy, runner, acceptance,
+      config: {
+        image: 'node:20', checks: [{ name: 'build', command: ['node', '--test'] }],
+        egressAllowlist: ['example.invalid'], maxRevisions: 1,
+      },
+    }));
+    const error = await handlers.test
+      .run({ runId: 'run-path', stageKey: 'test', params: {}, span: span() })
+      .catch((caught: unknown) => caught);
+    expect({ status: error instanceof StageOutcome ? error.outcome : 'succeeded', acceptanceCalls })
+      .toEqual({ status: 'failed', acceptanceCalls: 0 });
+    expect((error as StageOutcome).message).toMatch(/policy deny for egress on egress:example\.invalid/);
+  });
+
+  it('allows a network-enabled check when sandbox and egress are authorized', async () => {
+    const runner = new FakeRunner();
+    const { handlers } = buildAgentPath(base({
+      runner,
+      policy: new PolicyEngine({ allowedActions: ['sandbox_exec', 'egress'] }),
+      config: {
+        image: 'node:20', checks: [{ name: 'build', command: ['node', '--test'] }],
+        egressAllowlist: ['example.invalid'], maxRevisions: 1,
+      },
+    }));
+    const result = await handlers.test.run({ runId: 'run-path', stageKey: 'test', params: {}, span: span() });
+    expect(result.detail).toContain('passed');
+    expect(runner.requests[0]?.egressAllowlist).toEqual(['example.invalid']);
+  });
+
+  it('rechecks egress between acceptance cases', async () => {
+    let egressDenied = false;
+    let casesRun = 0;
+    const policy: AgentPathDeps['policy'] = {
+      authorize: (request) => ({
+        result: request.action === 'egress' && egressDenied ? 'deny' : 'allow', reason: 'fixture', at: 'now',
+      }),
+    };
+    const acceptance: AcceptancePort = {
+      results: (beforeCase) => {
+        beforeCase?.();
+        casesRun++;
+        egressDenied = true;
+        beforeCase?.();
+        casesRun++;
+        return Promise.resolve([PASSED]);
+      },
+    };
+    const { handlers } = buildAgentPath(base({
+      policy, acceptance,
+      config: {
+        image: 'node:20', checks: [{ name: 'build', command: ['node', '--test'] }],
+        egressAllowlist: ['example.invalid'], maxRevisions: 1,
+      },
+    }));
+    const error = await handlers.test
+      .run({ runId: 'run-path', stageKey: 'test', params: {}, span: span() })
+      .catch((caught: unknown) => caught);
+    expect((error as StageOutcome).message).toMatch(/policy deny for egress on egress:example\.invalid/);
+    expect(casesRun).toBe(1);
+  });
 });
 
 describe('a check runs in the run’s workspace (Phase L fix)', () => {

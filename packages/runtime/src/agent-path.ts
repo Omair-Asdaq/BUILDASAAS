@@ -52,7 +52,7 @@ import {
  * executor is unchanged. Four things it refuses to fake:
  *
  * - **Selected effects are checked before execution.** Workspace writes, sandbox commands and
- *   configured install egress are policy-checked. Model completions do not have an independent
+ *   configured install/check egress are policy-checked. Model completions do not have an independent
  *   `model_call` policy check in this path; gateway controls and limits are separate.
  * - **A skip is not a pass.** The tester runs its checks and the acceptance leg and requires every one
  *   to have *passed*; a `skipped` check makes the stage not-passed and says so.
@@ -1647,6 +1647,13 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     }
   };
 
+  /** Check every configured host before starting a network-enabled check or acceptance case. */
+  const authorizeCheckEgress = (): void => {
+    for (const host of deps.config.egressAllowlist ?? []) {
+      authorize('egress', `egress:${host}`);
+    }
+  };
+
   /**
    * Installs the candidate's declared dependencies, when this path may and the candidate declared any
    * (`package.json` exists). Every host is authorised as `egress` first — a deny-by-default action, so
@@ -1741,6 +1748,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     }
     for (const check of deps.config.checks) {
       authorize('sandbox_exec', `sandbox:${check.name}`);
+      authorizeCheckEgress();
       const result = await deps.runner.run({
         image: deps.config.image,
         command: [...check.command],
@@ -1765,8 +1773,12 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     }
     // The worker's acceptance port executes separate sandbox commands. A policy change after the
     // last build check must be consulted before those commands can start.
-    authorize('sandbox_exec', 'sandbox:acceptance');
-    for (const result of await deps.acceptance.results(() => authorize('sandbox_exec', 'sandbox:acceptance'))) {
+    const authorizeAcceptance = (): void => {
+      authorize('sandbox_exec', 'sandbox:acceptance');
+      authorizeCheckEgress();
+    };
+    authorizeAcceptance();
+    for (const result of await deps.acceptance.results(authorizeAcceptance)) {
       checks.push(result);
     }
     const evidence = summarize(checks);

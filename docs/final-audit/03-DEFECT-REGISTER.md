@@ -1,5 +1,13 @@
 # Initial findings
 
+## FA-022 — HIGH: network-enabled checks bypassed egress policy
+
+**Confirmed with simulated runner; targeted repair verified.** At `596f9c7`, `packages/runtime/src/agent-path.ts` authorized `sandbox_exec` for a build check but forwarded the configured check egress allowlist without authorizing `egress` for its hosts. The same allowlist reaches the worker's acceptance sandbox. In the regression at `packages/runtime/src/agent-path.test.ts:752`, a policy allowing `sandbox_exec` but denying `egress` still let a fake runner receive one network-enabled request and returned success. A second regression showed a fake acceptance port starting after egress became denied. Neither test opened a network connection.
+
+The agent path now checks `egress` for every configured check host before each build check and before acceptance and each built-in acceptance case, in addition to `sandbox_exec`. A correctly authorized configured host remains usable; an approval-held or denied internal action fails closed. `AGENT_PATH_EGRESS` and the separately configured proxy must still allow the host. See `PROGRESS.md` for the passing regressions and worker integration results. Confidence is high for policy decisions and fake runner arguments; real proxy behavior was not exercised in this regression. Commit reference: see Git history.
+
+**Conditions and residual:** this required a trusted operator to configure a nonempty check egress allowlist and proxy; it did not demonstrate unrestricted internet access or exfiltration. Custom acceptance ports may ignore the optional per-case callback, and the worker's kill-switch snapshot has a refresh delay. These checks do not stop already-running commands or prove the proxy is an isolation boundary. Model calls and other egress paths need separate review.
+
 ## FA-021 — HIGH: acceptance commands were not reauthorized after checks
 
 **Confirmed with simulated policy and runner; targeted repair verified.** At `c82e136`, `packages/runtime/src/agent-path.ts` authorized each configured build check, then called the separate acceptance port without another policy decision. In `packages/runtime/src/agent-path.test.ts:697`, a fake global kill switch engaged when the build check completed; the old code still called fake acceptance once and returned success. The production worker's acceptance port can run Docker commands, but this reproduction did not run Docker or alter a real kill switch.

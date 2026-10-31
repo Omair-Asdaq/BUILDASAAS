@@ -149,7 +149,7 @@ request is not evidence that effects can be repeated. The registered handler mus
 to safety; the built-in agent-path handlers do not currently do so and uncertain claims are retained.
 
 - **Selected effect boundaries are authorised.** Workspace writes, sandbox commands and configured
-  install egress go through policy checks. Model calls are subject to gateway configuration and budget
+  install/check egress go through policy checks. Model calls are subject to gateway configuration and budget
   controls, but this path does not independently authorize each completion as `model_call`; do not
   infer complete policy coverage. The sandbox's egress allowlist is a separate network control.
 - **A skip is not a pass.** Every configured check *and* every acceptance case must have `passed`; a
