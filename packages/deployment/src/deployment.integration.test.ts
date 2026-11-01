@@ -9,7 +9,7 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { reconcileDeployments } from './reconcile.js';
-import { DeploymentService } from './service.js';
+import { DeploymentService, approvalOperation } from './service.js';
 import { SimulatedDeploymentProvider } from './simulated-provider.js';
 import type { DeploymentRecord, DeploymentRequest, DeploymentStore } from './types.js';
 
@@ -96,6 +96,25 @@ describe.skipIf(databaseUrl === '')('deployment <-> postgres integration', () =>
       ...overrides,
     };
   }
+
+  it('persists a blocked result when an approval names a different release digest', async () => {
+    const original = request();
+    original.release.releaseId = `${PROJECT}-approval-scope`;
+    const approvedOperation = approvalOperation('deploy', original);
+    const provider = new SimulatedDeploymentProvider();
+    const service = new DeploymentService({
+      provider, policy: new PolicyEngine({ allowedActions: ['deploy'], breakers: { humanOnly: true } }),
+      store, events: new InMemoryEventSink(), environments: () => Promise.resolve(['production']),
+      resolveProvenance: () => Promise.resolve('trusted'),
+      approvals: ({ operations }) => Promise.resolve({ approved: operations.includes(approvedOperation), by: 'ops' }),
+    });
+    const changed = { ...original, release: { ...original.release, digest: 'd'.repeat(64) } };
+    const { record } = await service.deploy(changed);
+    expect(record.state).toBe('blocked');
+    expect((await store.findByKey({ ...changed.target, releaseId: changed.release.releaseId, digest: changed.release.digest }))?.state)
+      .toBe('blocked');
+    expect(provider.calls().deploy).toHaveLength(0);
+  });
 
   /** An in-flight record written straight to the store, for the sweeps and the index. */
   function pendingRecord(

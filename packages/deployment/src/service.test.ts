@@ -7,7 +7,7 @@ import { InMemoryDeploymentStore } from './in-memory-store.js';
 import { preflight } from './preflight.js';
 import { reconcileDeployments } from './reconcile.js';
 import { retryClassOf } from './retry.js';
-import { DeploymentService } from './service.js';
+import { DeploymentService, approvalOperation } from './service.js';
 import type { DeploymentServiceDeps } from './service.js';
 import { SimulatedDeploymentProvider } from './simulated-provider.js';
 import type {
@@ -135,6 +135,66 @@ function reset(): void {
 }
 
 describe('a deployment that works', () => {
+  it('binds approval operations to the actor, run and rollback target', () => {
+    const original = request({ rollbackOf: 'dep-0' });
+    const approved = approvalOperation('rollback', original);
+    expect(approvalOperation('rollback', { ...original, actor: 'agent:other' })).not.toBe(approved);
+    expect(approvalOperation('rollback', { ...original, runId: 'run-other' })).not.toBe(approved);
+    expect(approvalOperation('rollback', { ...original, rollbackOf: 'dep-other' })).not.toBe(approved);
+    expect(approvalOperation('deploy', original)).not.toBe(approved);
+  });
+
+  it.each([
+    ['project', { target: target({ projectId: 'proj-2' }) }],
+    ['release digest', { release: release({ digest: digest(43) }) }],
+    ['artifact', { release: release({ artifactId: 'art-other' }) }],
+    ['source', { release: release({ source: 'b'.repeat(40) }) }],
+    ['verification', { release: release({ verification: { passed: true, reference: 'verify-other' } }) }],
+    ['strategy', { strategy: 'canary' as const }],
+  ])('does not reuse an approval after changing the %s', async (_name, changes) => {
+    const original = request();
+    const approvedOperation = approvalOperation('deploy', original);
+    const provider = new SimulatedDeploymentProvider();
+    const service = new DeploymentService({
+      provider,
+      policy: new PolicyEngine({ allowedActions: ['deploy'], breakers: { humanOnly: true } }),
+      store: new InMemoryDeploymentStore(), events: new InMemoryEventSink(),
+      environments: () => Promise.resolve(['staging']),
+      resolveProvenance: () => Promise.resolve('trusted'),
+      approvals: ({ operations }) => Promise.resolve({ approved: operations.includes(approvedOperation), by: 'ops' }),
+    });
+    const changed = request(changes);
+    const result = await service.deploy(changed);
+    expect(result.record.state).toBe('blocked');
+    expect(provider.calls().deploy).toHaveLength(0);
+  });
+
+  it('does not let caller mutation change a release while approval is being checked', async () => {
+    const input = request();
+    const originalDigest = input.release.digest;
+    const provider = new SimulatedDeploymentProvider();
+    let notify!: () => void;
+    let resume!: () => void;
+    const entered = new Promise<void>((resolve) => { notify = resolve; });
+    const gate = new Promise<void>((resolve) => { resume = resolve; });
+    const service = new DeploymentService({
+      provider, policy: new PolicyEngine({ allowedActions: ['deploy'], breakers: { humanOnly: true } }),
+      store: new InMemoryDeploymentStore(), events: new InMemoryEventSink(),
+      environments: () => Promise.resolve(['staging']), resolveProvenance: () => Promise.resolve('trusted'),
+      approvals: async () => { notify(); await gate; return { approved: true, by: 'ops' }; },
+    });
+    const pending = service.deploy(input);
+    await entered;
+    input.release.digest = digest(43);
+    input.release.verification.reference = 'changed-verification';
+    input.target.projectId = 'proj-changed';
+    resume();
+    await pending;
+    expect(provider.calls().deploy[0]?.release.digest).toBe(originalDigest);
+    expect(provider.calls().deploy[0]?.release.verification.reference).toBe('verify-run-7');
+    expect(provider.calls().deploy[0]?.target.projectId).toBe('proj-1');
+  });
+
   it('deploys, verifies against the environment, and records every step', async () => {
     reset();
     const { service, events, provider } = build();

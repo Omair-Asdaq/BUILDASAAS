@@ -95,7 +95,7 @@ export function createDeploymentHandler(
         runId: context.runId,
         stageId: context.stageKey,
         gateKey: 'deployment',
-        operations: [approvalOperation(outcome.requestedOperation, request.target)],
+        operations: [approvalOperation(outcome.requestedOperation, request)],
         evidence: [outcome.record.reason ?? 'the policy requires an approval for this deployment'],
       });
       switch (raised.record.outcome) {

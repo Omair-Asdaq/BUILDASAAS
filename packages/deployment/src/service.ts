@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 import { KPI } from '@buildasaas/observability';
 import type { AlertSeverity, AlertSink } from '@buildasaas/observability';
@@ -101,9 +101,26 @@ function isInFlight(state: DeploymentState): boolean {
  */
 export function approvalOperation(
   operation: 'deploy' | 'rollback',
-  target: { service: string; environment: string },
+  request: DeploymentRequest,
 ): string {
-  return `${operation} ${target.service} to ${target.environment}`;
+  const action = {
+    version: 1, operation, actor: request.actor, runId: request.runId ?? null,
+    target: { projectId: request.target.projectId, environment: request.target.environment, service: request.target.service },
+    release: { releaseId: request.release.releaseId, artifactId: request.release.artifactId, digest: request.release.digest,
+      source: request.release.source, verification: { passed: request.release.verification.passed, reference: request.release.verification.reference } },
+    strategy: request.strategy ?? null, rollbackOf: request.rollbackOf ?? null,
+    trustLabel: request.trustLabel ?? null, provenanceId: request.provenanceId ?? null,
+  };
+  const fingerprint = createHash('sha256').update(JSON.stringify(action)).digest('hex');
+  const summary = { projectId: action.target.projectId, environment: action.target.environment, service: action.target.service,
+    releaseId: action.release.releaseId, artifactId: action.release.artifactId, digest: action.release.digest,
+    strategy: action.strategy, rollbackOf: action.rollbackOf };
+  return `${operation} ${JSON.stringify(summary)} (action-sha256:${fingerprint})`;
+}
+
+function snapshotRequest<T extends DeploymentRequest>(request: T): T {
+  return { ...request, target: { ...request.target },
+    release: { ...request.release, verification: { ...request.release.verification } } };
 }
 
 /**
@@ -121,12 +138,12 @@ export class DeploymentService {
   constructor(private readonly deps: DeploymentServiceDeps) {}
 
   deploy(request: DeploymentRequest): Promise<DeploymentOutcome> {
-    return this.perform(request, 'deploy');
+    return this.perform(snapshotRequest(request), 'deploy');
   }
 
   /** A rollback is a deployment whose release is the previous known-good one, performed as supported. */
   rollback(request: RollbackRequest): Promise<DeploymentOutcome> {
-    return this.perform(request, 'rollback');
+    return this.perform(snapshotRequest(request), 'rollback');
   }
 
   private async perform(
@@ -522,7 +539,7 @@ export class DeploymentService {
     try {
       return await checker({
         runId: request.runId,
-        operations: [approvalOperation(operation, request.target)],
+        operations: [approvalOperation(operation, request)],
       });
     } catch {
       // An approval system that cannot answer has not approved anything.

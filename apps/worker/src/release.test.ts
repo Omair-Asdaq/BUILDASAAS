@@ -219,7 +219,10 @@ describe('releasing a reviewed build', () => {
       params: stage.params ?? {},
     });
 
-    expect(raised).toEqual([['deploy web to staging']]);
+    expect(raised).toHaveLength(1);
+    expect(raised[0]?.[0]).toContain('"projectId":"invoices"');
+    expect(raised[0]?.[0]).toContain('"releaseId":"build-1"');
+    expect(raised[0]?.[0]).toMatch(/action-sha256:[a-f0-9]{64}/);
     expect(result.detail).toMatch(/succeeded/);
   });
 

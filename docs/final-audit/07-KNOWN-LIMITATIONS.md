@@ -16,8 +16,8 @@ This is an evolving record, not a claim that all failure paths have been audited
 | Sandbox command timeout | **Executed and passed** in Docker for one controlled timeout; cleanup failure was simulated. Daemon failure and startup races remain open. |
 | Verification failure | **Partially tested**: timed-out required checks and failed acceptance cannot produce a successful agent-path run in simulated tests; a real worker with PostgreSQL/Redis persisted the failure scenario as unresolved using fake model, sandbox, acceptance and approval ports. Advisory QA can still fail or be skipped in a successful run and is disclosed in stage details. The live failure path needs further review. |
 | Cancellation | **Not tested**; no complete cancellation path has been established. |
-| Approval denial | **Not tested** end to end in this audit. |
-| Missing approval | **Not tested** end to end in this audit. |
+| Approval denial | **Simulated** in deployment-handler tests; a real operator-to-provider flow was not tested. |
+| Missing approval | **Partially tested**: changed deployment operations are blocked with a simulated provider, including a PostgreSQL-persisted case; a real operator-to-provider flow was not tested. |
 | Budget exhaustion | **Not tested** end to end in this audit. |
 | Malformed model output | **Not tested** end to end in this audit. |
 | Malicious repository instruction | **Not tested** end to end; prompt instructions alone are not an isolation boundary. |
