@@ -355,6 +355,40 @@ describe.skipIf(!gate.enabled)('agent path <-> postgres + redis', () => {
     }
   });
 
+  it('persists failure when an unscoped run changes project between stages', async () => {
+    const base = root();
+    const queue = `${QUEUE}-scope-change`;
+    let calls = 0;
+    const fake: PathModel = { complete: () => {
+      calls++;
+      return Promise.resolve({ text: calls === 1 ? 'fixture plan' : patch('fixture'),
+        provider: 'fake', model: 'fake', cached: false, finishReason: null });
+    } };
+    const withHandlers = await bootstrapWorker({ ...process.env, POLICY_ALLOWED_ACTIONS: ALLOWED },
+      { queueName: queue, handlers: fakeHandlers(base, false, fake) });
+    const runEngine = new BullMqEngine<RunRequest>(redisUrl, queue);
+    try {
+      const runId = `run-agent-scope-change-${Date.now()}`;
+      const request: RunRequest = { runId, actor: 'agent-path-test', kind: 'build', stages: [
+        { key: 'plan', action: 'read', resource: 'model:planner', params: { spec: 'fixture', projectId: 'product-a' } },
+        { key: 'code', action: 'write', resource: 'workspace', params: { spec: 'fixture', projectId: 'product-b' } },
+      ] };
+      const done = new Promise<void>((resolve, reject) => {
+        withHandlers.worker.once('completed', () => resolve());
+        withHandlers.worker.once('failed', (_job, error) => reject(error));
+      });
+      await withHandlers.runs.request({ runId, kind: request.kind, actor: request.actor });
+      await runEngine.start({ runId, request });
+      await done;
+      expect(await withHandlers.runs.statusOf(runId)).toBe('failed');
+      expect(calls).toBe(1);
+      expect(existsSync(join(base, 'runs', runWorkspaceSegment(runId), 'workspace', 'src', 'app.ts'))).toBe(false);
+    } finally {
+      await runEngine.close();
+      await withHandlers.close();
+    }
+  });
+
   it('persists a failure when a product switch stops acceptance after a fake check', async () => {
     const base = root();
     const queue = `${QUEUE}-product-switch`;

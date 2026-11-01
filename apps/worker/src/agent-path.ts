@@ -554,6 +554,7 @@ export function createAgentPathHandlers(
   ports: AgentPathPorts,
 ): Record<(typeof AGENT_PATH_STAGES)[number], StageHandler> {
   const paths = new Map<string, ReturnType<typeof buildAgentPath>>();
+  const pathProjects = new Map<string, string | undefined>();
   // The stage each run is in, so a recorded model call says which stage spent it.
   const stages = new Map<string, string>();
   // The runs whose declines are on their log, so a later stage does not append them again.
@@ -585,6 +586,9 @@ export function createAgentPathHandlers(
     const projectId = runProduct ?? stageProject;
     const existing = paths.get(runId);
     if (existing !== undefined) {
+      if (projectId !== undefined && projectId !== pathProjects.get(runId)) {
+        throw new StageOutcome('failed', 'agent path: stage project differs from the established run scope');
+      }
       return existing;
     }
     const spec = typeof params.spec === 'string' ? params.spec : '';
@@ -637,11 +641,13 @@ export function createAgentPathHandlers(
       const oldest = paths.keys().next().value;
       if (oldest !== undefined) {
         paths.delete(oldest);
+        pathProjects.delete(oldest);
         stages.delete(oldest);
         declinesRecorded.delete(oldest);
       }
     }
     paths.set(runId, built);
+    pathProjects.set(runId, projectId);
     return built;
   };
 

@@ -240,7 +240,7 @@ The source-attempt guard now travels with the request through the worker wrapper
 
 The executor now supplies the request's product ID in `StageContext`. Agent and research handlers reject a conflicting stage project before their work and use the run product for their inner scope when the stage omits it. Tests cover both conflicts and inheritance, with a real isolated PostgreSQL/Redis worker persisting a failed agent run without invoking its fake model. The first agent correction threw a generic error and produced `unresolved`; changing it to a known failed stage corrected the status. See `PROGRESS.md` for verification and Git history for the commit.
 
-**Residual:** the request's product ID is still caller supplied and is not verified against an authenticated project membership or a separately loaded authoritative run record. If it is omitted, stage parameters remain the scope and may differ between stages; cached per-run state and restarts need further investigation. Other handlers and mesh dispatch have not been made consistent. Agent inner checks now include the project on additional actions as described in FA-039. No live-provider test demonstrates this change.
+**Residual:** the request's product ID is still caller supplied and is not verified against an authenticated project membership or a separately loaded authoritative run record. If it is omitted, stage parameters establish a process-local scope as described in FA-040; restart and cache eviction remain unresolved. Other handlers and mesh dispatch have not been made consistent. Agent inner checks now include the project on additional actions as described in FA-039. No live-provider test demonstrates this change.
 
 ## FA-039 — HIGH: project kill switch did not cover agent writes and sandbox checks
 
@@ -249,3 +249,11 @@ The executor now supplies the request's product ID in `StageContext`. Agent and 
 Every call through the agent-path authorization helper now includes its supplied project, including write, sandbox and network actions. Targeted tests cover a prevented fake write and acceptance call. An isolated PostgreSQL/Redis worker regression shows the acceptance case persisted as failed with no fake acceptance invocation. Commands and counts are in `PROGRESS.md`; see Git history for the commit.
 
 **Residual:** project IDs remain caller supplied and can be omitted; the check is not authentication or full cross-project isolation. Already-running effects cannot be cancelled by a later switch. Checks outside this helper, alternate handlers, actual Docker termination and concurrent policy-update timing remain unverified. The service-backed test used fake sandbox and acceptance ports.
+
+## FA-040 — HIGH: unscoped runs could change project between cached stages
+
+**Confirmed with fake ports; process-local sessions now bind their initial scope.** At `132723c`, when the run-level product was absent, the agent and research handlers accepted different `params.projectId` values on later stages. An offline agent fixture with a plan in A and code stage in B returned success for both; a research fixture likewise collected in A and scored in B. This allowed later stage metadata to disagree with the scope of cached work. No real model or web service was called.
+
+Each cached agent or research session now retains its first effective project, rejects a later explicit conflicting scope and reuses the established scope when a later stage omits it. Agent scope is removed when its cached path is evicted. Worker fixtures test conflict and inheritance; an isolated PostgreSQL/Redis worker test persisted failure before the second fake model call and produced no fake code file. See `PROGRESS.md` and Git history for verification and commit.
+
+**Residual:** the scope is process-local and is lost on worker restart or agent cache eviction; it is not durable run ownership, authentication, cross-project isolation or fencing. A first omitted scope is still allowed and blocks adding one later only while the session exists. Multiple workers may hold independent sessions, and other handlers are not covered. No real-model run verifies this change.

@@ -426,6 +426,47 @@ describe('the four stages are registered in the worker registry', () => {
     expect(result.stages[0]?.detail).toMatch(/policy deny.*fixture product denied/);
   });
 
+  it('rejects a project change between stages of the same unscoped run', async () => {
+    const policy = new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'model_call'] });
+    let calls = 0;
+    const coder = new FakeModel(() => calls++ === 0 ? 'fixture plan' : patch('fixture'));
+    const handlers = createAgentPathHandlers(config(), ports({ policy,
+      coder: { family: 'family-a', tier: 'L', model: coder } }));
+    const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(),
+      effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
+    const result = await executor.execute({ runId: 'changing-agent-project', actor: 'operator', kind: 'build',
+      stages: [
+        { key: 'plan', action: 'read', resource: 'model:planner', params: { spec: 'fixture', projectId: 'project-a' } },
+        { key: 'code', action: 'write', resource: 'workspace', params: { spec: 'fixture', projectId: 'project-b' } },
+      ] });
+    expect(result.stages.map((stage) => stage.status)).toEqual(['succeeded', 'failed']);
+    expect(coder.requests).toHaveLength(1);
+    expect(result.stages[1]?.detail).toMatch(/project.*scope/i);
+  });
+
+  it('retains the established agent project when a later stage omits it', async () => {
+    const seen: (string | undefined)[] = [];
+    const allow = new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'model_call'] });
+    const policy = { authorize: (request: Parameters<PolicyEngine['authorize']>[0]) => {
+      if (request.action === 'model_call') seen.push(request.context?.productId);
+      return allow.authorize(request);
+    } };
+    let calls = 0;
+    const coder = new FakeModel(() => calls++ === 0 ? 'fixture plan' : patch('fixture'));
+    const handlers = createAgentPathHandlers(config(), ports({ policy,
+      coder: { family: 'family-a', tier: 'L', model: coder } }));
+    const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(),
+      effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
+    const result = await executor.execute({ runId: 'inherited-agent-project', actor: 'operator', kind: 'build',
+      stages: [
+        { key: 'plan', action: 'read', resource: 'model:planner', params: { spec: 'fixture', projectId: 'project-a' } },
+        { key: 'code', action: 'write', resource: 'workspace', params: { spec: 'fixture' } },
+      ] });
+    expect(result.stages.map((stage) => stage.status)).toEqual(['succeeded', 'succeeded']);
+    expect(seen.length).toBeGreaterThanOrEqual(2);
+    expect(seen.every((project) => project === 'project-a')).toBe(true);
+  });
+
   it('does not retry a provider after a model kill switch becomes active', async () => {
     let calls = 0;
     const policy = new PolicyEngine({ allowedActions: ['read', 'model_call'], liveKillSwitches: () => calls > 0

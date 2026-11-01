@@ -216,6 +216,7 @@ export function createResearchHandlers(
   ports: ResearchPorts,
 ): Record<(typeof RESEARCH_STAGES)[number] | typeof RESEARCH_SPEC_STAGE, StageHandler> {
   const sessions = new Map<string, Session>();
+  const sessionProjects = new Map<string, string | undefined>();
 
   const projectFor = (context: StageContext): string | undefined => {
     const runProduct = context.productId?.trim() || undefined;
@@ -223,7 +224,15 @@ export function createResearchHandlers(
     if (runProduct !== undefined && stageProject !== undefined && runProduct !== stageProject) {
       throw new StageOutcome('failed', 'research: stage project does not match the run product');
     }
-    return runProduct ?? stageProject;
+    const requested = runProduct ?? stageProject;
+    if (sessions.has(context.runId)) {
+      const established = sessionProjects.get(context.runId);
+      if (requested !== undefined && requested !== established) {
+        throw new StageOutcome('failed', 'research: stage project differs from the established run scope');
+      }
+      return established;
+    }
+    return requested;
   };
 
   const authorize = (actor: string, action: string, resource: string, productId?: string): void => {
@@ -355,7 +364,7 @@ export function createResearchHandlers(
   };
 
   const sessionFor = (context: StageContext): Session => {
-    projectFor(context);
+    const projectId = projectFor(context);
     const existing = sessions.get(context.runId);
     if (existing !== undefined) {
       return existing;
@@ -377,6 +386,7 @@ export function createResearchHandlers(
       ranking: null,
     };
     sessions.set(context.runId, session);
+    sessionProjects.set(context.runId, projectId);
     return session;
   };
 

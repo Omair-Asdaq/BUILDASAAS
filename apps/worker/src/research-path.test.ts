@@ -207,6 +207,43 @@ describe('the research path', () => {
     expect(result.stages[0]?.detail).toMatch(/policy deny.*web_fetch.*fixture switch/);
   });
 
+  it('rejects a project change between stages of the same unscoped research run', async () => {
+    let modelCalls = 0;
+    const base = model();
+    const tracked: ExtractionModel = { complete: (input) => { modelCalls++; return base.complete(input); } };
+    const policy = new PolicyEngine({ allowedActions: ['read', 'web_fetch', 'model_call'] });
+    const handlers = createResearchHandlers({ maxSources: 12 }, { fetcher: fetcher(), model: tracked, policy });
+    const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(),
+      effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
+    const result = await executor.execute({ runId: 'changing-research-project', actor: 'operator', kind: 'research',
+      stages: [
+        { key: 'collect', action: 'read', resource: 'research:collect', params: { ...params, projectId: 'project-a' } },
+        { key: 'score', action: 'read', resource: 'research:score', params: { ...params, projectId: 'project-b' } },
+      ] });
+    expect(result.stages.map((stage) => stage.status)).toEqual(['succeeded', 'failed']);
+    expect(modelCalls).toBe(0);
+    expect(result.stages[1]?.detail).toMatch(/project.*scope/i);
+  });
+
+  it('retains the established research project when a later stage omits it', async () => {
+    const seen: (string | undefined)[] = [];
+    const allow = new PolicyEngine({ allowedActions: ['read', 'web_fetch', 'model_call'] });
+    const policy = { authorize: (request: Parameters<PolicyEngine['authorize']>[0]) => {
+      if (request.action === 'model_call') seen.push(request.context?.productId);
+      return allow.authorize(request);
+    } };
+    const handlers = createResearchHandlers({ maxSources: 12 }, { fetcher: fetcher(), model: model(), policy });
+    const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(),
+      effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
+    const result = await executor.execute({ runId: 'inherited-research-project', actor: 'operator', kind: 'research',
+      stages: [
+        { key: 'collect', action: 'read', resource: 'research:collect', params: { ...params, projectId: 'project-a' } },
+        { key: 'normalize', action: 'read', resource: 'model:extractor', params },
+      ] });
+    expect(result.stages.map((stage) => stage.status)).toEqual(['succeeded', 'succeeded']);
+    expect(seen).toEqual(['project-a', 'project-a']);
+  });
+
   it('does not follow a redirect to a host denied by policy', async () => {
     const urls: string[] = [];
     const fetchImpl: typeof fetch = (input) => {
