@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { DeploymentService, SimulatedDeploymentProvider } from '@buildasaas/deployment';
+import { DeploymentService, SimulatedDeploymentProvider, approvalOperation } from '@buildasaas/deployment';
 import {
   MemoryGovernor,
   PostgresApprovalStore,
@@ -169,6 +169,18 @@ describe.skipIf(!gate.enabled)('the alert consumer <-> postgres', () => {
     await deployments.create(known);
     await deployments.create(broken);
 
+    // The deployment service now binds an approval to the exact rollback it authorizes (FA-042), so
+    // the scripted approval must name the same canonical operation the service will compute.
+    const rollbackOperation = approvalOperation('rollback', {
+      actor: REMEDIATION_ACTOR,
+      runId,
+      target: broken.target,
+      release: known.release,
+      rollbackOf: broken.deploymentId,
+      trustLabel: 'trusted',
+      provenanceId,
+    });
+
     await approvals.record({
       id: randomUUID(),
       runId,
@@ -177,7 +189,7 @@ describe.skipIf(!gate.enabled)('the alert consumer <-> postgres', () => {
       // Two gates read this one decision, and each asks in its own vocabulary: the loop asks whether
       // it may act on this alert, and the deployment service asks for the exact live-system operation
       // it is about to perform. A human approving a rollback names both.
-      operations: [`rollback run:${runId} for alert deployment.outcome`, 'rollback web to staging'],
+      operations: [`rollback run:${runId} for alert deployment.outcome`, rollbackOperation],
       requiredRoles: [],
       raisedAt: STAMP,
       decidedAt: STAMP,

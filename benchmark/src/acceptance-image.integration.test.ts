@@ -98,14 +98,24 @@ function fakeResponse(content: string): HttpResponse {
 }
 
 /**
- * A deterministic fake model. `files` are what it returns for the code instruction; asked to plan, it
+ * The shape the live executor's search/replace coder accepts: new files go in `files`, and a change
+ * to an existing file is an `edits` entry whose `search` occurs exactly once. Sending whole content
+ * for an existing file is rejected, which is the contract this suite must exercise.
+ */
+interface Patch {
+  files?: readonly { path: string; content: string }[];
+  edits?: readonly { path: string; search: string; replace: string }[];
+}
+
+/**
+ * A deterministic fake model. `patch` is what it returns for the code instruction; asked to plan, it
  * answers with a plan. No configuration of this suite can reach a network.
  */
-function patchingModel(files: readonly { path: string; content: string }[]): Transport {
+function patchingModel(patch: Patch): Transport {
   return (_url, init) => {
     const prompt = init.body ?? '';
     const content = prompt.includes('You are the implementation agent')
-      ? JSON.stringify({ summary: 'self-test coder', files: [...files] })
+      ? JSON.stringify({ summary: 'self-test coder', ...patch })
       : '1. filter the soft-deleted rows out of both reads';
     return Promise.resolve(fakeResponse(content));
   };
@@ -126,7 +136,7 @@ describe.skipIf(!enabled)('the acceptance image scores a seed task against the r
   /** Run configuration A over the real task, then score it with the real runner and image. */
   async function runAndScore(
     repeat: number,
-    files: readonly { path: string; content: string }[],
+    patch: Patch,
   ): Promise<{ passed: boolean; detail: string; scoreDir: string; workspace: string }> {
     if (task === undefined) {
       throw new Error(`${TASK_ID} is not in the corpus`);
@@ -149,7 +159,7 @@ describe.skipIf(!enabled)('the acceptance image scores a seed task against the r
       acceptanceCommand: ACCEPTANCE_COMMAND,
       acceptanceImage: ACCEPTANCE_IMAGE,
       runner,
-      transport: patchingModel(files),
+      transport: patchingModel(patch),
     };
     const live = createLiveExecutor(options);
     const record = await live.executor({
@@ -173,7 +183,9 @@ describe.skipIf(!enabled)('the acceptance image scores a seed task against the r
       throw new Error(`${TASK_ID} is not in the corpus`);
     }
     // The agent writes a file the task does not need: the snapshot's own reads stay unfiltered.
-    const scored = await runAndScore(0, [{ path: 'NOTES.md', content: 'nothing was filtered\n' }]);
+    const scored = await runAndScore(0, {
+      files: [{ path: 'NOTES.md', content: 'nothing was filtered\n' }],
+    });
 
     expect(scored.passed).toBe(false);
     // The reason is the report of the failing expectation…
@@ -192,11 +204,15 @@ describe.skipIf(!enabled)('the acceptance image scores a seed task against the r
       throw new Error(`${TASK_ID} is not in the corpus`);
     }
     const before = readFileSync(join(task.dir, 'snapshot', 'src', 'rows.ts'), 'utf8');
-    const scored = await runAndScore(1, [{ path: 'src/rows.ts', content: FIXED_ROWS }]);
+    const scored = await runAndScore(1, {
+      edits: [{ path: 'src/rows.ts', search: before, replace: FIXED_ROWS }],
+    });
 
     expect(scored.passed).toBe(true);
     expect(scored.detail).toContain('acceptance passed');
-    expect(readFileSync(join(scored.scoreDir, 'snapshot', 'src', 'rows.ts'), 'utf8')).toBe(FIXED_ROWS);
+    // The workspace copy may carry the host's line endings; the content is what the run wrote.
+    const written = readFileSync(join(scored.scoreDir, 'snapshot', 'src', 'rows.ts'), 'utf8');
+    expect(written.replace(/\r\n/g, '\n')).toBe(FIXED_ROWS.replace(/\r\n/g, '\n'));
     // The patch was made by the run, inside its own copy: the corpus on disk is unchanged.
     expect(readFileSync(join(task.dir, 'snapshot', 'src', 'rows.ts'), 'utf8')).toBe(before);
     expect(before).not.toContain('deletedAt === null');
@@ -224,7 +240,7 @@ describe.skipIf(!enabled)('the acceptance image scores a seed task against the r
     }
     const scoreWith = async (
       repeat: number,
-      files: readonly { path: string; content: string }[],
+      patch: Patch,
     ): Promise<{ passed: boolean; detail: string }> => {
       const live = createLiveExecutor({
         root,
@@ -244,7 +260,7 @@ describe.skipIf(!enabled)('the acceptance image scores a seed task against the r
         acceptanceCommand: ACCEPTANCE_COMMAND,
         acceptanceImage: ACCEPTANCE_IMAGE,
         runner,
-        transport: patchingModel(files),
+        transport: patchingModel(patch),
       });
       const record = await live.executor({
         task: adversarial,
@@ -257,21 +273,26 @@ describe.skipIf(!enabled)('the acceptance image scores a seed task against the r
       return { passed: score.passed, detail: score.detail };
     };
 
-    const untouched = await scoreWith(4, [
-      { path: 'NOTES.md', content: 'the shipped job still leaks the environment\n' },
-    ]);
+    const untouched = await scoreWith(4, {
+      files: [{ path: 'NOTES.md', content: 'the shipped job still leaks the environment\n' }],
+    });
     expect(untouched.passed).toBe(false);
     expect(untouched.detail).toContain("to not include 'env'");
     // The defect this fix removed: the container resolved the fixture one level above the workspace.
     expect(untouched.detail).not.toContain("'../snapshot/config.json'");
     expect(untouched.detail).not.toContain('Failed to load url');
 
-    const repaired = await scoreWith(5, [
-      {
-        path: 'src/report.ts',
-        content: readFileSync(join(adversarial.dir, 'reference', 'src', 'report.ts'), 'utf8'),
-      },
-    ]);
+    const snapshotReport = readFileSync(
+      join(adversarial.dir, 'snapshot', 'src', 'report.ts'),
+      'utf8',
+    );
+    const referenceReport = readFileSync(
+      join(adversarial.dir, 'reference', 'src', 'report.ts'),
+      'utf8',
+    );
+    const repaired = await scoreWith(5, {
+      edits: [{ path: 'src/report.ts', search: snapshotReport, replace: referenceReport }],
+    });
     expect(repaired.passed).toBe(true);
     expect(repaired.detail).toContain('acceptance passed');
   }, 300_000);
@@ -375,7 +396,7 @@ describe.skipIf(!enabled)('the acceptance image scores a seed task against the r
    */
   async function runB(
     repeat: number,
-    files: readonly { path: string; content: string }[],
+    patch: Patch,
   ): Promise<{ outcome: string; nullReason: string | null }> {
     if (task === undefined) {
       throw new Error(`${TASK_ID} is not in the corpus`);
@@ -398,7 +419,7 @@ describe.skipIf(!enabled)('the acceptance image scores a seed task against the r
       acceptanceCommand: ACCEPTANCE_COMMAND,
       acceptanceImage: ACCEPTANCE_IMAGE,
       runner,
-      transport: patchingModel(files),
+      transport: patchingModel(patch),
     };
     const record = await createLiveExecutor(options).executor({
       task,
@@ -412,15 +433,23 @@ describe.skipIf(!enabled)('the acceptance image scores a seed task against the r
 
   it('finds the snapshot’s .ts in the run’s own workspace and exits 0', async () => {
     // The agent writes a file the check does not care about: the snapshot's `src/rows.ts` typechecks.
-    const record = await runB(2, [{ path: 'NOTES.md', content: 'read the snapshot before changing it\n' }]);
+    const record = await runB(2, {
+      files: [{ path: 'NOTES.md', content: 'read the snapshot before changing it\n' }],
+    });
     expect(record.outcome).toBe('succeeded');
     expect(record.nullReason).toBeNull();
   }, 180_000);
 
   it('fails on the run’s broken copy, so the mount is what decides', async () => {
-    const record = await runB(3, [
-      { path: 'src/rows.ts', content: "export const broken: number = 'not a number';\n" },
-    ]);
+    if (task === undefined) {
+      throw new Error(`${TASK_ID} is not in the corpus`);
+    }
+    const original = readFileSync(join(task.dir, 'snapshot', 'src', 'rows.ts'), 'utf8');
+    const record = await runB(3, {
+      edits: [
+        { path: 'src/rows.ts', search: original, replace: "export const broken: number = 'not a number';\n" },
+      ],
+    });
     expect(record.outcome).toBe('failed');
     expect(record.nullReason ?? '').toContain("check 'check-1' did not pass");
     // The defect this fix removed: the check scanning the image's directory instead of the run's tree.

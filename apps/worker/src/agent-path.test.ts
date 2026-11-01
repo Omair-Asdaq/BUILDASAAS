@@ -401,8 +401,8 @@ describe('the four stages are registered in the worker registry', () => {
       coder: { family: 'family-a', tier: 'L', model: coder } }));
     const effects = new InMemoryEffectLedger();
     const key = { runId: 'lost-plan-session', stageKey: 'plan', effectKey: 'plan' };
-    await effects.claim(key, 'read');
-    await effects.complete(key, 'a previous plan');
+    await effects.claim(key, 'read', 'fixture-owner');
+    await effects.complete(key, 'a previous plan', 'fixture-owner');
     const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(), effects,
       runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
     const result = await executor.execute({ runId: 'lost-plan-session', actor: 'operator', kind: 'build', stages: [
@@ -423,8 +423,8 @@ describe('the four stages are registered in the worker registry', () => {
     await handlers.plan.run({ ...context('retained-plan-session', 'fixture'), stageKey: 'plan' });
     const effects = new InMemoryEffectLedger();
     const key = { runId: 'retained-plan-session', stageKey: 'plan', effectKey: 'plan' };
-    await effects.claim(key, 'read');
-    await effects.complete(key, 'fixture retained plan');
+    await effects.claim(key, 'read', 'fixture-owner');
+    await effects.complete(key, 'fixture retained plan', 'fixture-owner');
     const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(), effects,
       runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
     const result = await executor.execute({ runId: 'retained-plan-session', actor: 'operator', kind: 'build', stages: [
@@ -441,8 +441,8 @@ describe('the four stages are registered in the worker registry', () => {
     const handlers = createAgentPathHandlers(config(), ports({ policy, runner }));
     const effects = new InMemoryEffectLedger();
     const key = { runId: 'lost-code-session', stageKey: 'code', effectKey: 'code' };
-    await effects.claim(key, 'write');
-    await effects.complete(key, 'a previous candidate');
+    await effects.claim(key, 'write', 'fixture-owner');
+    await effects.complete(key, 'a previous candidate', 'fixture-owner');
     const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(), effects,
       runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
     const result = await executor.execute({ runId: 'lost-code-session', actor: 'operator', kind: 'build', stages: [

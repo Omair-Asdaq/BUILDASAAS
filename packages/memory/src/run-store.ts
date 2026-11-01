@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
 
 import { appendChained } from './event-log.js';
+import type { AppendEventInput } from './event-log.js';
+import type { EffectKey } from './effect-ledger.js';
 import type { ReconciliationFinding } from './reconcile.js';
 
 /**
@@ -47,6 +49,52 @@ export interface UnfinishedRun {
   requestedAt: string;
   startedAt: string | null;
 }
+
+/** A claim that was taken and never recorded complete: the effect's outcome is unknown. */
+export interface StalledEffect {
+  runId: string;
+  stageKey: string;
+  effectKey: string;
+  detail: string;
+  claimedAt: string;
+  /** Null for a row written before migration `0019_effect_claim_owner`: no attempt owns it. */
+  ownerToken: string | null;
+}
+
+/**
+ * What an operator must state before the system accepts a terminal state by hand. `workStopped` is a
+ * literal `true` at every typed boundary, so an omitted or `false` attestation cannot type-check, and
+ * the store re-checks it for callers that bypass the wire contract.
+ */
+export interface RecoveryEvidence {
+  workStopped: true;
+  /** Where the evidence came from: a ticket, a queue inspection, a process listing. */
+  reference: string;
+}
+
+/** A hand-set verdict. Success is not offered: an operator cannot attest that work succeeded. */
+export type RecoveryVerdict = 'failed' | 'unresolved';
+
+export interface ResolveStalledRunInput {
+  status: RecoveryVerdict;
+  reason: string;
+  evidence: RecoveryEvidence;
+}
+
+export interface EscalateStalledClaimInput {
+  reason: string;
+  evidence: RecoveryEvidence;
+}
+
+export type StalledRunResolution =
+  | { outcome: 'resolved'; runId: string; status: RecoveryVerdict; stalledEffects: number }
+  | { outcome: 'missing' }
+  | { outcome: 'already-terminal'; status: PersistedRunStatus };
+
+export type ClaimEscalation =
+  | { outcome: 'escalated'; ownerToken: string | null }
+  | { outcome: 'missing' }
+  | { outcome: 'applied' };
 
 export interface RunRecord {
   runId: string;
@@ -313,5 +361,187 @@ export class PostgresRunStore {
       [runId],
     );
     return Number(rows.rows[0]?.count ?? 0);
+  }
+
+  /**
+   * Every claim that was taken and never recorded complete, oldest first. This is the operator's
+   * worklist: each row is a claim whose effect may or may not have happened, so it is read and never
+   * acted on automatically.
+   */
+  async listStalledEffects(limit = 200): Promise<StalledEffect[]> {
+    const bounded = Math.min(Math.max(1, Math.trunc(limit)), 1000);
+    const rows = await this.pool.query<{
+      run_id: string;
+      stage_key: string;
+      effect_key: string;
+      detail: string;
+      claimed_at: Date;
+      owner_token: string | null;
+    }>(
+      `SELECT run_id, stage_key, effect_key, detail, claimed_at, owner_token
+         FROM stage_effect WHERE applied_at IS NULL
+         ORDER BY claimed_at ASC LIMIT $1`,
+      [bounded],
+    );
+    return rows.rows.map((row) => ({
+      runId: row.run_id,
+      stageKey: row.stage_key,
+      effectKey: row.effect_key,
+      detail: row.detail,
+      claimedAt: row.claimed_at.toISOString(),
+      ownerToken: row.owner_token,
+    }));
+  }
+
+  /**
+   * Records an operator's terminal verdict for a stalled run, under a row lock, with the audit event
+   * in the same transaction. Nothing is re-applied and no claim is deleted or re-owned: the claims
+   * stay exactly as they are, because only the operator's evidence says the work has stopped, and an
+   * applied effect can never be safely retried. A resolved `pending` run also loses its retained
+   * dispatch payload, so the recovery dispatcher cannot submit it afterwards.
+   */
+  async resolveStalled(
+    runId: string,
+    input: ResolveStalledRunInput,
+    audit?: (resolution: {
+      runId: string;
+      status: RecoveryVerdict;
+      reason: string;
+      evidence: RecoveryEvidence;
+      stalledEffects: number;
+    }) => AppendEventInput,
+  ): Promise<StalledRunResolution> {
+    assertRecoveryInput(input.status, input.reason, input.evidence);
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const current = await client.query<{ status: PersistedRunStatus }>(
+        'SELECT status FROM run WHERE id = $1 FOR UPDATE',
+        [runId],
+      );
+      const recorded = current.rows[0];
+      if (recorded === undefined) {
+        await client.query('COMMIT');
+        return { outcome: 'missing' };
+      }
+      if (recorded.status !== 'pending' && recorded.status !== 'running') {
+        await client.query('COMMIT');
+        return { outcome: 'already-terminal', status: recorded.status };
+      }
+      const updated = await client.query(
+        `UPDATE run SET status = $2, reason = $3, finished_at = now(),
+                        dispatch_request = NULL, dispatch_options = NULL, dispatch_attempted_at = NULL
+          WHERE id = $1 AND status IN ('pending', 'running')`,
+        [runId, input.status, input.reason],
+      );
+      if ((updated.rowCount ?? 0) !== 1) {
+        throw new Error(`cannot resolve run '${runId}': the row changed under the lock`);
+      }
+      const stalled = await client.query<{ count: string }>(
+        `SELECT count(*)::text AS count FROM stage_effect WHERE run_id = $1 AND applied_at IS NULL`,
+        [runId],
+      );
+      const stalledEffects = Number(stalled.rows[0]?.count ?? 0);
+      if (audit !== undefined) {
+        await appendChained(
+          client,
+          audit({
+            runId,
+            status: input.status,
+            reason: input.reason,
+            evidence: input.evidence,
+            stalledEffects,
+          }),
+        );
+      }
+      await client.query('COMMIT');
+      return { outcome: 'resolved', runId, status: input.status, stalledEffects };
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Records an operator's escalation of one stalled claim. The row is read under a lock and left
+   * untouched — no completion, no release, no owner change — so an effect whose outcome is unknown
+   * is never re-armed by the act of reporting it.
+   */
+  async escalateStalledClaim(
+    key: EffectKey,
+    input: EscalateStalledClaimInput,
+    audit?: (escalation: {
+      runId: string;
+      stageKey: string;
+      effectKey: string;
+      ownerToken: string | null;
+      reason: string;
+      evidence: RecoveryEvidence;
+    }) => AppendEventInput,
+  ): Promise<ClaimEscalation> {
+    assertRecoveryInput('unresolved', input.reason, input.evidence);
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const claim = await client.query<{ owner_token: string | null; applied: boolean }>(
+        `SELECT owner_token, (applied_at IS NOT NULL) AS applied FROM stage_effect
+          WHERE run_id = $1 AND stage_key = $2 AND effect_key = $3 FOR UPDATE`,
+        [key.runId, key.stageKey, key.effectKey],
+      );
+      const row = claim.rows[0];
+      if (row === undefined) {
+        await client.query('COMMIT');
+        return { outcome: 'missing' };
+      }
+      if (row.applied) {
+        await client.query('COMMIT');
+        return { outcome: 'applied' };
+      }
+      if (audit !== undefined) {
+        await appendChained(
+          client,
+          audit({
+            runId: key.runId,
+            stageKey: key.stageKey,
+            effectKey: key.effectKey,
+            ownerToken: row.owner_token,
+            reason: input.reason,
+            evidence: input.evidence,
+          }),
+        );
+      }
+      await client.query('COMMIT');
+      return { outcome: 'escalated', ownerToken: row.owner_token };
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+}
+
+/**
+ * Fail closed on the evidence itself, not only at the HTTP boundary: the store is callable from any
+ * process, and a verdict accepted without an attestation is a verdict nobody established.
+ */
+function assertRecoveryInput(
+  status: RecoveryVerdict,
+  reason: string,
+  evidence: RecoveryEvidence,
+): void {
+  if (status !== 'failed' && status !== 'unresolved') {
+    throw new Error(`recovery: unknown verdict '${String(status)}'`);
+  }
+  if (typeof reason !== 'string' || reason.trim() === '') {
+    throw new Error('recovery: a reason is required');
+  }
+  if (evidence === null || typeof evidence !== 'object' || evidence.workStopped !== true) {
+    throw new Error('recovery: requires explicit evidence that the work has stopped');
+  }
+  if (typeof evidence.reference !== 'string' || evidence.reference.trim() === '') {
+    throw new Error('recovery: evidence must name a reference');
   }
 }

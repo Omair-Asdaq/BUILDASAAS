@@ -127,6 +127,13 @@ maintain()                    // dedupe/merge/stale/drop
 project-scoped read behind `retrieve` (fails closed with no project id), while `allItems()` returns the
 whole corpus for `maintain`/`feedback`.
 
+Two writes exist for a reason. `saveItem` writes the whole row (a new observation, a promotion, a
+feedback update). `applyMaintenance` writes only the columns a sweep derives — `confidence`,
+`evidence`, `stale`, `tags`, `failure`, `decision` — because `retrieval_score` and `scope` belong to
+`feedback`. A sweep that re-saved its whole snapshot overwrote a feedback update that had landed after
+the corpus read with the older value it had read (FA-045), so `maintain()` writes only the rows it
+changed and only those columns; a row deleted since the read stays deleted.
+
 ## 8. Wiring
 
 - **Orchestrator** (`packages/agent-runtime/src/orchestrator.ts`): optional `memory` +

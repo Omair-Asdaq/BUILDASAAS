@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 
 import type { TrustLabel } from '@buildasaas/shared-types';
 
@@ -45,6 +45,13 @@ export interface MemoryGovernorStore {
    */
   scopedItems(projectId?: string): Promise<KnowledgeItem[]>;
   deleteItem(id: string): Promise<void>;
+  /**
+   * Rule 12 — persists only the columns a maintenance sweep derives (`confidence`, `evidence`,
+   * `stale`, `tags`, `failure`, `decision`). `retrieval_score` and `scope` belong to feedback, and a
+   * sweep that re-saved its whole snapshot overwrote a concurrent `feedback()` write with a value
+   * read before it (FA-045). A row deleted since the sweep read it is left deleted.
+   */
+  applyMaintenance(item: KnowledgeItem): Promise<void>;
   saveContradiction(contradiction: Contradiction): Promise<void>;
   listContradictions(): Promise<Contradiction[]>;
   logRetrieval(entry: RetrievalLogEntry): Promise<void>;
@@ -112,6 +119,20 @@ export class InMemoryKnowledgeStore implements MemoryGovernorStore {
 
   deleteItem(id: string): Promise<void> {
     this.items.delete(id);
+    return Promise.resolve();
+  }
+
+  applyMaintenance(item: KnowledgeItem): Promise<void> {
+    const stored = this.items.get(item.id);
+    if (stored === undefined) {
+      return Promise.resolve();
+    }
+    stored.confidence = item.confidence;
+    stored.evidence = clone(item.evidence);
+    stored.stale = item.stale;
+    stored.tags = [...item.tags];
+    stored.failure = item.failure === null ? null : clone(item.failure);
+    stored.decision = item.decision === null ? null : clone(item.decision);
     return Promise.resolve();
   }
 
@@ -303,29 +324,7 @@ export class PostgresKnowledgeStore implements MemoryGovernorStore {
         ],
       );
 
-      await client.query('DELETE FROM knowledge_evidence WHERE item_id = $1', [item.id]);
-      // One multi-row INSERT for all evidence rows, not one round-trip per row.
-      if (item.evidence.length > 0) {
-        const values: unknown[] = [];
-        const tuples = item.evidence.map((evidence, index) => {
-          const base = index * 7;
-          values.push(
-            randomUUID(),
-            item.id,
-            evidence.kind,
-            evidence.summary,
-            evidence.provenance === null ? null : JSON.stringify(evidence.provenance),
-            evidence.trustLabel,
-            evidence.observedAt,
-          );
-          return `($${base + 1},$${base + 2},$${base + 3},$${base + 4},$${base + 5},$${base + 6},$${base + 7})`;
-        });
-        await client.query(
-          `INSERT INTO knowledge_evidence (id, item_id, kind, summary, provenance, trust_label, observed_at)
-           VALUES ${tuples.join(', ')}`,
-          values,
-        );
-      }
+      await this.replaceEvidence(client, item);
       await client.query('COMMIT');
     } catch (error) {
       await client.query('ROLLBACK').catch(() => {});
@@ -333,6 +332,70 @@ export class PostgresKnowledgeStore implements MemoryGovernorStore {
     } finally {
       client.release();
     }
+  }
+
+  /**
+   * Rule 12 — writes the columns the maintenance sweep derives and nothing else. `retrieval_score`
+   * and `scope` are feedback's to write: including them here is what let a sweep that read the corpus
+   * before a concurrent feedback update write that older value back (FA-045). A row deleted since the
+   * read is left deleted — a sweep does not resurrect it.
+   */
+  async applyMaintenance(item: KnowledgeItem): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const updated = await client.query(
+        `UPDATE knowledge_item
+            SET confidence = $2, stale = $3, tags = $4, failure = $5, decision = $6
+          WHERE id = $1`,
+        [
+          item.id,
+          item.confidence,
+          item.stale,
+          item.tags,
+          item.failure === null ? null : JSON.stringify(item.failure),
+          item.decision === null ? null : JSON.stringify(item.decision),
+        ],
+      );
+      if ((updated.rowCount ?? 0) === 0) {
+        await client.query('COMMIT');
+        return;
+      }
+      await this.replaceEvidence(client, item);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  /** Rewrites one item's evidence rows: one multi-row INSERT, not one round-trip per row. */
+  private async replaceEvidence(client: PoolClient, item: KnowledgeItem): Promise<void> {
+    await client.query('DELETE FROM knowledge_evidence WHERE item_id = $1', [item.id]);
+    if (item.evidence.length === 0) {
+      return;
+    }
+    const values: unknown[] = [];
+    const tuples = item.evidence.map((evidence, index) => {
+      const base = index * 7;
+      values.push(
+        randomUUID(),
+        item.id,
+        evidence.kind,
+        evidence.summary,
+        evidence.provenance === null ? null : JSON.stringify(evidence.provenance),
+        evidence.trustLabel,
+        evidence.observedAt,
+      );
+      return `($${base + 1},$${base + 2},$${base + 3},$${base + 4},$${base + 5},$${base + 6},$${base + 7})`;
+    });
+    await client.query(
+      `INSERT INTO knowledge_evidence (id, item_id, kind, summary, provenance, trust_label, observed_at)
+       VALUES ${tuples.join(', ')}`,
+      values,
+    );
   }
 
   async getItem(id: string, projectId?: string): Promise<KnowledgeItem | null> {

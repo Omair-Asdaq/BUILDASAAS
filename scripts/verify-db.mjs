@@ -171,6 +171,13 @@ if (failed) {
   process.exit(1);
 }
 
+// The child test run is given these explicitly below. Set them on this process too: the requirement
+// check reads *this* environment, so otherwise a suite this run enabled is reported GATED OFF, and a
+// zero-pass report for it is skipped as "deliberately off" instead of failing the gate (M18 — a skip
+// is not a pass). REDIS_URL is already required above, so the Redis-backed suites must run here.
+process.env.BUILDASAAS_INTEGRATION_TESTS = '1';
+process.env.REDIS_INTEGRATION = '1';
+
 const packages = discoverPackages();
 if (packages.length === 0) {
   fail(

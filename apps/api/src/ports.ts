@@ -3,12 +3,19 @@ import type {
   AckOutcome,
   AlertRecord,
   ChainedEvent,
+  ClaimEscalation,
   DecideApprovalInput,
+  EffectKey,
+  EscalateStalledClaimInput,
   KillSwitchRecord,
   ListAlertsFilter,
   ListRunsFilter,
+  ResolveStalledRunInput,
   RunRecord,
   SetKillSwitchInput,
+  StalledEffect,
+  StalledRunResolution,
+  UnfinishedRun,
 } from '@buildasaas/memory';
 import type { RunRequest } from '@buildasaas/runtime';
 
@@ -19,6 +26,8 @@ import type { RunRequest } from '@buildasaas/runtime';
 export interface RunReader {
   list(filter?: ListRunsFilter): Promise<RunRecord[]>;
   get(runId: string): Promise<RunRecord | null>;
+  /** Runs that never reached a terminal state, so abandoned work can be seen rather than inferred. */
+  listUnfinished(olderThanMs: number): Promise<UnfinishedRun[]>;
 }
 
 /** Records the intent, then enqueues (`startRun`, ADR 0010). */
@@ -72,6 +81,45 @@ export interface AlertInbox {
   ack(seq: number, actor: string, audit: (outcome: AckOutcome) => AuditEntry): Promise<AckOutcome>;
 }
 
+/**
+ * The operator's recovery desk. Stalled claims are listed and, on the operator's explicit evidence
+ * that the work has stopped, a verdict or an escalation is recorded — never a re-application of an
+ * effect and never a change of claim owner.
+ */
+export interface RecoveryDesk {
+  listStalledEffects(limit?: number): Promise<StalledEffect[]>;
+  /** `audit` is written with the verdict, atomically; it is not written when nothing changed. */
+  resolveStalled(
+    runId: string,
+    input: ResolveStalledRunInput,
+    audit: (resolution: ResolvedStalledRun) => AuditEntry,
+  ): Promise<StalledRunResolution>;
+  /** `audit` is written with the escalation, atomically; the claim row itself is left untouched. */
+  escalateStalledClaim(
+    key: EffectKey,
+    input: EscalateStalledClaimInput,
+    audit: (escalation: EscalatedClaim) => AuditEntry,
+  ): Promise<ClaimEscalation>;
+}
+
+/** What a recorded resolution contains, and therefore what the audit event names. */
+export interface ResolvedStalledRun {
+  runId: string;
+  status: ResolveStalledRunInput['status'];
+  reason: string;
+  evidence: ResolveStalledRunInput['evidence'];
+  stalledEffects: number;
+}
+
+export interface EscalatedClaim {
+  runId: string;
+  stageKey: string;
+  effectKey: string;
+  ownerToken: string | null;
+  reason: string;
+  evidence: EscalateStalledClaimInput['evidence'];
+}
+
 export interface ApiDeps {
   runs: RunReader;
   startRun: RunStarter;
@@ -80,6 +128,7 @@ export interface ApiDeps {
   approvals: ApprovalInbox;
   killSwitch: KillSwitchControl;
   alerts: AlertInbox;
+  recovery: RecoveryDesk;
   /** Liveness of what the API depends on; `false` turns `/api/health` into a 503. */
   ready?: () => Promise<boolean>;
 }

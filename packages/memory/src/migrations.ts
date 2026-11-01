@@ -690,4 +690,24 @@ CREATE INDEX IF NOT EXISTS run_pending_dispatch ON run (dispatch_queue, requeste
   WHERE status = 'pending' AND dispatch_request IS NOT NULL;
 `,
   },
+  {
+    id: '0019_effect_claim_owner',
+    sql: `
+-- Historical rows remain unowned: an unknown old claim must not be reassigned automatically.
+ALTER TABLE stage_effect ADD COLUMN IF NOT EXISTS owner_token text;
+`,
+  },
+  {
+    id: '0020_worker_epoch',
+    sql: `
+-- The build epoch that last crossed the 0019_effect_claim_owner boundary. The worker's boot-time
+-- drain check is enforced while this differs from the build's own epoch, then the build records its
+-- epoch here: the migration window is guarded, and ordinary scale-out afterwards is not blocked.
+CREATE TABLE IF NOT EXISTS worker_epoch (
+  id          smallint PRIMARY KEY CHECK (id = 1),
+  epoch       text NOT NULL,
+  upgraded_at timestamptz NOT NULL DEFAULT now()
+);
+`,
+  },
 ];

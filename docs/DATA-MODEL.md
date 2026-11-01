@@ -74,11 +74,71 @@ persisted.
 | detail | text | what the effect was |
 | claimed_at | timestamptz | when the claim was taken, before the effect ran |
 | applied_at | timestamptz | null while claimed — a null here is a **stalled** attempt, not a licence to re-apply |
+| owner_token | text | the attempt that owns the claim; null on rows written before `0019` |
 
-Migration `0011_stage_effect_ledger`. The claim is the serialization point: a redelivered job loses the
-insert and skips the body (`stage.idempotent_replay`); a body that failed releases the claim so a retry
-can re-attempt. Semantics are at-most-once, which is why a stalled claim is surfaced rather than
-silently retried.
+Migrations `0011_stage_effect_ledger` and `0019_effect_claim_owner`. The claim is the serialization
+point: a redelivered job loses the insert and skips the body (`stage.idempotent_replay`); a body that
+failed releases the claim so a retry can re-attempt. Semantics are at-most-once, which is why a
+stalled claim is surfaced rather than silently retried.
+
+Each executor attempt claims with its own `owner_token`, and `complete`/`release` match it, so an
+earlier attempt cannot complete or delete a claim a later attempt recreated. Rows with a null
+`owner_token` predate `0019`: they remain stalled and cannot be completed or released, because an
+unknown old claim must not be reassigned automatically. The token fences **ledger mutations between
+attempts only** — it is not a lease and does not fence an external side effect that already ran.
+
+Rollout: `0019` is additive, but the token filter is not understood by older code. Do not run old and
+new workers concurrently through the migration: an old worker's `complete` does not check
+`owner_token` and could complete a newer worker's claim. Drain the old workers before deploying the
+new build; the worker enforces this with a boot-time drain check (§2.1).
+
+#### Operator recovery of stalled work
+
+The system never decides on its own that a claim or a run is dead. `PostgresRunStore` exposes an
+operator path instead:
+
+| operation | shape | effect |
+|---|---|---|
+| `listStalledEffects(limit)` | read | every `stage_effect` row with `applied_at IS NULL`, oldest first, with its `owner_token` (null for a pre-`0019` row) |
+| `listUnfinished(olderThanMs)` | read | every `run` row still `pending`/`running` |
+| `resolveStalled(runId, {status, reason, evidence})` | write | records `failed` or `unresolved` on one unfinished run under `SELECT … FOR UPDATE`, with `run.recovery_resolved` in the same transaction |
+| `escalateStalledClaim(key, {reason, evidence})` | write | appends `effect.claim_escalated` for one stalled claim and **does not touch the row** |
+
+Every write requires `evidence.workStopped === true` plus a non-empty `evidence.reference`, checked
+both in the wire contract (`ResolveStalledRunBodySchema`, where `workStopped` is the literal `true`)
+and again in the store, so a caller cannot hand-set a verdict by omitting the attestation. `succeeded`
+is not an accepted verdict: an operator cannot attest that work succeeded.
+
+What it deliberately does **not** do:
+
+- It never re-applies an effect and never deletes, completes or re-owns a claim. A claim whose effect
+  may have run stays exactly as it is, because the ledger's at-most-once rule is the only protection
+  there is. A pre-`0019` claim with a null `owner_token` stays unowned: reassigning it would let a new
+  attempt re-run an effect whose outcome is unknown.
+- It does not fence a live worker. If one is still running the stage, its next guarded `run` update
+  fails (the row is terminal) and it records a deferred delivery; an effect it has already started is
+  outside anything this path can stop. The evidence field exists precisely because the operator, not
+  the system, has to establish that the work has stopped.
+- Resolving a `pending` run clears its retained `dispatch_request`/`dispatch_options`, so the recovery
+  dispatcher cannot submit it afterwards.
+
+### 2.1 Worker drain check across `0019_effect_claim_owner`
+
+The token filter is new code: an old worker's `complete`/`release` ignores `owner_token`. A drain
+check therefore runs before the worker starts consuming, and refuses to boot while another generation
+may still be attached to the queue:
+
+- `apps/worker/src/drain.ts` asks the queue for the number of live worker connections
+  (`Queue.getWorkers`) and of `active` jobs, and refuses when either is above zero. `getWorkers`
+  reports *connected* clients, so a killed worker's registration disappears with its socket; a job it
+  held stays `active` until the lock expires, which the check also refuses.
+- The epoch is recorded once in `worker_epoch` (migration `0020_worker_epoch`). The check is enforced
+  while the stored epoch differs from this build's (`EFFECT_CLAIM_EPOCH`), then the build adopts the
+  epoch and later boots of the same build skip it, so ordinary scale-out is not blocked.
+  `WORKER_DRAIN_CHECK=always` enforces it on every boot.
+- Deploy order: (1) stop the old workers and let the queue drain; (2) start the new build, which
+  refuses while it sees a live worker or an active job; (3) scale out. A rollback to a pre-`0019`
+  build is not safe and is not detected by this check.
 
 ### agent_invocation
 | column | type | notes |

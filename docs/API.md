@@ -68,11 +68,34 @@ audit record, and a failed audit append rolls the mutation back.
 | `GET /api/kill-switch` / `PUT /api/kill-switch` | List, or set `{scope, scopeRef, enabled, reason}`. `global` takes no `scopeRef`; `product`/`agent` require one |
 | `GET /api/alerts?unacked=true` | `alert.raised` events, newest first, with their acknowledgement |
 | `POST /api/alerts/:seq/ack` | `acked` or `already-acked`; `404` for a sequence that is not an alert |
+| `GET /api/recovery/stalled?limit=&olderThanMs=` | The operator's worklist: unfinished `pending`/`running` runs and every `stage_effect` claim with no `applied_at`. `limit` 1–1000, default 200; `olderThanMs` default 0 (all unfinished runs). Read-only |
+| `POST /api/runs/:id/resolution` | A hand-set terminal verdict for one unfinished run: `{status:'failed'\|'unresolved', reason, evidence:{workStopped:true, reference}}`. `200` with the recorded verdict and the number of stalled effects, `404` unknown run, **`409` when the run is already terminal**, `400` for a body that does not match `ResolveStalledRunBodySchema` |
+| `POST /api/runs/:id/claim-escalation` | Records one stalled claim for follow-up: `{stageKey, effectKey, reason, evidence:{workStopped:true, reference}}`. `200 {outcome:'escalated', ownerToken}`, `404` unknown claim, **`409` when the claim is already applied**. `ownerToken` is `null` for a pre-`0019` claim |
 | `GET /api/stream` | Server-sent events (below) |
 
 A decision is atomic: `PostgresApprovalStore.decide` updates only while `decided_at IS NULL`, so of two
 concurrent decisions exactly one lands and the other answers `409` (proved against Postgres in
 `packages/memory/src/control-plane.integration.test.ts`). `record`, which upserts, is not used for this.
+
+## Recovery of stalled work
+
+A run whose worker disappeared, or whose effect was claimed but never recorded complete, is not
+terminal — the system cannot attest to what happened, so it stays `pending`/`running` and the aged run
+is only reported (`run.reconciliation_suspected`). The recovery routes are the operator's way to close
+that loop, and they are deliberately narrow:
+
+- `evidence.workStopped` is the literal `true` in `RecoveryEvidenceSchema`. Omit it, or send `false`, and
+  the body is refused with `400` before any store is called. The store re-checks the same rule, because
+  it is callable from any process.
+- `succeeded` is not a verdict the operator may set. The verdict is `failed` or `unresolved`, and the
+  audit event (`run.recovery_resolved`) is written in the same transaction as the update.
+- No effect is re-applied, and no claim is completed, released or re-owned. A stalled claim stays
+  stalled, including a pre-`0019` one with a null owner token; escalation only records
+  `effect.claim_escalated`. Retrying an effect whose outcome is unknown is exactly what the ledger
+  exists to prevent.
+- Resolving a `pending` run drops its retained dispatch payload, so it cannot be dispatched afterwards.
+- This does not fence a worker that is still live. Establishing that the work has stopped is the
+  operator's evidence, not something this API can prove.
 
 ## The live stream
 

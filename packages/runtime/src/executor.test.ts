@@ -389,7 +389,7 @@ describe('declared stage outcomes', () => {
     expect(sink.types()).toContain('stage.failed');
 
     // The claim is released, but a terminal run cannot be restarted implicitly.
-    expect(await effects.claim({ runId: 'run-declared', stageKey: 'scaffold', effectKey: 'scaffold' }, 'sandbox_exec')).toBe('claimed');
+    expect(await effects.claim({ runId: 'run-declared', stageKey: 'scaffold', effectKey: 'scaffold' }, 'sandbox_exec', 'fixture-owner')).toBe('claimed');
     await expect(exec.execute(stage(true))).rejects.toThrow(/cannot start/i);
     expect(runs).toBe(1);
   });
@@ -411,7 +411,7 @@ describe('declared stage outcomes', () => {
     expect(sink.types()).toContain('stage.unresolved');
 
     // The claim is intact, so a redelivery does not silently re-attempt what may already have happened.
-    expect(await effects.claim({ runId: 'run-declared', stageKey: 'scaffold', effectKey: 'scaffold' }, 'sandbox_exec')).toBe('stalled');
+    expect(await effects.claim({ runId: 'run-declared', stageKey: 'scaffold', effectKey: 'scaffold' }, 'sandbox_exec', 'fixture-owner')).toBe('stalled');
     await expect(exec.execute(stage(true))).rejects.toThrow(/cannot start/i);
     expect(runs).toBe(1);
   });
@@ -439,6 +439,7 @@ describe('declared stage outcomes', () => {
     expect(await effects.claim(
       { runId: 'run-declared', stageKey: 'scaffold', effectKey: 'scaffold' },
       'sandbox_exec',
+      'fixture-owner',
     )).toBe('stalled');
   });
 });

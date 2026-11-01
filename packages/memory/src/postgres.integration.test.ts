@@ -62,11 +62,11 @@ describeDb('memory <-> postgres integration', () => {
 
   it('round-trips memory and finds it by similarity', async () => {
     const store = new PostgresMemoryStore(pool);
-    // A distinctive direction, so the record is the nearest neighbour on its own merits rather than by
-    // a tie with a sibling suite's row. `search` reads the whole table (it is not project-scoped), so
-    // the assertion is about *this* record being found, not about it being the global first row.
-    const axis = VECTOR_DIMS - 1;
-    const vector = Array.from({ length: VECTOR_DIMS }, (_, index) => (index === axis ? 1 : 0));
+    // A random direction is unique per run, so the record is the exact nearest neighbour on its own
+    // merits rather than one of many near-duplicate one-hot vectors that repeated runs leave behind.
+    // `search` reads the whole table (it is not project-scoped), so the assertion is about *this*
+    // record being found, not about it being the global first row.
+    const vector: number[] = Array.from({ length: VECTOR_DIMS }, () => Math.random());
     const record = await store.remember({
       kind: 'semantic',
       summary: 'invoice export is a top request',

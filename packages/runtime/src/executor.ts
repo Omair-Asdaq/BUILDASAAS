@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { checkAlerts, errorSpanRule } from '@buildasaas/observability';
 import type { Span, Tracer } from '@buildasaas/observability';
 import type { AuthorizeRequest, PolicyContext } from '@buildasaas/policy';
@@ -210,8 +212,9 @@ export class RunExecutor {
 
       const key: EffectKey = { runId: request.runId, stageKey: spec.key, effectKey: spec.key };
       const ledger = this.deps.effects;
+      const owner = randomUUID();
 
-      const claim = await ledger.claim(key, spec.action);
+      const claim = await ledger.claim(key, spec.action, owner);
       if (claim !== 'claimed') {
         // A redelivery of work already done. Not running the body is the entire point (R6/R7).
         const replayed = claim === 'already-applied';
@@ -275,7 +278,7 @@ export class RunExecutor {
           // apply the effect twice, and the ledger cannot tell a body that failed cleanly from one that
           // failed after applying (audit F5).
           if (retrySafe) {
-            await ledger.release(key);
+            await ledger.release(key, owner);
           }
           await this.deps.eventLog.append({
             actor: request.actor,
@@ -322,7 +325,7 @@ export class RunExecutor {
       }
 
       try {
-        await ledger.complete(key, detail);
+        await ledger.complete(key, detail, owner);
         await this.deps.eventLog.append({
           actor: request.actor,
           type: 'stage.succeeded',

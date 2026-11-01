@@ -7,6 +7,7 @@ export * from './pool.js';
 export * from './lock.js';
 export * from './event-log.js';
 export * from './effect-ledger.js';
+export * from './epoch-store.js';
 export * from './run-store.js';
 export * from './deployment-store.js';
 export * from './reconcile.js';

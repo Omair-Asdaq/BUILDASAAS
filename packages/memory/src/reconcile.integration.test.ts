@@ -69,6 +69,7 @@ describeDb('run reconciliation <-> postgres', () => {
     await new PostgresEffectLedger(pool).claim(
       { runId, stageKey: 'charge', effectKey: 'charge' },
       'read',
+      'fixture-owner',
     );
     await ageRequestedAt(runId);
 

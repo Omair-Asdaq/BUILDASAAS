@@ -3,17 +3,32 @@ import type {
   AckOutcome,
   AlertRecord,
   ChainedEvent,
+  ClaimEscalation,
   DecideApprovalInput,
+  EffectKey,
+  EscalateStalledClaimInput,
   KillSwitchRecord,
   ListAlertsFilter,
   ListRunsFilter,
+  ResolveStalledRunInput,
   RunRecord,
   SetKillSwitchInput,
+  StalledEffect,
+  StalledRunResolution,
+  UnfinishedRun,
 } from '@buildasaas/memory';
 import type { RunRequest } from '@buildasaas/runtime';
 import { RunAlreadyExistsError } from '@buildasaas/orchestrator';
 
-import type { ApiDeps, AuditEntry, AuditSink, EventReader, RunReader } from './ports.js';
+import type {
+  ApiDeps,
+  AuditEntry,
+  AuditSink,
+  EscalatedClaim,
+  EventReader,
+  ResolvedStalledRun,
+  RunReader,
+} from './ports.js';
 
 /**
  * In-memory counterparts of the Postgres stores, with the same observable rules (newest-first runs,
@@ -41,6 +56,21 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink {
     return Promise.resolve(this.runRecords.get(runId) ?? null);
   }
 
+  listUnfinished(olderThanMs: number): Promise<UnfinishedRun[]> {
+    const cutoff = Date.now() - olderThanMs;
+    return Promise.resolve(
+      [...this.runRecords.values()]
+        .filter((run) => run.status === 'pending' || run.status === 'running')
+        .filter((run) => Date.parse(run.requestedAt) < cutoff)
+        .map((run) => ({
+          runId: run.runId,
+          status: run.status,
+          requestedAt: run.requestedAt,
+          startedAt: run.startedAt,
+        })),
+    );
+  }
+
   /** A `RunStarter`: records the pending intent row, as `startRun` does, and remembers the request. */
   readonly startRun = (request: RunRequest): Promise<void> => {
     if (this.runRecords.has(request.runId)) {
@@ -55,7 +85,9 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink {
       status: 'pending',
       attempt: null,
       reason: null,
-      requestedAt: new Date(Date.now() + this.runRecords.size).toISOString(),
+      // Dated in the past (and still increasing) so the store's "older than" reads behave as they do
+      // against Postgres, where a row's `requested_at` is already behind the query's `now()`.
+      requestedAt: new Date(Date.now() - 1_000 + this.runRecords.size).toISOString(),
       startedAt: null,
       finishedAt: null,
     });
@@ -206,10 +238,63 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink {
     return 'acked';
   }
 
+  // RecoveryDesk
+  /** Seeded by a test; the real store reads them from `stage_effect`. */
+  readonly stalledEffects: StalledEffect[] = [];
+
+  async resolveStalled(
+    runId: string,
+    input: ResolveStalledRunInput,
+    audit?: (resolution: ResolvedStalledRun) => AuditEntry,
+  ): Promise<StalledRunResolution> {
+    const record = this.runRecords.get(runId);
+    if (record === undefined) {
+      return { outcome: 'missing' };
+    }
+    if (record.status !== 'pending' && record.status !== 'running') {
+      return { outcome: 'already-terminal', status: record.status };
+    }
+    const stalledEffects = this.stalledEffects.filter((effect) => effect.runId === runId).length;
+    this.runRecords.set(runId, {
+      ...record,
+      status: input.status,
+      reason: input.reason,
+      finishedAt: new Date().toISOString(),
+    });
+    if (audit !== undefined) {
+      await this.append(audit({ ...input, runId, stalledEffects }));
+    }
+    return { outcome: 'resolved', runId, status: input.status, stalledEffects };
+  }
+
+  async escalateStalledClaim(
+    key: EffectKey,
+    input: EscalateStalledClaimInput,
+    audit?: (escalation: EscalatedClaim) => AuditEntry,
+  ): Promise<ClaimEscalation> {
+    const claim = this.stalledEffects.find(
+      (effect) =>
+        effect.runId === key.runId &&
+        effect.stageKey === key.stageKey &&
+        effect.effectKey === key.effectKey,
+    );
+    if (claim === undefined) {
+      return { outcome: 'missing' };
+    }
+    if (audit !== undefined) {
+      await this.append(audit({ ...key, ...input, ownerToken: claim.ownerToken }));
+    }
+    return { outcome: 'escalated', ownerToken: claim.ownerToken };
+  }
+
   /** The `ApiDeps` view of this fake. Methods whose names collide across ports are adapted here. */
   deps(): ApiDeps {
     return {
-      runs: { list: (filter) => this.list(filter), get: (runId) => this.get(runId) },
+      runs: {
+        list: (filter) => this.list(filter),
+        get: (runId) => this.get(runId),
+        listUnfinished: (olderThanMs) => this.listUnfinished(olderThanMs),
+      },
       startRun: this.startRun,
       events: this,
       audit: this,
@@ -227,6 +312,11 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink {
       alerts: {
         list: (filter) => this.listAlerts(filter),
         ack: (seq, actor, audit) => this.ack(seq, actor, audit),
+      },
+      recovery: {
+        listStalledEffects: (limit) => Promise.resolve(this.stalledEffects.slice(0, limit ?? 200)),
+        resolveStalled: (runId, input, audit) => this.resolveStalled(runId, input, audit),
+        escalateStalledClaim: (key, input, audit) => this.escalateStalledClaim(key, input, audit),
       },
     };
   }

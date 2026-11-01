@@ -191,6 +191,16 @@ consulted** by `decide()` (`packages/policy/src/engine.ts:77`) — the policy de
   flag released its claim. A failed body now releases a claim only when both the request and its trusted
   local handler opt in; unannotated and mesh handlers retain uncertain claims. This does not establish
   exactly-once effects or prove that a handler's own retry-safe declaration is correct.
+- **Correction (2026-11-01):** claims now carry a per-attempt `owner_token` (migration
+  `0019_effect_claim_owner`), and `complete`/`release` match it, so a stale attempt cannot complete or
+  delete a claim a later attempt recreated. Rows written before the migration stay unowned and stalled.
+  This fences ledger mutations **between attempts only** — it is not a lease and does not fence an
+  external effect that already ran.
+- **Correction (2026-11-01) — rollout:** because that filter is new code, two generations must not
+  consume one queue. The worker now refuses to boot while the queue is not drained (a live worker
+  connection or an `active` job), enforced across the `0019` boundary and recorded in `worker_epoch`
+  (migration `0020_worker_epoch`); see `apps/worker/src/drain.ts` and `docs/DATA-MODEL.md` §2.1. The
+  guard refuses to run the two generations together; it does not make them compatible.
 
 ### R7 — An ack lost in flight is a duplicate execution · **blocker** · [book]
 - **Evidence:** `then retrying the transaction causes it to be performed twice-unless you have an additional application-level deduplication mechanism in place.` — DDIA p.254
@@ -310,8 +320,16 @@ consulted** by `decide()` (`packages/policy/src/engine.ts:77`) — the policy de
      `unresolved` demonstrated that old behavior, not safe worker-death detection.
   **Residual:** a genuinely abandoned run remains pending or running until investigated; the system
   has no lease/fencing protocol that proves an active worker cannot continue. An unapplied effect's
-  outcome is unknown. `BullMqEngine.status()` uses the run record when a resolver is configured and
-  fails closed when it is unavailable; resolver-free mode reports delivery state only (see R60).
+  outcome is unknown. Claims written before `0019_effect_claim_owner` have a null owner token and no
+  path to completion or release by a new attempt, so they also need operator resolution.
+  `BullMqEngine.status()` uses the run record when a resolver is configured and fails closed when it
+  is unavailable; resolver-free mode reports delivery state only (see R60).
+  **Operator path (2026-11-01):** that investigation now has a supported route —
+  `GET /api/recovery/stalled`, `POST /api/runs/:id/resolution` and
+  `POST /api/runs/:id/claim-escalation`, backed by `PostgresRunStore.resolveStalled` /
+  `escalateStalledClaim`. A verdict needs explicit evidence that the work has stopped, is written with
+  its audit event in one transaction, and never re-applies, releases or re-owns a claim. It records the
+  operator's attestation; it does not establish that no worker is still active.
 
 ---
 

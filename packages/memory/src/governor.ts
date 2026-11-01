@@ -175,8 +175,16 @@ export class MemoryGovernor {
         await this.store.deleteItem(item.id);
       }
     }
+    // Write only the rows this sweep changed. Re-saving every row would overwrite a concurrent
+    // feedback update with the snapshot read before it — a lost update, observed when two gated
+    // suites shared one database — and an unchanged row needs no write at all.
+    const before = new Map(items.map((item) => [item.id, item]));
     for (const item of report.items) {
-      await this.store.saveItem(item);
+      if (before.get(item.id) !== item) {
+        // Targeted columns, not the whole row: `retrieval_score` and `scope` are feedback's to write,
+        // and a sweep's copy of them is a snapshot taken before that feedback (FA-045).
+        await this.store.applyMaintenance(item);
+      }
     }
     // Rule 12 — prune operational telemetry. The hash-chained event log is the audit trail and is
     // deliberately never pruned.

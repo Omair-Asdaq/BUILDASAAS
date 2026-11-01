@@ -82,7 +82,9 @@ describe('buildGateway', () => {
 
   it('leaves the semantic cache off unless enabled', async () => {
     const transport: Transport = () =>
-      Promise.resolve(jsonResponse({ choices: [{ message: { content: 'hi' } }], usage: {} }));
+      Promise.resolve(
+        jsonResponse({ choices: [{ message: { content: 'hi' } }], usage: { prompt_tokens: 2, completion_tokens: 3 } }),
+      );
     const gateway = buildGateway(config, { transport });
 
     const base = { tier: 'M' as const, maxTokens: 8, temperature: 0, semanticEligible: true };

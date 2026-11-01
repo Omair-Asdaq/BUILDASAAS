@@ -374,8 +374,8 @@ describe.skipIf(!gate.enabled)('agent path <-> postgres + redis', () => {
       ] };
       await withHandlers.runs.request({ runId, kind: request.kind, actor: request.actor });
       const key = { runId, stageKey: 'plan', effectKey: 'plan' };
-      expect(await withHandlers.effects.claim(key, 'read')).toBe('claimed');
-      await withHandlers.effects.complete(key, 'fixture prior plan');
+      expect(await withHandlers.effects.claim(key, 'read', 'fixture-owner')).toBe('claimed');
+      await withHandlers.effects.complete(key, 'fixture prior plan', 'fixture-owner');
       const done = new Promise<void>((resolve, reject) => {
         withHandlers.worker.once('completed', () => resolve());
         withHandlers.worker.once('failed', (_job, error) => reject(error));

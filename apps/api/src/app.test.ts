@@ -51,7 +51,14 @@ beforeEach(() => {
 describe('authentication', () => {
   it('refuses every route without the token, except health', async () => {
     expect((await app.request('/api/health')).status).toBe(200);
-    for (const path of ['/api/runs', '/api/approvals', '/api/kill-switch', '/api/alerts', '/api/stream']) {
+    for (const path of [
+      '/api/runs',
+      '/api/approvals',
+      '/api/kill-switch',
+      '/api/alerts',
+      '/api/stream',
+      '/api/recovery/stalled',
+    ]) {
       expect((await app.request(path)).status, path).toBe(401);
       expect((await app.request(path, { headers: { Authorization: 'Bearer wrong' } })).status, path).toBe(401);
     }
@@ -226,6 +233,158 @@ describe('alerts', () => {
       alerts: unknown[];
     };
     expect(unacked.alerts).toHaveLength(0);
+  });
+});
+
+describe('recovery desk', () => {
+  const stalled = {
+    runId: 'run-stalled',
+    stageKey: 'code',
+    effectKey: 'write:src/add.mjs',
+    detail: 'write',
+    claimedAt: new Date().toISOString(),
+    ownerToken: 'owner-a',
+  };
+
+  /** An unfinished run, dated in the past as a row read back from Postgres would be. */
+  function bindRun(runId: string): void {
+    plane.runRecords.set(runId, {
+      runId,
+      kind: 'build',
+      actor: 'operator',
+      productId: null,
+      status: 'pending',
+      attempt: null,
+      reason: null,
+      requestedAt: new Date(Date.now() - 60_000).toISOString(),
+      startedAt: null,
+      finishedAt: null,
+    });
+  }
+
+  it('lists unfinished runs and stalled claims without changing anything', async () => {
+    bindRun('run-stalled');
+    plane.stalledEffects.push(stalled);
+
+    const before = plane.eventRows.length;
+    const response = await app.request('/api/recovery/stalled', { headers: auth });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      runs: { runId: string; status: string }[];
+      effects: { effectKey: string; ownerToken: string | null }[];
+    };
+    expect(body.runs).toEqual([expect.objectContaining({ runId: 'run-stalled', status: 'pending' })]);
+    expect(body.effects).toEqual([expect.objectContaining({ effectKey: 'write:src/add.mjs', ownerToken: 'owner-a' })]);
+    expect(plane.eventRows).toHaveLength(before);
+  });
+
+  it('refuses a malformed worklist query', async () => {
+    expect((await app.request('/api/recovery/stalled?limit=0', { headers: auth })).status).toBe(400);
+    expect((await app.request('/api/recovery/stalled?olderThanMs=-5', { headers: auth })).status).toBe(400);
+  });
+
+  it('refuses a hand-set verdict with no attestation that the work stopped', async () => {
+    bindRun('run-stalled');
+    const resolve = (body: unknown): Promise<Response> =>
+      Promise.resolve(
+        app.request('/api/runs/run-stalled/resolution', { method: 'POST', headers: json, body: JSON.stringify(body) }),
+      );
+
+    // `workStopped` is a literal true: omitting it, or saying false, is not a verdict.
+    expect((await resolve({ status: 'unresolved', reason: 'assumed dead' })).status).toBe(400);
+    expect(
+      (
+        await resolve({
+          status: 'unresolved',
+          reason: 'assumed dead',
+          evidence: { workStopped: false, reference: 'OPS-1' },
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await resolve({ status: 'unresolved', reason: 'assumed dead', evidence: { workStopped: true, reference: '' } })
+      ).status,
+    ).toBe(400);
+    expect((await plane.get('run-stalled'))?.status).toBe('pending');
+  });
+
+  it('does not let an operator declare success, or resolve an unknown run', async () => {
+    bindRun('run-stalled');
+    const body = { status: 'succeeded', reason: 'fine', evidence: { workStopped: true, reference: 'OPS-1' } };
+    const refused = await app.request('/api/runs/run-stalled/resolution', {
+      method: 'POST',
+      headers: json,
+      body: JSON.stringify(body),
+    });
+    expect(refused.status).toBe(400);
+
+    const unknown = await app.request('/api/runs/no-such-run/resolution', {
+      method: 'POST',
+      headers: json,
+      body: JSON.stringify({ status: 'unresolved', reason: 'gone', evidence: { workStopped: true, reference: 'OPS-1' } }),
+    });
+    expect(unknown.status).toBe(404);
+  });
+
+  it('records the verdict with the operator as actor, and refuses a second one', async () => {
+    bindRun('run-stalled');
+    plane.stalledEffects.push(stalled);
+    const resolve = (reason: string): Promise<Response> =>
+      Promise.resolve(
+        app.request('/api/runs/run-stalled/resolution', {
+          method: 'POST',
+          headers: json,
+          body: JSON.stringify({
+            status: 'unresolved',
+            reason,
+            evidence: { workStopped: true, reference: 'OPS-4821' },
+          }),
+        }),
+      );
+
+    const first = await resolve('worker host destroyed; effect outcome unknown');
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({
+      outcome: 'resolved',
+      runId: 'run-stalled',
+      status: 'unresolved',
+      stalledEffects: 1,
+    });
+    expect(plane.eventRows.at(-1)).toMatchObject({
+      type: 'run.recovery_resolved',
+      actor: 'operator',
+      payload: { runId: 'run-stalled', evidence: { workStopped: true, reference: 'OPS-4821' } },
+    });
+    // The claim is untouched: no completion, no release, no new owner.
+    expect(plane.stalledEffects).toEqual([stalled]);
+
+    expect((await resolve('second attempt')).status).toBe(409);
+  });
+
+  it('escalates a stalled claim without touching it, and answers an unknown claim with 404', async () => {
+    plane.stalledEffects.push(stalled);
+    const escalate = (effectKey: string): Promise<Response> =>
+      Promise.resolve(
+        app.request('/api/runs/run-stalled/claim-escalation', {
+          method: 'POST',
+          headers: json,
+          body: JSON.stringify({
+            stageKey: 'code',
+            effectKey,
+            reason: 'check the provider console',
+            evidence: { workStopped: true, reference: 'OPS-claim' },
+          }),
+        }),
+      );
+
+    const escalated = await escalate('write:src/add.mjs');
+    expect(escalated.status).toBe(200);
+    expect(await escalated.json()).toEqual({ runId: 'run-stalled', outcome: 'escalated', ownerToken: 'owner-a' });
+    expect(plane.eventRows.at(-1)).toMatchObject({ type: 'effect.claim_escalated', actor: 'operator' });
+    expect(plane.stalledEffects).toEqual([stalled]);
+
+    expect((await escalate('write:other')).status).toBe(404);
   });
 });
 

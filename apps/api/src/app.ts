@@ -10,6 +10,8 @@ import { approvalPatterns, authorizeDecision } from '@buildasaas/approvals';
 import {
   CreateRunBodySchema,
   DecisionBodySchema,
+  EscalateStalledClaimBodySchema,
+  ResolveStalledRunBodySchema,
   RunStatusSchema,
   SetKillSwitchBodySchema,
 } from '@buildasaas/contracts';
@@ -300,6 +302,73 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
       return c.json({ error: 'alert not found' }, 404);
     }
     return c.json({ seq, outcome });
+  });
+
+  // The operator's worklist for work whose outcome is unknown: runs that never reached a terminal
+  // state, and claims that were taken and never recorded complete. Reading it changes nothing.
+  app.get('/api/recovery/stalled', async (c) => {
+    const limit = positiveInt(c.req.query('limit'), 200);
+    if (limit === null || limit === 0) {
+      return c.json({ error: 'limit must be a positive integer' }, 400);
+    }
+    // Zero is meaningful here: it lists every unfinished run, however recent.
+    const olderThanMs = positiveInt(c.req.query('olderThanMs'), 0);
+    if (olderThanMs === null) {
+      return c.json({ error: 'olderThanMs must be a non-negative integer' }, 400);
+    }
+    return c.json({
+      runs: await deps.runs.listUnfinished(olderThanMs),
+      effects: await deps.recovery.listStalledEffects(limit),
+    });
+  });
+
+  // A hand-set verdict. The body must attest that the work has stopped and name its evidence; the
+  // store refuses anything else, writes the verdict and its audit event in one transaction, and
+  // leaves every claim exactly where it was — nothing is re-applied and no owner is reassigned.
+  app.post('/api/runs/:id/resolution', async (c) => {
+    const runId = c.req.param('id');
+    const body = await parseBody(c, ResolveStalledRunBodySchema);
+    if (!body.ok) {
+      return body.response;
+    }
+    const result = await deps.recovery.resolveStalled(runId, body.value, (resolution) => ({
+      actor: config.operator,
+      type: 'run.recovery_resolved',
+      payload: resolution,
+    }));
+    if (result.outcome === 'missing') {
+      return c.json({ error: 'run not found' }, 404);
+    }
+    if (result.outcome === 'already-terminal') {
+      return c.json({ error: 'run already terminal', status: result.status }, 409);
+    }
+    return c.json(result);
+  });
+
+  // Escalating one stalled claim records it for follow-up; the claim is not completed, released or
+  // re-owned, because reporting an unknown outcome must not re-arm the effect.
+  app.post('/api/runs/:id/claim-escalation', async (c) => {
+    const runId = c.req.param('id');
+    const body = await parseBody(c, EscalateStalledClaimBodySchema);
+    if (!body.ok) {
+      return body.response;
+    }
+    const result = await deps.recovery.escalateStalledClaim(
+      { runId, stageKey: body.value.stageKey, effectKey: body.value.effectKey },
+      { reason: body.value.reason, evidence: body.value.evidence },
+      (escalation) => ({
+        actor: config.operator,
+        type: 'effect.claim_escalated',
+        payload: escalation,
+      }),
+    );
+    if (result.outcome === 'missing') {
+      return c.json({ error: 'effect claim not found' }, 404);
+    }
+    if (result.outcome === 'applied') {
+      return c.json({ error: 'effect claim is already applied' }, 409);
+    }
+    return c.json({ runId, ...result });
   });
 
   app.get('/api/stream', async (c) => {

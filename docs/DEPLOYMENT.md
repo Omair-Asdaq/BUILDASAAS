@@ -233,7 +233,31 @@ same host. With it, the image is pushed after it is built (the host's Docker mus
 the registry) and a target elsewhere pulls it by tag. The release's digest is the image id, which a push
 and a pull preserve, so the provider's identity check holds on the other host too.
 
-## 8. Tests
+## 8. Rolling out a worker build (including across `0019_effect_claim_owner`)
+
+A worker of this build refuses to start consuming while the queue is not drained
+(`apps/worker/src/drain.ts`): it reads the number of connected consumers and `active` jobs, and
+refuses when either is above zero, naming both counts and what to do. The check is enforced while the
+epoch stored in `worker_epoch` differs from the build's `EFFECT_CLAIM_EPOCH`, and the build records
+its epoch once the check passes, so a second replica of the same build starts normally.
+`WORKER_DRAIN_CHECK=always` re-checks on every boot.
+
+Order, for any rollout and mandatory across `0019_effect_claim_owner`:
+
+1. **Stop the old workers.** Let their in-flight jobs finish; do not start the new build against a
+   queue that still has an old consumer attached.
+2. **Start the new build.** A refusal is the expected outcome if a job is still `active` (a killed
+   worker holds its lock until it expires) or a consumer is still connected; the message names which.
+3. **Scale out** once it is up. Later boots skip the check because the epoch is now this build's.
+
+Why it matters here: a pre-`0019` worker's `complete`/`release` does not filter `owner_token`, so it
+can finish or delete a claim a token-aware worker owns, and the effect then stands for the wrong
+attempt. A rollback to a pre-`0019` build is **not** safe and is not detected by this check; it needs
+a fresh drain and a deliberate epoch change, not a redeploy of the older image.
+Stalled claims an old generation left behind are not resolved automatically — see the operator
+recovery path in `docs/DATA-MODEL.md` §2 and `docs/API.md`.
+
+## 9. Tests
 
 ```bash
 pnpm --filter @buildasaas/deployment test        # unit + 7 Postgres integration

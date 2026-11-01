@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { ApprovalGate } from '@buildasaas/approvals';
 
@@ -192,6 +192,61 @@ describe('MemoryGovernor round trip', () => {
 
     const report = await governor.maintain();
     expect(report.items.length).toBeGreaterThan(0);
+  });
+
+  it('does not rewrite a row it did not change', async () => {
+    const store = new InMemoryKnowledgeStore();
+    const governor = new MemoryGovernor({ store, now: () => Date.parse('2026-01-02T00:00:00.000Z') });
+    const observed = await governor.observe(observation({ confidence: 0.6 }));
+    await governor.promote(observed, 'project_knowledge', signals());
+    const save = vi.spyOn(store, 'saveItem');
+
+    await governor.maintain();
+
+    // Rewriting unchanged rows would overwrite a concurrent feedback update with the snapshot this
+    // sweep read before it. The interleaved-retrieval regression is in
+    // `knowledge-scope.integration.test.ts`; this pins the mechanism that prevents the lost update.
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('keeps feedback that landed while the sweep was reading the same row', async () => {
+    const now = Date.parse('2026-06-01T00:00:00.000Z');
+    let itemId = '';
+    // The sweep reads the corpus, then a concurrent feedback write lands before the sweep writes its
+    // changed row back. The interleave is at the read, so it is deterministic and independent of the
+    // write path being tested.
+    class InterleavedStore extends InMemoryKnowledgeStore {
+      private injected = false;
+
+      override async allItems(): Promise<KnowledgeItem[]> {
+        const snapshot = await super.allItems();
+        if (!this.injected) {
+          this.injected = true;
+          const row = snapshot.find((entry) => entry.id === itemId);
+          if (row === undefined) {
+            throw new Error('the observation was not persisted');
+          }
+          // Exactly what `feedback()` writes: a raised retrieval score and a narrowed scope.
+          await this.saveItem({ ...row, retrievalScore: 0.6, scope: 'reusable' });
+        }
+        return snapshot;
+      }
+    }
+
+    const store = new InterleavedStore();
+    const governor = new MemoryGovernor({ store, now: () => now });
+    const observed = await governor.observe(observation({ scope: 'task', at: '2026-01-01T00:00:00.000Z' }));
+    itemId = observed.id;
+
+    const report = await governor.maintain();
+    expect(report.markedStale).toBe(1);
+
+    // Before the fix the sweep re-saved its whole snapshot here, writing the 0 and the `task` scope it
+    // read back over the feedback — a lost update (FA-045).
+    const after = await store.getItem(observed.id, 'p1');
+    expect(after?.stale).toBe(true);
+    expect(after?.retrievalScore).toBeCloseTo(0.6, 6);
+    expect(after?.scope).toBe('reusable');
   });
 
   it('prunes retrieval telemetry older than the window (C2)', async () => {

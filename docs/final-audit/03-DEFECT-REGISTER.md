@@ -274,6 +274,8 @@ The executor supplies earlier replayed stage keys in the trusted stage context. 
 
 The approval operation now includes a readable project, service, environment, release, artifact, digest, strategy and rollback summary plus a SHA-256 fingerprint over the canonical operation, actor, run, complete target and release metadata, strategy, rollback and trust inputs. The handler and service generate the same string. `deploy` and `rollback` snapshot their nested request data before asynchronous checks so later caller mutation does not change the submitted target or release. Tests cover separately changed project, digest, artifact, source, verification, strategy, actor, run and rollback target, plus mutation and a matching handoff. An isolated PostgreSQL test persisted a blocked changed-digest request and made zero simulated provider calls. See `PROGRESS.md` for commands and Git history for the commit.
 
+**Follow-up 2026-11-01:** the full uncached gate exposed the worker's remediation integration fixture still recording the old plain `rollback web to staging` approval, so the rollback was recommended instead of performed. The fixture now computes `approvalOperation('rollback', …)` for the exact request and passes; this is the binding being enforced, not a relaxation.
+
 **Residual:** previously recorded broad operation strings do not match and require a fresh approval. The fingerprint is a binding mechanism, not a signature or proof that the release was actually built or verified. The visible summary does not show every hashed field; the operator must inspect the deployment record for the remaining provenance and verification details. Approval expiration is not established by this change. A later pre-submission recheck is described in FA-043. No real deployment was made or tested.
 
 ## FA-043 — HIGH: deployment authority could change before provider submission
@@ -291,3 +293,109 @@ After the final record transition and immediately before provider submission, th
 PostgreSQL completion now requires an existing row and preserves the first recorded completion detail; a missing row raises an error, which the executor reports as `unresolved`. The in-memory ledger likewise refuses to invent a completed row for a missing claim. Real PostgreSQL regressions cover the missing-claim run, repeated completion and ordinary ledger behavior; an offline in-memory regression covers the missing claim. See `PROGRESS.md` for commands and Git history for the commit.
 
 **Residual:** no ownership token or fencing was added. A claim that disappeared leaves no durable effect record, so a caller bypassing terminal-run protections could claim it again; an old worker could also complete a newly recreated claim. Already-applied rows still return idempotent completion without proving which worker produced the effect. The controlled release is not a production crash or exactly-once test.
+
+**Update 2026-11-01 — per-attempt owner tokens.** `claim` now records an `owner_token` (migration `0019_effect_claim_owner`), and `complete`/`release` require the matching token, so a stale attempt can no longer complete or delete a claim a later attempt recreated. Historical rows keep a null token and stay stalled; a new attempt cannot complete or release them. This fences **ledger mutations between attempts only**: it is not a lease, does not fence an external side effect that already ran, and provides no automatic recovery. Mixed-version rollout is unsafe because an old worker's completion ignores the token, so old workers must be drained before the new build. See `PROGRESS.md` for the verified commands.
+
+## FA-045 — HIGH: a maintenance sweep could overwrite concurrent feedback
+
+**Confirmed during the full gate; targeted repair verified.** In the uncached service-backed `turbo run test --force` run on the current tree, the memory suite failed at `packages/memory/src/knowledge-scope.integration.test.ts:106`: after `feedback([projectA.id], { success: true })` raised the score to 0.6, the assertion read 0.1. A sibling suite running in parallel called `governor.maintain()`, which read every `knowledge_item` row with `allItems()` and re-saved **all** of them — including this suite's untouched row — writing back the 0.1 snapshot it read before the save and feedback. This is the lost-update residual recorded under FA-015, made observable by two gated suites sharing one database. No external model, network or side effect was involved.
+
+`MemoryGovernor.maintain()` now saves only rows the pure `maintain()` pass actually replaced (merged duplicates or newly stale rows); unchanged rows are not rewritten. A unit regression spies on `saveItem` and requires no save for an untouched row. The full memory suite (24 files, full file parallelism, real PostgreSQL) then passed twice, 125 tests each; the isolated `knowledge-scope` suite also passed.
+
+**Residual:** maintenance still writes the rows it changes, so a concurrent feedback update to a merged or newly stale row can still be lost; the corpus-wide read and the deletion of low-value working rows remain global, so suites sharing one database can still interfere on those rows. A complete fix needs per-item optimistic concurrency or targeted column updates.
+
+**Update 2026-11-01 — targeted column writes (FA-045).** The sweep no longer re-saves a whole row.
+`MemoryGovernorStore.applyMaintenance(item)` writes only the columns a sweep derives (`confidence`,
+`evidence`, `stale`, `tags`, `failure`, `decision`); `retrieval_score` and `scope` stay with `feedback`,
+which owns them. Both stores implement it (`InMemoryKnowledgeStore` merges those columns into the stored
+row; `PostgresKnowledgeStore` issues one targeted `UPDATE`, and a row deleted since the read stays
+deleted). Two deterministic regressions cover the interleave — feedback landing between the sweep's
+corpus read and its write — one in-memory (which failed before the change: the stored score was `0`
+instead of `0.6`) and one against PostgreSQL. **Residual:** `evidence` rows are still replaced per
+changed row (delete + insert), the corpus-wide read and the global low-value deletion are unchanged, and
+this is not per-item optimistic concurrency: two writers of the *same* derived column can still lose
+one update.
+
+## FA-046 — HIGH: verify:db reported enabled Redis suites as gated off
+
+**Confirmed from the gate's own output; corrected.** `scripts/verify-db.mjs` passed `REDIS_INTEGRATION=1` only in the child test process's environment, then decided RAN vs GATED OFF against the parent's `process.env`. With `DATABASE_URL` and `REDIS_URL` configured, `breaker.integration.test.ts` and `redis.integration.test.ts` printed `GATED OFF — needs REDIS_INTEGRATION=1` even though the child had it set. Worse, a zero-pass report for those suites entered the `off` set and was skipped by the failure check, so a suite that did not run could not fail the gate — a skip counted as a pass, contrary to M18.
+
+The script now sets `BUILDASAAS_INTEGRATION_TESTS=1` and `REDIS_INTEGRATION=1` on its own process, matching what it already passes to the child. Re-running `verify:db` against the isolated services reported **25 gated suites RAN across 7 packages** and 3 named GATED OFF (two need `SANDBOX_DOCKER=1`, one needs `DEPLOYMENT_DOCKER=1`), exit 0; the breaker and redis suites ran 2 and 5 tests. See `PROGRESS.md`.
+
+**Residual:** the RAN decision still trusts the JSON report's per-file pass count; a suite with zero passes fails only when it is not in the declared-off set. The Docker-gated suites remain unrun here, and the declared-variable mechanism assumes the gate's own environment is the authority.
+
+## FA-047 — HIGH: the acceptance-image fixtures used the retired whole-file coder contract
+
+**Confirmed against the real acceptance image; fixtures updated.** With the image built and `LIVE_ACCEPTANCE_DOCKER=1`, `benchmark/src/acceptance-image.integration.test.ts` failed 3 of 8: the "correct implementation" and adversarial-reference cases scored `false`, and the broken-copy case reported `src/rows.ts exists: change it with "edits", never with whole content`. The suite's deterministic fake coder returned whole-file `files` entries for paths that already exist, while the live executor's coder contract is search/replace (`benchmark/reduced-code-edits@1`), and whole content for an existing path is deliberately rejected.
+
+The fake coder now returns `edits` whose `search` is the snapshot's exact content and whose `replace` is the intended file, and keeps `files` for genuinely new paths. The suite then passed 8/8 in 35.99s against the real `DockerSandboxRunner` and image. One assertion compares file content byte-for-byte; this Windows checkout materializes the fixture as CRLF, so the comparison now normalizes CRLF before comparing.
+
+**Residual:** the suite uses a deterministic fake transport, so it proves the acceptance image, scorer and mount behavior, not a model. The EOL normalization is test-only. The suite remains gated behind `LIVE_ACCEPTANCE_DOCKER=1` and an image that must be built locally.
+
+## FA-048 — HIGH: stalled effects and abandoned runs had no operator recovery path
+
+**Confirmed as an absent capability; path added and tested.** Reconciliation deliberately stopped
+terminalizing aged runs (FA-001), so a run whose worker died, and an effect whose claim was never
+completed, stayed `pending`/`running` with no supported way to close them. The only explicit verdict
+operation was `PostgresRunStore.resolve`, reachable from trusted code only, with no evidence
+requirement and no audit record.
+
+`PostgresRunStore` now lists stalled claims (`listStalledEffects`: every `stage_effect` row with
+`applied_at IS NULL`, with its owner token) alongside the existing unfinished-run listing, and accepts
+two operator writes: `resolveStalled` (a `failed`/`unresolved` verdict under `SELECT … FOR UPDATE`, with
+`run.recovery_resolved` appended in the same transaction) and `escalateStalledClaim` (an
+`effect.claim_escalated` record for one claim, with the row left untouched). Both require
+`evidence.workStopped === true` and a non-empty `evidence.reference`; the wire contract in
+`@buildasaas/contracts` makes `workStopped` the literal `true`, and the store re-checks it. `succeeded`
+is not an accepted verdict. The API exposes `GET /api/recovery/stalled`,
+`POST /api/runs/:id/resolution` and `POST /api/runs/:id/claim-escalation` (`apps/api/src/app.ts`),
+acting as the configured operator and appending to the hash-chained log.
+
+Tests: unit (a verdict without the attestation, without a reference, or with a forged `succeeded`, and
+an escalation without evidence, all refuse without touching the database; the resolved transaction
+clears the dispatch payload and never writes `applied_at`, deletes or re-owns a claim), API route tests
+(400/404/409 and the audit payload), and PostgreSQL integration (owned and pre-`0019` unowned claims
+listed; resolution leaves both claims unapplied and as owned; a second verdict is `already-terminal`; a
+resolved pending run loses its dispatch payload and is no longer dispatchable; a stale owner still
+cannot complete or release; escalation leaves the row intact; `PostgresEventLog.verify` stays valid).
+
+**Residual:** this is a record, not a fence. It does not stop a live worker still executing the stage —
+that worker's next guarded `run` update fails and it records a deferred delivery, but an effect it has
+already started is out of reach. No claim is ever abandoned or re-owned, so a claim whose effect may
+have run keeps blocking that effect forever: that is deliberate, and it means an operator resolution
+does not by itself make the run re-runnable. The evidence field is an operator attestation the system
+does not verify. `/api/recovery/stalled` lists every stalled claim in the database with no project
+scoping and no paging beyond `limit`, so a large backlog needs paging.
+
+## FA-049 — HIGH: mixed old/new workers were unsafe through `0019_effect_claim_owner`
+
+**Confirmed by construction; boot-time guard added and tested.** `0019` made `complete`/`release` match
+`owner_token`, but a pre-`0019` worker ignores the column. Running both generations against one queue
+therefore lets an old worker complete or delete a claim a token-aware worker owns, and the recorded
+effect then belongs to the wrong attempt. The only mitigation was a note in `docs/DATA-MODEL.md`
+telling an operator to drain first, with nothing checking it.
+
+`apps/worker/src/drain.ts` now refuses to start consuming while the queue is not drained: it asks the
+queue for live worker connections (`Queue.getWorkers`, which reads the Redis client list, so a killed
+worker's registration disappears with its socket) and for `active` jobs (a dead worker's locked job
+still counts until the lock expires), and refuses when either is above zero, naming both counts.
+`worker_epoch` (migration `0020_worker_epoch`) limits the check to the generation boundary: it is
+enforced while the stored epoch differs from the build's `EFFECT_CLAIM_EPOCH`, and the build records
+its epoch once the check passes, so a second replica of the same build is not blocked.
+`WORKER_DRAIN_CHECK=always` enforces it on every boot; an unknown value is refused. The order (stop old
+workers → start the new build → scale out) is documented in `docs/DATA-MODEL.md` §2.1 and
+`docs/DEPLOYMENT.md` §8.
+
+Tests: unit (refusal on a live worker, refusal on an active job, pass only at zero, a probe failure
+propagates instead of starting unverified, no probe outside the boundary, the epoch is adopted only
+after a passing check, `always` re-checks, an unknown mode is refused) and PostgreSQL+Redis integration
+(a real connected worker makes the check refuse and stopping it makes it pass; a refused check records
+no epoch; `bootstrapWorker` refuses to boot while a live consumer holds the queue, and boots recording
+the epoch once it is drained).
+
+**Residual:** the check sees only what the queue can report. A Redis that does not support
+`CLIENT SETNAME` reports no workers, leaving only the `active`-job signal. A job a dead worker still
+holds makes the check refuse until its lock expires (expected, and named in the message). A rollback to
+a pre-`0019` build is not detected: the stored epoch already matches, so the check is skipped — which is
+why the documented rollback needs a deliberate epoch change. The guard does not make the two
+generations safe; it refuses to run them together.

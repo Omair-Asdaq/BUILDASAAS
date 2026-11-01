@@ -226,7 +226,8 @@ describe.skipIf(!gate.enabled)('concurrency <-> postgres + redis', () => {
         eventLog: new PostgresEventLog(pool), effects: new PostgresEffectLedger(pool), runs: new PostgresRunStore(pool),
         handlers: { charge: { run: () => { process.stdout.write('FIXTURE_BODY_ENTERED\\n');
           return new Promise(() => { setInterval(() => {}, 1000); }); } } }, resolveProvenance: NO_PROVENANCE });
-      const worker = createWorker(process.env.REDIS_URL, buildProcessor(executor), { queueName: process.env.AUDIT_QUEUE });
+      const worker = createWorker(process.env.REDIS_URL, buildProcessor(executor), {
+        queueName: process.env.AUDIT_QUEUE, lockDuration: 5_000, stalledInterval: 10_000 });
       await worker.waitUntilReady();
       process.stdout.write('FIXTURE_WORKER_READY\\n');
     `;
@@ -263,7 +264,7 @@ describe.skipIf(!gate.enabled)('concurrency <-> postgres + redis', () => {
       let repeated = 0;
       replacement = createWorker<RunRequest>(redisUrl, buildProcessor(assemble(new PostgresEffectLedger(pool), {
         run: () => { repeated++; return Promise.resolve({ detail: 'unexpected replay' }); },
-      })), { queueName });
+      })), { queueName, lockDuration: 5_000, stalledInterval: 10_000, maxStalledCount: 1 });
       await new Promise<void>((resolve, reject) => {
         const timeout = setTimeout(() => reject(new Error('stalled job was not redelivered within 70 seconds')), 70_000);
         replacement?.once('completed', () => { clearTimeout(timeout); resolve(); });

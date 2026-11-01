@@ -27,6 +27,10 @@ export default tseslint.config(
       // Live-run output: the workspaces and score directories a run writes. They are throwaway
       // results, not repository code, and they belong to no tsconfig.
       'benchmark/.out/**',
+      // User-authorized live-run evidence: the harness script and the generated run workspaces.
+      // They are recorded results, not repository code, and belong to no tsconfig project.
+      '.audit-*/**',
+      '.audit-*.mjs',
     ],
   },
   ...tseslint.configs.recommendedTypeChecked,

@@ -143,6 +143,44 @@ describeDb('knowledge project scope (R62) <-> postgres integration', () => {
     expect(unscoped.every((item) => item.layer === 'global' || item.layer === 'external')).toBe(true);
   });
 
+  it('keeps a retrieval score and scope that feedback wrote during a maintenance sweep', async () => {
+    // A task-scope row: 14-day staleness horizon, so this sweep changes it.
+    const aged = await governor.observe(
+      observation({ statement: `${SUITE} aged row`, scope: 'task', projectId: PROJECT_A }),
+    );
+
+    // The interleave: a concurrent `feedback()` write lands after the sweep has read the corpus and
+    // before it writes its changed row back.
+    class InterleavedStore extends PostgresKnowledgeStore {
+      private injected = false;
+
+      override async allItems(): Promise<KnowledgeItem[]> {
+        const snapshot = await super.allItems();
+        if (!this.injected) {
+          this.injected = true;
+          const row = snapshot.find((entry) => entry.id === aged.id);
+          if (row === undefined) {
+            throw new Error('the aged observation was not persisted');
+          }
+          await this.saveItem({ ...row, retrievalScore: 0.6, scope: 'reusable' });
+        }
+        return snapshot;
+      }
+    }
+
+    const sweep = new MemoryGovernor({
+      store: new InterleavedStore(pool),
+      now: () => Date.parse('2026-03-01T00:00:00.000Z'),
+    });
+    await sweep.maintain();
+
+    const after = await store.getItem(aged.id, PROJECT_A);
+    expect(after?.stale).toBe(true);
+    // Targeted columns only: `retrieval_score` and `scope` stay with the writer that owns them.
+    expect(after?.retrievalScore).toBeCloseTo(0.6, 6);
+    expect(after?.scope).toBe('reusable');
+  });
+
   it('scopes the flat memory reads to their project', async () => {
     const memoryStore = new PostgresMemoryStore(pool);
     const vector = Array.from({ length: VECTOR_DIMS }, (_, index) => (index === 0 ? 1 : 0));

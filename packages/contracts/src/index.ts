@@ -208,6 +208,35 @@ export const EventSchema = z.object({
 });
 export type Event = z.infer<typeof EventSchema>;
 
+/**
+ * The operator's attestation for a hand-set verdict. `workStopped` is a literal `true`, so a body
+ * that omits it — or says `false` — is refused before any store is asked: the system never concludes
+ * by itself that stalled work has stopped, and a verdict nobody attested to is not recorded.
+ */
+export const RecoveryEvidenceSchema = z.strictObject({
+  workStopped: z.literal(true),
+  reference: z.string().trim().min(1).max(500),
+});
+export type RecoveryEvidence = z.infer<typeof RecoveryEvidenceSchema>;
+
+/** A hand-set verdict. `succeeded` is deliberately absent: no operator can attest to success. */
+export const RecoveryVerdictSchema = z.enum(['failed', 'unresolved']);
+
+export const ResolveStalledRunBodySchema = z.strictObject({
+  status: RecoveryVerdictSchema,
+  reason: z.string().trim().min(1).max(2_000),
+  evidence: RecoveryEvidenceSchema,
+});
+export type ResolveStalledRunBody = z.infer<typeof ResolveStalledRunBodySchema>;
+
+export const EscalateStalledClaimBodySchema = z.strictObject({
+  stageKey: z.string().min(1).max(200),
+  effectKey: z.string().min(1).max(200),
+  reason: z.string().trim().min(1).max(2_000),
+  evidence: RecoveryEvidenceSchema,
+});
+export type EscalateStalledClaimBody = z.infer<typeof EscalateStalledClaimBodySchema>;
+
 export const ApprovalSchema = z.object({
   id: z.string(),
   runId: z.string(),
@@ -272,6 +301,31 @@ export type ApiError = z.infer<typeof ErrorSchema>;
 
 export const RunListSchema = z.object({ runs: z.array(RunSchema) });
 export const EventListSchema = z.object({ events: z.array(EventSchema) });
+
+/** A run that never reached a terminal state — the other half of the recovery worklist. */
+export const UnfinishedRunSchema = z.object({
+  runId: z.string(),
+  status: RunStatusSchema,
+  requestedAt: z.string(),
+  startedAt: z.string().nullable(),
+});
+
+/** A claim whose effect was never recorded complete; `ownerToken` is null on a pre-`0019` row. */
+export const StalledEffectSchema = z.object({
+  runId: z.string(),
+  stageKey: z.string(),
+  effectKey: z.string(),
+  detail: z.string(),
+  claimedAt: z.string(),
+  ownerToken: z.string().nullable(),
+});
+
+export const RecoveryWorklistSchema = z.object({
+  runs: z.array(UnfinishedRunSchema),
+  effects: z.array(StalledEffectSchema),
+});
+export type RecoveryWorklist = z.infer<typeof RecoveryWorklistSchema>;
+
 export const ApprovalListSchema = z.object({ approvals: z.array(ApprovalSchema) });
 export const KillSwitchListSchema = z.object({ switches: z.array(KillSwitchSchema) });
 export const AlertListSchema = z.object({ alerts: z.array(AlertSchema) });

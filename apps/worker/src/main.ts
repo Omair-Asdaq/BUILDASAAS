@@ -15,6 +15,7 @@ import {
   PostgresApprovalStore,
   PostgresDeploymentStore,
   PostgresEffectLedger,
+  PostgresEpochStore,
   PostgresEventLog,
   PostgresKillSwitchStore,
   PostgresKnowledgeStore,
@@ -47,6 +48,7 @@ import type { BuildQueue, ResearchWorkerConfig } from './research-path.js';
 import { coveringApproval } from './approval-covers.js';
 import { DEFAULT_APPROVAL_TIMEOUT_MS, DurableApprovalHandoff } from './approval-handoff.js';
 import { buildProcessor, eventLogAlertSink } from './index.js';
+import { EFFECT_CLAIM_EPOCH, enforceDrain, loadDrainMode } from './drain.js';
 import { WebhookNotifier, breakerTripAlert, loadNotifyConfig, notifyingSink } from './notifier.js';
 import { KILL_SWITCH_REFRESH_MS, KillSwitchSnapshot } from './kill-switches.js';
 import { loadStageHandlers } from './handlers.js';
@@ -218,6 +220,21 @@ export async function bootstrapWorker(
     // The dispatcher uses this producer to submit pending requests to the worker's queue.
     const producer = new BullMqEngine<RunRequest>(redisUrl, queueName);
     cleanups.push(() => producer.close());
+    // The token-aware ledger cannot share a queue with an older build: an old worker's completion
+    // ignores `owner_token`. This refuses to start consuming until the queue is drained across that
+    // boundary, and records the epoch so later replicas of this build are not blocked.
+    const drain = await enforceDrain({
+      mode: loadDrainMode(env),
+      probe: producer,
+      epochs: new PostgresEpochStore(pool),
+      queueName,
+    });
+    if (drain.checked) {
+      console.log(
+        `worker: drain check passed on '${queueName}' at epoch ${EFFECT_CLAIM_EPOCH} ` +
+          `(previously '${drain.previousEpoch ?? 'unrecorded'}')`,
+      );
+    }
     const runQueue: RepairQueue = {
       submit: (request) => submitPendingRun(runs, producer, request),
     };

@@ -79,8 +79,9 @@ describe.skipIf(!gate.enabled)('effect integrity <-> postgres', () => {
     await new PostgresRunStore(pool).request({ runId, kind: 'build', actor: 'effect-integrity' });
     const key = { runId, stageKey: 'charge', effectKey: 'charge' };
     const executor = assemble(log, effects, { charge: { run: async () => {
-      // Simulate an unsafe concurrent release after the body has begun.
-      await effects.release(key);
+      // Simulate an unsafe database deletion after the body has begun.
+      await pool.query('DELETE FROM stage_effect WHERE run_id = $1 AND stage_key = $2 AND effect_key = $3',
+        [key.runId, key.stageKey, key.effectKey]);
       return { detail: 'fake effect completed' };
     } } });
     const result = await executor.execute(request(runId));
@@ -90,6 +91,31 @@ describe.skipIf(!gate.enabled)('effect integrity <-> postgres', () => {
     expect(types).toContain('stage.unresolved');
     expect(types).not.toContain('stage.succeeded');
     expect(await appliedRow(runId)).toBeUndefined();
+  });
+
+  it('does not let an old executor complete a claim that was released and recreated', async () => {
+    const log = new PostgresEventLog(pool);
+    const effects = new PostgresEffectLedger(pool);
+    const runId = `run-replaced-claim-${Date.now()}`;
+    await new PostgresRunStore(pool).request({ runId, kind: 'build', actor: 'effect-integrity' });
+    const key = { runId, stageKey: 'charge', effectKey: 'charge' };
+    const executor = assemble(log, effects, { charge: { run: async () => {
+      const row = await pool.query<{ owner_token: string }>(
+        'SELECT owner_token FROM stage_effect WHERE run_id = $1 AND stage_key = $2 AND effect_key = $3',
+        [key.runId, key.stageKey, key.effectKey]);
+      const owner = row.rows[0]?.owner_token;
+      if (typeof owner !== 'string') throw new Error('fixture did not find the first claim owner');
+      await effects.release(key, owner);
+      expect(await effects.claim(key, 'replacement', 'fixture-replacement-owner')).toBe('claimed');
+      return { detail: 'fake old effect completed' };
+    } } });
+    const result = await executor.execute(request(runId));
+    expect(result.status).toBe('unresolved');
+    expect(await effects.claim(key, 'probe', 'fixture-probe-owner')).toBe('stalled');
+    expect((await appliedRow(runId))?.applied).toBe(false);
+    const types = (await log.readByRun(runId)).map((event) => event.type);
+    expect(types).toContain('stage.unresolved');
+    expect(types).not.toContain('stage.succeeded');
   });
 
   it('applies the effect once when the same work is delivered twice and nothing fails', async () => {
@@ -214,7 +240,7 @@ describe.skipIf(!gate.enabled)('effect integrity <-> postgres', () => {
     };
 
     // What a worker crash between claim and completion leaves behind: claimed, never applied.
-    await effects.claim({ runId, stageKey: 'charge', effectKey: 'charge' }, 'read');
+    await effects.claim({ runId, stageKey: 'charge', effectKey: 'charge' }, 'read', 'fixture-owner');
 
     const processor = buildProcessor(assemble(log, effects, handlers));
     const result = await processor({ runId, request: request(runId) });

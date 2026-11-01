@@ -35,8 +35,30 @@ describe('stage idempotency', () => {
   it('does not create an applied effect by completing a missing in-memory claim', async () => {
     const ledger = new InMemoryEffectLedger();
     const key = { runId: 'missing-run', stageKey: 'build', effectKey: 'build' };
-    await expect(ledger.complete(key, 'unrecorded')).rejects.toThrow(/claim is missing/);
-    expect(await ledger.claim(key, 'first legitimate claim')).toBe('claimed');
+    await expect(ledger.complete(key, 'unrecorded', 'owner-a')).rejects.toThrow(/claim is missing/);
+    expect(await ledger.claim(key, 'first legitimate claim', 'owner-a')).toBe('claimed');
+  });
+
+  it('does not let a stale owner complete or release a newer in-memory claim', async () => {
+    const ledger = new InMemoryEffectLedger();
+    const key = { runId: 'owner-run', stageKey: 'build', effectKey: 'build' };
+    expect(await ledger.claim(key, 'first', 'owner-a')).toBe('claimed');
+    await ledger.release(key, 'owner-a');
+    expect(await ledger.claim(key, 'second', 'owner-b')).toBe('claimed');
+    await expect(ledger.complete(key, 'stale', 'owner-a')).rejects.toThrow(/owned/);
+    await expect(ledger.release(key, 'owner-a')).rejects.toThrow(/owned/);
+    expect(await ledger.claim(key, 'third', 'owner-c')).toBe('stalled');
+    await ledger.complete(key, 'current', 'owner-b');
+  });
+
+  it('refuses an empty owner and keeps an applied claim unreleasable', async () => {
+    const ledger = new InMemoryEffectLedger();
+    const key = { runId: 'owner-applied', stageKey: 'build', effectKey: 'build' };
+    await expect(ledger.claim(key, 'attempt', '')).rejects.toThrow(/owner is required/);
+    expect(await ledger.claim(key, 'attempt', 'owner-a')).toBe('claimed');
+    await ledger.complete(key, 'applied', 'owner-a');
+    await ledger.release(key, 'owner-a');
+    expect(await ledger.claim(key, 'probe', 'owner-b')).toBe('already-applied');
   });
 
   it('does not execute a new stage on redelivery after the run is terminal', async () => {
@@ -151,7 +173,7 @@ describe('stage idempotency', () => {
 
   it('refuses to re-apply a claim that never completed, and says so', async () => {
     const ledger = new InMemoryEffectLedger();
-    await ledger.claim({ runId: 'run-1', stageKey: 'build', effectKey: 'build' }, 'sandbox_exec');
+    await ledger.claim({ runId: 'run-1', stageKey: 'build', effectKey: 'build' }, 'sandbox_exec', 'fixture-owner');
     let effects = 0;
     const { executor, sink } = build(
       {
@@ -174,7 +196,7 @@ describe('stage idempotency', () => {
 
   it('does not close a possibly live owner when the stalled-effect event cannot be recorded', async () => {
     const ledger = new InMemoryEffectLedger();
-    await ledger.claim({ runId: 'run-1', stageKey: 'build', effectKey: 'build' }, 'sandbox_exec');
+    await ledger.claim({ runId: 'run-1', stageKey: 'build', effectKey: 'build' }, 'sandbox_exec', 'fixture-owner');
     const runs = new InMemoryRunStore();
     const sink: EventSink = {
       append: (input) => input.type === 'stage.effect_stalled'

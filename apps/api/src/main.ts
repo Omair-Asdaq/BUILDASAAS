@@ -57,6 +57,8 @@ export async function bootstrapApi(env: NodeJS.ProcessEnv = process.env): Promis
         approvals: new PostgresApprovalStore(pool),
         killSwitch: new PostgresKillSwitchStore(pool),
         alerts: new PostgresAlertStore(pool),
+        // Stalled claims and hand-set verdicts: the same store that holds the run's truth.
+        recovery: runs,
         ready: async () => {
           await pool.query('SELECT 1');
           return true;

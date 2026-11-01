@@ -50,7 +50,7 @@ describe('sandbox stage handler', () => {
     const result = await exec.execute(request);
     expect(result.stages[0]?.status).toBe('failed');
     expect(result.stages[0]?.detail).toMatch(/exited 2/);
-    expect(await effects.claim({ runId: 'run-2', stageKey: 'test', effectKey: 'test' }, 'sandbox_exec')).toBe('stalled');
+    expect(await effects.claim({ runId: 'run-2', stageKey: 'test', effectKey: 'test' }, 'sandbox_exec', 'fixture-owner')).toBe('stalled');
   });
 
   it('names the cause from the stream that carries it, not stderr alone', async () => {

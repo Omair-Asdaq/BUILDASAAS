@@ -37,3 +37,7 @@ id_ed25519*
 .npmrc.local
 
 .DS_Store
+
+# Living project notes: kept locally, never committed
+context.md
+important_details.md

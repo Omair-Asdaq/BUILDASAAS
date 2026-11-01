@@ -61,7 +61,9 @@ describe('outbound request guard (SSRF defense)', () => {
 
   it('answers through its own client, and aborts a slow answer at the guard timeout', async () => {
     const server = createServer((request, response) => {
-      const delayMs = request.url === '/slow' ? 1_500 : 50;
+      // Generous margins: this is a real socket, and a saturated workspace run can delay timers far
+      // past the few hundred milliseconds the semantics need. The slow answer must outlive the guard.
+      const delayMs = request.url === '/slow' ? 10_000 : 50;
       setTimeout(() => {
         response.writeHead(200, { 'content-type': 'application/json' });
         response.end('{"ok":true}');
@@ -69,7 +71,7 @@ describe('outbound request guard (SSRF defense)', () => {
     });
     await new Promise<void>((resolve) => server.listen(0, 'localhost', resolve));
     const { port } = server.address() as AddressInfo;
-    const transport = guardedTransport({ allowInsecureLocalhost: true, timeoutMs: 500 });
+    const transport = guardedTransport({ allowInsecureLocalhost: true, timeoutMs: 3_000 });
     try {
       const fast = await transport(`http://localhost:${String(port)}/fast`, { method: 'GET', headers: {} });
       expect([fast.status, await fast.json()]).toEqual([200, { ok: true }]);
@@ -80,7 +82,7 @@ describe('outbound request guard (SSRF defense)', () => {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
-  });
+  }, 15_000);
 });
 
 describe('untrusted provider numbers', () => {

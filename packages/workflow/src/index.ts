@@ -27,6 +27,10 @@ export interface WorkflowEngine<TRequest = unknown> {
   getJobOptions?(): WorkflowJobOptions;
   /** Queue identity persisted with pending requests for correctly scoped recovery. */
   getQueueName?(): string;
+  /** Jobs another consumer currently holds. Used by a boot-time drain check; absent means unprobeable. */
+  countActive?(): Promise<number>;
+  /** Consumers currently connected to this queue. Same purpose, and equally optional. */
+  countWorkers?(): Promise<number>;
   signal(runId: string, name: string, payload?: unknown): Promise<void>;
   status(runId: string): Promise<RunStatus>;
 }
@@ -231,6 +235,24 @@ export class BullMqEngine<TRequest = unknown> implements WorkflowEngine<TRequest
     return this.queue.name;
   }
 
+  /**
+   * Jobs that some consumer is holding right now. A boot-time drain check reads this: an `active`
+   * job means another worker (possibly an older build) is executing, or a dead one still holds the
+   * lock until it expires.
+   */
+  async countActive(): Promise<number> {
+    return this.queue.getActiveCount();
+  }
+
+  /**
+   * Consumers currently connected to this queue. `getWorkers` reads the Redis client list, so a
+   * killed worker disappears with its socket; a worker that is merely idle is still counted, which is
+   * what makes "drain the old generation first" checkable.
+   */
+  async countWorkers(): Promise<number> {
+    return this.queue.getWorkersCount();
+  }
+
   async start(options: WorkflowStartOptions<TRequest>): Promise<void> {
     await this.queue.add(
       'run',
@@ -299,6 +321,14 @@ export interface WorkerOptions {
   queueName?: string;
   concurrency?: number;
   /**
+   * BullMQ's job-lock and stall-detection timings, in milliseconds. Exposed so an operator — and the
+   * crash-recovery test — can shorten the window in which a dead worker's job is still locked. The
+   * defaults are BullMQ's own (30s each); `stalledInterval` must not be below `lockDuration`.
+   */
+  lockDuration?: number;
+  stalledInterval?: number;
+  maxStalledCount?: number;
+  /**
    * Always on. A worker that cannot stop hammering a broken job is the failure R3 describes, so the
    * breaker is not optional — only its threshold and its trip handler are.
    */
@@ -359,6 +389,9 @@ export function createWorker<TRequest = unknown>(
     {
       connection: redisConnection(redisUrl),
       ...(options.concurrency === undefined ? {} : { concurrency: options.concurrency }),
+      ...(options.lockDuration === undefined ? {} : { lockDuration: options.lockDuration }),
+      ...(options.stalledInterval === undefined ? {} : { stalledInterval: options.stalledInterval }),
+      ...(options.maxStalledCount === undefined ? {} : { maxStalledCount: options.maxStalledCount }),
     },
   );
 
