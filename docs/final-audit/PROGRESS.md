@@ -408,3 +408,84 @@ Next: (1) capture verification completion and skipped suites; (2) reproduce and 
 - Two robustness fixes were needed during the foreground rerun. (1) The postgres similarity fixture failed once with `expected undefined to be defined`: its one-hot vector with a tiny perturbation is a near-duplicate of vectors earlier runs left behind, and an approximate top-10 can crowd the new row out. It now uses a fresh random 1536-dim direction; the full memory suite passed 125/125. (2) `pnpm lint` failed on the concurrent review's untracked live-run `.mjs` harness and generated run workspaces; `eslint.config.js` now excludes `.audit-*/**` and `.audit-*.mjs`, the same treatment already given to `benchmark/.out/**` and benchmark task material. Lint then exited 0.
 - This is the complete test evidence for the current tree. The single-command gate remains memory-bound on this host, so the 27 suites are evidenced as one foreground matrix plus three foreground benchmark chunks. A consolidated, checked-in record of the commands and results is in `docs/final-audit/VERIFICATION-2026-11-01.md`. The audit verdict remains NOT READY for the deployment-scope reasons above.
 - **Completion criterion agreed with the user on 2026-11-01:** the owner-token change, its full 27-package green test matrix and the verified live-run evidence are the deliverable. The deployment-readiness gaps (external fencing, stalled-claim recovery, mixed-version rollout, committed-tree demo, benchmark comparison) remain open by agreement and are not part of this goal.
+
+## 2026-11-01 — FA-048/FA-049 verified, committed, rehearsed from the commit
+
+- Continued the interrupted work at base `f09d3a2` and preserved every uncommitted change: no reset, no
+  clean, no force-push, no sibling checkout touched. One local commit exists — `8daf142`
+  (`fix: harden effect ownership and recovery safeguards`, 52 files, +2254/−131) — and **nothing was
+  pushed, deployed or published**. That commit was created at 21:47:57 by a second session working the
+  same handoff in this checkout while this reviewer was running the per-package matrix; `git status` was
+  clean afterwards and its tree is byte-identical to the tree that produced the results below (verified
+  by `git diff` being empty before every subsequent step). This reviewer did not create a second commit;
+  the documentation updates in this entry are left uncommitted, as the plan orders commit → demo → docs.
+- Review of the diff: no half-applied edit, no duplicated documentation block, no conflict marker and no
+  added `describe.skip`/`it.skip`. One real wart was found and fixed: `apps/api/src/app.test.ts:185` had
+  a mojibake apostrophe (`gateâ€™s`) from the earlier edit, restored to `gate’s`; the only remaining diff
+  in that file is the recovery-route coverage. A pre-existing mojibake in `scripts/smoke-handlers.mjs:3`
+  (`API â†’ queue`) was left alone — that file is untouched by this work and the plan scopes repairs to
+  the diff.
+- Windows 11 / Node 24.15.0 / pnpm 12.6.0, `NODE_ENV=test`, `NODE_OPTIONS=--max-old-space-size=768` for
+  Vitest (ESLint ran with the default heap), isolated PostgreSQL `audit_recovery_20261031_v2` on 55432
+  and Redis on 56379, `BUILDASAAS_INTEGRATION_TESTS=1`, one package at a time with
+  `--maxWorkers=1 --minWorkers=1`. The host had ~0.6 GB free RAM for most of the run.
+- Targeted, and each **fails before its fix** as required: memory `governor.test.ts`,
+  `knowledge-scope.integration.test.ts`, `effect-ledger.integration.test.ts`, `run-store.test.ts`,
+  `recovery.integration.test.ts` — 52 passed (19 + 33), exit 0. With `MemoryGovernor.maintain()` reverted to the
+  pre-FA-045 whole-row `saveItem`, the two interleave regressions failed
+  (`expected +0 to be close to 0.6`, in-memory and PostgreSQL, 2 failed / 22 passed, exit 1); restored,
+  green. Worker `drain.test.ts` + `drain.integration.test.ts` — 13 passed, exit 0; with the FA-049 refusal
+  neutralised, 7 failed (including all 3 real PostgreSQL+Redis cases) / 6 passed, exit 1; restored, green.
+  API `app.test.ts` — 24 passed, then 29 for the whole package, exit 0.
+- Full gates, all exit 0: `corepack pnpm exec turbo run build typecheck --force --concurrency=1`
+  **54/54 tasks, 0 cached**, 1m20s; `corepack pnpm lint`; `node scripts/verify-docs.mjs` (OK);
+  `git diff --check`. Per-package matrix (`vitest run --maxWorkers=1 --minWorkers=1`, services where
+  gated) **27/27 packages exit 0 — 1,573 passed / 26 skipped**: agent-runtime 89, api 29, approvals 13,
+  architecture 9, benchmark 313 (+8 skipped, 718.2 s), concepts 17, contracts 11, control-ui 21,
+  deployment 104 (+3), evaluation 13, growth 6, implementation 8, memory 141, model-gateway 128,
+  observability 26, operations 29, orchestrator 41, pipeline 5, policy 23, research 60, runtime 197 (+3),
+  sandbox 39 (+5), shared-types 2, spec 11, verification 7, worker 216, workflow 15 (+7).
+- The 26 skipped tests were then removed, not left as skips: `packages/workflow` re-ran with
+  `REDIS_INTEGRATION=1` and passed **22/22** (the 5 `redis.integration.test.ts` and 2
+  `breaker.integration.test.ts` cases; the matrix had set `REDIS_URL` but not that suite's own variable),
+  and the 11 Docker-gated cases passed in the three manual runs above plus the acceptance image's 8/8.
+- `node scripts/verify-db.mjs` exited 0: **27 gated suites across 7 packages, 24 RAN, 3 named GATED OFF**
+  (two need `SANDBOX_DOCKER=1`, one needs `DEPLOYMENT_DOCKER=1`) — the new `recovery.integration.test.ts`
+  (8) and `drain.integration.test.ts` (3) RAN. Those three were then run manually and passed:
+  `SANDBOX_DOCKER=1` sandbox `docker.integration.test.ts` 5 passed / 1 gate marker skipped, `SANDBOX_DOCKER=1`
+  runtime `agent-path-sandbox.integration.test.ts` 3 passed, `DEPLOYMENT_DOCKER=1` deployment
+  `docker-compose.integration.test.ts` 3 passed. `LIVE_ACCEPTANCE_DOCKER=1` benchmark
+  `acceptance-image.integration.test.ts` passed **8/8** (85.15 s); the first attempt exited 1 on one case
+  with `sandbox timed out and Docker cleanup did not finish` while the host had 217 MB free and a stray
+  compose container from the deployment suite was still up — after removing that container the retry
+  passed, so this is recorded as host load, not a repository defect. `corepack pnpm verify:live` exited 0
+  with 9 checks against the injected fake model and no network request.
+- Local commit → rehearsal: `git archive 8daf142` extracted to
+  `C:\Users\abort\AppData\Local\Temp\ba-demo\tree` (the commit, never the dirty tree),
+  `corepack pnpm install --frozen-lockfile --offline` exit 0 in 6.5 s, then
+  `turbo run build typecheck --force --concurrency=1` exit 0 **54/54, 0 cached**. On a fresh database
+  `audit_demo_20261101_fake` and a fresh Redis (`buildasaas-demo-redis-20261101`, 56395, both removed
+  afterwards): `node scripts/serve.mjs --smoke` exited 0 — run `run-5f01ece1-6196-47b3-b2bf-890431d8f270`
+  `succeeded`, 3 events, the worker logging `drain check passed on 'buildasaas-workflow' at epoch
+  0019_effect_claim_owner (previously 'unrecorded')`. Then a **fake-model** run through the same real API
+  → BullMQ queue → real worker, with the stage calling the real `DefaultModelGateway` + `OpenAiAdapter`
+  through an injected deterministic transport: `run-fe1fe7a1-9674-4e52-839e-7dd5c7d8a047` `succeeded`,
+  6 events, 3 `model.usage`, one applied `stage_effect` row carrying an `owner_token`, event chain valid.
+  **No provider was called.** Evidence: `docs/final-audit/evidence/demo-2026-11-01-fake-model/`.
+- Offline benchmark comparison on the committed tree: `node benchmark/dist/cli.js self-test` exit 0,
+  **54 checks**; `run --split test --config A|B|C --executor synthetic --confirm-test` exit 0 (144 runs
+  each) and `compare` A→B, B→C, A→C exit 0. `taskSuccess` A 0.431, B 0.604, C 0.931; A→C +50.0 pp
+  (bootstrap 95% [+39.6, +60.4], ratio 2.16, sign test p = 0.0000), B→C +32.6 pp, A→B +17.4 pp. A re-run
+  of configuration A produced a byte-identical results file. The synthetic executor is the harness's
+  modelled stand-in ("a modelled result, not a scored one"), so this measures the harness and its
+  statistics, **not a model**. A live A/B/C comparison needs `LIVE_MODEL=1`, keys and an approved
+  per-route spend cap; none was approved, so none was run. Evidence:
+  `docs/final-audit/evidence/benchmark-2026-11-01-offline/`.
+- Verdict: **NOT READY**, unchanged in kind and now backed by the evidence above. The work proves the
+  new recovery and drain paths and the running system on the committed tree; it does not provide external
+  fencing or exactly-once effects, does not make old and new workers safe to run together, does not
+  recover an effect whose outcome is unknown, and has no live-model comparison or live-run evidence in
+  this session.
+- Residual environment risk: this host ran with ~0.6 GB free RAM and a second session active in the same
+  checkout; a single-process 27-package gate remains memory-bound, and one Docker-gated suite timed out
+  once under that pressure before passing on retry.
