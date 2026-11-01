@@ -53,7 +53,9 @@ export class InMemoryEffectLedger implements EffectLedger {
 
   complete(key: EffectKey, detail: string): Promise<void> {
     const id = effectKeyString(key);
-    if (this.rows.get(id)?.applied === true) {
+    const existing = this.rows.get(id);
+    if (existing === undefined) return Promise.reject(new Error('cannot complete effect: claim is missing'));
+    if (existing.applied) {
       // First completion wins; a stale attempt cannot overwrite a completed effect.
       return Promise.resolve();
     }

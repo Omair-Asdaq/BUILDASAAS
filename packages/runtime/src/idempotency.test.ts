@@ -32,6 +32,13 @@ describe('stage idempotency', () => {
     return { executor, sink };
   }
 
+  it('does not create an applied effect by completing a missing in-memory claim', async () => {
+    const ledger = new InMemoryEffectLedger();
+    const key = { runId: 'missing-run', stageKey: 'build', effectKey: 'build' };
+    await expect(ledger.complete(key, 'unrecorded')).rejects.toThrow(/claim is missing/);
+    expect(await ledger.claim(key, 'first legitimate claim')).toBe('claimed');
+  });
+
   it('does not execute a new stage on redelivery after the run is terminal', async () => {
     let invocations = 0;
     const runs = new InMemoryRunStore();

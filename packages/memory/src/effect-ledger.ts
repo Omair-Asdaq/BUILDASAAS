@@ -46,16 +46,18 @@ export class PostgresEffectLedger {
   }
 
   /**
-   * Marks a claimed effect as applied. The `applied_at IS NULL` predicate makes this a
-   * compare-and-swap: the first completion wins and a stale attempt cannot overwrite it.
+   * Marks a claimed effect as applied. The first completion wins; a missing claim is an error,
+   * because a zero-row update cannot establish that the effect was recorded.
    */
   async complete(key: EffectKey, detail: string): Promise<void> {
-    await this.pool.query(
+    const result = await this.pool.query(
       `UPDATE stage_effect
-          SET applied_at = now(), detail = $4
-        WHERE run_id = $1 AND stage_key = $2 AND effect_key = $3 AND applied_at IS NULL`,
+          SET applied_at = COALESCE(applied_at, now()),
+              detail = CASE WHEN applied_at IS NULL THEN $4 ELSE detail END
+        WHERE run_id = $1 AND stage_key = $2 AND effect_key = $3`,
       [key.runId, key.stageKey, key.effectKey, detail],
     );
+    if (result.rowCount !== 1) throw new Error('cannot complete effect: claim is missing');
   }
 
   /**

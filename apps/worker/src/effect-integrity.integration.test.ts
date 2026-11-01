@@ -72,6 +72,26 @@ describe.skipIf(!gate.enabled)('effect integrity <-> postgres', () => {
     return rows.rows[0];
   }
 
+  it('does not report success if the claimed effect row disappears before completion', async () => {
+    const log = new PostgresEventLog(pool);
+    const effects = new PostgresEffectLedger(pool);
+    const runId = `run-missing-claim-${Date.now()}`;
+    await new PostgresRunStore(pool).request({ runId, kind: 'build', actor: 'effect-integrity' });
+    const key = { runId, stageKey: 'charge', effectKey: 'charge' };
+    const executor = assemble(log, effects, { charge: { run: async () => {
+      // Simulate an unsafe concurrent release after the body has begun.
+      await effects.release(key);
+      return { detail: 'fake effect completed' };
+    } } });
+    const result = await executor.execute(request(runId));
+    expect(result.status).toBe('unresolved');
+    expect((await new PostgresRunStore(pool).get(runId))?.status).toBe('unresolved');
+    const types = (await log.readByRun(runId)).map((event) => event.type);
+    expect(types).toContain('stage.unresolved');
+    expect(types).not.toContain('stage.succeeded');
+    expect(await appliedRow(runId)).toBeUndefined();
+  });
+
   it('applies the effect once when the same work is delivered twice and nothing fails', async () => {
     const log = new PostgresEventLog(pool);
     const effects = new PostgresEffectLedger(pool);

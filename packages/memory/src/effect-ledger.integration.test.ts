@@ -36,6 +36,16 @@ describeDb('effect ledger <-> postgres integration', () => {
     expect(await ledger.claim(key, 'sandbox_exec')).toBe('claimed');
     await ledger.complete(key, 'applied');
     expect(await ledger.claim(key, 'sandbox_exec')).toBe('already-applied');
+    await ledger.complete(key, 'must not overwrite');
+    const result = await pool.query<{ detail: string }>('SELECT detail FROM stage_effect WHERE run_id = $1', [key.runId]);
+    expect(result.rows[0]?.detail).toBe('applied');
+  });
+
+  it('refuses completion after a claim was released', async () => {
+    const key = { runId: `${RUN}-missing`, stageKey: 'build', effectKey: 'build' };
+    expect(await ledger.claim(key, 'sandbox_exec')).toBe('claimed');
+    await ledger.release(key);
+    await expect(ledger.complete(key, 'unrecorded')).rejects.toThrow(/claim is missing/);
   });
 
   it('reports an incomplete claim as stalled rather than re-applying it', async () => {
