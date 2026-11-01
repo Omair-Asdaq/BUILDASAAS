@@ -4,10 +4,10 @@
  *
  * The ledger is **claim-based**: `claim` is the single serialization point, and a second delivery
  * of the same effect loses the race and is reported as a replay rather than running the body again.
- * It is deliberately **at-most-once**: a crash between claiming and completing leaves a `stalled`
- * claim, which the executor refuses to re-apply and records as a failure rather than duplicating the
- * effect. Reconciling a stalled claim (deciding whether the effect happened) is out of scope here
- * and is named in `docs/SYSTEM-RISKS.md`.
+ * A crash between claiming and completing leaves a `stalled` claim. The executor refuses to
+ * re-apply it, reports the attempt unresolved and defers a terminal run verdict because the owner
+ * may still be active. The claim does not prove whether an external effect occurred, and it does not
+ * fence a stale worker. Reconciling a stalled claim is out of scope here; see `docs/SYSTEM-RISKS.md`.
  */
 export interface EffectKey {
   runId: string;

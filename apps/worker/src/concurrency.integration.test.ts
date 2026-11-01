@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process';
+
 import { PostgresEffectLedger, PostgresEventLog, PostgresRunStore, createPool, runMigrations } from '@buildasaas/memory';
 import { Tracer } from '@buildasaas/observability';
 import { PolicyEngine } from '@buildasaas/policy';
@@ -148,6 +150,64 @@ describe.skipIf(!gate.enabled)('concurrency <-> postgres + redis', () => {
     // The invariant that holds: the effect body runs exactly once.
     expect(invocations).toBe(1);
   });
+
+  it('keeps an interrupted process claim unresolved on redelivery', async () => {
+    const runId = `run-process-crash-${Date.now()}`;
+    const runs = new PostgresRunStore(pool);
+    await runs.request({ runId, kind: 'build', actor: 'concurrency-audit' });
+    const script = `
+      import { createPool, PostgresEffectLedger, PostgresEventLog, PostgresRunStore } from '@buildasaas/memory';
+      import { PolicyEngine } from '@buildasaas/policy';
+      import { Tracer } from '@buildasaas/observability';
+      import { NO_PROVENANCE, RunExecutor } from '@buildasaas/runtime';
+      const pool = createPool(process.env.DATABASE_URL);
+      const executor = new RunExecutor({ tracer: new Tracer(), policy: new PolicyEngine({ allowedActions: ['read'] }),
+        eventLog: new PostgresEventLog(pool), effects: new PostgresEffectLedger(pool), runs: new PostgresRunStore(pool),
+        handlers: { charge: { run: () => { process.stdout.write('FIXTURE_BODY_ENTERED\\n');
+          return new Promise(() => { setInterval(() => {}, 1000); }); } } }, resolveProvenance: NO_PROVENANCE });
+      await executor.execute({ runId: process.env.AUDIT_RUN_ID, actor: 'concurrency-audit', kind: 'build',
+        stages: [{ key: 'charge', action: 'read', resource: 'billing' }] });
+    `;
+    const child = spawn(process.execPath, ['--input-type=module', '-e', script], {
+      cwd: process.cwd(),
+      env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, DATABASE_URL: databaseUrl, AUDIT_RUN_ID: runId },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const exited = new Promise<void>((resolve) => {
+      child.once('exit', () => resolve());
+      child.once('error', () => resolve());
+    });
+    const entered = new Promise<void>((resolve, reject) => {
+      let output = '';
+      const timeout = setTimeout(() => reject(new Error('fixture process did not enter the claimed effect')), 10_000);
+      child.stdout.on('data', (chunk: Buffer) => {
+        output += chunk.toString('utf8');
+        if (output.includes('FIXTURE_BODY_ENTERED')) { clearTimeout(timeout); resolve(); }
+      });
+      child.once('error', (error) => { clearTimeout(timeout); reject(error); });
+      child.once('exit', (code) => { clearTimeout(timeout); reject(new Error(`fixture process exited before entry (${String(code)})`)); });
+    });
+    try {
+      await entered;
+      expect(child.kill()).toBe(true);
+      await exited;
+      let repeated = 0;
+      const redelivery = await assemble(new PostgresEffectLedger(pool), { run: () => {
+        repeated++;
+        return Promise.resolve({ detail: 'unexpected replay' });
+      } }).execute(request(runId));
+      expect({ status: redelivery.status, stage: redelivery.stages[0]?.status, repeated })
+        .toEqual({ status: 'unresolved', stage: 'unresolved', repeated: 0 });
+      expect((await runs.get(runId))?.status).toBe('running');
+      const events = await new PostgresEventLog(pool).readByRun(runId);
+      expect(events.map((event) => event.type)).toContain('stage.effect_stalled');
+      expect(events.map((event) => event.type)).toContain('run.deferred');
+      expect(events.map((event) => event.type)).not.toContain('run.finished');
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+      await exited;
+    }
+  }, 30_000);
 
   it('keeps an unsafe effect claim despite a caller claiming retry safety', async () => {
     const runId = `run-retry-claim-${Date.now()}`;
