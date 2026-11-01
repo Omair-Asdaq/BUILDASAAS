@@ -273,6 +273,28 @@ export class DeploymentService {
     );
     record = await this.transition(request, record, 'deploying', null);
 
+    // The earlier decision preceded asynchronous preflight and record writes. Refresh the trusted
+    // inputs, then check policy immediately before the provider effect; a refusal is not a provider error.
+    const latestApproval = await this.approvalFor(request, operation);
+    const latestEnvironments = await this.authorizedEnvironments(request);
+    const latestTrust = await this.substantiateTrust(request);
+    if (!latestEnvironments.includes(request.target.environment)) {
+      record = await this.transition(request, record, 'rejected', 'deployment authority no longer permits this environment');
+      return { record, requestedOperation: operation };
+    }
+    let finalDecision: ReturnType<Authorizer['authorize']>;
+    try {
+      finalDecision = this.deps.policy.authorize(authorizeRequestOf(request, operation, latestTrust, latestApproval.approved));
+    } catch {
+      record = await this.transition(request, record, 'rejected', 'deployment policy check failed before submission');
+      return { record, requestedOperation: operation };
+    }
+    if (finalDecision.result !== 'allow') {
+      record = await this.transition(request, record, finalDecision.result === 'deny' ? 'rejected' : 'blocked',
+        `before submission: ${finalDecision.reason}`);
+      return { record, requestedOperation: operation };
+    }
+
     let providerDeploymentId: string;
     try {
       const submitted = await this.submit(request, operation, record.deploymentId);

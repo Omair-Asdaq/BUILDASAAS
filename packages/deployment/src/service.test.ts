@@ -195,6 +195,105 @@ describe('a deployment that works', () => {
     expect(provider.calls().deploy[0]?.target.projectId).toBe('proj-1');
   });
 
+  it('does not invoke the provider when a kill switch activates before submission', async () => {
+    let stopped = false;
+    const provider = new SimulatedDeploymentProvider();
+    const events = new InMemoryEventSink();
+    const service = new DeploymentService({
+      provider,
+      policy: new PolicyEngine({ allowedActions: ['deploy'], liveKillSwitches: () => stopped
+        ? [{ scope: 'global', scopeRef: null, enabled: true, reason: 'fixture switch' }] : [] }),
+      store: new InMemoryDeploymentStore(),
+      events: { append: (input) => { if (input.type === 'deployment.deploying') stopped = true; return events.append(input); } },
+      environments: () => Promise.resolve(['staging']), resolveProvenance: () => Promise.resolve('trusted'),
+      approvals: () => Promise.resolve({ approved: true, by: 'ops' }),
+    });
+    const result = await service.deploy(request());
+    expect(result.record.state).toBe('rejected');
+    expect(provider.calls().deploy).toHaveLength(0);
+    expect(result.record.reason).toMatch(/fixture switch/);
+  });
+
+  it('does not invoke a rollback provider when a kill switch activates before submission', async () => {
+    let stopped = false;
+    const provider = new SimulatedDeploymentProvider();
+    const events = new InMemoryEventSink();
+    const service = new DeploymentService({
+      provider,
+      policy: new PolicyEngine({ allowedActions: ['rollback'], liveKillSwitches: () => stopped
+        ? [{ scope: 'global', scopeRef: null, enabled: true, reason: 'fixture switch' }] : [] }),
+      store: new InMemoryDeploymentStore(),
+      events: { append: (input) => { if (input.type === 'deployment.deploying') stopped = true; return events.append(input); } },
+      environments: () => Promise.resolve(['staging']), resolveProvenance: () => Promise.resolve('trusted'),
+      approvals: () => Promise.resolve({ approved: true, by: 'ops' }),
+    });
+    const result = await service.rollback(rollbackRequest());
+    expect(result.record.state).toBe('rejected');
+    expect(provider.calls().rollback).toHaveLength(0);
+    expect(provider.calls().deploy).toHaveLength(0);
+  });
+
+  it('does not invoke the provider when approval is revoked before submission', async () => {
+    let checks = 0;
+    const provider = new SimulatedDeploymentProvider();
+    const service = new DeploymentService({
+      provider, policy: new PolicyEngine({ allowedActions: ['deploy'], breakers: { humanOnly: true } }),
+      store: new InMemoryDeploymentStore(), events: new InMemoryEventSink(),
+      environments: () => Promise.resolve(['staging']), resolveProvenance: () => Promise.resolve('trusted'),
+      approvals: () => { checks++; return Promise.resolve({ approved: checks === 1, by: checks === 1 ? 'ops' : null }); },
+    });
+    const result = await service.deploy(request());
+    expect(result.record.state).toBe('blocked');
+    expect(provider.calls().deploy).toHaveLength(0);
+  });
+
+  it('does not invoke the provider when environment authority is revoked before submission', async () => {
+    let checks = 0;
+    const provider = new SimulatedDeploymentProvider();
+    const service = new DeploymentService({
+      provider, policy: new PolicyEngine({ allowedActions: ['deploy'] }),
+      store: new InMemoryDeploymentStore(), events: new InMemoryEventSink(),
+      environments: () => { checks++; return Promise.resolve(checks === 1 ? ['staging'] : []); },
+      resolveProvenance: () => Promise.resolve('trusted'), approvals: () => Promise.resolve({ approved: true, by: 'ops' }),
+    });
+    const result = await service.deploy(request());
+    expect(result.record.state).toBe('rejected');
+    expect(result.record.reason).toMatch(/authority no longer permits/);
+    expect(provider.calls().deploy).toHaveLength(0);
+  });
+
+  it('does not invoke the provider when trust is revoked before submission', async () => {
+    let checks = 0;
+    const provider = new SimulatedDeploymentProvider();
+    const service = new DeploymentService({
+      provider, policy: new PolicyEngine({ allowedActions: ['deploy'] }),
+      store: new InMemoryDeploymentStore(), events: new InMemoryEventSink(),
+      environments: () => Promise.resolve(['staging']),
+      resolveProvenance: () => { checks++; return Promise.resolve(checks === 1 ? 'trusted' : 'untrusted'); },
+      approvals: () => Promise.resolve({ approved: true, by: 'ops' }),
+    });
+    const result = await service.deploy(request());
+    expect(result.record.state).toBe('rejected');
+    expect(result.record.reason).toMatch(/untrusted/);
+    expect(provider.calls().deploy).toHaveLength(0);
+  });
+
+  it('fails closed if the final policy check throws', async () => {
+    let checks = 0;
+    const allow = new PolicyEngine({ allowedActions: ['deploy'] });
+    const provider = new SimulatedDeploymentProvider();
+    const service = new DeploymentService({
+      provider, policy: { authorize: (input) => { checks++; if (checks > 1) throw new Error('sensitive fixture error'); return allow.authorize(input); } },
+      store: new InMemoryDeploymentStore(), events: new InMemoryEventSink(),
+      environments: () => Promise.resolve(['staging']), resolveProvenance: () => Promise.resolve('trusted'),
+      approvals: () => Promise.resolve({ approved: true, by: 'ops' }),
+    });
+    const result = await service.deploy(request());
+    expect(result.record.state).toBe('rejected');
+    expect(result.record.reason).toBe('deployment policy check failed before submission');
+    expect(provider.calls().deploy).toHaveLength(0);
+  });
+
   it('deploys, verifies against the environment, and records every step', async () => {
     reset();
     const { service, events, provider } = build();

@@ -116,6 +116,26 @@ describe.skipIf(databaseUrl === '')('deployment <-> postgres integration', () =>
     expect(provider.calls().deploy).toHaveLength(0);
   });
 
+  it('persists rejection when policy stops a deployment before provider submission', async () => {
+    let stopped = false;
+    const provider = new SimulatedDeploymentProvider();
+    const events = new InMemoryEventSink();
+    const service = new DeploymentService({
+      provider, policy: new PolicyEngine({ allowedActions: ['deploy'], liveKillSwitches: () => stopped
+        ? [{ scope: 'global', scopeRef: null, enabled: true, reason: 'fixture switch' }] : [] }),
+      store, events: { append: (input) => { if (input.type === 'deployment.deploying') stopped = true; return events.append(input); } },
+      environments: () => Promise.resolve(['production']), resolveProvenance: () => Promise.resolve('trusted'),
+      approvals: () => Promise.resolve({ approved: true, by: 'ops' }),
+    });
+    const input = request();
+    input.release.releaseId = `${PROJECT}-policy-switch`;
+    const { record } = await service.deploy(input);
+    expect(record.state).toBe('rejected');
+    expect((await store.findByKey({ ...input.target, releaseId: input.release.releaseId, digest: input.release.digest }))?.state)
+      .toBe('rejected');
+    expect(provider.calls().deploy).toHaveLength(0);
+  });
+
   /** An in-flight record written straight to the store, for the sweeps and the index. */
   function pendingRecord(
     suffix: string,
