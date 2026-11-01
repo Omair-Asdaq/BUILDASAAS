@@ -931,6 +931,92 @@ describe('a build scope drafted from the research (Phase 4)', () => {
   });
 });
 
+describe('a provider that fails during research', () => {
+  /** The stage itself reads, and every provider attempt is a separately authorized model call. */
+  const researchPolicy = new PolicyEngine({
+    allowedActions: ['read', 'web_fetch', 'model_call'],
+  });
+
+  /**
+   * The **real** gateway over a faked transport, so each failure travels the gateway's own
+   * classification (retry / no retry) before the research stage ever sees it. No network request is
+   * made: the transport is a function in this file.
+   */
+  function gatewayWith(
+    transport: () => Promise<Response>,
+    maxAttempts = 3,
+  ): DefaultModelGateway {
+    return new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'fixture', transport }) },
+      routes: { M: [{ provider: 'openai', model: 'fixture' }] },
+      retry: { maxAttempts, baseDelayMs: 0 },
+    });
+  }
+
+  function executorWith(model: ExtractionModel): RunExecutor {
+    const handlers = createResearchHandlers(
+      { maxSources: 12 },
+      { fetcher: fetcher(), model, policy: researchPolicy },
+    );
+    return new RunExecutor({
+      tracer: new Tracer(),
+      policy: researchPolicy,
+      eventLog: new InMemoryEventSink(),
+      effects: new InMemoryEffectLedger(),
+      runs: new InMemoryRunStore(),
+      handlers,
+      resolveProvenance: NO_PROVENANCE,
+    });
+  }
+
+  it('fails the stage when every attempt of a 5xx provider fails, and never reports an empty market', async () => {
+    let attempts = 0;
+    const gateway = gatewayWith(() => {
+      attempts += 1;
+      return Promise.resolve(
+        new Response(JSON.stringify({ error: { message: 'upstream unavailable' } }), { status: 503 }),
+      );
+    });
+
+    const result = await executorWith(gateway).execute({
+      runId: 'research-provider-5xx',
+      actor: 'operator',
+      kind: 'research',
+      stages: [{ key: 'normalize', action: 'read', resource: 'model:extractor', params }],
+    });
+
+    // Two documents, three classified attempts each: the gateway's bounded retry, not a stage loop.
+    expect(attempts).toBe(6);
+    expect(result.status).toBe('failed');
+    expect(result.stages[0]?.status).toBe('failed');
+    expect(result.stages[0]?.detail).toMatch(/extraction failed for every source/);
+    expect(result.stages[0]?.detail).toMatch(/upstream unavailable/);
+  }, 30_000);
+
+  it('does not retry a timed-out research call, and reports the timeout rather than no findings', async () => {
+    let attempts = 0;
+    const gateway = gatewayWith(() => {
+      attempts += 1;
+      return Promise.reject(
+        new DOMException('The operation was aborted due to timeout', 'TimeoutError'),
+      );
+    });
+
+    const result = await executorWith(gateway).execute({
+      runId: 'research-provider-timeout',
+      actor: 'operator',
+      kind: 'research',
+      stages: [{ key: 'normalize', action: 'read', resource: 'model:extractor', params }],
+    });
+
+    // One attempt per document: a timeout is a failed step, not a flake to retry.
+    expect(attempts).toBe(2);
+    expect(result.status).toBe('failed');
+    expect(result.stages[0]?.detail).toMatch(/aborted due to timeout/);
+    expect(result.stages[0]?.detail).not.toMatch(/no complaints/i);
+  }, 30_000);
+});
+
 describe('research parameters', () => {
   it('refuses a request it cannot run, naming what is wrong', () => {
     expect(() => parseResearchParams({ ...params, goal: ' ' }, 12)).toThrow(/params\.goal/);

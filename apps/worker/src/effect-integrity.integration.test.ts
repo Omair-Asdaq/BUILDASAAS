@@ -9,6 +9,8 @@ import { buildProcessor } from './index.js';
 import { integrationGate } from './integration.js';
 
 const databaseUrl = process.env.DATABASE_URL ?? '';
+/** The pool this package is given by `@buildasaas/memory`; `pg` is not a dependency of this app. */
+type Pool = ReturnType<typeof createPool>;
 
 /** Real Postgres. The real ledger, the real event log; only the failure is injected. */
 const gate = integrationGate(['DATABASE_URL']);
@@ -142,6 +144,175 @@ describe.skipIf(!gate.enabled)('effect integrity <-> postgres', () => {
     expect(invocations).toBe(1);
     expect((await appliedRow(runId))?.applied).toBe(true);
   });
+
+  /**
+   * A pool proxy whose queries and checkouts fail once `engage()` is called: an **injected** database
+   * outage (the server answers `ECONNREFUSED` in reality; here the client refuses before it reaches
+   * the server), not a stopped container. With `match`, only the statements naming that SQL fail, so a
+   * single write can be lost while the rest of the database still answers.
+   */
+  function outagePool(
+    inner: Pool,
+    match?: RegExp,
+  ): { pool: Pool; engage: () => void; heal: () => void; refused: () => number } {
+    let down = false;
+    let refused = 0;
+    const refuses = (prop: string | symbol, sql: unknown): boolean => {
+      if (!down) {
+        return false;
+      }
+      return match === undefined ? prop === 'query' || prop === 'connect' : prop === 'query' && match.test(String(sql));
+    };
+    const pool = new Proxy(inner, {
+      get(target, prop) {
+        const value: unknown = Reflect.get(target, prop, target);
+        if ((prop === 'query' || prop === 'connect') && typeof value === 'function') {
+          return (first?: unknown, ...rest: unknown[]) => {
+            if (refuses(prop, first)) {
+              refused += 1;
+              return Promise.reject(
+                new Error('connect ECONNREFUSED 127.0.0.1:55432 (injected database outage)'),
+              );
+            }
+            return (value as (a?: unknown, ...more: unknown[]) => Promise<unknown>).call(target, first, ...rest);
+          };
+        }
+        return typeof value === 'function' ? (value as () => unknown).bind(target) : value;
+      },
+    });
+    return {
+      pool,
+      engage: () => {
+        down = true;
+      },
+      heal: () => {
+        down = false;
+      },
+      refused: () => refused,
+    };
+  }
+
+  /** Every store the executor uses, all built over one (possibly failing) pool. */
+  function storesOver(pool: Pool): {
+    log: PostgresEventLog;
+    effects: PostgresEffectLedger;
+    runs: PostgresRunStore;
+  } {
+    return {
+      log: new PostgresEventLog(pool),
+      effects: new PostgresEffectLedger(pool),
+      runs: new PostgresRunStore(pool),
+    };
+  }
+
+  function executorOver(
+    stores: { log: PostgresEventLog; effects: PostgresEffectLedger; runs: PostgresRunStore },
+    body: StageHandler['run'],
+  ): RunExecutor {
+    return new RunExecutor({
+      tracer: new Tracer(),
+      policy: new PolicyEngine({ allowedActions: ['read'] }),
+      eventLog: stores.log,
+      effects: stores.effects,
+      runs: stores.runs,
+      handlers: { charge: { run: body } },
+      resolveProvenance: NO_PROVENANCE,
+    });
+  }
+
+  /**
+   * Row "PostgreSQL outage": the database stops answering while the stage body is running. The effect
+   * has been applied in memory and its completion cannot be written, so nothing may claim success:
+   * the run keeps no terminal verdict, the claim stays unapplied, and the recovery worklist — not a
+   * silent retry — is what surfaces it afterwards.
+   */
+  it('keeps no terminal verdict and fabricates no completion when the database fails mid-stage', async () => {
+    const outage = outagePool(pool);
+    const stores = storesOver(outage.pool);
+    const runId = `run-outage-${Date.now()}`;
+    await stores.runs.request({ runId, kind: 'build', actor: 'effect-integrity' });
+    let invocations = 0;
+    const executor = executorOver(stores, () => {
+      invocations += 1;
+      // The effect has happened; the database goes away before its completion can be recorded.
+      outage.engage();
+      return Promise.resolve({ detail: 'fake effect applied' });
+    });
+
+    await expect(executor.execute(request(runId))).rejects.toThrow(/injected database outage/);
+    outage.heal();
+
+    expect(invocations).toBe(1);
+    expect(outage.refused()).toBeGreaterThan(0);
+
+    const record = await stores.runs.get(runId);
+    // Not `succeeded`, not `failed`, not `unresolved`: no verdict was ever written.
+    expect(record?.status).toBe('running');
+    expect(record?.finishedAt).toBeNull();
+    // Only the events written before the outage exist: no stage completion was invented.
+    expect((await stores.log.readByRun(runId)).map((event) => event.type)).toEqual(['run.started']);
+    expect((await appliedRow(runId))?.applied).toBe(false);
+
+    // The worklist an operator reads: the run is unfinished and its claim is stalled.
+    expect((await stores.runs.listUnfinished(0)).some((run) => run.runId === runId)).toBe(true);
+    expect(await stores.runs.countUnappliedEffects(runId)).toBe(1);
+
+    // A redelivery does not re-apply the effect and does not close the run.
+    await executor.execute(request(runId), { attempt: 1 });
+    expect(invocations).toBe(1);
+    const afterRedelivery = (await stores.log.readByRun(runId)).map((event) => event.type);
+    expect(afterRedelivery).toContain('stage.effect_stalled');
+    expect(afterRedelivery).toContain('run.deferred');
+    expect(afterRedelivery).not.toContain('run.finished');
+    expect((await stores.runs.get(runId))?.status).toBe('running');
+
+    // Only an operator's attested resolution closes it, and it leaves the claim where it was.
+    const resolved = await stores.runs.resolveStalled(
+      runId,
+      {
+        status: 'unresolved',
+        reason: 'database outage mid-stage; the effect outcome is unknown',
+        evidence: { workStopped: true, reference: `OPS-outage-${runId}` },
+      },
+      (resolution) => ({ actor: 'operator', type: 'run.recovery_resolved', payload: resolution }),
+    );
+    expect(resolved).toMatchObject({ outcome: 'resolved', status: 'unresolved', stalledEffects: 1 });
+    expect((await stores.runs.get(runId))?.status).toBe('unresolved');
+    expect((await appliedRow(runId))?.applied).toBe(false);
+    expect((await stores.log.verify()).valid).toBe(true);
+  }, 30_000);
+
+  /**
+   * Row "PostgreSQL outage": the stage succeeds and only the **terminal verdict** cannot be written.
+   * The effect is applied and recorded, so the honest record is a run with no verdict — the stage's
+   * completion is durable, the run's outcome is not, and nothing may report one that was never stored.
+   */
+  it('leaves a run without a verdict when only the terminal write fails, and keeps the applied effect', async () => {
+    const outage = outagePool(pool, /UPDATE run SET status/);
+    const stores = storesOver(outage.pool);
+    const runId = `run-outage-verdict-${Date.now()}`;
+    await stores.runs.request({ runId, kind: 'build', actor: 'effect-integrity' });
+    let invocations = 0;
+    const executor = executorOver(stores, () => {
+      invocations += 1;
+      outage.engage();
+      return Promise.resolve({ detail: 'fake effect applied' });
+    });
+
+    await expect(executor.execute(request(runId))).rejects.toThrow(/injected database outage/);
+    outage.heal();
+
+    expect(invocations).toBe(1);
+    // The effect and its record survived: the completion was written before the verdict was attempted.
+    expect((await appliedRow(runId))?.applied).toBe(true);
+    const types = (await stores.log.readByRun(runId)).map((event) => event.type);
+    expect(types).toContain('stage.succeeded');
+    expect(types).not.toContain('run.finished');
+    const record = await stores.runs.get(runId);
+    expect(record?.status).toBe('running');
+    expect(record?.finishedAt).toBeNull();
+    expect((await stores.runs.listUnfinished(0)).some((run) => run.runId === runId)).toBe(true);
+  }, 30_000);
 
   /**
    * The audit's F1, now the regression test for the fix. Order inside the executor: the body runs,

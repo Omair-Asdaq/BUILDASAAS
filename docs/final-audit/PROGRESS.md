@@ -489,3 +489,73 @@ Next: (1) capture verification completion and skipped suites; (2) reproduce and 
 - Residual environment risk: this host ran with ~0.6 GB free RAM and a second session active in the same
   checkout; a single-process 27-package gate remains memory-bound, and one Docker-gated suite timed out
   once under that pressure before passing on retry.
+
+## 2026-11-01 — failure matrix executed: seven rows run, cancellation recorded as a gap
+
+- Plan: the written plan kept in the user's plans directory (failure matrix, 2026-11-01). Base: branch
+  `final-audit`, code commit `8daf142`, docs commit `b4884e3`, dirty working tree preserved. **No commit,
+  no push, no deployment**: every change below is uncommitted, for the user to commit. **No production
+  code was changed** — the eight rows were reachable at existing seams, so the deliverable is test
+  coverage plus an honest gap, not a repair. No network request, no provider call, no credential read.
+- The seam every model row uses: the **real** `DefaultModelGateway` and `OpenAiAdapter` with only the
+  transport faked, wired into the real `RunExecutor`, the real agent-path handler wiring and real
+  PostgreSQL (`PostgresRunStore`, `PostgresEffectLedger`, `PostgresEventLog`). So a 5xx travels the
+  gateway's own retry policy, a timeout its own classification, and a cap its own reservation, before the
+  executor classifies the stage. The workspace is a real directory under a temporary root, so "nothing
+  was written" is a statement about the filesystem.
+- Windows 11 / Node 24.15.0 / pnpm 12.6.0, `NODE_ENV=test`, `NODE_OPTIONS=--max-old-space-size=768`,
+  one package at a time, `--maxWorkers=1 --minWorkers=1`, isolated PostgreSQL
+  `audit_recovery_20261031_v2` on 55432 and Redis on 56379, `BUILDASAAS_INTEGRATION_TESTS=1`.
+- Commands and results, all **exit 0** (raw stdout/stderr in
+  `docs/final-audit/evidence/failure-matrix-2026-11-01/`, whose README states each row and its scope):
+  worker `node ../../node_modules/vitest/vitest.mjs run src/failure-matrix.integration.test.ts
+  --maxWorkers=1 --minWorkers=1` **9 passed**, 2.77 s; worker `src/effect-integrity.integration.test.ts`
+  **8 passed** (6 pre-existing + 2 new), 2.05 s; worker `src/research-path.test.ts` **44 passed**
+  (42 + 2), 1.98 s; and the whole worker package `run --maxWorkers=1 --minWorkers=1` **27 files / 229
+  tests passed**, 61.20 s, with both services and the opt-in set, so this package's gated suites ran
+  rather than skipped. The first, second and fourth runs were repeated as the last edit to each file
+  landed (a lint fix and a comment). Worker `tsc -p tsconfig.json --noEmit` exited 0.
+- Rows **executed**: model API failure (5xx retried three times; dropped connection retried three times;
+  both end `unresolved` with no `stage.succeeded` and the `stage_effect` claim retained — the handlers do
+  not attest retry-safety, so nothing is released for a blind retry; research path fails the stage naming
+  the provider error after 6 attempts over 2 documents instead of reporting an empty market); model
+  timeout (exactly one attempt — a timeout is a failed step, not a flake — `unresolved` on the agent path,
+  `failed` naming the timeout on the research path); malformed model output (a candidate whose second
+  file entry has no content writes **nothing at all**, including the well-formed first entry, and a
+  reviewer reply with no `accepted` field fails the run; a seeded file in the same workspace proves the
+  path is the run's own); budget exhaustion (a route whose cap is already spent refuses before the
+  adapter, zero provider calls, spend unchanged at the cap, `unresolved`; a coder route that cannot cover
+  another reply stops the path before the call, `failed`); PostgreSQL outage (a pool that refuses queries
+  mid-stage leaves the run `running` with **only** `run.started` in the timeline, an unapplied claim, the
+  run in the recovery worklist, and a redelivery reporting `stage.effect_stalled` + `run.deferred` without
+  re-running the body; an outage on the terminal write alone leaves the applied effect and
+  `stage.succeeded` durable but no `run.finished`; an operator's attested resolution is the only closure
+  and leaves the claim untouched); sandbox startup failure (a runner that throws before the command
+  starts: `unresolved`, no check reported as passed, zero commands counted as run, claim retained);
+  revision-limit exhaustion (checks fail on every attempt, the `agent_path.revision_exhausted` handoff is
+  raised with its operation text, the run ends `unresolved` with its claim retained even when the
+  handoff is acknowledged).
+- Row **blocked — cancellation**: no path exists. `canceled` is a declared status with no producer, the
+  `run` table's CHECK constraint omits it, the API has 17 routes and none cancels, no caller-supplied
+  abort reaches an executor or provider call, and the worker's signal handler stops the process rather
+  than a run. The searches, their output and the smallest safe design are in
+  `docs/final-audit/evidence/failure-matrix-2026-11-01/05-cancellation-gap.txt`. Nothing was
+  half-implemented to make the row read as covered.
+- The new assertions are not vacuous: one expectation was flipped on purpose and the suite reported the
+  real value (`expected 3 to be 1`, exit 1), then it was reverted — recorded in
+  `docs/final-audit/evidence/failure-matrix-2026-11-01/06-test-can-fail.txt`. During the run one new
+  research test initially failed for a real reason of its own: the stage was `denied` because the fixture
+  policy omitted `read`, so the transport was never reached; the fixture policy was corrected to
+  `read,web_fetch,model_call` rather than the assertion being weakened.
+- Files changed, all uncommitted: `apps/worker/src/failure-matrix.integration.test.ts` (new, 9 tests),
+  `apps/worker/src/effect-integrity.integration.test.ts` (+2 outage cases, +1 local pool type alias),
+  `apps/worker/src/research-path.test.ts` (+2 provider-failure cases), `docs/final-audit/07-KNOWN-LIMITATIONS.md`
+  (eight rows), this entry, and the evidence directory.
+- What this does not establish: the provider, daemon and database failures are **injected in the client**
+  (a transport function, a fake runner, a pool proxy), not a real outage, daemon failure or live provider;
+  the effect bodies are fixtures, so this is not external fencing and not exactly-once delivery; the
+  Docker-level sandbox failure modes still arrive as an exit code and are untested; a mid-stage outage
+  leaves the run `running` with no verdict, which an operator must resolve. Verdict remains **NOT READY**,
+  unchanged in kind: seven failure rows now have executed evidence and cancellation is a named gap, but
+  the deployment-readiness gaps (external fencing, stalled-claim recovery, mixed-version rollout,
+  trusted project identity, committed-tree benchmark comparison) are untouched by this pass.
