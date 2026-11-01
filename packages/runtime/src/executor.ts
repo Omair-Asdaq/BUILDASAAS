@@ -514,6 +514,7 @@ export class RunExecutor {
     const outcome = await handler.run({
       runId: request.runId,
       stageKey: spec.key,
+      ...(request.productId === undefined ? {} : { productId: request.productId }),
       params: spec.params ?? {},
       span,
     });

@@ -217,6 +217,15 @@ export function createResearchHandlers(
 ): Record<(typeof RESEARCH_STAGES)[number] | typeof RESEARCH_SPEC_STAGE, StageHandler> {
   const sessions = new Map<string, Session>();
 
+  const projectFor = (context: StageContext): string | undefined => {
+    const runProduct = context.productId?.trim() || undefined;
+    const stageProject = typeof context.params.projectId === 'string' ? context.params.projectId.trim() || undefined : undefined;
+    if (runProduct !== undefined && stageProject !== undefined && runProduct !== stageProject) {
+      throw new StageOutcome('failed', 'research: stage project does not match the run product');
+    }
+    return runProduct ?? stageProject;
+  };
+
   const authorize = (actor: string, action: string, resource: string, productId?: string): void => {
     let decision: ReturnType<Authorizer['authorize']>;
     try {
@@ -241,9 +250,7 @@ export function createResearchHandlers(
   // calls, and a policy or kill switch can change between them.
   const authorizedModel = (context: StageContext): ExtractionModel => ({
     complete: (request) => {
-      const projectId = typeof context.params.projectId === 'string' && context.params.projectId.trim() !== ''
-        ? context.params.projectId.trim()
-        : undefined;
+      const projectId = projectFor(context);
       const check = (): void => authorize(`research:${context.runId}`, 'model_call', 'model:research', projectId);
       check();
       return ports.model.complete({ ...request, beforeProviderAttempt: check });
@@ -274,10 +281,7 @@ export function createResearchHandlers(
       return null;
     }
     const at = new Date((ports.now ?? Date.now)()).toISOString();
-    const projectId =
-      typeof context.params.projectId === 'string' && context.params.projectId.trim() !== ''
-        ? context.params.projectId.trim()
-        : undefined;
+    const projectId = projectFor(context);
     let recorded = 0;
     const failed: string[] = [];
     let stopped: string | undefined;
@@ -351,6 +355,7 @@ export function createResearchHandlers(
   };
 
   const sessionFor = (context: StageContext): Session => {
+    projectFor(context);
     const existing = sessions.get(context.runId);
     if (existing !== undefined) {
       return existing;
@@ -380,9 +385,7 @@ export function createResearchHandlers(
       return session.docs;
     }
     const actor = `research:${context.runId}`;
-    const projectId = typeof context.params.projectId === 'string' && context.params.projectId.trim() !== ''
-      ? context.params.projectId.trim()
-      : undefined;
+    const projectId = projectFor(context);
     // The pipeline keeps only *that* a source failed; the reason is the finding, so it is recorded here.
     const reasons = new Map<string, string>();
     const recording: WebFetcher = {

@@ -24,7 +24,7 @@ import type {
 } from '@buildasaas/model-gateway';
 import { isEgressAllowed } from '@buildasaas/sandbox';
 import type { DockerRunnerConfig, SandboxRunner } from '@buildasaas/sandbox';
-import { AGENT_PATH_STAGE_SPECS, FileWorkspace, MAX_WORK_STEPS, buildAgentPath, checkFailureReason } from '@buildasaas/runtime';
+import { AGENT_PATH_STAGE_SPECS, FileWorkspace, MAX_WORK_STEPS, StageOutcome, buildAgentPath, checkFailureReason } from '@buildasaas/runtime';
 import type {
   AcceptancePort,
   AgentPathCheck,
@@ -575,10 +575,14 @@ export function createAgentPathHandlers(
           }),
         };
 
-  const pathFor = (
-    runId: string,
-    params: Record<string, unknown>,
-  ): ReturnType<typeof buildAgentPath> => {
+  const pathFor = (context: StageContext): ReturnType<typeof buildAgentPath> => {
+    const { runId, params } = context;
+    const runProduct = context.productId?.trim() || undefined;
+    const stageProject = typeof params.projectId === 'string' ? params.projectId.trim() || undefined : undefined;
+    if (runProduct !== undefined && stageProject !== undefined && runProduct !== stageProject) {
+      throw new StageOutcome('failed', 'agent path: stage project does not match the run product');
+    }
+    const projectId = runProduct ?? stageProject;
     const existing = paths.get(runId);
     if (existing !== undefined) {
       return existing;
@@ -587,7 +591,6 @@ export function createAgentPathHandlers(
     if (spec.trim() === '') {
       throw new Error(`agent path: stage params for run '${runId}' must carry a non-empty 'spec'`);
     }
-    const projectId = typeof params.projectId === 'string' ? params.projectId : undefined;
     // Injective (see `runWorkspaceSegment`), so two distinct runs never share a workspace.
     const runRoot = join(config.root, 'runs', runWorkspaceSegment(runId));
     const workspaceDir = join(runRoot, 'workspace');
@@ -692,22 +695,22 @@ export function createAgentPathHandlers(
     plan: {
       requiredAuthorization: authorizationFor('plan'),
       run: async (context) =>
-        inStage(context, () => pathFor(context.runId, context.params).handlers.plan),
+        inStage(context, () => pathFor(context).handlers.plan),
     },
     code: {
       requiredAuthorization: authorizationFor('code'),
       run: async (context) =>
-        inStage(context, () => pathFor(context.runId, context.params).handlers.code),
+        inStage(context, () => pathFor(context).handlers.code),
     },
     test: {
       requiredAuthorization: authorizationFor('test'),
       run: async (context) =>
-        inStage(context, () => pathFor(context.runId, context.params).handlers.test),
+        inStage(context, () => pathFor(context).handlers.test),
     },
     review: {
       requiredAuthorization: authorizationFor('review'),
       run: async (context) =>
-        inStage(context, () => pathFor(context.runId, context.params).handlers.review),
+        inStage(context, () => pathFor(context).handlers.review),
     },
   };
 }

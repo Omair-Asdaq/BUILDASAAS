@@ -394,6 +394,38 @@ describe('agent-path worker configuration', () => {
 });
 
 describe('the four stages are registered in the worker registry', () => {
+  it('rejects a stage project that differs from its run product before calling the model', async () => {
+    const policy = new PolicyEngine({ allowedActions: ['read', 'model_call'] });
+    const coder = new FakeModel(() => 'fixture plan');
+    const handlers = createAgentPathHandlers(config(), ports({ policy,
+      coder: { family: 'family-a', tier: 'L', model: coder } }));
+    const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(),
+      effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
+    const result = await executor.execute({ runId: 'mismatch-agent-project', actor: 'operator', kind: 'build',
+      productId: 'product-a', stages: [{ key: 'plan', action: 'read', resource: 'model:planner',
+        params: { spec: 'make a change', projectId: 'product-b' } }] });
+    expect({ calls: coder.requests.length, status: result.stages[0]?.status }).toEqual({ calls: 0, status: 'failed' });
+    expect(result.stages[0]?.detail).toMatch(/project.*product/i);
+  });
+
+  it('uses the run product for model policy when a stage omits its project', async () => {
+    const allow = new PolicyEngine({ allowedActions: ['read', 'model_call'] });
+    const policy = { authorize: (request: Parameters<PolicyEngine['authorize']>[0]) =>
+      request.action === 'model_call' && request.context?.productId === 'product-a'
+        ? { result: 'deny' as const, reason: 'fixture product denied', at: new Date().toISOString() }
+        : allow.authorize(request) };
+    const coder = new FakeModel(() => 'fixture plan');
+    const handlers = createAgentPathHandlers(config(), ports({ policy,
+      coder: { family: 'family-a', tier: 'L', model: coder } }));
+    const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(),
+      effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
+    const result = await executor.execute({ runId: 'run-scope-agent-model', actor: 'operator', kind: 'build',
+      productId: 'product-a', stages: [{ key: 'plan', action: 'read', resource: 'model:planner',
+        params: { spec: 'make a change' } }] });
+    expect({ calls: coder.requests.length, status: result.stages[0]?.status }).toEqual({ calls: 0, status: 'failed' });
+    expect(result.stages[0]?.detail).toMatch(/policy deny.*fixture product denied/);
+  });
+
   it('does not retry a provider after a model kill switch becomes active', async () => {
     let calls = 0;
     const policy = new PolicyEngine({ allowedActions: ['read', 'model_call'], liveKillSwitches: () => calls > 0

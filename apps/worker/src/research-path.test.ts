@@ -178,6 +178,35 @@ describe('the research path', () => {
     expect(result.stages[0]?.detail).toMatch(/policy deny.*web_fetch.*fixture switch/);
   });
 
+  it('does not let a stage project differ from its run product when authorizing fetches', async () => {
+    const sources = fetcher();
+    const policy = new PolicyEngine({ allowedActions: ['read', 'web_fetch'],
+      liveKillSwitches: () => sources.asked.length === 0 ? [] :
+        [{ enabled: true, scope: 'product', scopeRef: 'product-a', reason: 'fixture switch' }] });
+    const handlers = createResearchHandlers({ maxSources: 12 }, { fetcher: sources, model: model(), policy });
+    const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(),
+      effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
+    const result = await executor.execute({ runId: 'mismatch-research-project', actor: 'operator', kind: 'research',
+      productId: 'product-a', stages: [{ key: 'collect', action: 'read', resource: 'research:collect',
+        params: { ...params, projectId: 'product-b' } }] });
+    expect({ fetched: sources.asked.length, status: result.stages[0]?.status }).toEqual({ fetched: 0, status: 'failed' });
+    expect(result.stages[0]?.detail).toMatch(/project.*product/i);
+  });
+
+  it('uses the run product for fetch policy when the stage omits a project', async () => {
+    const sources = fetcher();
+    const policy = new PolicyEngine({ allowedActions: ['read', 'web_fetch'],
+      liveKillSwitches: () => sources.asked.length === 0 ? [] :
+        [{ enabled: true, scope: 'product', scopeRef: 'product-a', reason: 'fixture switch' }] });
+    const handlers = createResearchHandlers({ maxSources: 12 }, { fetcher: sources, model: model(), policy });
+    const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(),
+      effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
+    const result = await executor.execute({ runId: 'run-scope-research-fetch', actor: 'operator', kind: 'research',
+      productId: 'product-a', stages: [{ key: 'collect', action: 'read', resource: 'research:collect', params }] });
+    expect({ fetched: sources.asked.length, status: result.stages[0]?.status }).toEqual({ fetched: 1, status: 'failed' });
+    expect(result.stages[0]?.detail).toMatch(/policy deny.*web_fetch.*fixture switch/);
+  });
+
   it('does not follow a redirect to a host denied by policy', async () => {
     const urls: string[] = [];
     const fetchImpl: typeof fetch = (input) => {

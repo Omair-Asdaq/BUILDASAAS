@@ -318,4 +318,39 @@ describe.skipIf(!gate.enabled)('agent path <-> postgres + redis', () => {
   it('leaves the registry alone when the agent path is not configured', () => {
     expect(Object.keys(runtime.handlers)).toHaveLength(0);
   });
+
+  it('persists a failed run for a conflicting run and stage project before any model call', async () => {
+    const base = root();
+    const queue = `${QUEUE}-scope-conflict`;
+    let calls = 0;
+    const fake: PathModel = { complete: () => {
+      calls++;
+      return Promise.resolve({ text: 'fixture plan', provider: 'fake', model: 'fake', cached: false, finishReason: null });
+    } };
+    const withHandlers = await bootstrapWorker(
+      { ...process.env, POLICY_ALLOWED_ACTIONS: ALLOWED },
+      { queueName: queue, handlers: fakeHandlers(base, false, fake) },
+    );
+    const runEngine = new BullMqEngine<RunRequest>(redisUrl, queue);
+    try {
+      const runId = `run-agent-scope-${Date.now()}`;
+      const request: RunRequest = { runId, actor: 'agent-path-test', kind: 'build', productId: 'product-a',
+        stages: [{ key: 'plan', action: 'read', resource: 'model:planner', params: { spec: 'fixture', projectId: 'product-b' } }] };
+      const done = new Promise<void>((resolve, reject) => {
+        withHandlers.worker.once('completed', () => resolve());
+        withHandlers.worker.once('failed', (_job, error) => reject(error));
+      });
+      await withHandlers.runs.request({ runId, kind: request.kind, actor: request.actor, productId: 'product-a' });
+      await runEngine.start({ runId, request });
+      await done;
+      expect(await withHandlers.runs.statusOf(runId)).toBe('failed');
+      expect(calls).toBe(0);
+      const events = await withHandlers.eventLog.readByRun(runId);
+      expect(events.map((event) => event.type)).not.toContain('stage.succeeded');
+      expect(existsSync(join(base, 'runs', runWorkspaceSegment(runId)))).toBe(false);
+    } finally {
+      await runEngine.close();
+      await withHandlers.close();
+    }
+  });
 });

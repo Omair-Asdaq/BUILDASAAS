@@ -94,6 +94,8 @@ export interface RunResult {
 export interface StageContext {
   runId: string;
   stageKey: string;
+  /** Run-level scope supplied by the caller; it is not independently authenticated. */
+  productId?: string;
   params: Record<string, unknown>;
   span: Span;
 }
