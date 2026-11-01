@@ -1,0 +1,12 @@
+{
+  "runId": "audit-current-tree-20261101-7203d951",
+  "status": "succeeded",
+  "effects": {
+    "total": 4,
+    "applied": 4
+  },
+  "eventChain": {
+    "valid": true,
+    "brokenAtSeq": null
+  }
+}

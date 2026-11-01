@@ -1,0 +1,3 @@
+[worker] worker ready — queue 'buildasaas-workflow' with 5 stage handler(s)
+[api] api listening on port 18943
+[worker] model-gateway: openai/reflection/beam:free ended without reported usage; actual cost is unknown and any budget reservation remains held in this process

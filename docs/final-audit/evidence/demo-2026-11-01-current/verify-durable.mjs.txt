@@ -1,0 +1,13 @@
+import { createPool, PostgresEventLog } from '@buildasaas/memory';
+import { writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+const runId='audit-current-tree-20261101-7203d951'; const pool=createPool(process.env.DATABASE_URL);
+try {
+  const run=await pool.query('SELECT status FROM run WHERE id=$1',[runId]);
+  const effects=await pool.query('SELECT count(*)::integer AS total, count(*) FILTER (WHERE applied_at IS NOT NULL)::integer AS applied FROM stage_effect WHERE run_id=$1',[runId]);
+  const log=new PostgresEventLog(pool); const chain=await log.verify();
+  const data={runId,status:run.rows[0]?.status,effects:effects.rows[0],eventChain:chain};
+  if(data.status!=='succeeded'||data.effects.total!==4||data.effects.applied!==4||chain.valid!==true) throw new Error('durable verification failed');
+  const target=resolve('../../../BUILDASAAS-final-audit/docs/final-audit/evidence/demo-2026-11-01-current/durable-verification.json');
+  writeFileSync(target,JSON.stringify(data,null,2)+'\n',{flag:'wx'}); console.log(JSON.stringify(data));
+} finally {await pool.end();}
