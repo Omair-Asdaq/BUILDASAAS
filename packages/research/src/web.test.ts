@@ -28,6 +28,16 @@ function scripted(pages: Record<string, () => Response>): {
 const publicDns = (): Promise<string[]> => Promise.resolve(['93.184.216.34']);
 
 describe('the research web fetcher', () => {
+  it('rechecks policy after DNS and stops before HTTP if it changed', async () => {
+    let blocked = false;
+    const { fetchImpl, asked } = scripted({});
+    const fetcher = new HttpSourceFetcher({ fetchImpl, resolve: () => { blocked = true; return publicDns(); } });
+    await expect(fetcher.fetch('https://example.com/a', { beforeRequest: () => {
+      if (blocked) throw new Error('fixture policy changed');
+    } })).rejects.toThrow('fixture policy changed');
+    expect(asked).toEqual([]);
+  });
+
   it('re-validates every redirect hop, so a public page cannot bounce it to the metadata service', async () => {
     const { fetchImpl, asked } = scripted({
       'https://example.com/a': () =>
@@ -118,6 +128,20 @@ describe('robots.txt', () => {
 });
 
 describe('the polite fetcher', () => {
+  it('does not cache a robots request rejected by its caller policy', async () => {
+    const requests: string[] = [];
+    const web: WebFetcher = { fetch: async (url, options) => {
+      await options?.beforeRequest?.(url);
+      requests.push(url);
+      return { ok: true, status: 200, contentType: 'text/plain', body: '' };
+    } };
+    const polite = new PoliteFetcher(web, { delayMs: 0 });
+    await expect(polite.fetch('https://site.example/a', { beforeRequest: () => { throw new Error('denied'); } }))
+      .rejects.toThrow('denied');
+    await expect(polite.fetch('https://site.example/a', { beforeRequest: () => undefined })).resolves.toMatchObject({ ok: true });
+    expect(requests).toEqual(['https://site.example/robots.txt', 'https://site.example/a']);
+  });
+
   function inner(pages: Record<string, WebFetchResult>): WebFetcher & { asked: string[] } {
     const asked: string[] = [];
     return {

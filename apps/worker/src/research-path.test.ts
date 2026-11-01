@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { Tracer } from '@buildasaas/observability';
 import { PolicyEngine } from '@buildasaas/policy';
 import { DefaultModelGateway, OpenAiAdapter } from '@buildasaas/model-gateway';
+import { HttpSourceFetcher, PoliteFetcher } from '@buildasaas/research';
 import type { KnowledgeItem, Observation } from '@buildasaas/memory';
 import type { ExtractionModel, WebFetcher, WebFetchResult } from '@buildasaas/research';
 import type { StageOutcome } from '@buildasaas/runtime';
@@ -175,6 +176,54 @@ describe('the research path', () => {
       stages: [{ key: 'collect', action: 'read', resource: 'research:collect', params: { ...params, projectId: 'project-blocked' } }] });
     expect({ fetched: sources.asked.length, status: result.stages[0]?.status }).toEqual({ fetched: 0, status: 'failed' });
     expect(result.stages[0]?.detail).toMatch(/policy deny.*web_fetch.*fixture switch/);
+  });
+
+  it('does not follow a redirect to a host denied by policy', async () => {
+    const urls: string[] = [];
+    const fetchImpl: typeof fetch = (input) => {
+      const url = input instanceof Request ? input.url : input.toString();
+      urls.push(url);
+      if (url.endsWith('/robots.txt')) return Promise.resolve(new Response('', { status: 200 }));
+      if (url.startsWith('https://forum.example/')) return Promise.resolve(new Response(null,
+        { status: 302, headers: { location: 'https://other.example/redirected' } }));
+      return Promise.resolve(new Response('fixture content', { status: 200, headers: { 'content-type': 'text/plain' } }));
+    };
+    const allow = new PolicyEngine({ allowedActions: ['read', 'web_fetch'] });
+    const policy = { authorize: (request: Parameters<PolicyEngine['authorize']>[0]) =>
+      request.resource === 'web:other.example'
+        ? { result: 'deny' as const, reason: 'fixture host denied', at: new Date().toISOString() }
+        : allow.authorize(request) };
+    const realFetcher = new PoliteFetcher(new HttpSourceFetcher({ fetchImpl, resolve: () => Promise.resolve(['93.184.216.34']) }),
+      { delayMs: 0 });
+    const handlers = createResearchHandlers({ maxSources: 12 }, { fetcher: realFetcher, model: model(), policy });
+    const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(),
+      effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
+    const result = await executor.execute({ runId: 'deny-redirect', actor: 'operator', kind: 'research',
+      stages: [{ key: 'collect', action: 'read', resource: 'research:collect', params: { ...params, sources: [params.sources[0]] } }] });
+    expect(urls).toEqual(['https://forum.example/robots.txt', 'https://forum.example/invoicing']);
+    expect(result.stages[0]?.status).toBe('failed');
+    expect(result.stages[0]?.detail).toMatch(/policy deny.*other\.example/);
+  });
+
+  it('stops after the robots request when a kill switch is activated', async () => {
+    const urls: string[] = [];
+    const policy = new PolicyEngine({ allowedActions: ['read', 'web_fetch'],
+      liveKillSwitches: () => urls.length === 0 ? [] :
+        [{ enabled: true, scope: 'global', scopeRef: null, reason: 'fixture switch' }] });
+    const fetchImpl: typeof fetch = (input) => {
+      urls.push(input instanceof Request ? input.url : input.toString());
+      return Promise.resolve(new Response('', { status: 200, headers: { 'content-type': 'text/plain' } }));
+    };
+    const realFetcher = new PoliteFetcher(new HttpSourceFetcher({ fetchImpl, resolve: () => Promise.resolve(['93.184.216.34']) }),
+      { delayMs: 0 });
+    const handlers = createResearchHandlers({ maxSources: 12 }, { fetcher: realFetcher, model: model(), policy });
+    const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(),
+      effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
+    const result = await executor.execute({ runId: 'switch-robots-fetch', actor: 'operator', kind: 'research',
+      stages: [{ key: 'collect', action: 'read', resource: 'research:collect', params: { ...params, sources: [params.sources[0]] } }] });
+    expect(urls).toEqual(['https://forum.example/robots.txt']);
+    expect(result.stages[0]?.status).toBe('failed');
+    expect(result.stages[0]?.detail).toMatch(/policy deny.*fixture switch/);
   });
 
   it('runs scope → collect → normalize → score and names a source for every ranked problem', async () => {

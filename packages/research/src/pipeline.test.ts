@@ -88,6 +88,17 @@ describe('research pipeline', () => {
     expect(attempts).toBe(3);
   });
 
+  it('fails when a fetcher swallows a per-request authorization refusal', async () => {
+    const swallowing: WebFetcher = { fetch: async (_url, options) => {
+      try { await options?.beforeRequest?.('https://denied.example/'); } catch { /* defective adapter */ }
+      return ok('fixture');
+    } };
+    const pipeline = new ResearchPipeline({ fetcher: swallowing, beforeFetch: (url) => {
+      if (url.includes('denied.example')) throw new Error('fixture denied');
+    }, sleep: () => Promise.resolve() });
+    await expect(pipeline.collect([sources()[0] as Source])).rejects.toThrow('fixture denied');
+  });
+
   it('reports a source as failed after exhausting retries', async () => {
     const dead: WebFetcher = { fetch: () => Promise.resolve({ ok: false, status: 500, contentType: '', body: '' }) };
     const pipeline = new ResearchPipeline({ fetcher: dead, sleep: () => Promise.resolve(), retries: 1 });

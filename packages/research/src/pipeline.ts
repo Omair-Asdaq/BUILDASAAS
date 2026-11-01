@@ -251,13 +251,26 @@ export class ResearchPipeline {
 
   private async fetchWithRetry(source: Source): Promise<string | null> {
     for (let attempt = 0; attempt <= this.retries; attempt += 1) {
-      await this.deps.beforeFetch?.(source.url);
+      let authorizationFailed = false;
+      let authorizationError: unknown;
+      const check = async (url: string): Promise<void> => {
+        try {
+          await this.deps.beforeFetch?.(url);
+        } catch (error) {
+          authorizationFailed = true;
+          authorizationError = error;
+          throw error;
+        }
+      };
+      await check(source.url);
       try {
-        const result = await this.deps.fetcher.fetch(source.url);
+        const result = await this.deps.fetcher.fetch(source.url, { beforeRequest: check });
+        if (authorizationFailed) throw authorizationError;
         if (result.ok) {
           return result.body;
         }
       } catch {
+        if (authorizationFailed) throw authorizationError;
         // fall through to retry
       }
       if (attempt < this.retries) {

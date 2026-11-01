@@ -1,7 +1,7 @@
 import { assertSafeOutboundUrl } from '@buildasaas/model-gateway';
 import type { OutboundGuard } from '@buildasaas/model-gateway';
 
-import type { WebFetcher } from './ports.js';
+import type { WebFetcher, WebFetchOptions } from './ports.js';
 import type { WebFetchResult } from './types.js';
 
 /**
@@ -207,10 +207,10 @@ export class GuardedSourceFetcher implements WebFetcher {
     private readonly guard: OutboundGuard = {},
   ) {}
 
-  async fetch(url: string): Promise<WebFetchResult> {
+  async fetch(url: string, options?: WebFetchOptions): Promise<WebFetchResult> {
     // The guard returns the parsed url it validated; passing *that* to the delegate means the
     // request can only ever go to the url the guard actually approved (normalised, not raw).
     const validated = assertSafeOutboundUrl(url, this.guard);
-    return await this.delegate.fetch(validated.toString());
+    return await this.delegate.fetch(validated.toString(), options);
   }
 }

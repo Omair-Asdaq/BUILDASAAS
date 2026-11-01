@@ -4,7 +4,7 @@ import { isIP } from 'node:net';
 import { assertSafeOutboundUrl, isPrivateHost } from '@buildasaas/model-gateway';
 import type { OutboundGuard } from '@buildasaas/model-gateway';
 
-import type { WebFetcher } from './ports.js';
+import type { WebFetcher, WebFetchOptions } from './ports.js';
 import type { WebFetchResult } from './types.js';
 
 /**
@@ -70,16 +70,23 @@ export class HttpSourceFetcher implements WebFetcher {
     this.resolve = options.resolve ?? resolveAll;
   }
 
-  async fetch(url: string): Promise<WebFetchResult> {
+  async fetch(url: string, options?: WebFetchOptions): Promise<WebFetchResult> {
     let current = url;
     for (let hop = 0; hop <= this.maxRedirects; hop += 1) {
       let safe: URL;
       try {
         safe = assertSafeOutboundUrl(current, this.options.guard ?? {});
+      } catch (error) {
+        return refused(error instanceof Error ? error.message : String(error));
+      }
+      await options?.beforeRequest?.(safe.toString());
+      try {
         await this.assertPublicResolution(safe.hostname);
       } catch (error) {
         return refused(error instanceof Error ? error.message : String(error));
       }
+      // DNS may be slow and policy can change while it runs.
+      await options?.beforeRequest?.(safe.toString());
       let response: Response;
       try {
         response = await this.fetchImpl(safe, {
@@ -313,14 +320,14 @@ export class PoliteFetcher implements WebFetcher {
     } = {},
   ) {}
 
-  async fetch(url: string): Promise<WebFetchResult> {
+  async fetch(url: string, options?: WebFetchOptions): Promise<WebFetchResult> {
     let parsed: URL;
     try {
       parsed = new URL(url);
     } catch {
       return refused('invalid url');
     }
-    const robots = await this.robotsFor(parsed.origin);
+    const robots = await this.robotsFor(parsed.origin, options);
     if (robots === null) {
       return refused(
         `robots.txt of ${parsed.host} could not be read with permission (401/403): not fetched`,
@@ -330,21 +337,21 @@ export class PoliteFetcher implements WebFetcher {
       return refused(`robots.txt of ${parsed.host} disallows ${parsed.pathname}: not fetched`);
     }
     await this.pace(parsed.host);
-    const result = await this.inner.fetch(url);
+    const result = await this.inner.fetch(url, options);
     if (!result.ok || !result.contentType.includes('html')) {
       return result;
     }
     return { ...result, contentType: 'text/plain', body: htmlToText(result.body) };
   }
 
-  private robotsFor(origin: string): Promise<string | null> {
+  private robotsFor(origin: string, options?: WebFetchOptions): Promise<string | null> {
     const cached = this.robots.get(origin);
     if (cached !== undefined) {
       return cached;
     }
     const loading = (async (): Promise<string | null> => {
       await this.pace(new URL(origin).host);
-      const result = await this.inner.fetch(`${origin}/robots.txt`);
+      const result = await this.inner.fetch(`${origin}/robots.txt`, options);
       if (result.status === 401 || result.status === 403) {
         return null;
       }
@@ -356,6 +363,9 @@ export class PoliteFetcher implements WebFetcher {
       return text;
     })();
     this.robots.set(origin, loading);
+    void loading.catch(() => {
+      if (this.robots.get(origin) === loading) this.robots.delete(origin);
+    });
     return loading;
   }
 

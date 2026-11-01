@@ -1,8 +1,13 @@
 import type { RawDoc, ResearchRecord, WebFetchResult } from './types.js';
 
 /** Fetches a URL as text. Injected so collection is testable without the network. */
+export interface WebFetchOptions {
+  /** Trusted per-request policy check; fetchers must propagate a refusal without retrying it. */
+  beforeRequest?: (url: string) => void | Promise<void>;
+}
+
 export interface WebFetcher {
-  fetch(url: string): Promise<WebFetchResult>;
+  fetch(url: string, options?: WebFetchOptions): Promise<WebFetchResult>;
 }
 
 /** Text → vector. Injected so problem mining is testable and provider-independent. */

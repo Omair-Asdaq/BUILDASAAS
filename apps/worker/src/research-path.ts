@@ -386,8 +386,8 @@ export function createResearchHandlers(
     // The pipeline keeps only *that* a source failed; the reason is the finding, so it is recorded here.
     const reasons = new Map<string, string>();
     const recording: WebFetcher = {
-      fetch: async (url): Promise<WebFetchResult> => {
-        const result = await ports.fetcher.fetch(url);
+      fetch: async (url, options): Promise<WebFetchResult> => {
+        const result = await ports.fetcher.fetch(url, options);
         if (!result.ok) {
           reasons.set(url, result.body.slice(0, 200) || `HTTP ${String(result.status)}`);
         } else if (result.body.trim() === '') {
