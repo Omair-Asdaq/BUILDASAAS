@@ -555,6 +555,7 @@ export function createAgentPathHandlers(
 ): Record<(typeof AGENT_PATH_STAGES)[number], StageHandler> {
   const paths = new Map<string, ReturnType<typeof buildAgentPath>>();
   const pathProjects = new Map<string, string | undefined>();
+  const completedStages = new Map<string, Set<string>>();
   // The stage each run is in, so a recorded model call says which stage spent it.
   const stages = new Map<string, string>();
   // The runs whose declines are on their log, so a later stage does not append them again.
@@ -642,6 +643,7 @@ export function createAgentPathHandlers(
       if (oldest !== undefined) {
         paths.delete(oldest);
         pathProjects.delete(oldest);
+        completedStages.delete(oldest);
         stages.delete(oldest);
         declinesRecorded.delete(oldest);
       }
@@ -682,7 +684,17 @@ export function createAgentPathHandlers(
   ): Promise<{ detail: string }> => {
     stages.set(context.runId, context.stageKey);
     try {
-      return await handler().run(context);
+      const completed = completedStages.get(context.runId);
+      const missing = context.replayedStageKeys?.find((key) =>
+        AGENT_PATH_STAGES.some((stage) => stage === key) && completed?.has(key) !== true);
+      if (missing !== undefined) {
+        throw new StageOutcome('unresolved', `agent path: replayed stage '${missing}' has no available session state`);
+      }
+      const result = await handler().run(context);
+      const recorded = completedStages.get(context.runId) ?? new Set<string>();
+      recorded.add(context.stageKey);
+      completedStages.set(context.runId, recorded);
+      return result;
     } finally {
       // The guard runs before planning, so its declines are known once the first stage settles.
       await recordDeclines(context.runId);

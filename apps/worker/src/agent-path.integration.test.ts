@@ -355,6 +355,45 @@ describe.skipIf(!gate.enabled)('agent path <-> postgres + redis', () => {
     }
   });
 
+  it('records unresolved when a persisted plan is replayed without its worker session', async () => {
+    const base = root();
+    const queue = `${QUEUE}-lost-session`;
+    let calls = 0;
+    const fake: PathModel = { complete: () => {
+      calls++;
+      return Promise.resolve({ text: patch('fixture'), provider: 'fake', model: 'fake', cached: false, finishReason: null });
+    } };
+    const withHandlers = await bootstrapWorker({ ...process.env, POLICY_ALLOWED_ACTIONS: ALLOWED },
+      { queueName: queue, handlers: fakeHandlers(base, false, fake) });
+    const runEngine = new BullMqEngine<RunRequest>(redisUrl, queue);
+    try {
+      const runId = `run-agent-lost-session-${Date.now()}`;
+      const request: RunRequest = { runId, actor: 'agent-path-test', kind: 'build', stages: [
+        { key: 'plan', action: 'read', resource: 'model:planner', params: { spec: 'fixture' } },
+        { key: 'code', action: 'write', resource: 'workspace', params: { spec: 'fixture' } },
+      ] };
+      await withHandlers.runs.request({ runId, kind: request.kind, actor: request.actor });
+      const key = { runId, stageKey: 'plan', effectKey: 'plan' };
+      expect(await withHandlers.effects.claim(key, 'read')).toBe('claimed');
+      await withHandlers.effects.complete(key, 'fixture prior plan');
+      const done = new Promise<void>((resolve, reject) => {
+        withHandlers.worker.once('completed', () => resolve());
+        withHandlers.worker.once('failed', (_job, error) => reject(error));
+      });
+      await runEngine.start({ runId, request });
+      await done;
+      expect(await withHandlers.runs.statusOf(runId)).toBe('unresolved');
+      expect(calls).toBe(0);
+      const events = await withHandlers.eventLog.readByRun(runId);
+      expect(events.map((event) => event.type)).toContain('stage.idempotent_replay');
+      expect(events.map((event) => event.type)).toContain('stage.unresolved');
+      expect(existsSync(join(base, 'runs', runWorkspaceSegment(runId)))).toBe(false);
+    } finally {
+      await runEngine.close();
+      await withHandlers.close();
+    }
+  });
+
   it('persists failure when an unscoped run changes project between stages', async () => {
     const base = root();
     const queue = `${QUEUE}-scope-change`;

@@ -394,6 +394,65 @@ describe('agent-path worker configuration', () => {
 });
 
 describe('the four stages are registered in the worker registry', () => {
+  it('does not start code after a replayed plan if the in-memory plan was lost', async () => {
+    const policy = new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'model_call'] });
+    const coder = new FakeModel(() => patch('fixture'));
+    const handlers = createAgentPathHandlers(config(), ports({ policy,
+      coder: { family: 'family-a', tier: 'L', model: coder } }));
+    const effects = new InMemoryEffectLedger();
+    const key = { runId: 'lost-plan-session', stageKey: 'plan', effectKey: 'plan' };
+    await effects.claim(key, 'read');
+    await effects.complete(key, 'a previous plan');
+    const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(), effects,
+      runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
+    const result = await executor.execute({ runId: 'lost-plan-session', actor: 'operator', kind: 'build', stages: [
+      { key: 'plan', action: 'read', resource: 'model:planner', params: { spec: 'fixture' } },
+      { key: 'code', action: 'write', resource: 'workspace', params: { spec: 'fixture' } },
+    ] });
+    expect(result.stages.map((stage) => stage.status)).toEqual(['succeeded', 'unresolved']);
+    expect(result.stages[1]?.detail).toMatch(/replay.*session/i);
+    expect(coder.requests).toHaveLength(0);
+  });
+
+  it('continues after a replayed plan when the same worker still has its session', async () => {
+    const policy = new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'model_call'] });
+    let calls = 0;
+    const coder = new FakeModel(() => calls++ === 0 ? 'fixture retained plan' : patch('fixture'));
+    const handlers = createAgentPathHandlers(config(), ports({ policy,
+      coder: { family: 'family-a', tier: 'L', model: coder } }));
+    await handlers.plan.run({ ...context('retained-plan-session', 'fixture'), stageKey: 'plan' });
+    const effects = new InMemoryEffectLedger();
+    const key = { runId: 'retained-plan-session', stageKey: 'plan', effectKey: 'plan' };
+    await effects.claim(key, 'read');
+    await effects.complete(key, 'fixture retained plan');
+    const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(), effects,
+      runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
+    const result = await executor.execute({ runId: 'retained-plan-session', actor: 'operator', kind: 'build', stages: [
+      { key: 'plan', action: 'read', resource: 'model:planner', params: { spec: 'fixture' } },
+      { key: 'code', action: 'write', resource: 'workspace', params: { spec: 'fixture' } },
+    ] });
+    expect(result.stages.map((stage) => stage.status)).toEqual(['succeeded', 'succeeded']);
+    expect(coder.prompts[1]).toContain('fixture retained plan');
+  });
+
+  it('does not run tests after replayed code if the in-memory session was lost', async () => {
+    const policy = new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'model_call'] });
+    const runner = new FakeRunner();
+    const handlers = createAgentPathHandlers(config(), ports({ policy, runner }));
+    const effects = new InMemoryEffectLedger();
+    const key = { runId: 'lost-code-session', stageKey: 'code', effectKey: 'code' };
+    await effects.claim(key, 'write');
+    await effects.complete(key, 'a previous candidate');
+    const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(), effects,
+      runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
+    const result = await executor.execute({ runId: 'lost-code-session', actor: 'operator', kind: 'build', stages: [
+      { key: 'code', action: 'write', resource: 'workspace', params: { spec: 'fixture' } },
+      { key: 'test', action: 'sandbox_exec', resource: 'sandbox:tests', params: { spec: 'fixture' } },
+    ] });
+    expect(result.stages.map((stage) => stage.status)).toEqual(['succeeded', 'unresolved']);
+    expect(runner.commands).toHaveLength(0);
+  });
+
   it('rejects a stage project that differs from its run product before calling the model', async () => {
     const policy = new PolicyEngine({ allowedActions: ['read', 'model_call'] });
     const coder = new FakeModel(() => 'fixture plan');

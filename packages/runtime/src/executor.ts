@@ -109,6 +109,7 @@ export class RunExecutor {
     }
 
     const stages: StageResult[] = [];
+    const replayedStageKeys: string[] = [];
     let ok = true;
 
     for (const spec of request.stages) {
@@ -241,6 +242,7 @@ export class RunExecutor {
           ok = false;
           break;
         }
+        replayedStageKeys.push(spec.key);
         continue;
       }
 
@@ -251,7 +253,7 @@ export class RunExecutor {
       // never releases.
       let detail: string;
       try {
-        detail = await this.runStageBody(request, spec, stageSpan);
+        detail = await this.runStageBody(request, spec, stageSpan, replayedStageKeys);
       } catch (error) {
         const reason = error instanceof Error ? error.message : 'unknown error';
         // A body may declare its outcome (`StageOutcome`) rather than let `retrySafe` infer it: a
@@ -481,7 +483,7 @@ export class RunExecutor {
       : 'untrusted';
   }
 
-  private async runStageBody(request: RunRequest, spec: StageSpec, span: Span): Promise<string> {
+  private async runStageBody(request: RunRequest, spec: StageSpec, span: Span, replayedStageKeys: readonly string[]): Promise<string> {
     const orchestrator = this.deps.orchestrator;
     if (orchestrator !== undefined && spec.capability !== undefined) {
       const outcome = await orchestrator.runStage({
@@ -515,6 +517,7 @@ export class RunExecutor {
       runId: request.runId,
       stageKey: spec.key,
       ...(request.productId === undefined ? {} : { productId: request.productId }),
+      replayedStageKeys: [...replayedStageKeys],
       params: spec.params ?? {},
       span,
     });
