@@ -209,6 +209,82 @@ describe.skipIf(!gate.enabled)('concurrency <-> postgres + redis', () => {
     }
   }, 30_000);
 
+  it('defers a claimed effect after a BullMQ worker process is terminated', async () => {
+    const runId = `run-worker-crash-${Date.now()}`;
+    const queueName = `buildasaas-crash-audit-${Date.now()}`;
+    const runs = new PostgresRunStore(pool);
+    await runs.request({ runId, kind: 'build', actor: 'concurrency-audit' });
+    const script = `
+      import { createPool, PostgresEffectLedger, PostgresEventLog, PostgresRunStore } from '@buildasaas/memory';
+      import { PolicyEngine } from '@buildasaas/policy';
+      import { Tracer } from '@buildasaas/observability';
+      import { NO_PROVENANCE, RunExecutor } from '@buildasaas/runtime';
+      import { createWorker } from '@buildasaas/workflow';
+      import { buildProcessor } from './dist/index.js';
+      const pool = createPool(process.env.DATABASE_URL);
+      const executor = new RunExecutor({ tracer: new Tracer(), policy: new PolicyEngine({ allowedActions: ['read'] }),
+        eventLog: new PostgresEventLog(pool), effects: new PostgresEffectLedger(pool), runs: new PostgresRunStore(pool),
+        handlers: { charge: { run: () => { process.stdout.write('FIXTURE_BODY_ENTERED\\n');
+          return new Promise(() => { setInterval(() => {}, 1000); }); } } }, resolveProvenance: NO_PROVENANCE });
+      const worker = createWorker(process.env.REDIS_URL, buildProcessor(executor), { queueName: process.env.AUDIT_QUEUE });
+      await worker.waitUntilReady();
+      process.stdout.write('FIXTURE_WORKER_READY\\n');
+    `;
+    const child = spawn(process.execPath, ['--input-type=module', '-e', script], {
+      cwd: process.cwd(),
+      env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, DATABASE_URL: databaseUrl,
+        REDIS_URL: redisUrl, AUDIT_QUEUE: queueName },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const exited = new Promise<void>((resolve) => {
+      child.once('exit', () => resolve());
+      child.once('error', () => resolve());
+    });
+    let output = '';
+    const waitFor = (marker: string): Promise<void> => new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error(`fixture worker did not report ${marker}`)), 10_000);
+      const check = (): void => {
+        if (output.includes(marker)) { clearTimeout(timeout); resolve(); }
+      };
+      child.stdout.on('data', (chunk: Buffer) => { output += chunk.toString('utf8'); check(); });
+      child.once('error', (error) => { clearTimeout(timeout); reject(error); });
+      child.once('exit', (code) => { clearTimeout(timeout); reject(new Error(`fixture worker exited before ${marker} (${String(code)})`)); });
+      check();
+    });
+    const engine = new BullMqEngine<RunRequest>(redisUrl, queueName);
+    let replacement: ReturnType<typeof createWorker<RunRequest>> | undefined;
+    try {
+      await waitFor('FIXTURE_WORKER_READY');
+      const entered = waitFor('FIXTURE_BODY_ENTERED');
+      await engine.start({ runId, request: request(runId) });
+      await entered;
+      expect(child.kill()).toBe(true);
+      await exited;
+      let repeated = 0;
+      replacement = createWorker<RunRequest>(redisUrl, buildProcessor(assemble(new PostgresEffectLedger(pool), {
+        run: () => { repeated++; return Promise.resolve({ detail: 'unexpected replay' }); },
+      })), { queueName });
+      await new Promise<void>((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error('stalled job was not redelivered within 70 seconds')), 70_000);
+        replacement?.once('completed', () => { clearTimeout(timeout); resolve(); });
+        replacement?.once('failed', (_job, error) => { clearTimeout(timeout); reject(error); });
+      });
+      expect(repeated).toBe(0);
+      expect((await runs.get(runId))?.status).toBe('running');
+      // Without an authoritative resolver the engine reports delivery, not the application verdict.
+      expect(await engine.status(runId)).toBe('succeeded');
+      const events = await new PostgresEventLog(pool).readByRun(runId);
+      expect(events.map((event) => event.type)).toContain('stage.effect_stalled');
+      expect(events.map((event) => event.type)).toContain('run.deferred');
+      expect(events.map((event) => event.type)).not.toContain('run.finished');
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+      await exited;
+      await replacement?.close();
+      await engine.close();
+    }
+  }, 85_000);
+
   it('keeps an unsafe effect claim despite a caller claiming retry safety', async () => {
     const runId = `run-retry-claim-${Date.now()}`;
     const runs = new PostgresRunStore(pool);
