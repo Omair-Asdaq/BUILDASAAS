@@ -77,7 +77,8 @@ describe.skipIf(!gate.enabled)('agent path <-> postgres + redis', () => {
     return dir;
   }
 
-  function fakeHandlers(base: string, failAcceptance = false, coderModel?: PathModel, policy?: PolicyEngine): Record<string, StageHandler> {
+  function fakeHandlers(base: string, failAcceptance = false, coderModel?: PathModel, policy?: PolicyEngine,
+    runner?: SandboxRunner, acceptance?: AcceptancePort): Record<string, StageHandler> {
     const config: AgentPathWorkerConfig = {
       root: base,
       image: 'node:20',
@@ -100,10 +101,10 @@ describe.skipIf(!gate.enabled)('agent path <-> postgres + redis', () => {
         model: new FakeModel(() => JSON.stringify({ accepted: true, findings: [] })),
       },
       policy: policy ?? new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'model_call'] }),
-      runner: new FakeRunner(),
-      acceptance: () => failAcceptance
+      runner: runner ?? new FakeRunner(),
+      acceptance: () => acceptance ?? (failAcceptance
         ? { results: () => Promise.resolve([{ name: 'acceptance:export', status: 'failed' as const, detail: 'fixture failure' }]) }
-        : new PassedAcceptance(),
+        : new PassedAcceptance()),
       ...(failAcceptance
         ? { approvals: { raise: () => Promise.resolve({ record: { outcome: 'approved' as const } }) } }
         : {}),
@@ -348,6 +349,42 @@ describe.skipIf(!gate.enabled)('agent path <-> postgres + redis', () => {
       const events = await withHandlers.eventLog.readByRun(runId);
       expect(events.map((event) => event.type)).not.toContain('stage.succeeded');
       expect(existsSync(join(base, 'runs', runWorkspaceSegment(runId)))).toBe(false);
+    } finally {
+      await runEngine.close();
+      await withHandlers.close();
+    }
+  });
+
+  it('persists a failure when a product switch stops acceptance after a fake check', async () => {
+    const base = root();
+    const queue = `${QUEUE}-product-switch`;
+    let stopped = false;
+    let acceptanceCalls = 0;
+    const policy = new PolicyEngine({ allowedActions: ['sandbox_exec'], liveKillSwitches: () => stopped
+      ? [{ scope: 'product', scopeRef: 'product-a', enabled: true, reason: 'fixture switch' }] : [] });
+    const runner: SandboxRunner = { run: () => {
+      stopped = true;
+      return Promise.resolve({ exitCode: 0, stdout: 'ok', stderr: '', timedOut: false, durationMs: 1 });
+    } };
+    const acceptance: AcceptancePort = { results: () => { acceptanceCalls++; return Promise.resolve([]); } };
+    const withHandlers = await bootstrapWorker({ ...process.env, POLICY_ALLOWED_ACTIONS: ALLOWED },
+      { queueName: queue, handlers: fakeHandlers(base, false, undefined, policy, runner, acceptance) });
+    const runEngine = new BullMqEngine<RunRequest>(redisUrl, queue);
+    try {
+      const runId = `run-agent-product-switch-${Date.now()}`;
+      const request: RunRequest = { runId, actor: 'agent-path-test', kind: 'build', productId: 'product-a',
+        stages: [{ key: 'test', action: 'sandbox_exec', resource: 'sandbox:tests', params: { spec: 'fixture' } }] };
+      const done = new Promise<void>((resolve, reject) => {
+        withHandlers.worker.once('completed', () => resolve());
+        withHandlers.worker.once('failed', (_job, error) => reject(error));
+      });
+      await withHandlers.runs.request({ runId, kind: request.kind, actor: request.actor, productId: 'product-a' });
+      await runEngine.start({ runId, request });
+      await done;
+      expect(await withHandlers.runs.statusOf(runId)).toBe('failed');
+      expect(acceptanceCalls).toBe(0);
+      const events = await withHandlers.eventLog.readByRun(runId);
+      expect(events.map((event) => event.type)).not.toContain('stage.succeeded');
     } finally {
       await runEngine.close();
       await withHandlers.close();

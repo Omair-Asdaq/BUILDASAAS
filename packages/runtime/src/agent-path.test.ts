@@ -789,6 +789,20 @@ describe('authority', () => {
     expect(workspace.content('src/a.ts')).toBeUndefined();
   });
 
+  it('honours a project kill switch before applying a generated write', async () => {
+    const coder = new FakeModel(() => patch('fixture'));
+    const workspace = new FakeWorkspace();
+    const policy = new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'model_call'],
+      liveKillSwitches: () => coder.requests.length === 0 ? [] :
+        [{ scope: 'product', scopeRef: 'project-a', enabled: true, reason: 'fixture switch' }] });
+    const { handlers } = buildAgentPath(base({ workspace, policy, projectId: 'project-a',
+      coder: { family: 'family-a', tier: 'L', model: coder } }));
+    const error = await handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() })
+      .catch((caught: unknown) => caught);
+    expect(workspace.writes).toEqual([]);
+    expect((error as StageOutcome).message).toMatch(/policy deny for write.*fixture switch/);
+  });
+
   it('authorises each check before running it, and refuses when the action is not allowed', async () => {
     const runner = new FakeRunner();
     const { handlers } = buildAgentPath(
@@ -829,6 +843,24 @@ describe('authority', () => {
     expect({ status: error instanceof StageOutcome ? error.outcome : 'succeeded', acceptanceCalls })
       .toEqual({ status: 'failed', acceptanceCalls: 0 });
     expect((error as StageOutcome).message).toMatch(/policy deny for sandbox_exec on sandbox:acceptance/);
+  });
+
+  it('honours a project kill switch before acceptance after a build check', async () => {
+    let stopped = false;
+    let acceptanceCalls = 0;
+    const policy = new PolicyEngine({ allowedActions: ['sandbox_exec'], liveKillSwitches: () => stopped
+      ? [{ scope: 'product', scopeRef: 'project-a', enabled: true, reason: 'fixture switch' }] : [] });
+    const runner: SandboxRunner = { run: () => {
+      stopped = true;
+      return Promise.resolve({ exitCode: 0, stdout: 'ok', stderr: '', timedOut: false, durationMs: 1 });
+    } };
+    const acceptance: AcceptancePort = { results: () => { acceptanceCalls++; return Promise.resolve([PASSED]); } };
+    const { handlers } = buildAgentPath(base({ runner, acceptance, policy, projectId: 'project-a' }));
+    const error = await handlers.test.run({ runId: 'run-path', stageKey: 'test', params: {}, span: span() })
+      .catch((caught: unknown) => caught);
+    expect({ status: error instanceof StageOutcome ? error.outcome : 'succeeded', acceptanceCalls })
+      .toEqual({ status: 'failed', acceptanceCalls: 0 });
+    expect((error as StageOutcome).message).toMatch(/policy deny for sandbox_exec.*fixture switch/);
   });
 
   it('passes a live policy check to each acceptance case', async () => {

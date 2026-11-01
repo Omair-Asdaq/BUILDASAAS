@@ -1643,7 +1643,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
   /** Trust is resolved, never declared: model output and workspace writes are untrusted input. */
   const authorize = (action: string, resource: string): void => {
     const context: PolicyContext = { trustLabel: 'untrusted',
-      ...(action === 'model_call' && deps.projectId !== undefined ? { productId: deps.projectId } : {}) };
+      ...(deps.projectId === undefined ? {} : { productId: deps.projectId }) };
     const request: AuthorizeRequest = { actor: deps.actor, action, resource, context };
     let decision: ReturnType<AgentPathDeps['policy']['authorize']>;
     try {
