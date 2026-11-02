@@ -779,4 +779,55 @@ ALTER TABLE run ADD CONSTRAINT run_status_check
   CHECK (status IN ('pending','running','succeeded','failed','unresolved','canceled'));
 `,
   },
+  {
+    id: '0023_effect_claim_resolution',
+    sql: `
+-- An operator's resolution of one stalled effect claim, kept **append-only**.
+--
+-- The re-arm path deletes the stalled row from stage_effect, so the claim itself is gone afterwards.
+-- This table is therefore the only surviving record that the claim existed, who resolved it, on what
+-- evidence, and what the resolution did to the ledger. Nothing here is ever updated or deleted: a
+-- later operator (or the same one, twice) adds a row rather than rewriting history.
+--
+-- outcome is the operator's attestation; result is what the ledger did with it. They differ only in
+-- the 'applied' case confirmed on a row that was already applied ('already-applied'), and keeping
+-- both is what stops an attestation being read as a fact the system verified.
+CREATE TABLE IF NOT EXISTS stage_effect_resolution (
+  id         bigserial PRIMARY KEY,
+  run_id     text NOT NULL,
+  stage_key  text NOT NULL,
+  effect_key text NOT NULL,
+  outcome    text NOT NULL CHECK (outcome IN ('applied','not-applied')),
+  result     text NOT NULL CHECK (result IN ('applied','already-applied','rearmed')),
+  evidence   jsonb NOT NULL,
+  actor      text NOT NULL CHECK (length(btrim(actor)) > 0),
+  at         timestamptz NOT NULL DEFAULT now()
+);
+
+-- The key lookup: one claim's resolution history, newest first.
+CREATE INDEX IF NOT EXISTS stage_effect_resolution_key
+  ON stage_effect_resolution (run_id, stage_key, effect_key, at DESC);
+
+-- The operator's timeline across every claim.
+CREATE INDEX IF NOT EXISTS stage_effect_resolution_at ON stage_effect_resolution (at);
+
+-- Append-only at the database, not only in code: a resolution is evidence, and evidence that can be
+-- rewritten is not evidence. TRUNCATE is not guarded (row triggers do not fire for it), which needs
+-- table ownership — the same privilege that can drop this trigger.
+CREATE OR REPLACE FUNCTION stage_effect_resolution_append_only() RETURNS trigger
+  LANGUAGE plpgsql AS $append_only$
+BEGIN
+  RAISE EXCEPTION
+    'stage_effect_resolution is append-only: % refused. A resolution is evidence; record a new one instead.',
+    TG_OP;
+END;
+$append_only$;
+
+-- Re-runnable: the drop makes a re-applied migration a no-op instead of an error on the second run.
+DROP TRIGGER IF EXISTS stage_effect_resolution_no_rewrite ON stage_effect_resolution;
+CREATE TRIGGER stage_effect_resolution_no_rewrite
+  BEFORE UPDATE OR DELETE ON stage_effect_resolution
+  FOR EACH ROW EXECUTE FUNCTION stage_effect_resolution_append_only();
+`,
+  },
 ];

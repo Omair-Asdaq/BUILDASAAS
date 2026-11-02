@@ -6,6 +6,9 @@ import type {
   CancelRequestResult,
   ChainedEvent,
   ClaimEscalation,
+  ClaimResolutionEvidence,
+  ClaimResolutionOutcome,
+  ClaimResolutionRecord,
   DecideApprovalInput,
   EffectKey,
   EscalateStalledClaimInput,
@@ -87,7 +90,8 @@ export interface AlertInbox {
 /**
  * The operator's recovery desk. Stalled claims are listed and, on the operator's explicit evidence
  * that the work has stopped, a verdict or an escalation is recorded — never a re-application of an
- * effect and never a change of claim owner.
+ * effect and never a change of claim owner. The one exception is `resolveStalledClaim`: an explicit,
+ * audited override of the claim's at-most-once rule, described where it is declared.
  */
 export interface RecoveryDesk {
   listStalledEffects(limit?: number): Promise<StalledEffect[]>;
@@ -103,6 +107,24 @@ export interface RecoveryDesk {
     input: EscalateStalledClaimInput,
     audit: (escalation: EscalatedClaim) => AuditEntry,
   ): Promise<ClaimEscalation>;
+  /**
+   * Resolves one stalled claim from the operator's attestation, and is the **only** path that may
+   * remove an unapplied claim without an owner token. `applied` records the completion; `not-applied`
+   * re-arms the effect by deleting the stalled claim. `null` means there is no such claim. The audit
+   * entries are written with the mutation, in one transaction.
+   */
+  resolveStalledClaim(
+    key: EffectKey,
+    input: ResolveStalledClaimInput,
+    actor: string,
+    audit: (resolution: ClaimResolutionRecord) => AuditEntry[],
+  ): Promise<ClaimResolutionRecord | null>;
+}
+
+/** What the operator states when resolving a claim: their conclusion, and where it came from. */
+export interface ResolveStalledClaimInput {
+  outcome: ClaimResolutionOutcome;
+  evidence: ClaimResolutionEvidence;
 }
 
 /** What a recorded resolution contains, and therefore what the audit event names. */

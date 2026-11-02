@@ -249,6 +249,47 @@ export const EscalateStalledClaimBodySchema = z.strictObject({
 export type EscalateStalledClaimBody = z.infer<typeof EscalateStalledClaimBodySchema>;
 
 /**
+ * The operator's evidence for resolving one stalled claim. There is no `workStopped` flag here: the
+ * question is not whether the work stopped but whether the effect happened, and `outcome` answers it.
+ * `reference` is where the conclusion came from; the system cannot verify either field.
+ */
+export const ClaimResolutionEvidenceSchema = z.strictObject({
+  reference: z.string().trim().min(1).max(500),
+  detail: z.string().trim().min(1).max(2_000).optional(),
+});
+export type ClaimResolutionEvidence = z.infer<typeof ClaimResolutionEvidenceSchema>;
+
+/**
+ * Resolving a stalled claim. `applied` records the effect as done; `not-applied` **re-arms** it — the
+ * stalled claim is deleted so a later attempt can take it — and is therefore an explicit override of
+ * the at-most-once contract, not a routine retry. `unknown` is deliberately absent: a resolution that
+ * resolves nothing is not a resolution.
+ */
+export const ClaimResolutionBodySchema = z.strictObject({
+  stageKey: z.string().min(1).max(200),
+  effectKey: z.string().min(1).max(200),
+  outcome: z.enum(['applied', 'not-applied']),
+  evidence: ClaimResolutionEvidenceSchema,
+});
+export type ClaimResolutionBody = z.infer<typeof ClaimResolutionBodySchema>;
+
+/**
+ * One recorded resolution. `outcome` is what the operator attested; `result` is what the ledger did
+ * with it. They differ when an `applied` confirmation meets a claim that was already applied.
+ */
+export const ClaimResolutionSchema = z.object({
+  runId: z.string(),
+  stageKey: z.string(),
+  effectKey: z.string(),
+  outcome: z.enum(['applied', 'not-applied']),
+  result: z.enum(['applied', 'already-applied', 'rearmed']),
+  evidence: z.object({ reference: z.string(), detail: z.string().optional() }),
+  actor: z.string(),
+  at: z.string(),
+});
+export type ClaimResolution = z.infer<typeof ClaimResolutionSchema>;
+
+/**
  * A cancellation request — the operator's *intent*, not an outcome. The reason is optional; the actor
  * is never part of the body, because it is the authenticated principal.
  */

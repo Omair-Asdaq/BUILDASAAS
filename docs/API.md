@@ -81,6 +81,7 @@ audit record, and a failed audit append rolls the mutation back.
 | `GET /api/recovery/stalled?limit=&olderThanMs=` | The operator's worklist: unfinished `pending`/`running` runs and every `stage_effect` claim with no `applied_at`. `limit` 1–1000, default 200; `olderThanMs` default 0 (all unfinished runs). Read-only |
 | `POST /api/runs/:id/resolution` | A hand-set terminal verdict for one unfinished run: `{status:'failed'\|'unresolved', reason, evidence:{workStopped:true, reference}}`. `200` with the recorded verdict and the number of stalled effects, `404` unknown run, **`409` when the run is already terminal**, `400` for a body that does not match `ResolveStalledRunBodySchema` |
 | `POST /api/runs/:id/claim-escalation` | Records one stalled claim for follow-up: `{stageKey, effectKey, reason, evidence:{workStopped:true, reference}}`. `200 {outcome:'escalated', ownerToken}`, `404` unknown claim, **`409` when the claim is already applied**. `ownerToken` is `null` for a pre-`0019` claim |
+| `POST /api/runs/:id/claim-resolution` | Resolves one stalled claim from the operator's attestation: `{stageKey, effectKey, outcome:'applied'\|'not-applied', evidence:{reference, detail?}}`. `200` with the recorded resolution — `result` is `applied`, `already-applied` or `rearmed` — `404` unknown claim, **`409` when `not-applied` is attested for a claim that is already applied** (nothing is deleted), `400` for a body that does not match `ClaimResolutionBodySchema`. **`not-applied` re-arms the effect** and is an explicit override of at-most-once (below) |
 | `POST /api/runs/:id/cancel` | Records a durable cancellation **intent** for a run that is still open: `{reason?}`. `202 {runId, status:'cancel_requested', cancelRequestedAt}` for a new intent, **`200` with the same** for one already recorded (idempotent), `404` unknown run, **`409` when the run is already terminal**, `400` for a body that does not match `CancelRunBodySchema`. A running stage's model or sandbox call is aborted (within the poll interval, below) and the stage then stays `unresolved`; no claim is released, completed or re-owned and no effect is changed |
 | `GET /api/stream` | Server-sent events (below) |
 
@@ -100,13 +101,46 @@ that loop, and they are deliberately narrow:
   it is callable from any process.
 - `succeeded` is not a verdict the operator may set. The verdict is `failed` or `unresolved`, and the
   audit event (`run.recovery_resolved`) is written in the same transaction as the update.
-- No effect is re-applied, and no claim is completed, released or re-owned. A stalled claim stays
-  stalled, including a pre-`0019` one with a null owner token; escalation only records
-  `effect.claim_escalated`. Retrying an effect whose outcome is unknown is exactly what the ledger
-  exists to prevent.
+- A run verdict and an escalation do not re-apply anything, and no claim is completed, released or
+  re-owned. A stalled claim stays stalled, including a pre-`0019` one with a null owner token;
+  escalation only records `effect.claim_escalated`. Retrying an effect whose outcome is unknown is
+  exactly what the ledger exists to prevent.
 - Resolving a `pending` run drops its retained dispatch payload, so it cannot be dispatched afterwards.
 - This does not fence a worker that is still live. Establishing that the work has stopped is the
   operator's evidence, not something this API can prove.
+
+### Resolving a claim: `applied` and `not-applied`
+
+A claim whose outcome is unknown has two honest resolutions, and `POST /api/runs/:id/claim-resolution`
+is the only route that records either of them. It is a **deliberate, audited override of the claim's
+at-most-once rule**, not a recovery routine:
+
+| `outcome` | what the ledger does | `result` |
+|---|---|---|
+| `applied` | sets `applied_at` if it was null, in the same transaction. The claim is never deleted, and a later attempt reads `already-applied` | `applied`, or `already-applied` if it was already set |
+| `not-applied` | deletes the stalled `stage_effect` row **only while `applied_at IS NULL`**, under `SELECT … FOR UPDATE`, so a new attempt can claim the effect again with a **new owner token** | `rearmed` |
+| `not-applied` on an applied claim | nothing is deleted; the applied record wins and the answer is `409` | `already-applied` |
+
+What that means in practice, and what it costs:
+
+- **Re-arming can duplicate an effect.** The ledger cannot tell whether the side effect happened; the
+  operator's evidence is the only reason to believe it did not. If that attestation is wrong, the next
+  attempt applies the effect a second time. That is the whole risk, stated plainly, and it is why the
+  route is one claim at a time, requires a named `evidence.reference`, and is never called by
+  reconciliation or by any automatic sweep.
+- **An applied claim is never deleted.** Not by this route, not by a concurrent re-arm: the delete runs
+  only when the row's `applied_at` is still null under the row lock. A completion that lands while the
+  operator is deciding therefore wins, and the route answers `409`.
+- **A stale owner cannot touch a re-armed claim.** The replacement is inserted by the next `claim` with
+  that attempt's own token, so the old owner's `complete`/`release` match nothing and raise.
+- **The resolution is append-only.** `stage_effect_resolution` (migration `0023_effect_claim_resolution`)
+  keeps the key, the operator's `outcome`, what the ledger did (`result`), the evidence, the actor and
+  the time. A re-arm deletes the claim row, so this is the only surviving record that it existed; the
+  database refuses an `UPDATE` or `DELETE` of it. The hash chain gets `effect.claim_resolved` for every
+  resolution, and `effect.claim_rearmed` in addition when a row was actually removed.
+- The body has **no `workStopped` flag**: the question here is whether the effect happened, and
+  `outcome` answers it. `unknown` is not accepted — a resolution that resolves nothing is not a
+  resolution.
 
 ## Cancellation
 

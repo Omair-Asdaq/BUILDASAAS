@@ -50,12 +50,21 @@ The at-most-once contract is recorded; the remaining items are why the verdict i
    it. An ack lost in flight is still a duplicate execution (R7). This is the product contract for
    arbitrary external effects (`09-FENCING-TRADEOFFS.md`); per-integration fencing/idempotency may be
    added where the target supports it, and the readiness claim does not imply exactly-once.
-2. **A claim whose outcome is unknown can never be resolved, only recorded.** Operator resolution writes a
-   `failed`/`unresolved` verdict and an escalation record and never re-applies, releases or re-owns. That
-   is deliberate (re-running an unknown effect is worse), but it means an operator verdict does not by
-   itself make a run re-runnable, and the evidence field is an attestation the system cannot verify
-   (FA-048 residual). `GET /api/recovery/stalled` lists every stalled claim with no project scoping and no
-   paging beyond `limit`.
+2. **A claim whose outcome is unknown can be resolved by an operator, and that resolution is an
+   override of at-most-once.** `POST /api/runs/:id/claim-resolution` now acts on the evidence rather
+   than only recording it: `applied` sets `applied_at` (never deleting the claim), and `not-applied`
+   deletes the stalled row **only while it is still unapplied** under `SELECT … FOR UPDATE`, so a later
+   attempt can claim the effect again with a new owner token — a re-arm. The resolution is append-only
+   in `stage_effect_resolution` (`0023_effect_claim_resolution`, trigger-protected against
+   `UPDATE`/`DELETE`), because a re-arm deletes the very row it is about
+   (`evidence/rearm-2026-11-01/`). **This is deliberate and dangerous in exactly one way:** the system
+   cannot verify that the effect did not happen, so a wrong attestation lets the next attempt apply it
+   twice. Re-arm is therefore never automatic — no reconciler, sweep or worker calls it — requires a
+   named evidence reference, cannot remove an applied row, and leaves a stale owner unable to complete
+   or release the replacement. A run's verdict is still closed separately by
+   `POST /api/runs/:id/resolution`, and no re-arm reopens it. What remains: an operator UI for the
+   route, project scoping and paging on `/api/recovery/stalled`, and the fact that neither attestation
+   is verifiable by the system (FA-048 residual).
 3. **Mixed old/new workers are refused, not made compatible.** The boot-time check depends on what the
    queue can report: a Redis without `CLIENT SETNAME` yields no worker count, and a dead worker's locked
    job makes the check refuse until the lock expires. The rollback half of this gap is closed at the

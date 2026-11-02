@@ -9,6 +9,7 @@ import type { z } from 'zod';
 import { approvalPatterns, authorizeDecision } from '@buildasaas/approvals';
 import {
   CancelRunBodySchema,
+  ClaimResolutionBodySchema,
   CreateRunBodySchema,
   DecisionBodySchema,
   EscalateStalledClaimBodySchema,
@@ -395,6 +396,59 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
       return c.json({ error: 'effect claim is already applied' }, 409);
     }
     return c.json({ runId, ...result });
+  });
+
+  // Resolving one stalled claim is the operator's explicit, audited **override** of the claim's
+  // at-most-once rule. `applied` records the effect as done. `not-applied` re-arms it: the stalled
+  // claim is deleted, so a later attempt can take it again under a new owner token. Nothing here is
+  // automatic — reconciliation never calls it — and the ledger refuses to remove an applied row.
+  app.post('/api/runs/:id/claim-resolution', async (c) => {
+    const runId = c.req.param('id');
+    const body = await parseBody(c, ClaimResolutionBodySchema);
+    if (!body.ok) {
+      return body.response;
+    }
+    // zod's optional is `string | undefined`; the store's is absent-or-`string`.
+    const evidence =
+      body.value.evidence.detail === undefined
+        ? { reference: body.value.evidence.reference }
+        : { reference: body.value.evidence.reference, detail: body.value.evidence.detail };
+    const result = await deps.recovery.resolveStalledClaim(
+      { runId, stageKey: body.value.stageKey, effectKey: body.value.effectKey },
+      { outcome: body.value.outcome, evidence },
+      config.operator,
+      (resolution) => [
+        { actor: config.operator, type: 'effect.claim_resolved', payload: resolution },
+        // A second event only when a row was actually removed: `rearmed` is the one outcome that
+        // makes the effect attemptable again, and the chain has to say so in its own right.
+        ...(resolution.result === 'rearmed'
+          ? [
+              {
+                actor: config.operator,
+                type: 'effect.claim_rearmed',
+                payload: {
+                  runId: resolution.runId,
+                  stageKey: resolution.stageKey,
+                  effectKey: resolution.effectKey,
+                  evidence: resolution.evidence,
+                },
+              },
+            ]
+          : []),
+      ],
+    );
+    if (result === null) {
+      return c.json({ error: 'effect claim not found' }, 404);
+    }
+    if (result.outcome === 'not-applied' && result.result === 'already-applied') {
+      // The operator attested that the effect did not happen and the ledger says it did. The applied
+      // record stands, nothing is deleted, and the attestation is not accepted as a resolution.
+      return c.json(
+        { error: 'effect claim is already applied; nothing was re-armed', resolution: result },
+        409,
+      );
+    }
+    return c.json(result);
   });
 
   // A cancellation is a durable request about intent, not an outcome: it interrupts no stage that is

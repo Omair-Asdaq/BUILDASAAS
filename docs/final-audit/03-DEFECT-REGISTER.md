@@ -451,11 +451,63 @@ cannot complete or release; escalation leaves the row intact; `PostgresEventLog.
 
 **Residual:** this is a record, not a fence. It does not stop a live worker still executing the stage —
 that worker's next guarded `run` update fails and it records a deferred delivery, but an effect it has
-already started is out of reach. No claim is ever abandoned or re-owned, so a claim whose effect may
-have run keeps blocking that effect forever: that is deliberate, and it means an operator resolution
-does not by itself make the run re-runnable. The evidence field is an operator attestation the system
-does not verify. `/api/recovery/stalled` lists every stalled claim in the database with no project
-scoping and no paging beyond `limit`, so a large backlog needs paging.
+already started is out of reach. As first shipped, no claim was ever abandoned or re-owned, so a claim
+whose effect may have run blocked that effect forever: deliberate, but it also meant an operator
+resolution did not by itself make the run re-runnable. The evidence field is an operator attestation the
+system does not verify. `/api/recovery/stalled` lists every stalled claim in the database with no
+project scoping and no paging beyond `limit`, so a large backlog needs paging.
+
+**Update 2026-11-01 — the claim itself can now be resolved, including a re-arm (readiness gap 2).**
+The missing half was a way to act on the evidence: recording a verdict told nobody and closed nothing,
+because the claim that blocked the effect was left exactly as it was. `PostgresEffectLedger.resolveClaim`
+now accepts one operator attestation per claim and acts on it in a single transaction under `SELECT …
+FOR UPDATE`:
+
+- `applied` sets `applied_at` when it is null (the claim is never deleted, and a later attempt reads
+  `already-applied`);
+- `not-applied` deletes the stalled row **only while `applied_at IS NULL`**, so the next attempt claims
+  the effect again with a **new owner token** — a re-arm. A completion that lands first wins, and the
+  row is then not deleted;
+- no evidence reference, no actor, or an outcome other than those two is refused before a row is read.
+
+The resolution is append-only in `stage_effect_resolution` (migration `0023_effect_claim_resolution`):
+key, the operator's `outcome`, what the ledger did (`result`), evidence, actor and time. The table is
+needed because a re-arm deletes the claim row — this is the only surviving record that it existed — and
+a trigger refuses `UPDATE`/`DELETE`, so a resolution cannot be rewritten. The API exposes
+`POST /api/runs/:id/claim-resolution`, which appends `effect.claim_resolved` and, when a row was really
+removed, `effect.claim_rearmed`, in the same transaction.
+
+**This is a deliberate override of the claim's at-most-once rule, and it must be read that way.** The
+system cannot verify that an effect did not happen. If the attestation is wrong, the next attempt
+applies the effect a second time; nothing but the operator's evidence stands between the ledger and a
+duplicate. It is therefore one claim at a time, requires a named reference, is never called by
+reconciliation or any sweep, and cannot delete an applied row. What the fences still guarantee: a stale
+owner cannot complete or release the re-armed claim (its token matches nothing), and the epoch guard on
+`stage_effect` is untouched — the operator transaction attests the epoch like every other ledger write,
+there is no bypass.
+
+Tests: a PostgreSQL suite (`packages/memory/src/effect-claim-resolution.integration.test.ts`, 10) covers
+`applied` (sets `applied_at`, no delete, later claim `already-applied`, both attestations retained),
+`not-applied` (row gone, resolution retained, new claim owned by a new token, stale owner refused,
+`effect.claim_rearmed` present), the refusals, an applied claim attested as `not-applied` (no delete),
+the concurrent case under `FOR UPDATE` in both directions (a completion that lands first is never
+deleted; a re-arm that lands first makes the late completion fail), a pre-`0019` unowned row (re-armed,
+replacement owned), the epoch guard still enforced, append-only enforcement, and migrating twice as a
+no-op. Removing the `applied_at IS NULL` guard fails 2 of the 10; removing the owner filter from
+`complete` fails 4, so the assertions are on the protections and not on their own fixtures
+(`docs/final-audit/evidence/rearm-2026-11-01/06a-test-can-fail-unapplied-guard-removed.log` and
+`docs/final-audit/evidence/rearm-2026-11-01/06b-test-can-fail-owner-token-guard-removed.log`). The API
+route has its own tests
+(400/401/404/409, `applied` idempotence, re-arm events) and the in-memory ledger has parity tests.
+
+**Residual after the re-arm path:** it is still an attestation the system cannot verify, and it is the
+first operation in the product that can produce a duplicate effect by design — the honest summary is
+"at-most-once unless an operator overrides it with evidence". A re-arm also does not fence a live
+worker: that worker's `complete` will fail (its token or its row is gone), so it records `unresolved`
+rather than a false completion, but an effect it already performed in the world is unaffected. Nothing
+re-arms a run automatically, and a re-armed claim does not reopen the run's verdict — the operator still
+closes the run through `POST /api/runs/:id/resolution`. There is no operator UI for the route, and
+`/api/recovery/stalled` still lists every stalled claim without project scoping or paging.
 
 ## FA-049 — HIGH: mixed old/new workers were unsafe through `0019_effect_claim_owner`
 

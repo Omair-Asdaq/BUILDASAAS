@@ -7,6 +7,7 @@ import type { ServerType } from '@hono/node-server';
 import {
   PostgresAlertStore,
   PostgresApprovalStore,
+  PostgresEffectLedger,
   PostgresEventLog,
   PostgresKillSwitchStore,
   PostgresRunStore,
@@ -44,6 +45,7 @@ export async function bootstrapApi(env: NodeJS.ProcessEnv = process.env): Promis
     await runMigrations(pool);
     const runs = new PostgresRunStore(pool);
     const events = new PostgresEventLog(pool);
+    const effects = new PostgresEffectLedger(pool);
     engine = new BullMqEngine<RunRequest>(redisUrl, WORKFLOW_QUEUE, queueConfig, {
       resolveRunStatus: (runId) => runs.statusOf(runId),
     });
@@ -58,7 +60,17 @@ export async function bootstrapApi(env: NodeJS.ProcessEnv = process.env): Promis
         killSwitch: new PostgresKillSwitchStore(pool),
         alerts: new PostgresAlertStore(pool),
         // Stalled claims and hand-set verdicts: the same store that holds the run's truth.
-        recovery: runs,
+        recovery: {
+          listStalledEffects: (limit) => runs.listStalledEffects(limit),
+          resolveStalled: (runId, input, audit) => runs.resolveStalled(runId, input, audit),
+          escalateStalledClaim: (key, input, audit) =>
+            runs.escalateStalledClaim(key, input, audit),
+          // The one recovery write that touches `stage_effect` belongs to the ledger that owns that
+          // table — including the epoch attestation `0021_stage_effect_epoch_guard` requires — not to
+          // the run store.
+          resolveStalledClaim: (key, input, actor, audit) =>
+            effects.resolveClaim(key, input.outcome, input.evidence, actor, audit),
+        },
         // A cancellation is the run record's own intent, written with its audit event in one
         // transaction. Nothing here touches a claim or a stage that is already running.
         cancel: {

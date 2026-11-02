@@ -389,6 +389,129 @@ describe('recovery desk', () => {
   });
 });
 
+describe('claim resolution', () => {
+  const claim = {
+    runId: 'run-claim',
+    stageKey: 'code',
+    effectKey: 'write:src/add.mjs',
+    detail: 'write',
+    claimedAt: new Date().toISOString(),
+    ownerToken: 'owner-a',
+  };
+
+  /** One call, as the operator's console makes it. */
+  const resolve = (body: unknown, runId = claim.runId): Promise<Response> =>
+    Promise.resolve(
+      app.request(`/api/runs/${runId}/claim-resolution`, {
+        method: 'POST',
+        headers: json,
+        body: JSON.stringify(body),
+      }),
+    );
+
+  const applied = (): Record<string, unknown> => ({
+    stageKey: claim.stageKey,
+    effectKey: claim.effectKey,
+    outcome: 'applied',
+    evidence: { reference: 'PROVIDER-7781', detail: 'the provider shows the charge' },
+  });
+
+  beforeEach(() => {
+    plane.stalledEffects.push(claim);
+  });
+
+  it('requires the operator token and refuses a body that is not a resolution', async () => {
+    expect(
+      (
+        await app.request(`/api/runs/${claim.runId}/claim-resolution`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(applied()),
+        })
+      ).status,
+    ).toBe(401);
+
+    // `unknown` is not a resolution, an empty reference is not evidence, and no extra fields.
+    expect((await resolve({ ...applied(), outcome: 'unknown' })).status).toBe(400);
+    expect((await resolve({ ...applied(), evidence: { reference: '  ' } })).status).toBe(400);
+    expect((await resolve({ ...applied(), evidence: {} })).status).toBe(400);
+    expect((await resolve({ ...applied(), reason: 'because' })).status).toBe(400);
+    expect((await resolve({ stageKey: 'code', effectKey: 'x', outcome: 'applied' })).status).toBe(400);
+    expect(plane.claimResolutions).toHaveLength(0);
+  });
+
+  it('records an applied confirmation with the operator as actor and its evidence in the chain', async () => {
+    const response = await resolve(applied());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      runId: claim.runId,
+      outcome: 'applied',
+      result: 'applied',
+      actor: 'operator',
+      evidence: { reference: 'PROVIDER-7781', detail: 'the provider shows the charge' },
+    });
+
+    expect(plane.stalledEffects).toHaveLength(0);
+    const resolved = plane.eventRows.filter((event) => event.type === 'effect.claim_resolved');
+    expect(resolved).toHaveLength(1);
+    expect(resolved[0]).toMatchObject({ actor: 'operator' });
+    expect(resolved[0]?.payload).toMatchObject({
+      runId: claim.runId,
+      stageKey: claim.stageKey,
+      effectKey: claim.effectKey,
+      outcome: 'applied',
+      result: 'applied',
+    });
+    // No row was removed, so nothing may read as re-armed.
+    expect(plane.eventRows.some((event) => event.type === 'effect.claim_rearmed')).toBe(false);
+
+    // A second confirmation is idempotent: the same answer, one more recorded attestation.
+    expect((await resolve(applied())).status).toBe(200);
+    expect(await (await resolve(applied())).json()).toMatchObject({ result: 'already-applied' });
+  });
+
+  it('re-arms on a not-applied confirmation and records both events', async () => {
+    const response = await resolve({
+      ...applied(),
+      outcome: 'not-applied',
+      evidence: { reference: 'RECON-90210', detail: 'reconciliation query finds no charge' },
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ outcome: 'not-applied', result: 'rearmed' });
+    expect(plane.stalledEffects).toHaveLength(0);
+
+    const types = plane.eventRows.map((event) => event.type);
+    expect(types.filter((type) => type === 'effect.claim_resolved')).toHaveLength(1);
+    expect(types.filter((type) => type === 'effect.claim_rearmed')).toHaveLength(1);
+    expect(plane.eventRows.at(-1)?.payload).toMatchObject({
+      runId: claim.runId,
+      stageKey: claim.stageKey,
+      effectKey: claim.effectKey,
+      evidence: { reference: 'RECON-90210' },
+    });
+  });
+
+  it('answers an unknown claim with 404 and an applied one with 409 rather than re-arming', async () => {
+    expect((await resolve(applied(), 'run-other')).status).toBe(404);
+
+    // Applied first, then attested as not-applied: the applied record stands and nothing is removed.
+    expect((await resolve(applied())).status).toBe(200);
+    const contradicted = await resolve({
+      ...applied(),
+      outcome: 'not-applied',
+      evidence: { reference: 'RECON-1' },
+    });
+    expect(contradicted.status).toBe(409);
+    const body = (await contradicted.json()) as {
+      error: string;
+      resolution: { outcome: string; result: string };
+    };
+    expect(body.error).toContain('already applied');
+    expect(body.resolution).toMatchObject({ outcome: 'not-applied', result: 'already-applied' });
+    expect(plane.eventRows.some((event) => event.type === 'effect.claim_rearmed')).toBe(false);
+  });
+});
+
 describe('cancellation', () => {
   /** A run this API has a record of, dated as a row read back from Postgres would be. */
   function bindRun(runId: string, status: 'pending' | 'running' | 'succeeded' = 'running'): void {

@@ -6,6 +6,7 @@ import type {
   CancelRequestResult,
   ChainedEvent,
   ClaimEscalation,
+  ClaimResolutionRecord,
   DecideApprovalInput,
   EffectKey,
   EscalateStalledClaimInput,
@@ -31,6 +32,7 @@ import type {
   EscalatedClaim,
   EventReader,
   ResolvedStalledRun,
+  ResolveStalledClaimInput,
   RunReader,
 } from './ports.js';
 
@@ -246,6 +248,10 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink, 
   // RecoveryDesk
   /** Seeded by a test; the real store reads them from `stage_effect`. */
   readonly stalledEffects: StalledEffect[] = [];
+  /** Keys confirmed applied: out of the stalled list, but their row still exists in the real ledger. */
+  private readonly appliedClaims = new Set<string>();
+  /** The append-only resolutions this fake recorded, newest last. */
+  readonly claimResolutions: ClaimResolutionRecord[] = [];
 
   async resolveStalled(
     runId: string,
@@ -290,6 +296,73 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink, 
       await this.append(audit({ ...key, ...input, ownerToken: claim.ownerToken }));
     }
     return { outcome: 'escalated', ownerToken: claim.ownerToken };
+  }
+
+  /**
+   * The in-memory form of `PostgresEffectLedger.resolveClaim`: `applied` records the completion,
+   * `not-applied` removes the stalled claim (a re-arm), an applied claim is never removed, and every
+   * accepted resolution is kept. Synchronous internally, so only the decision table is exercised here.
+   */
+  async resolveStalledClaim(
+    key: EffectKey,
+    input: ResolveStalledClaimInput,
+    actor: string,
+    audit?: (resolution: ClaimResolutionRecord) => AuditEntry[],
+  ): Promise<ClaimResolutionRecord | null> {
+    if (input.outcome !== 'applied' && input.outcome !== 'not-applied') {
+      throw new Error(`claim resolution: unknown outcome '${String(input.outcome)}'`);
+    }
+    if (actor.trim() === '') {
+      throw new Error('claim resolution: an actor is required');
+    }
+    if (input.evidence.reference.trim() === '') {
+      throw new Error('claim resolution: evidence must name a reference');
+    }
+
+    const id = `${key.runId}\u0000${key.stageKey}\u0000${key.effectKey}`;
+    const index = this.stalledEffects.findIndex(
+      (effect) =>
+        effect.runId === key.runId &&
+        effect.stageKey === key.stageKey &&
+        effect.effectKey === key.effectKey,
+    );
+    const appliedAlready = this.appliedClaims.has(id);
+    if (index < 0 && !appliedAlready) {
+      return null;
+    }
+
+    let result: ClaimResolutionRecord['result'];
+    if (input.outcome === 'applied') {
+      result = appliedAlready ? 'already-applied' : 'applied';
+      this.appliedClaims.add(id);
+      if (index >= 0) {
+        this.stalledEffects.splice(index, 1);
+      }
+    } else if (appliedAlready) {
+      // An applied claim is never removed, whatever was attested.
+      result = 'already-applied';
+    } else {
+      this.stalledEffects.splice(index, 1);
+      result = 'rearmed';
+    }
+
+    const record: ClaimResolutionRecord = {
+      runId: key.runId,
+      stageKey: key.stageKey,
+      effectKey: key.effectKey,
+      outcome: input.outcome,
+      result,
+      evidence: input.evidence,
+      actor,
+      at: new Date().toISOString(),
+    };
+    this.claimResolutions.push(record);
+    if (audit !== undefined) {
+      for (const entry of audit(record)) {
+        await this.append(entry);
+      }
+    }
+    return record;
   }
 
   // CancelDesk
@@ -359,6 +432,8 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink, 
         listStalledEffects: (limit) => Promise.resolve(this.stalledEffects.slice(0, limit ?? 200)),
         resolveStalled: (runId, input, audit) => this.resolveStalled(runId, input, audit),
         escalateStalledClaim: (key, input, audit) => this.escalateStalledClaim(key, input, audit),
+        resolveStalledClaim: (key, input, actor, audit) =>
+          this.resolveStalledClaim(key, input, actor, audit),
       },
       cancel: {
         requestCancel: (runId, input, audit) => this.requestCancel(runId, input, audit),

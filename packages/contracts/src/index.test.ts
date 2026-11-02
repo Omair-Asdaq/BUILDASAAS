@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
   CancelRunBodySchema,
   CancelRunResultSchema,
+  ClaimResolutionBodySchema,
+  ClaimResolutionSchema,
   CreateRunBodySchema,
   agentPathStages,
   researchStages,
@@ -149,5 +151,58 @@ describe('contracts', () => {
     expect(ok({ scope: 'product', enabled: true, reason: 'stop' })).toBe(false);
     expect(ok({ scope: 'product', scopeRef: 'p1', enabled: false, reason: 'resume' })).toBe(true);
     expect(ok({ scope: 'global', enabled: true, reason: '' })).toBe(false);
+  });
+
+  it('accepts only a real resolution with named evidence, and no `unknown` outcome', () => {
+    const resolution = (body: unknown): boolean => ClaimResolutionBodySchema.safeParse(body).success;
+    const evidence = { reference: 'OPS-4821' };
+
+    expect(resolution({ stageKey: 'code', effectKey: 'write', outcome: 'applied', evidence })).toBe(
+      true,
+    );
+    expect(
+      resolution({
+        stageKey: 'code',
+        effectKey: 'write',
+        outcome: 'not-applied',
+        evidence: { ...evidence, detail: 'checked the provider console' },
+      }),
+    ).toBe(true);
+    // A resolution that resolves nothing, evidence with no reference, and an unnamed claim.
+    expect(resolution({ stageKey: 'code', effectKey: 'write', outcome: 'unknown', evidence })).toBe(
+      false,
+    );
+    expect(resolution({ stageKey: 'code', effectKey: 'write', outcome: 'applied' })).toBe(false);
+    expect(
+      resolution({ stageKey: 'code', effectKey: 'write', outcome: 'applied', evidence: { reference: ' ' } }),
+    ).toBe(false);
+    expect(resolution({ stageKey: '', effectKey: 'write', outcome: 'applied', evidence })).toBe(false);
+    expect(resolution({ effectKey: 'write', outcome: 'applied', evidence })).toBe(false);
+
+    // What the route answers: the attestation and what the ledger did with it are separate fields.
+    expect(
+      ClaimResolutionSchema.safeParse({
+        runId: 'run-1',
+        stageKey: 'code',
+        effectKey: 'write',
+        outcome: 'not-applied',
+        result: 'already-applied',
+        evidence,
+        actor: 'operator',
+        at: '2026-11-01T10:00:00.000Z',
+      }).success,
+    ).toBe(true);
+    expect(
+      ClaimResolutionSchema.safeParse({
+        runId: 'run-1',
+        stageKey: 'code',
+        effectKey: 'write',
+        outcome: 'not-applied',
+        result: 'not-found',
+        evidence,
+        actor: 'operator',
+        at: '2026-11-01T10:00:00.000Z',
+      }).success,
+    ).toBe(false);
   });
 });

@@ -1023,3 +1023,93 @@ Next: (1) capture verification completion and skipped suites; (2) reproduce and 
   agent-path or abort-stopped run should ever read `canceled`, which needs a stage verdict separating
   "stopped on request" from "effect unknown"; (3) thread the signal through `MeshOrchestrator` so the
   mesh path has the same reach as the local handlers.
+
+## 2026-11-01 — resolving a stalled claim: `applied`, and a `not-applied` re-arm
+
+- Branch `final-audit`, working tree on top of `d1f62c3`; every pre-existing untracked file preserved (no
+  reset, clean, force-push or sibling checkout). **No commit, push, deployment or publication**, and no
+  model provider was called — no spend. Evidence: `docs/final-audit/evidence/rearm-2026-11-01/`.
+- **What changed, in one sentence**: an operator can now tell the ledger what really happened to a
+  stalled effect claim and have it acted on — `applied` completes it, `not-applied` **deletes the stalled
+  claim so a later attempt can take it again under a new owner token** (a re-arm) — with the resolution
+  kept append-only, the epoch attested in the same transaction, and no automatic path anywhere.
+- **The gap this closes (FA-048, readiness gap 2).** The previous recovery path could record a verdict
+  about a run and an escalation about a claim, and left the claim exactly where it was. That was safe and
+  it meant the effect was blocked forever: a later attempt read `stalled` and must not run the body, so a
+  run whose worker died could be closed but never re-run. The evidence was being collected and had
+  nothing to act on.
+- **`PostgresEffectLedger.resolveClaim(key, outcome, evidence, actor, audit)`**, one transaction:
+  `SELECT … FOR UPDATE` on the claim, then `applied` sets `applied_at` when null (never deleting), or
+  `not-applied` deletes **only while `applied_at IS NULL`** — the predicate repeated in the `DELETE`, not
+  just in the read, because that is the rule audit F1 is about. Returns the recorded resolution or `null`
+  for a claim that does not exist. `listClaimResolutions(key)` reads a claim's history, which matters
+  precisely because a re-arm removes the row it belongs to.
+- **The resolution is append-only**: `stage_effect_resolution` (migration
+  `0023_effect_claim_resolution`) with key, the operator's `outcome`, what the ledger did (`result`),
+  `evidence`, `actor`, `at`; indexed by claim key and by time; a trigger refuses `UPDATE` and `DELETE`.
+  `outcome` and `result` are separate columns so a mis-attestation (`not-applied` against a claim that
+  turned out applied) reads as `already-applied` instead of as a resolution.
+- **The API**: `POST /api/runs/:id/claim-resolution` with `{stageKey, effectKey, outcome, evidence:
+  {reference, detail?}}`, acting as the configured operator. `200` with the resolution, `404` unknown
+  claim, **`409` when `not-applied` meets a claim that is already applied** (nothing is deleted), `400`
+  for a body that does not match `ClaimResolutionBodySchema` (`unknown` is not an outcome, an empty
+  reference is not evidence). The same transaction appends `effect.claim_resolved`, and
+  `effect.claim_rearmed` in addition when a row was really removed. Wire contract in
+  `packages/contracts/src/index.ts`.
+- **Epoch guard untouched, no bypass**: the operator's transaction attests `buildasaas.effect_epoch`
+  with `set_config(…, is_local => true)` like every other ledger write, so the trigger still refuses an
+  unattested writer — asserted after a resolution has run.
+- **This is a deliberate override of at-most-once, and the docs say so in those words.** The system
+  cannot verify that an effect did not happen; a wrong `not-applied` makes the next attempt apply it a
+  second time. It is one claim at a time, requires a named evidence reference, is never called by
+  reconciliation or any sweep, and cannot delete an applied row (`docs/API.md`, `docs/DATA-MODEL.md`,
+  FA-048, readiness gap 2).
+- **Tests (10 + 4 + 4 + 4)**. PostgreSQL (`packages/memory/src/effect-claim-resolution.integration.test.ts`,
+  10): `applied` sets `applied_at`, no delete, a later claim reads `already-applied`, both attestations
+  retained and readable; `not-applied` removes the row, keeps the resolution, and the new claim is owned
+  by a **new** token while the stale owner's `complete`/`release` raise; refusals (missing claim,
+  reference, actor, unknown outcome) write nothing; an applied claim attested as `not-applied` is never
+  deleted; the concurrent case driven by hand under a held row lock **in both directions** (completion
+  first: the resolution blocks, then answers `already-applied` and the row survives; re-arm first: the
+  late completion fails); a pre-`0019` unowned row re-arms and its replacement is owned; the epoch guard
+  still refuses unattested writes; the append-only trigger refuses `UPDATE`/`DELETE`; migrating twice is
+  a no-op and `runMigrations` reports nothing new. In-memory parity (`idempotency.test.ts`, +4), API
+  route (`app.test.ts`, +4: 401, 400s, `applied` idempotent with the operator as actor and the evidence in
+  the chain, `not-applied` with both events, 404 and 409), contracts schema (+1).
+- **The tests are not vacuous** — two protections removed and restored, one at a time, with the log of
+  each run kept: dropping `applied_at IS NULL` from the re-arm `DELETE` (and disabling the
+  `row.applied` branch) fails **2 of 10** (`06a`); disabling the owner-token filter in `complete` fails
+  **4 of 19** across the new and existing ledger suites, the stale owner's `complete` resolving instead
+  of rejecting (`06b`). A first attempt at the second mutation failed for the wrong reason (PostgreSQL
+  could not type the parameter), and is recorded as discarded rather than kept.
+- **Counts**: `pnpm build` **27/27 tasks** exit 0; `pnpm typecheck` **49/49** exit 0. `@buildasaas/contracts`
+  **12 passed**; `@buildasaas/runtime` **230 passed / 3 skipped** (Docker gate — opened, **3 passed**);
+  `apps/api` **39 passed**; `packages/memory` **170 passed** (28 files, PostgreSQL gate open);
+  `apps/worker` **253 passed** (29 files, PostgreSQL + Redis gate open). `verify:db` was **not** run and is
+  not claimed; the affected packages were run directly with their gates open.
+- **Gates**: `git diff --check` exit 0, `node scripts/verify-docs.mjs` exit 0, `pnpm lint` exit 0 (one
+  `no-unsafe-assignment` found and fixed on the way, and one false doc claim of my own that the docs gate
+  caught).
+- Files changed, all uncommitted: `packages/memory/src/migrations.ts` (migration
+  `0023_effect_claim_resolution`), `packages/memory/src/effect-ledger.ts` (`resolveClaim`,
+  `listClaimResolutions`, the resolution types and their validation),
+  `packages/memory/src/effect-claim-resolution.integration.test.ts` (new), `packages/runtime/src/effects.ts`
+  (`InMemoryEffectLedger.resolveClaim`, the optional interface members),
+  `packages/runtime/src/idempotency.test.ts` (+4), `packages/contracts/src/index.ts` +
+  `packages/contracts/src/index.test.ts`, `apps/api/src/app.ts` (the route), `apps/api/src/ports.ts`
+  (`RecoveryDesk.resolveStalledClaim`), `apps/api/src/fakes.ts` (in-memory parity),
+  `apps/api/src/main.ts` (wiring the ledger), `apps/api/src/app.test.ts` (+4); docs `docs/API.md`,
+  `docs/DATA-MODEL.md`, `03-DEFECT-REGISTER.md` (FA-048), `08-FINAL-READINESS.md` (gap 2), this entry,
+  and the evidence directory.
+- What this does **not** establish (`evidence/rearm-2026-11-01/10-what-it-does-not-do.md`): the
+  attestation cannot be verified, so a wrong one duplicates an effect and a wrong `applied` closes off an
+  effect that never happened; it does not fence a live worker, which reports `unresolved` rather than a
+  false completion but whose already-performed side effect is untouched; the concurrency proof is a
+  controlled interleave, not a soak and not a real worker; there is no console UI, no bulk re-arm and no
+  project scoping on the stall list; `TRUNCATE` and `DROP TRIGGER` still need table ownership, and a
+  writer that deliberately sets the epoch is still not stopped.
+- Next three actions: (1) put the route in the console with wording that cannot be mistaken for "retry" —
+  it says the effect did not happen, and if that is wrong the effect runs twice; (2) require two named
+  pieces of evidence, or a second operator, before a `not-applied` re-arm, since a single attestation is
+  now sufficient to duplicate an effect; (3) page and project-scope `/api/recovery/stalled`, which is the
+  list an operator has to work from.

@@ -259,3 +259,81 @@ describe('stage idempotency', () => {
     expect(invocations).toBe(1);
   });
 });
+
+/**
+ * The operator's override, in the tier that runs without services. The Postgres suite proves the
+ * concurrency; here the decision table and the retained record are pinned, so the two implementations
+ * cannot drift apart.
+ */
+describe('in-memory claim resolution', () => {
+  const key = { runId: 'run-resolve', stageKey: 'build', effectKey: 'build' };
+  const evidence = { reference: 'OPS-1', detail: 'checked the provider console' };
+
+  it('records an applied confirmation and keeps the claim unreleasable', async () => {
+    const ledger = new InMemoryEffectLedger();
+    expect(await ledger.claim(key, 'first', 'owner-a')).toBe('claimed');
+
+    expect(await ledger.resolveClaim(key, 'applied', evidence, 'operator')).toMatchObject({
+      runId: key.runId,
+      outcome: 'applied',
+      result: 'applied',
+      actor: 'operator',
+    });
+    expect(await ledger.claim(key, 'redelivery', 'owner-b')).toBe('already-applied');
+    expect(await ledger.resolveClaim(key, 'applied', evidence, 'operator')).toMatchObject({
+      result: 'already-applied',
+    });
+    // An applied claim is still not releasable, resolution or not.
+    await ledger.release(key, 'owner-a');
+    expect(await ledger.claim(key, 'probe', 'owner-c')).toBe('already-applied');
+    expect((await ledger.listClaimResolutions(key)).map((entry) => entry.result)).toEqual([
+      'already-applied',
+      'applied',
+    ]);
+  });
+
+  it('re-arms on a not-applied confirmation, and the stale owner cannot touch the replacement', async () => {
+    const ledger = new InMemoryEffectLedger();
+    expect(await ledger.claim(key, 'first', 'owner-a')).toBe('claimed');
+
+    expect(await ledger.resolveClaim(key, 'not-applied', evidence, 'operator')).toMatchObject({
+      outcome: 'not-applied',
+      result: 'rearmed',
+    });
+    expect(await ledger.claim(key, 'retry', 'owner-b')).toBe('claimed');
+    await expect(ledger.complete(key, 'stale', 'owner-a')).rejects.toThrow(/owned/);
+    await expect(ledger.release(key, 'owner-a')).rejects.toThrow(/owned/);
+    expect(await ledger.claim(key, 'third', 'owner-c')).toBe('stalled');
+    expect((await ledger.listClaimResolutions(key)).map((entry) => entry.result)).toEqual(['rearmed']);
+  });
+
+  it('never removes an applied claim, whatever is attested, and refuses a missing one', async () => {
+    const ledger = new InMemoryEffectLedger();
+    expect(await ledger.resolveClaim(key, 'not-applied', evidence, 'operator')).toBeNull();
+
+    expect(await ledger.claim(key, 'first', 'owner-a')).toBe('claimed');
+    await ledger.complete(key, 'applied', 'owner-a');
+    expect(await ledger.resolveClaim(key, 'not-applied', evidence, 'operator')).toMatchObject({
+      outcome: 'not-applied',
+      result: 'already-applied',
+    });
+    expect(await ledger.claim(key, 'probe', 'owner-b')).toBe('already-applied');
+  });
+
+  it('refuses a resolution with no evidence, no actor, or an unknown outcome', async () => {
+    const ledger = new InMemoryEffectLedger();
+    expect(await ledger.claim(key, 'first', 'owner-a')).toBe('claimed');
+
+    await expect(ledger.resolveClaim(key, 'applied', { reference: '  ' }, 'operator')).rejects.toThrow(
+      /must name a reference/,
+    );
+    await expect(ledger.resolveClaim(key, 'applied', evidence, '')).rejects.toThrow(
+      /actor is required/,
+    );
+    await expect(
+      ledger.resolveClaim(key, 'unknown' as unknown as 'applied', evidence, 'operator'),
+    ).rejects.toThrow(/unknown outcome/);
+    // Nothing was resolved, so the claim is still exactly where it was.
+    expect(await ledger.claim(key, 'probe', 'owner-b')).toBe('stalled');
+  });
+});

@@ -135,6 +135,7 @@ operator path instead:
 | `listUnfinished(olderThanMs)` | read | every `run` row still `pending`/`running` |
 | `resolveStalled(runId, {status, reason, evidence})` | write | records `failed` or `unresolved` on one unfinished run under `SELECT … FOR UPDATE`, with `run.recovery_resolved` in the same transaction |
 | `escalateStalledClaim(key, {reason, evidence})` | write | appends `effect.claim_escalated` for one stalled claim and **does not touch the row** |
+| `PostgresEffectLedger.resolveClaim(key, outcome, evidence, actor)` | write | resolves one claim: `applied` sets `applied_at`; `not-applied` **deletes the stalled row** (a re-arm) — see below |
 
 Every write requires `evidence.workStopped === true` plus a non-empty `evidence.reference`, checked
 both in the wire contract (`ResolveStalledRunBodySchema`, where `workStopped` is the literal `true`)
@@ -143,16 +144,56 @@ is not an accepted verdict: an operator cannot attest that work succeeded.
 
 What it deliberately does **not** do:
 
-- It never re-applies an effect and never deletes, completes or re-owns a claim. A claim whose effect
-  may have run stays exactly as it is, because the ledger's at-most-once rule is the only protection
-  there is. A pre-`0019` claim with a null `owner_token` stays unowned: reassigning it would let a new
-  attempt re-run an effect whose outcome is unknown.
+- Apart from `resolveClaim`, it never re-applies an effect and never deletes, completes or re-owns a
+  claim. A claim whose effect may have run stays exactly as it is, because the ledger's at-most-once
+  rule is the only protection there is. A pre-`0019` claim with a null `owner_token` stays unowned:
+  reassigning it would let a new attempt re-run an effect whose outcome is unknown.
 - It does not fence a live worker. If one is still running the stage, its next guarded `run` update
   fails (the row is terminal) and it records a deferred delivery; an effect it has already started is
   outside anything this path can stop. The evidence field exists precisely because the operator, not
   the system, has to establish that the work has stopped.
 - Resolving a `pending` run clears its retained `dispatch_request`/`dispatch_options`, so the recovery
   dispatcher cannot submit it afterwards.
+
+#### Re-arming a claim: an operator override of at-most-once
+
+`resolveClaim` is the one write that may remove an unapplied claim without an owner token, and it is
+therefore the one place where the ledger accepts a human's word instead of a fact:
+
+- `outcome = 'applied'` sets `applied_at` when it is null. The row is never deleted, and a later attempt
+  reads `already-applied`.
+- `outcome = 'not-applied'` deletes the row **only if `applied_at IS NULL`**, under `SELECT … FOR
+  UPDATE`, and the next `claim` inserts a fresh row with **its own** owner token. A concurrent
+  completion that lands first sets `applied_at`; the row is then not deleted and the call reports
+  `already-applied`.
+- Anything else — no evidence, an empty `reference`, no actor, an `unknown` outcome — is refused before
+  a row is read.
+
+**This can duplicate an effect.** Nothing in the system verifies the attestation: if the operator says
+`not-applied` about an effect that actually happened, the next attempt applies it again. Re-arm is
+therefore an explicit, audited override of the at-most-once contract, never an automatic action —
+reconciliation and every sweep stay read-only, and a re-arm exists in the audit chain as its own event.
+
+### stage_effect_resolution
+
+| column | type | notes |
+|---|---|---|
+| id | bigserial | pk |
+| run_id | text | part of the claim key |
+| stage_key | text | part of the claim key |
+| effect_key | text | part of the claim key |
+| outcome | text | the operator's attestation: `applied` or `not-applied` |
+| result | text | what the ledger did with it: `applied`, `already-applied` or `rearmed` |
+| evidence | jsonb | `{reference, detail?}` — where the conclusion came from |
+| actor | text | the principal that attested; non-empty |
+| at | timestamptz | when the resolution was recorded |
+
+Migration `0023_effect_claim_resolution`. Append-only in the database, not only in code: a trigger
+refuses `UPDATE` and `DELETE`, because a resolution is evidence and evidence that can be rewritten is
+not evidence. It exists in its own table precisely because a re-arm deletes the `stage_effect` row: this
+is what survives it. `outcome` and `result` are separate on purpose — an operator's `not-applied`
+attested against a claim that turned out to be applied is recorded as `already-applied`, so a
+mis-attestation stays visible instead of reading as a successful resolution.
 
 ### 2.1 Worker drain check across the effect-claim epoch
 
