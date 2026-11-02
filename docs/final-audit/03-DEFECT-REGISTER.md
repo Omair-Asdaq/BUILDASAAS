@@ -80,7 +80,73 @@ The package handler now supplies its own required action and resource (`apps/wor
 
 ## FA-013 — HIGH: other handler actions are caller-controlled
 
-**Confirmed; exploitation scope remains incompletely tested.** `packages/runtime/src/types.ts` makes handler binding optional, and other existing handlers do not all declare it. `apps/api/src/app.ts:54` accepts the caller's stage action. Package, research specification and the worker's four agent-path handlers are now bound (FA-012, FA-020 and FA-029), but those targeted fixes do not establish general enforcement. The separate research knowledge-write bypass is repaired at its write boundary (FA-014), and caller-only retry safety is no longer sufficient to release a claim (FA-016). **Next:** investigate remaining handler authorities without silently breaking custom handlers. Mesh dispatch and approval scope need separate review.
+**Confirmed; the built-in handlers are now bound, four gaps remain named.** `packages/runtime/src/types.ts`
+keeps handler binding optional and `apps/api/src/app.ts:54` accepts the caller's stage action, so the label
+a run request carries is the caller's words. The full inventory of registrations and internal effect seams
+is in `evidence/policy-binding-2026-11-01/00-inventory.md`; the outcome is:
+
+**Bound at registration** (executor refuses a forged action, a forged resource or a forged project before
+policy, approval, the effect claim and the handler body):
+
+- agent path `plan`/`code`/`test`/`review` → `read/model:planner`, `write/workspace`,
+  `sandbox_exec/sandbox:tests`, `read/model:reviewer` (`AGENT_PATH_STAGE_SPECS`);
+- research `scope`/`collect`/`normalize`/`score` → `read/research:scope`, `web_fetch/research:sources`,
+  `read/model:extractor`, `read/research:score`, matching the public template in
+  `packages/contracts/src/index.ts` (`researchStages`); `specify` → `generate/research:specification`;
+- release `package` → `package/image:workspace`;
+- a generic `sandboxHandler` binds `sandbox_exec` on an operator-declared
+  `authorization.resource` when the registration supplies one.
+
+**Still unbound — named, not guessed:**
+
+1. **`WORKER_HANDLERS` modules.** An operator-supplied module is not the worker's to bind. Binding stays
+   optional so an existing module keeps working; a module that wants the protection declares
+   `requiredAuthorization` itself. This is a deliberate compatibility decision, not an oversight.
+2. **Mesh dispatch.** A stage carrying `capability` selects no local handler (`RunExecutor.runStageBody`),
+   so there is nothing to bind. The mesh's own per-agent contract and reviewer are the boundary there, and
+   they were not audited in this pass.
+3. **The deployment handler.** Its resource is the deploy target taken from caller-supplied stage params
+   (`<projectId>:<environment>`), so a static registration-time binding would either be wrong or refuse a
+   legitimate deployment. The authority for a deployment is inside `DeploymentService`, which authorizes
+   the concrete operation from trusted state, checks the configured environment authority and a
+   fingerprint-bearing approval, and re-checks all of it immediately before the provider call (FA-042,
+   FA-043). A forged stage label reaches a service that refuses, so no effect follows — but the refusal is
+   a service refusal, not a pre-handler one.
+4. **A generic sandbox handler registered without `authorization.resource`.** What the command is about
+   cannot be inferred from its image or argv, and inventing a resource here would be the code making a
+   policy decision. Registering one without the field keeps the old, unbound behavior.
+
+**Internal effect seams** are separately checked where the effect happens: model completion `model_call`,
+workspace write `write`, sandbox command `sandbox_exec`, web/registry egress `egress`, knowledge write
+`write`. Two built-in seams had no check and now do: the agent path's rejected-revision knowledge write
+(`packages/runtime/src/agent-path.ts`, `recordFailure` — advisory, so a refusal skips the write and never
+changes the verdict) and the release registry push (`apps/worker/src/release.ts`, authorized as `egress`
+on the repository's registry host before the build). **A custom port can still ignore an optional guard**:
+the per-provider-attempt callback, the acceptance per-case callback and the research request guard are
+optional hooks that a substituted implementation may not consult. **An internal check that asks for
+approval still fails the stage rather than entering the inbox** — see the blocker recorded below.
+
+**Project identity stays bounded.** A handler may declare the param that carries the run's project
+(`StageHandler.requiredProjectParam`, the built-in agent and research stages declare `projectId`), and the
+executor denies a stage whose supplied project differs from the run's product. Separately, the worker
+supplies `runProductOf`, so a queued request whose `productId` disagrees with the product on its own run
+row fails with `run.scope_mismatch` before any stage. Both compare two records of a **caller-supplied**
+claim: there is no authentication and no per-product authorization behind them.
+
+**Blocker recorded, not half-implemented — approval-held internal calls.** An internal `authorize` that
+returns `require_approval` fails the stage. Routing it to the inbox would raise one approval per internal
+operation (per file write, per model attempt, per egress host) from inside a running stage, each holding the
+queue lock for `APPROVAL_TIMEOUT_MS` (default 15 minutes) while the executor already holds the effect claim;
+and the operator console has no operation vocabulary for an internal call, only the stage-level `policy`
+gate. Under `POLICY_APPROVAL_THRESHOLD` or human-only mode the agent and research paths therefore cannot
+run: the stage boundary is approving the stage, and the internal checks still see an unapproved operation.
+The supported human gate is the stage boundary, which asks once with the operation named. **Next:** design
+per-operation internal approvals (a gate identity per internal call, a console that can answer it, and a
+lease that survives a long wait) or bound what a threshold means for internal effects.
+
+**Next:** decide items 1-4 (bind custom modules by an explicit declaration; audit mesh dispatch; give the
+deployment handler a target-independent binding or accept the service boundary as the documented one),
+and close the internal-approval blocker above.
 
 ## FA-011 — HIGH: overlapping snapshot paths can delete the source tree
 

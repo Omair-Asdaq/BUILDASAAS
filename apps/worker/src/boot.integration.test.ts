@@ -57,6 +57,8 @@ describe.skipIf(!gate.enabled)('worker bootstrap <-> postgres + redis', () => {
           submit: () => { sensitiveEffects.push('submit'); return Promise.resolve('created'); },
         },
         actor: 'fixture-deployer',
+        // Never consulted: this fixture configuration does not push, so no `egress` is authorized here.
+        policy: new PolicyEngine({ allowedActions: ['read'] }),
       },
     ),
   };
@@ -162,6 +164,57 @@ describe.skipIf(!gate.enabled)('worker bootstrap <-> postgres + redis', () => {
     const events = await runtime.eventLog.readByRun(runId);
     expect(events.map((event) => event.type)).toContain('stage.denied');
     expect(events.map((event) => event.type)).not.toContain('stage.succeeded');
+  }, 30_000);
+
+  it('denies a forged read on the collect stage before fetching a source', async () => {
+    const runId = `run-collect-policy-${Date.now()}`;
+    const before = sensitiveEffects.length;
+    const request: RunRequest = {
+      runId, actor: 'boot-test', kind: 'research',
+      stages: [{
+        // `collect` reads the web, so the handler is bound to `web_fetch`; this label names a cheaper
+        // action the allowlist does grant (`read`), and it must not reach the handler.
+        key: 'collect', action: 'read', resource: 'research:sources',
+        params: { goal: 'fixture', market: 'fixture', geography: ['EU'],
+          sources: [{ url: 'https://example.invalid/', category: 'community' }] },
+      }],
+    };
+    const done = new Promise<void>((resolve, reject) => {
+      runtime.worker.once('completed', () => resolve());
+      runtime.worker.once('failed', (_job, error) => reject(error));
+    });
+    await runtime.runs.request({ runId, kind: request.kind, actor: request.actor });
+    await engine.start({ runId, request });
+    await done;
+
+    expect(await runtime.runs.statusOf(runId)).toBe('failed');
+    expect(sensitiveEffects.length).toBe(before);
+    const events = await runtime.eventLog.readByRun(runId);
+    expect(events.map((event) => event.type)).toContain('stage.denied');
+    expect(JSON.stringify(events)).toMatch(/web_fetch on research:sources/);
+  }, 30_000);
+
+  it('refuses a queued request whose product disagrees with its run record', async () => {
+    const runId = `run-scope-record-${Date.now()}`;
+    const before = sensitiveEffects.length;
+    const request: RunRequest = {
+      runId, actor: 'boot-test', kind: 'build', productId: 'product-b',
+      stages: [{ key: 'stage-a', action: 'read', resource: 'repo' }],
+    };
+    const done = new Promise<void>((resolve, reject) => {
+      runtime.worker.once('completed', () => resolve());
+      runtime.worker.once('failed', (_job, error) => reject(error));
+    });
+    // The intent row was written for `product-a`; the payload claims `product-b`.
+    await runtime.runs.request({ runId, kind: request.kind, actor: request.actor, productId: 'product-a' });
+    await engine.start({ runId, request });
+    await done;
+
+    expect(await runtime.runs.statusOf(runId)).toBe('failed');
+    expect(sensitiveEffects.length).toBe(before);
+    const events = await runtime.eventLog.readByRun(runId);
+    expect(events.map((event) => event.type)).toEqual(['run.started', 'run.scope_mismatch']);
+    expect(JSON.stringify(events)).toMatch(/product-b.*product-a/);
   }, 30_000);
 
   it('records a failed research run when model calls are not allowed', async () => {

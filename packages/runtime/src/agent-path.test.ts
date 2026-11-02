@@ -505,6 +505,43 @@ describe('the revision loop', () => {
     expect(approvals.raised[0]?.evidence).toContain('acceptance:export failed: expected 2, got 3');
   });
 
+  it('does not write a rejected revision to knowledge when that write is not authorized', async () => {
+    const store = new InMemoryKnowledgeStore();
+    const memory = new MemoryGovernor({ store, now: () => Date.parse('2026-10-09T00:00:00.000Z') });
+    const allow = new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'model_call'] });
+    // Workspace writes are granted; the knowledge plane is not. The failure observation is a write to
+    // knowledge, so it is skipped — the write is authorized at the write, not by the stage around it.
+    const policy: AgentPathDeps['policy'] = {
+      authorize: (request: Parameters<PolicyEngine['authorize']>[0]) =>
+        request.action === 'write' && request.resource.startsWith('knowledge:')
+          ? {
+              result: 'deny' as const,
+              reason: 'fixture: knowledge writes are not authorized',
+              at: new Date().toISOString(),
+            }
+          : allow.authorize(request),
+    };
+    const { handlers } = buildAgentPath(
+      base({
+        policy,
+        memory,
+        acceptance: new FakeAcceptance([[FAILED]]),
+        approvals: new FakeApprovals('denied'),
+        config: { image: 'node:20', checks: [{ name: 'build', command: ['pnpm', 'build'] }], maxRevisions: 1 },
+      }),
+    );
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+
+    const error = await handlers.code
+      .run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() })
+      .catch((caught: unknown) => caught);
+
+    // Advisory: the refusal loses the record, never the run's verdict or the effect before it.
+    expect((error as StageOutcome).outcome).toBe('unresolved');
+    expect((error as StageOutcome).message).toMatch(/revision bound of 1/);
+    expect(await store.allItems()).toEqual([]);
+  });
+
   it('keeps the run unresolved when a human acknowledges the handoff', async () => {
     const approvals = new FakeApprovals('approved');
     const acceptance = new FakeAcceptance([[FAILED]]);

@@ -26,6 +26,7 @@ import {
   REQUEST_DEPLOY_ACTION,
   createPackageHandler,
   loadReleaseConfig,
+  registryHost,
   releaseRunIdFor,
 } from './release.js';
 import type { ReleaseConfig } from './release.js';
@@ -49,10 +50,16 @@ const CONFIG: ReleaseConfig = {
   deployStage: 'deploy',
 };
 
-function harness(events: { type: string; payload: unknown }[], fail?: Error) {
+function harness(
+  events: { type: string; payload: unknown }[],
+  fail?: Error,
+  /** The authorizer the handler consults for a registry push; unused when the config does not push. */
+  policy: PolicyEngine = new PolicyEngine({ allowedActions: ['package', 'egress'] }),
+  config: ReleaseConfig = CONFIG,
+) {
   const builds: ImageBuildInput[] = [];
   const queued: { step: string; input: unknown }[] = [];
-  const handler = createPackageHandler(CONFIG, {
+  const handler = createPackageHandler(config, {
     builder: {
       build: (input) => {
         builds.push(input);
@@ -75,6 +82,7 @@ function harness(events: { type: string; payload: unknown }[], fail?: Error) {
       },
     },
     actor: 'deployer',
+    policy,
   });
   return { builds, queued, handler };
 }
@@ -145,6 +153,40 @@ describe('releasing a reviewed build', () => {
     expect((await result).status).toBe('succeeded');
     expect(builds).toHaveLength(1);
     expect(queued.map((call) => call.step)).toEqual(['submit']);
+  });
+
+  it('refuses a configured registry push before building when egress is not allowed', async () => {
+    const pushing: ReleaseConfig = { ...CONFIG, repository: 'ghcr.io/acme/app', push: true };
+    const { builds, queued, handler } = harness(REVIEWED, undefined, new PolicyEngine({ allowedActions: ['package'] }), pushing);
+    const { result } = executePackage(handler, new PolicyEngine({ allowedActions: ['package'] }), PACKAGE_STAGE_SPEC);
+
+    const stage = (await result).stages[0];
+    expect(stage?.status).toBe('failed');
+    expect(stage?.detail).toMatch(/policy deny for egress on ghcr\.io/);
+    // Nothing was built and no release run was queued: the push was refused before the build.
+    expect(builds).toEqual([]);
+    expect(queued).toEqual([]);
+  });
+
+  it('pushes to the named registry once egress is allowed', async () => {
+    const pushing: ReleaseConfig = { ...CONFIG, repository: 'ghcr.io/acme/app', push: true };
+    const policy = new PolicyEngine({ allowedActions: ['package', 'egress'] });
+    const { builds, handler } = harness(REVIEWED, undefined, policy, pushing);
+    const { result } = executePackage(handler, policy, PACKAGE_STAGE_SPEC);
+
+    expect((await result).status).toBe('succeeded');
+    expect(builds).toEqual([
+      { contextDir: join('/runs', 'build-1', 'workspace'), tag: 'ghcr.io/acme/app:build-1', push: true },
+    ]);
+  });
+
+  it('names the registry a repository reference pushes to', () => {
+    expect(registryHost('ghcr.io/acme/app')).toBe('ghcr.io');
+    expect(registryHost('registry.local:5000/app')).toBe('registry.local:5000');
+    expect(registryHost('localhost/app')).toBe('localhost');
+    // No registry part: Docker pushes these to Docker Hub.
+    expect(registryHost('buildasaas/app')).toBe('docker.io');
+    expect(registryHost('app')).toBe('docker.io');
   });
 
   it('builds the workspace into an image and queues one release run that asks to deploy it', async () => {

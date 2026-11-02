@@ -712,21 +712,25 @@ export function createAgentPathHandlers(
   return {
     plan: {
       requiredAuthorization: authorizationFor('plan'),
+      requiredProjectParam: 'projectId',
       run: async (context) =>
         inStage(context, () => pathFor(context).handlers.plan),
     },
     code: {
       requiredAuthorization: authorizationFor('code'),
+      requiredProjectParam: 'projectId',
       run: async (context) =>
         inStage(context, () => pathFor(context).handlers.code),
     },
     test: {
       requiredAuthorization: authorizationFor('test'),
+      requiredProjectParam: 'projectId',
       run: async (context) =>
         inStage(context, () => pathFor(context).handlers.test),
     },
     review: {
       requiredAuthorization: authorizationFor('review'),
+      requiredProjectParam: 'projectId',
       run: async (context) =>
         inStage(context, () => pathFor(context).handlers.review),
     },

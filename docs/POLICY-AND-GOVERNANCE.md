@@ -78,6 +78,25 @@ Policy is enforced at the boundaries, not left to agents:
 6. **DB/migration adapter** — dry-run + reversibility check before apply.
 7. **Kill switch** — checked first on every action.
 
+**Stage label ≠ authority.** The action and resource a run request carries are the caller's words, so
+a registered handler may declare the operation it performs (`StageHandler.requiredAuthorization`) and the
+param that names the run's project (`requiredProjectParam`). The executor then refuses a stage that
+disagrees *before* policy, approval, the effect claim and the handler body, so a stage labelled `read`
+cannot reach a handler that fetches the web, calls a model, writes a workspace or deploys. Bound in the
+running worker: `plan`/`code`/`test`/`review` (agent path), `scope`/`collect`/`normalize`/
+`score`/`specify` (research), `package` (release). Not bound, and named as gaps in FA-013: handlers
+loaded through `WORKER_HANDLERS` (binding stays optional so an existing module keeps working), mesh
+dispatch (a stage carrying `capability` selects no local handler, so there is nothing to bind), the
+deployment handler (its resource is the caller-supplied target the *service* authorizes from trusted
+state, re-checked immediately before the provider call), and a generic `sandboxHandler` registered without
+an `authorization.resource`. A handler that performs an effect also checks policy *at that effect* —
+model completion, workspace write, sandbox command, egress host, knowledge write — because the stage that
+surrounds it is not the same operation. A refusal raised by one of those internal checks ends the stage;
+an **advisory** one (the agent path's rejected-revision knowledge write) skips the effect and never
+changes the stage's verdict. An internal check that returns `require_approval` fails the stage rather
+than opening the inbox: the supported human gate is the stage boundary, which asks once, with the
+operation named, instead of interrupting a running stage per file or per provider attempt.
+
 ## 3. Human-controlled boundaries
 
 These always require a human decision (irreversible, sensitive, or costly):

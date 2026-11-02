@@ -626,3 +626,83 @@ Next: (1) capture verification completion and skipped suites; (2) reproduce and 
   External fencing and exactly-once are explicitly not claimed; per-integration fencing/idempotency may
   be added where the target supports it. See `09-FENCING-TRADEOFFS.md` and `08-FINAL-READINESS.md`
   contract item 1.
+
+## 2026-11-01 — policy binding: built-in handlers bound, four gaps named
+
+- Plan: the written plan in the user's plans directory (policy binding + project identity, 2026-11-01).
+  Base: branch `final-audit`, code commit `2990e7c`, working tree as found. **Nothing committed, pushed,
+  deployed or published; no provider was called and nothing was spent.** Every change below is
+  uncommitted, for the user to commit.
+- **Inventory first**, in `evidence/policy-binding-2026-11-01/00-inventory.md`: every handler
+  registration (`WORKER_HANDLERS`, the merge point in `bootstrapWorker`, agent path, research, release,
+  deployment, remediation, the generic sandbox handler, mesh dispatch) and every internal effect (model
+  call, provider attempt, workspace write, sandbox exec, knowledge write, knowledge read, web egress,
+  install/check egress, registry push, deployment provider call) with whether policy is checked at that
+  seam. It found one effect seam with no check (the agent path's rejected-revision knowledge write), one
+  more with no authorizer at all (the release registry push), and one handler family whose resource
+  genuinely cannot be bound at registration (deployment).
+- **Bound at registration** (`StageHandler.requiredAuthorization`, enforced by the executor before
+  policy, approval, the effect claim and the body): the four research stages `scope`/`collect`/
+  `normalize`/`score` now declare `read/research:scope`, `web_fetch/research:sources`,
+  `read/model:extractor`, `read/research:score` — the public template in `packages/contracts`, so
+  `collect` is a `web_fetch` and no longer accepted as a `read`; `specify` and `package` were already
+  bound; the generic `sandboxHandler` now binds `sandbox_exec` on an operator-declared
+  `authorization.resource` when one is supplied. **Binding stays optional for `WORKER_HANDLERS` modules**:
+  an existing custom module keeps working, which is a compatibility decision, not an oversight.
+- **Named gaps, not guesses.** Mesh dispatch (a `capability` stage selects no local handler, so there is
+  nothing to bind); the deployment handler (its resource is the caller-supplied `<projectId>:<environment>`
+  target, so a static binding would be wrong or would refuse a legitimate deployment — `DeploymentService`
+  authorizes the concrete operation from trusted state and re-checks it before the provider call); a
+  generic sandbox handler registered without a resource; and `WORKER_HANDLERS`. FA-013 records each with
+  what would close it.
+- **Two seams now check policy where the effect happens**: the agent path's rejected-revision knowledge
+  write (`write` on `knowledge:project:<id>`, advisory — a refusal skips the write and never changes the
+  verdict) and the release registry push (`RELEASE_PUSH=1` authorizes `egress` on the repository's
+  registry host **before** the build, so a refused push costs no build). The second is an operator-visible
+  change: a releasing worker with `RELEASE_PUSH=1` now needs `egress` allowed, and `DEPLOYMENT.md` and
+  `.env.example` say so.
+- **Project identity (bounded).** A handler declares the param that names the run's project
+  (`StageHandler.requiredProjectParam`; the agent and research stages declare `projectId`), and the
+  executor denies a stage whose supplied project differs from the run's product *before* policy, approval,
+  the claim and the body. Separately the worker supplies `runProductOf`, so a queued payload whose
+  `productId` disagrees with the product on its own run row fails the run with `run.scope_mismatch` and no
+  stage runs. The process-local session guard is unchanged. Both ids remain **caller-supplied**: this is
+  consistency between records, not authentication, and no per-product authorization is claimed.
+- **Blocker recorded, not half-implemented — approval-held internal calls.** An internal `authorize` that
+  returns `require_approval` still fails the stage. Routing it into the inbox would raise one approval per
+  internal operation (per file write, per model attempt, per egress host) from inside a running stage, each
+  holding the queue lock for `APPROVAL_TIMEOUT_MS` while the executor holds the effect claim, and the
+  console has no vocabulary for an internal operation. Under `POLICY_APPROVAL_THRESHOLD` or human-only
+  mode the agent and research paths therefore cannot run at all. FA-013 states the problem and what a fix
+  needs.
+- **Commands and counts**, Windows 11 / Node 24.15.0 / pnpm 12.6.0, `NODE_ENV=test`,
+  `NODE_OPTIONS=--max-old-space-size=768`, one package at a time, `--maxWorkers=1 --minWorkers=1`, isolated
+  PostgreSQL `audit_recovery_20261031_v2` on 55432 and Redis on 56379 with `BUILDASAAS_INTEGRATION_TESTS=1`
+  — all logs in `evidence/policy-binding-2026-11-01/01-commands-and-counts.md`: `packages/runtime` suite
+  **12 files passed / 1 skipped, 207 passed / 3 skipped**, exit 0; its 3 Docker-gated tests then run with
+  `SANDBOX_DOCKER=1` and **3 passed**; `apps/worker` focused (`research-path`, `release`,
+  `boot.integration`) **77 passed**, exit 0; the whole worker package **27 files / 246 passed, 0 skipped**,
+  exit 0, 58.40 s; `turbo run typecheck` **49/49 tasks**, exit 0; `pnpm lint` 0; `node scripts/verify-docs.mjs`
+  OK; `git diff --check` clean.
+- An earlier whole-worker run reported 26/27 files and 245/246 tests with Vitest's *Worker exited
+  unexpectedly* at 879 MB free — the host-memory failure already recorded above, not an assertion. The
+  missing file (`pending-dispatch.integration.test.ts`) passed 3/3 alone and the package then passed in one
+  run; both logs are kept.
+- **The new tests are not vacuous.** Three focused proofs, each made by removing the mechanism and restored
+  afterwards: with the `collect` binding removed the forged-action test fails (`expected 'succeeded' to be
+  'denied'`); with the executor's stage-project comparison removed the mismatch test fails; with
+  `checkRecordedScope` removed both run-record mismatch tests run their stage instead of refusing.
+  `apps/worker/src/agent-path.test.ts` and `research-path.test.ts` also had their FA-038 assertions updated
+  from `failed` to `denied`: the refusal now happens in the executor before the handler instead of inside
+  it, and the run still ends `failed`.
+- Files changed, all uncommitted: `packages/runtime/src/types.ts`, `executor.ts`, `sandbox-handler.ts`,
+  `agent-path.ts` and their three test files; `apps/worker/src/research-path.ts`, `agent-path.ts`,
+  `release.ts`, `main.ts` and four test/integration files; `docs/POLICY-AND-GOVERNANCE.md`,
+  `docs/API.md`, `docs/DEPLOYMENT.md`, `.env.example`, `docs/final-audit/03-DEFECT-REGISTER.md`
+  (FA-013), `docs/final-audit/08-FINAL-READINESS.md` (gap 6), this entry and the evidence directory.
+- What this does **not** establish: general policy isolation, authenticated ownership, or that every
+  handler's declared action is correct (binding enforces what a handler declares, and a wrong declaration
+  is only as good as its review). A custom `WORKER_HANDLERS` module, a mesh-dispatched stage, the
+  deployment handler and an unconfigured sandbox registration keep the behaviour documented in FA-013.
+  Verdict remains **NOT READY**, unchanged in kind: the readiest of the policy gaps are now closed with
+  evidence and the remaining ones are named with what would close them.

@@ -98,4 +98,89 @@ describe('sandbox stage handler', () => {
     expect(result.stages[0]?.status).toBe('unresolved');
     expect(result.stages[0]?.detail).toMatch(/timed out/i);
   });
+
+  /**
+   * A generic sandbox registration has no resource of its own to bind: what a command is *about* is
+   * the operator's decision. Declaring it makes the registration refuse a cheaper label; leaving it
+   * out is the documented gap this test pins, so a later change that silently binds nothing fails here.
+   */
+  describe('a declared authorization resource', () => {
+    const countingRunner = (): SandboxRunner & { calls: number } => {
+      const counted = {
+        calls: 0,
+        run: () => {
+          counted.calls += 1;
+          return Promise.resolve({ exitCode: 0, stdout: 'ok\n', stderr: '', timedOut: false, durationMs: 1 });
+        },
+      };
+      return counted;
+    };
+
+    function execWith(runner: SandboxRunner, stage: RunRequest['stages'][number]) {
+      const allowed: string[] = [];
+      const exec = new RunExecutor({
+        tracer: new Tracer(),
+        policy: {
+          authorize: (input) => {
+            allowed.push(`${input.action} ${input.resource}`);
+            return input.action === 'sandbox_exec'
+              ? { result: 'allow', reason: 'fixture allow', at: 'now' }
+              : { result: 'deny', reason: 'fixture deny', at: 'now' };
+          },
+        },
+        eventLog: { append: () => Promise.resolve({ seq: 1, hash: 'h' }) },
+        effects: new InMemoryEffectLedger(),
+        runs: new InMemoryRunStore(),
+        handlers: {
+          test: sandboxHandler(runner, {
+            image: 'node:20',
+            command: ['npm', 'test'],
+            authorization: { resource: 'sandbox:tests' },
+          }),
+        },
+        resolveProvenance: NO_PROVENANCE,
+      });
+      return { allowed, result: exec.execute({ ...request, stages: [stage] }) };
+    }
+
+    it('denies a forged action before the runner is invoked', async () => {
+      const runner = countingRunner();
+      const { allowed, result } = execWith(runner, {
+        key: 'test',
+        action: 'read',
+        resource: 'sandbox:tests',
+      });
+
+      expect((await result).stages[0]?.status).toBe('denied');
+      expect(runner.calls).toBe(0);
+      // No policy decision was even asked for: the binding is the refusal.
+      expect(allowed).toEqual([]);
+    });
+
+    it('denies a forged resource before the runner is invoked', async () => {
+      const runner = countingRunner();
+      const { allowed, result } = execWith(runner, {
+        key: 'test',
+        action: 'sandbox_exec',
+        resource: 'sandbox:production',
+      });
+
+      expect((await result).stages[0]?.status).toBe('denied');
+      expect(runner.calls).toBe(0);
+      expect(allowed).toEqual([]);
+    });
+
+    it('runs the command when the stage requests the declared action and resource', async () => {
+      const runner = countingRunner();
+      const { allowed, result } = execWith(runner, {
+        key: 'test',
+        action: 'sandbox_exec',
+        resource: 'sandbox:tests',
+      });
+
+      expect((await result).stages[0]?.status).toBe('succeeded');
+      expect(runner.calls).toBe(1);
+      expect(allowed).toEqual(['sandbox_exec sandbox:tests']);
+    });
+  });
 });

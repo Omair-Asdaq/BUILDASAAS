@@ -463,7 +463,8 @@ describe('the four stages are registered in the worker registry', () => {
     const result = await executor.execute({ runId: 'mismatch-agent-project', actor: 'operator', kind: 'build',
       productId: 'product-a', stages: [{ key: 'plan', action: 'read', resource: 'model:planner',
         params: { spec: 'make a change', projectId: 'product-b' } }] });
-    expect({ calls: coder.requests.length, status: result.stages[0]?.status }).toEqual({ calls: 0, status: 'failed' });
+    // The executor's project check refuses the stage before the handler: `denied`, with no model call.
+    expect({ calls: coder.requests.length, status: result.stages[0]?.status }).toEqual({ calls: 0, status: 'denied' });
     expect(result.stages[0]?.detail).toMatch(/project.*product/i);
   });
 

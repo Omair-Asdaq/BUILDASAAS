@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { ENVIRONMENTS, imageTag } from '@buildasaas/deployment';
 import type { Environment, ImageBuilder, ReleaseIdentity } from '@buildasaas/deployment';
 import { StageOutcome } from '@buildasaas/runtime';
-import type { RunRequest, StageHandler, StageSpec } from '@buildasaas/runtime';
+import type { Authorizer, RunRequest, StageHandler, StageSpec } from '@buildasaas/runtime';
 
 import type { PendingRunSubmitter } from './pending-dispatch.js';
 
@@ -63,6 +63,41 @@ export interface ReleasePorts {
   queue: ReleaseQueue;
   /** The principal the release run acts as: the deployment's. */
   actor: string;
+  /**
+   * The worker's authorizer. A push leaves the host, so it is authorized as `egress` at the push — the
+   * stage label cannot be the only thing that allowed it. Required, so a worker cannot be built with a
+   * releasing configuration and no way to check it.
+   */
+  policy: Authorizer;
+}
+
+/**
+ * The registry a repository reference pushes to. `ghcr.io/org/app` names `ghcr.io`; a reference with
+ * no registry part (`app`, `buildasaas/app`) is Docker Hub, which is the registry Docker itself pushes
+ * those references to. Named here rather than resolved, because this repository has no registry
+ * configuration to resolve it from.
+ */
+export function registryHost(repository: string): string {
+  const first = repository.split('/')[0] ?? '';
+  return first.includes('.') || first.includes(':') || first === 'localhost' ? first : 'docker.io';
+}
+
+/** Authorizes the push's destination before anything is built, so a refusal costs no build. */
+function authorizePush(policy: Authorizer, actor: string, repository: string): void {
+  const host = registryHost(repository);
+  const resource = `egress:${host}`;
+  let decision: ReturnType<Authorizer['authorize']>;
+  try {
+    decision = policy.authorize({ actor, action: 'egress', resource, context: { trustLabel: 'untrusted' } });
+  } catch {
+    throw new StageOutcome('failed', `release: the policy check for egress on ${host} failed`);
+  }
+  if (decision.result !== 'allow') {
+    throw new StageOutcome(
+      'failed',
+      `release: policy ${decision.result} for egress on ${host} — ${decision.reason}`,
+    );
+  }
 }
 
 /** The release run a build run's `package` stage queues. */
@@ -142,6 +177,10 @@ export function createPackageHandler(config: ReleaseConfig, ports: ReleasePorts)
         );
       }
       let built: Awaited<ReturnType<ImageBuilder['build']>>;
+      if (config.push === true) {
+        // Before the build, not after: a refused push must not spend the build either.
+        authorizePush(ports.policy, ports.actor, config.repository);
+      }
       try {
         built = await ports.builder.build({
           contextDir: ports.workspaceOf(buildRunId),

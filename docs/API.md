@@ -36,6 +36,16 @@ request body — `POST /api/runs` refuses a body that names one — so a caller 
 someone else. The operator's roles come from `API_OPERATOR_ROLES` and are checked with
 `authorizeDecision` (`packages/approvals/src/gate.ts`), the same rule the in-memory gate uses.
 
+**The stage labels are the caller's words.** Each stage's `action` and `resource` are authorized as
+supplied, and a registered handler declares the operation it actually performs: the agent path, the
+research path and `package` refuse a stage that names a different one, before policy, approval, the
+effect claim and the handler (`docs/POLICY-AND-GOVERNANCE.md` §2). So a run request that relabels a
+handler as a cheaper action is `denied` rather than authorized — `stage.denied` on the timeline, and the
+handler and its effects never run. `productId` is likewise caller-supplied, not authenticated: a stage's
+`params.projectId` must match the run's product when both are given, and the request's product must match
+the product recorded on its own run row, or the run fails with `run.scope_mismatch` before any stage. That
+is consistency between records, not ownership: this API has one principal and no per-product authorization.
+
 **Where pending approvals come from.** The worker raises them through `DurableApprovalHandoff`
 (`apps/worker/src/approval-handoff.ts`): a deployment stage blocked on an approval, or an agent-path
 revision loop that ran out of revisions, writes a pending `approval` row naming the exact operation

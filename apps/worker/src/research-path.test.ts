@@ -142,7 +142,7 @@ describe('the research path', () => {
     const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(),
       effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
     const result = await executor.execute({ runId: 'switch-research-fetch', actor: 'operator', kind: 'research',
-      stages: [{ key: 'collect', action: 'read', resource: 'research:collect', params }] });
+      stages: [{ key: 'collect', action: 'web_fetch', resource: 'research:sources', params }] });
     expect({ fetched: sources.asked.length, status: result.stages[0]?.status }).toEqual({ fetched: 1, status: 'failed' });
     expect(result.stages[0]?.detail).toMatch(/policy deny.*web_fetch.*fixture switch/);
   });
@@ -160,7 +160,7 @@ describe('the research path', () => {
     const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(),
       effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
     const result = await executor.execute({ runId: 'switch-research-fetch-retry', actor: 'operator', kind: 'research',
-      stages: [{ key: 'collect', action: 'read', resource: 'research:collect', params }] });
+      stages: [{ key: 'collect', action: 'web_fetch', resource: 'research:sources', params }] });
     expect({ calls, status: result.stages[0]?.status }).toEqual({ calls: 1, status: 'failed' });
     expect(result.stages[0]?.detail).toMatch(/policy deny.*web_fetch.*fixture switch/);
   });
@@ -173,7 +173,7 @@ describe('the research path', () => {
     const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(),
       effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
     const result = await executor.execute({ runId: 'project-blocked-fetch', actor: 'operator', kind: 'research',
-      stages: [{ key: 'collect', action: 'read', resource: 'research:collect', params: { ...params, projectId: 'project-blocked' } }] });
+      stages: [{ key: 'collect', action: 'web_fetch', resource: 'research:sources', params: { ...params, projectId: 'project-blocked' } }] });
     expect({ fetched: sources.asked.length, status: result.stages[0]?.status }).toEqual({ fetched: 0, status: 'failed' });
     expect(result.stages[0]?.detail).toMatch(/policy deny.*web_fetch.*fixture switch/);
   });
@@ -187,9 +187,10 @@ describe('the research path', () => {
     const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(),
       effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
     const result = await executor.execute({ runId: 'mismatch-research-project', actor: 'operator', kind: 'research',
-      productId: 'product-a', stages: [{ key: 'collect', action: 'read', resource: 'research:collect',
+      productId: 'product-a', stages: [{ key: 'collect', action: 'web_fetch', resource: 'research:sources',
         params: { ...params, projectId: 'product-b' } }] });
-    expect({ fetched: sources.asked.length, status: result.stages[0]?.status }).toEqual({ fetched: 0, status: 'failed' });
+    // Refused by the executor's project check, before the handler: `denied`, not a failed stage body.
+    expect({ fetched: sources.asked.length, status: result.stages[0]?.status }).toEqual({ fetched: 0, status: 'denied' });
     expect(result.stages[0]?.detail).toMatch(/project.*product/i);
   });
 
@@ -202,7 +203,7 @@ describe('the research path', () => {
     const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(),
       effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
     const result = await executor.execute({ runId: 'run-scope-research-fetch', actor: 'operator', kind: 'research',
-      productId: 'product-a', stages: [{ key: 'collect', action: 'read', resource: 'research:collect', params }] });
+      productId: 'product-a', stages: [{ key: 'collect', action: 'web_fetch', resource: 'research:sources', params }] });
     expect({ fetched: sources.asked.length, status: result.stages[0]?.status }).toEqual({ fetched: 1, status: 'failed' });
     expect(result.stages[0]?.detail).toMatch(/policy deny.*web_fetch.*fixture switch/);
   });
@@ -217,7 +218,7 @@ describe('the research path', () => {
       effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
     const result = await executor.execute({ runId: 'changing-research-project', actor: 'operator', kind: 'research',
       stages: [
-        { key: 'collect', action: 'read', resource: 'research:collect', params: { ...params, projectId: 'project-a' } },
+        { key: 'collect', action: 'web_fetch', resource: 'research:sources', params: { ...params, projectId: 'project-a' } },
         { key: 'score', action: 'read', resource: 'research:score', params: { ...params, projectId: 'project-b' } },
       ] });
     expect(result.stages.map((stage) => stage.status)).toEqual(['succeeded', 'failed']);
@@ -237,7 +238,7 @@ describe('the research path', () => {
       effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
     const result = await executor.execute({ runId: 'inherited-research-project', actor: 'operator', kind: 'research',
       stages: [
-        { key: 'collect', action: 'read', resource: 'research:collect', params: { ...params, projectId: 'project-a' } },
+        { key: 'collect', action: 'web_fetch', resource: 'research:sources', params: { ...params, projectId: 'project-a' } },
         { key: 'normalize', action: 'read', resource: 'model:extractor', params },
       ] });
     expect(result.stages.map((stage) => stage.status)).toEqual(['succeeded', 'succeeded']);
@@ -265,7 +266,7 @@ describe('the research path', () => {
     const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(),
       effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
     const result = await executor.execute({ runId: 'deny-redirect', actor: 'operator', kind: 'research',
-      stages: [{ key: 'collect', action: 'read', resource: 'research:collect', params: { ...params, sources: [params.sources[0]] } }] });
+      stages: [{ key: 'collect', action: 'web_fetch', resource: 'research:sources', params: { ...params, sources: [params.sources[0]] } }] });
     expect(urls).toEqual(['https://forum.example/robots.txt', 'https://forum.example/invoicing']);
     expect(result.stages[0]?.status).toBe('failed');
     expect(result.stages[0]?.detail).toMatch(/policy deny.*other\.example/);
@@ -286,7 +287,7 @@ describe('the research path', () => {
     const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(),
       effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
     const result = await executor.execute({ runId: 'switch-robots-fetch', actor: 'operator', kind: 'research',
-      stages: [{ key: 'collect', action: 'read', resource: 'research:collect', params: { ...params, sources: [params.sources[0]] } }] });
+      stages: [{ key: 'collect', action: 'web_fetch', resource: 'research:sources', params: { ...params, sources: [params.sources[0]] } }] });
     expect(urls).toEqual(['https://forum.example/robots.txt']);
     expect(result.stages[0]?.status).toBe('failed');
     expect(result.stages[0]?.detail).toMatch(/policy deny.*fixture switch/);
@@ -1047,4 +1048,86 @@ describe('research configuration', () => {
       /RESEARCH_MAX_SOURCES/,
     );
   });
+});
+
+/**
+ * Every effectful research stage is bound at registration, so the *label* cannot decide what the
+ * handler may do. The policy here allows every action the handlers use, so a `denied` result can only
+ * be the binding — not the allowlist, a kill switch or an internal seam check.
+ */
+describe('registered research stages are bound to their action and resource', () => {
+  const CASES = [
+    { key: 'scope', action: 'read', resource: 'research:scope', forgedAction: 'sandbox_exec' },
+    { key: 'collect', action: 'web_fetch', resource: 'research:sources', forgedAction: 'read' },
+    { key: 'normalize', action: 'read', resource: 'model:extractor', forgedAction: 'sandbox_exec' },
+    { key: 'score', action: 'read', resource: 'research:score', forgedAction: 'sandbox_exec' },
+  ] as const;
+
+  function wired() {
+    const sources = fetcher();
+    let modelCalls = 0;
+    const base = model();
+    const observed: Observation[] = [];
+    const policy = new PolicyEngine({
+      allowedActions: ['read', 'web_fetch', 'model_call', 'write', 'sandbox_exec'],
+    });
+    const handlers = createResearchHandlers(
+      { maxSources: 12 },
+      {
+        fetcher: sources,
+        model: { complete: (input) => { modelCalls += 1; return base.complete(input); } },
+        policy,
+        knowledge: {
+          observe: (input) => { observed.push(input); return Promise.resolve({} as KnowledgeItem); },
+        },
+      },
+    );
+    const execute = (stage: { key: string; action: string; resource: string }) =>
+      new RunExecutor({
+        tracer: new Tracer(),
+        policy,
+        eventLog: new InMemoryEventSink(),
+        effects: new InMemoryEffectLedger(),
+        runs: new InMemoryRunStore(),
+        handlers,
+        resolveProvenance: NO_PROVENANCE,
+      }).execute({
+        runId: `bound-${stage.key}`,
+        actor: 'operator',
+        kind: 'research',
+        stages: [{ ...stage, params }],
+      });
+    const effects = () => ({
+      fetched: sources.asked.length,
+      modelCalls,
+      knowledgeWrites: observed.length,
+    });
+    return { execute, effects };
+  }
+
+  for (const entry of CASES) {
+    it(`refuses a forged action on '${entry.key}' before the handler or any effect`, async () => {
+      const { execute, effects } = wired();
+      const result = await execute({ key: entry.key, action: entry.forgedAction, resource: entry.resource });
+
+      expect(result.stages[0]?.status).toBe('denied');
+      expect(result.stages[0]?.detail).toContain(`${entry.action} on ${entry.resource}`);
+      expect(effects()).toEqual({ fetched: 0, modelCalls: 0, knowledgeWrites: 0 });
+    });
+
+    it(`refuses a forged resource on '${entry.key}' before the handler or any effect`, async () => {
+      const { execute, effects } = wired();
+      const result = await execute({ key: entry.key, action: entry.action, resource: 'research:other' });
+
+      expect(result.stages[0]?.status).toBe('denied');
+      expect(effects()).toEqual({ fetched: 0, modelCalls: 0, knowledgeWrites: 0 });
+    });
+
+    it(`runs '${entry.key}' when the stage requests its declared action and resource`, async () => {
+      const { execute } = wired();
+      const result = await execute({ key: entry.key, action: entry.action, resource: entry.resource });
+
+      expect(result.stages[0]?.status).toBe('succeeded');
+    });
+  }
 });

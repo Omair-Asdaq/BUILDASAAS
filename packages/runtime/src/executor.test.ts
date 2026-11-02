@@ -518,3 +518,124 @@ describe('executor infrastructure failures', () => {
     expect(runs.runs.get('run-1')?.status).toBe('succeeded');
   });
 });
+
+/**
+ * Project identity is bounded: the ids stay caller-supplied, so what the executor can check is that
+ * the stage, the request and the durable record agree with each other. Every case here is about a
+ * disagreement being refused *before* the handler and its effects, which is the property that matters.
+ */
+describe('project scope before effects', () => {
+  const scopedHandler = (detail: string): StageHandler & { calls: number } => {
+    const tracked = {
+      calls: 0,
+      requiredProjectParam: 'projectId',
+      run: () => {
+        tracked.calls += 1;
+        return Promise.resolve({ detail });
+      },
+    };
+    return tracked;
+  };
+
+  const scopedRequest = (productId: string | undefined, params: Record<string, unknown>): RunRequest => ({
+    runId: 'run-scope',
+    actor: 'operator',
+    kind: 'build',
+    ...(productId === undefined ? {} : { productId }),
+    stages: [{ key: 'scoped', action: 'read', resource: 'repo:x', params }],
+  });
+
+  function scopeExecutor(
+    stage: StageHandler,
+    options: { recorded?: string | null } = {},
+  ): { executor: RunExecutor; sink: InMemoryEventSink; runs: InMemoryRunStore } {
+    const sink = new InMemoryEventSink();
+    const runs = new InMemoryRunStore();
+    return {
+      sink,
+      runs,
+      executor: new RunExecutor({
+        tracer: new Tracer(),
+        // `read` is allowed, so a refusal below can only be the project check.
+        policy: new PolicyEngine({ allowedActions: ['read'] }),
+        eventLog: sink,
+        effects: new InMemoryEffectLedger(),
+        runs,
+        handlers: { scoped: stage },
+        resolveProvenance: NO_PROVENANCE,
+        ...(options.recorded === undefined
+          ? {}
+          : { runProductOf: () => Promise.resolve(options.recorded ?? null) }),
+      }),
+    };
+  }
+
+  it('denies a stage whose supplied project differs from the run product, before the handler runs', async () => {
+    const stage = scopedHandler('ran');
+    const { executor: exec, sink } = scopeExecutor(stage);
+
+    const result = await exec.execute(scopedRequest('product-a', { projectId: 'product-b' }));
+
+    expect(result.stages[0]?.status).toBe('denied');
+    expect(result.stages[0]?.detail).toMatch(/product-a.*product-b|product-b.*product-a/);
+    expect(stage.calls).toBe(0);
+    expect(sink.types()).toContain('stage.denied');
+    expect(sink.types()).not.toContain('stage.succeeded');
+  });
+
+  it('runs the stage when the supplied project matches the run product', async () => {
+    const stage = scopedHandler('ran');
+    const { executor: exec } = scopeExecutor(stage);
+
+    const result = await exec.execute(scopedRequest('product-a', { projectId: 'product-a' }));
+
+    expect(result.stages[0]?.status).toBe('succeeded');
+    expect(stage.calls).toBe(1);
+  });
+
+  it('leaves an unscoped run to establish its project from the stage, as before', async () => {
+    const stage = scopedHandler('ran');
+    const { executor: exec } = scopeExecutor(stage);
+
+    const result = await exec.execute(scopedRequest(undefined, { projectId: 'product-b' }));
+
+    expect(result.stages[0]?.status).toBe('succeeded');
+    expect(stage.calls).toBe(1);
+  });
+
+  it('refuses the run when the queued request names another product than the record', async () => {
+    const stage = scopedHandler('ran');
+    const { executor: exec, sink, runs } = scopeExecutor(stage, { recorded: 'product-a' });
+
+    const result = await exec.execute(scopedRequest('product-b', {}));
+
+    expect(result.status).toBe('failed');
+    expect(result.stages).toEqual([]);
+    expect(stage.calls).toBe(0);
+    expect(runs.runs.get('run-scope')?.status).toBe('failed');
+    expect(sink.types()).toContain('run.scope_mismatch');
+    expect(sink.types()).not.toContain('run.finished');
+    expect(sink.types()).not.toContain('stage.succeeded');
+  });
+
+  it('refuses a request that claims a product the record does not hold', async () => {
+    const stage = scopedHandler('ran');
+    const { executor: exec } = scopeExecutor(stage, { recorded: null });
+
+    const result = await exec.execute(scopedRequest('product-b', {}));
+
+    expect(result.status).toBe('failed');
+    expect(stage.calls).toBe(0);
+  });
+
+  it('runs when the request and the record hold the same product', async () => {
+    const stage = scopedHandler('ran');
+    const { executor: exec, sink } = scopeExecutor(stage, { recorded: 'product-a' });
+
+    const result = await exec.execute(scopedRequest('product-a', { projectId: 'product-a' }));
+
+    expect(result.status).toBe('succeeded');
+    expect(stage.calls).toBe(1);
+    expect(sink.types()).not.toContain('run.scope_mismatch');
+  });
+});

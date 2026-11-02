@@ -20,6 +20,16 @@ import type {
 /** The trace type `Tracer.startTrace` hands back, without widening it to `unknown`. */
 type RunTrace = ReturnType<Tracer['startTrace']>;
 
+/** A stage param read as a non-empty trimmed string, or `undefined` — never coerced or guessed. */
+function readParam(params: Record<string, unknown> | undefined, name: string): string | undefined {
+  const value = params?.[name];
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed === '' ? undefined : trimmed;
+}
+
 /** In-memory event sink for tests and dry runs. */
 export class InMemoryEventSink implements EventSink {
   readonly events: { type: string; payload: unknown }[] = [];
@@ -110,6 +120,22 @@ export class RunExecutor {
       await this.retrieveRunContext(request, runSpan);
     }
 
+    // Project identity is bounded, not authenticated: `productId` is caller-supplied. What this can
+    // still check, before any stage is authorized or claimed, is that the request agrees with the
+    // product the durable record was written with — so a payload edited in the queue cannot move the
+    // run's scope out from under an intent row that says otherwise.
+    const scopeRefusal = await this.checkRecordedScope(request);
+    if (scopeRefusal !== undefined) {
+      await this.deps.runs.finish(request.runId, 'failed', scopeRefusal);
+      await this.deps.eventLog.append({
+        actor: request.actor,
+        type: 'run.scope_mismatch',
+        payload: { runId: request.runId, reason: scopeRefusal },
+      });
+      await this.raiseAlerts(trace, request.runId);
+      return { runId: request.runId, status: 'failed', stages: [], traceId: trace.traceId };
+    }
+
     const stages: StageResult[] = [];
     const replayedStageKeys: string[] = [];
     let ok = true;
@@ -149,16 +175,36 @@ export class RunExecutor {
       // The request can ask for retries, but only trusted handler registration can assert safety.
       // An unannotated handler or mesh dispatch keeps its claim if the body outcome is uncertain.
       const retrySafe = spec.retrySafe === true && localHandler?.retrySafe === true;
-      const mismatch =
+      const requiredProject = localHandler?.requiredProjectParam;
+      const suppliedProject =
+        requiredProject === undefined ? undefined : readParam(spec.params, requiredProject);
+      // A handler that consumes the run's project declares the param it reads it from. A stage that
+      // supplies a different one is refused here — before policy, approval, the claim and the body — so
+      // a stage cannot be pointed at another project's effects while its key still names the handler.
+      const projectRefusal =
+        requiredProject === undefined ||
+        suppliedProject === undefined ||
+        request.productId === undefined ||
+        suppliedProject === request.productId
+          ? undefined
+          : `stage '${spec.key}' supplies ${requiredProject} '${suppliedProject}' but the run's product is '${request.productId}'`;
+      let refusal: string | undefined;
+      if (
         required !== undefined &&
-        (required.action !== spec.action || required.resource !== spec.resource);
-      let decision = mismatch
-        ? {
-            result: 'deny' as const,
-            reason: `stage '${spec.key}' must request ${required.action} on ${required.resource}`,
-            at: new Date().toISOString(),
-          }
-        : this.deps.policy.authorize(authorizeRequest);
+        (required.action !== spec.action || required.resource !== spec.resource)
+      ) {
+        refusal = `stage '${spec.key}' must request ${required.action} on ${required.resource}`;
+      } else {
+        refusal = projectRefusal;
+      }
+      let decision =
+        refusal === undefined
+          ? this.deps.policy.authorize(authorizeRequest)
+          : {
+              result: 'deny' as const,
+              reason: refusal,
+              at: new Date().toISOString(),
+            };
       let deniedBy: string | null = null;
       if (decision.result === 'require_approval' && this.deps.approvals !== undefined) {
         // The operation names exactly what approving does, so the inbox never asks a vaguer question
@@ -461,6 +507,33 @@ export class RunExecutor {
         },
       });
     }
+  }
+
+  /**
+   * Whether the request agrees with the product the durable run record holds. `undefined` when it does
+   * — or when the store is not wired in, which is the documented weaker case rather than a pass claim.
+   *
+   * An absent product on either side is a disagreement when the other side has one: a record written
+   * for no product cannot be re-scoped by a payload, and a record written for a product cannot be
+   * quietly unscoped. Both ids are caller-supplied, so this compares two records of the same claim; it
+   * does not authenticate them.
+   */
+  private async checkRecordedScope(request: RunRequest): Promise<string | undefined> {
+    const read = this.deps.runProductOf;
+    if (read === undefined) {
+      return undefined;
+    }
+    const recorded = await read(request.runId);
+    if (recorded === null && request.productId === undefined) {
+      return undefined;
+    }
+    if (recorded !== null && recorded === request.productId) {
+      return undefined;
+    }
+    return (
+      `run '${request.runId}' requests product '${request.productId ?? 'none'}' but its record holds ` +
+      `'${recorded ?? 'none'}'; refusing to run the stages`
+    );
   }
 
   /**

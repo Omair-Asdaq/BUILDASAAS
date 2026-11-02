@@ -12,7 +12,9 @@ outstanding. The at-most-once contract for external effects is recorded (item 1)
 
 The FA-049 rollback residual is closed at the database by migration `0021_stage_effect_epoch_guard`
 (gap 3, `evidence/rollback-interlock-2026-11-01/`); the gate and matrix measurements were taken on
-`8daf142`, and the affected suites were re-run on the interlock.
+`8daf142`, and the affected suites were re-run on the interlock. The policy-binding pass (gap 6) is
+**uncommitted work on top of `2990e7c`**: its commands, counts and the inventory it is based on are in
+`evidence/policy-binding-2026-11-01/`, and no commit, push, deployment or publication was made.
 
 Nothing was pushed, deployed or published. No model provider was called and nothing was spent.
 
@@ -67,10 +69,23 @@ The at-most-once contract is recorded; the remaining items are why the verdict i
    producer, no API route, no abort to the executor), so it is recorded as blocked with the smallest
    safe design, not half-implemented. Docker-daemon startup failure and a genuine server outage remain
    unexercised; a skipped scenario is not a pass.
-6. **Policy binding and identity gaps remain.** Several handlers are not bound to their policy
-   action/resource (FA-013); project identifiers are caller-supplied; approval-held internal calls fail
-   instead of entering the approval inbox; other model ports can ignore the supplied guard. General policy
-   isolation must not be claimed.
+6. **Policy binding is enforced for the built-in handlers; four gaps are named, and isolation is not
+   claimed.** Every effectful built-in handler now declares the action/resource it performs — agent path,
+   the four research stages, `specify` and `package` — and a generic sandbox handler binds when the
+   operator names its resource, so a forged stage label is `denied` before the handler, its approval and
+   its effect (`evidence/policy-binding-2026-11-01/`). The remaining gaps are named in FA-013 rather than
+   guessed: `WORKER_HANDLERS` modules (binding stays optional for compatibility), mesh dispatch (no local
+   handler to bind), the deployment handler (its resource is the caller-supplied target the service
+   authorizes from trusted state), and a sandbox handler registered without a resource. The built-in
+   effect seams check policy where the effect happens, including the two that did not — the agent path's
+   rejected-revision knowledge write and a release registry push (now `egress` on the registry host).
+   **An approval-held internal call still fails the stage instead of entering the inbox**, with the exact
+   blocker recorded in FA-013; project ids remain caller-supplied and a stage's project is only checked
+   for consistency with the run's product and its own run row, never authenticated. A **custom port can
+   still ignore an optional guard** — the per-attempt model callback, the acceptance per-case callback and
+   the research request guard are optional hooks, so a deployment that injects its own implementation gets
+   the decisions only at the seams that implementation consults. General policy isolation must not be
+   claimed.
 7. **Benchmark and gateway accounting are incomplete on some paths.** Gateway reservations for unknown
    provider usage are held in memory, and several benchmark paths still omit usage accounting.
 8. **The single-command full-tree gate cannot run on this host.** 7.7 GB RAM with ~0.6 GB free: a
@@ -84,7 +99,7 @@ The at-most-once contract is recorded; the remaining items are why the verdict i
 ## What would move the verdict
 
 A resolution path that can safely re-arm an effect after an operator *establishes* its outcome, the
-cancellation path (currently blocked), policy binding/identity and accounting, a fence strictly stronger
-than the epoch attestation (an old build cannot bypass that one; a deliberate writer still can), an
-approved live A/B/C comparison, a gate that runs in one command on a host with enough memory, and a
-deployment/rollback rehearsal.
+cancellation path (currently blocked), the named policy-binding gaps and authenticated project ownership
+(FA-013), accounting, a fence strictly stronger than the epoch attestation (an old build cannot bypass that
+one; a deliberate writer still can), an approved live A/B/C comparison, a gate that runs in one command on a
+host with enough memory, and a deployment/rollback rehearsal.

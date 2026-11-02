@@ -262,6 +262,9 @@ export async function bootstrapWorker(
               events: eventLog,
               queue: runQueue,
               actor: deploymentConfig.actor,
+              // The same engine every other subsystem consults, so a configured registry push has to be
+              // granted `egress` like any other outbound action.
+              policy,
             }),
           };
     for (const [stage, handler] of [
@@ -292,6 +295,10 @@ export async function bootstrapWorker(
       // A stage the policy holds for a human (human-only mode, POLICY_APPROVAL_THRESHOLD, an
       // irreversible action) is asked in the same inbox, instead of ending the run with nothing to approve.
       approvals: handoff,
+      // The product the durable intent row holds, so a queue payload edited after the row was written
+      // cannot move the run to another product. Reads the row the same producer wrote; a run with no
+      // record is a store error at `start`, not something this comparison has to decide.
+      runProductOf: async (runId) => (await runs.get(runId))?.productId ?? null,
     });
 
     // The alert consumer (R26/R40): a repair task is a new run, queued through the same producer.

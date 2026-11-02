@@ -109,6 +109,16 @@ export interface StageHandler {
    * supplying different stage metadata. Handlers without this binding retain the legacy behavior.
    */
   requiredAuthorization?: Readonly<{ action: string; resource: string }>;
+  /**
+   * The stage parameter that names the **run's** project scope (`projectId` for the built-in agent and
+   * research paths). Trusted registration declares it so the executor can reject a stage whose supplied
+   * project disagrees with the run's product *before* policy, approval, the effect claim or the body.
+   *
+   * Absent for handlers whose params carry a different project (the deployment handler's `projectId` is
+   * the deploy *target*, not the run's scope) and for every custom handler: an undeclared param is not
+   * inspected, so registering one is unchanged.
+   */
+  requiredProjectParam?: string;
   /** Trusted registration asserts that repeating this handler cannot duplicate an external effect. */
   retrySafe?: boolean;
   run(context: StageContext): Promise<{ detail: string }>;
@@ -204,4 +214,13 @@ export interface RunExecutorDeps {
    * asked, so the run ends `unresolved` with nothing an operator could approve.
    */
   approvals?: ApprovalHandoff;
+  /**
+   * The product the **durable run record** holds for a run, or `null` when it holds none. Present, the
+   * executor refuses a request whose `productId` disagrees with it before any stage runs — so a queue
+   * payload edited after the intent row was written cannot move the run to another product.
+   *
+   * Optional because it is a store read the runtime does not otherwise need; absent, the claim is only
+   * compared with what the request itself says, and that weaker fact is documented rather than implied.
+   */
+  runProductOf?: (runId: string) => Promise<string | null>;
 }

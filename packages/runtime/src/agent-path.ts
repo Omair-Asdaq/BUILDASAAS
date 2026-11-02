@@ -1659,6 +1659,25 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     }
   };
 
+  /**
+   * The same decision `authorize` makes, reported rather than thrown: for an **advisory** effect that
+   * is skipped when it may not happen. A policy error reads as `false`, so a broken engine cannot be
+   * the thing that lets a write through.
+   */
+  const permitted = (action: string, resource: string): boolean => {
+    const context: PolicyContext = { trustLabel: 'untrusted',
+      ...(deps.projectId === undefined ? {} : { productId: deps.projectId }) };
+    try {
+      return deps.policy.authorize({ actor: deps.actor, action, resource, context }).result === 'allow';
+    } catch {
+      return false;
+    }
+  };
+
+  /** The knowledge scope an observation is written to, named the way the research path names it. */
+  const knowledgeResource = (): string =>
+    deps.projectId === undefined ? 'knowledge:unattributed' : `knowledge:project:${deps.projectId}`;
+
   const completeModel = (role: 'coder' | 'reviewer', request: PathCompletionRequest): Promise<PathCompletion> => {
     const check = (): void => authorize('model_call', `model:${role}`);
     check();
@@ -2085,6 +2104,12 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     verdict: ReviewVerdict | null,
   ): Promise<void> => {
     if (deps.memory === undefined) {
+      return;
+    }
+    // Writing to the knowledge plane is an effect like any other, so it asks policy first — at the
+    // write, not at the stage that surrounds it. It is **advisory**: a refusal, an approval hold or a
+    // policy error skips the write and never fails the stage whose failure this observation describes.
+    if (!permitted('write', knowledgeResource())) {
       return;
     }
     const statement = `revision rejected for '${deps.runId}': ${candidate.summary}`.slice(0, 500);

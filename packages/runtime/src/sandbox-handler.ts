@@ -10,11 +10,32 @@ export interface SandboxStageConfig {
   workspace?: string;
   egressAllowlist?: string[];
   timeoutMs?: number;
+  /**
+   * Binds this registration to the policy action it performs (`sandbox_exec`) on a resource the
+   * operator names. With it, a stage the caller labels `read` is refused by the executor before a
+   * command starts; without it the handler stays unbound, which is the documented gap: the resource a
+   * sandbox stage is *about* cannot be inferred from its image or its command, so guessing one would
+   * be a policy decision made by the code instead of by the operator.
+   */
+  authorization?: { resource: string };
 }
 
-/** Runs a stage's command in the sandbox and reports the result. */
+/**
+ * Runs a stage's command in the sandbox and reports the result.
+ *
+ * The sandbox's own egress allowlist is a separate network control: it restricts where a command may
+ * connect, and is not a policy decision. The policy decision for this handler is the binding above.
+ */
 export function sandboxHandler(runner: SandboxRunner, config: SandboxStageConfig): StageHandler {
   return {
+    ...(config.authorization === undefined
+      ? {}
+      : {
+          requiredAuthorization: {
+            action: 'sandbox_exec' as const,
+            resource: config.authorization.resource,
+          },
+        }),
     async run(context) {
       const result = await runner.run({
         image: config.image,

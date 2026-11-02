@@ -58,6 +58,23 @@ export const RESEARCH_SPEC_STAGE = 'specify';
 /** The approval gate a drafted scope is raised under. */
 export const RESEARCH_SCOPE_GATE = 'research.scope';
 
+/**
+ * The action/resource each named research stage is allowed to claim, mirroring the public request
+ * template in `packages/contracts` (`researchStages`). Registration binds the handler to it, so a stage
+ * labelled `read` cannot reach the handler that fetches the web, calls a model or records findings; the
+ * per-effect checks inside the handler remain the seam those effects are authorized at.
+ *
+ * `collect` is `web_fetch` (not `read`) for exactly that reason: the handler reads external pages.
+ */
+export const RESEARCH_STAGE_AUTHORIZATIONS: Readonly<
+  Record<(typeof RESEARCH_STAGES)[number], NonNullable<StageHandler['requiredAuthorization']>>
+> = {
+  scope: { action: 'read', resource: 'research:scope' },
+  collect: { action: 'web_fetch', resource: 'research:sources' },
+  normalize: { action: 'read', resource: 'model:extractor' },
+  score: { action: 'read', resource: 'research:score' },
+};
+
 export const SOURCE_CATEGORIES: readonly SourceCategory[] = [
   'market',
   'industry',
@@ -529,6 +546,10 @@ export function createResearchHandlers(
 
   return {
     scope: {
+      requiredAuthorization: RESEARCH_STAGE_AUTHORIZATIONS.scope,
+      // Every research stage reads the run's project scope from `projectId`; a stage that supplies a
+      // different project than the run's product is refused by the executor before this body runs.
+      requiredProjectParam: 'projectId',
       run: async (context) => {
         const session = sessionFor(context);
         const pipeline = new ResearchPipeline({ fetcher: ports.fetcher });
@@ -558,6 +579,8 @@ export function createResearchHandlers(
       },
     },
     collect: {
+      requiredAuthorization: RESEARCH_STAGE_AUTHORIZATIONS.collect,
+      requiredProjectParam: 'projectId',
       run: async (context) => {
         const session = sessionFor(context);
         const docs = await collect(context, session);
@@ -578,6 +601,8 @@ export function createResearchHandlers(
       },
     },
     normalize: {
+      requiredAuthorization: RESEARCH_STAGE_AUTHORIZATIONS.normalize,
+      requiredProjectParam: 'projectId',
       run: async (context) => {
         const session = sessionFor(context);
         const records = await normalize(context, session);
@@ -604,6 +629,8 @@ export function createResearchHandlers(
       },
     },
     score: {
+      requiredAuthorization: RESEARCH_STAGE_AUTHORIZATIONS.score,
+      requiredProjectParam: 'projectId',
       run: async (context) => {
         const session = sessionFor(context);
         const ranking = await rank(context, session);
@@ -646,6 +673,7 @@ export function createResearchHandlers(
       // The stage may call models and record a follow-up build; caller-supplied metadata must not
       // authorize it as a read. This matches the public researchStages request template.
       requiredAuthorization: { action: 'generate', resource: 'research:specification' },
+      requiredProjectParam: 'projectId',
       run: async (context) => {
         const session = sessionFor(context);
         const ranking = await rank(context, session);

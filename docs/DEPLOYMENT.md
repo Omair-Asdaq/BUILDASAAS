@@ -226,7 +226,11 @@ gaining any authority to deploy:
 | `RELEASE_PUSH` | `1` pushes each image to the registry its repository names; refused for a bare name like `app` |
 
 The worker refuses to boot with `RELEASE_PROJECT_ID` but without `DEPLOYMENT_PROVIDER` and
-`AGENT_PATH_ROOT`. The policy must allow `package` and `request_deploy` as well as `deploy`.
+`AGENT_PATH_ROOT`. The policy must allow `package` and `request_deploy` as well as `deploy`. With
+`RELEASE_PUSH=1` it must also allow `egress`: the push is authorized as `egress` on the registry host the
+repository names (`ghcr.io` for `ghcr.io/org/app`; `docker.io` for a reference with no registry part) and
+is refused before the build, so an operator who enables a push without granting `egress` sees the stage
+fail with that resource named rather than a silent image in the wrong place.
 
 Without `RELEASE_PUSH` the image lives in the worker host's Docker, so the Compose target must run on that
 same host. With it, the image is pushed after it is built (the host's Docker must already be logged in to
