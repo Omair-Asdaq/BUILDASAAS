@@ -1,12 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
 import { AgentMesh, DEFAULT_ROSTER } from './index.js';
-import type { AgentMeshOptions } from './mesh.js';
+import type { AgentMeshOptions, MeshAuthorizer } from './mesh.js';
 import type { AgentCard, AgentWorker } from './index.js';
 import type { TrustLabel } from '@buildasaas/shared-types';
 
+/** The policy decision these tests inject: the subject is trust, routing and abort, not authorization. */
+const ALLOW: MeshAuthorizer = () => ({ result: 'allow', reason: 'allowed by the test authorizer' });
+
 /** A deployment with no provenance store at all: every `trusted` claim reads as untrusted. */
-const NO_PROVENANCE: AgentMeshOptions = { resolveProvenance: () => Promise.resolve(null) };
+const NO_PROVENANCE: AgentMeshOptions = {
+  resolveProvenance: () => Promise.resolve(null),
+  authorize: ALLOW,
+};
 
 function worker(card: AgentCard, result: unknown = { ok: true }): AgentWorker {
   return { card, handle: () => Promise.resolve(result) };
@@ -26,7 +32,7 @@ function buildMesh(options: AgentMeshOptions = NO_PROVENANCE): AgentMesh {
 
 /** A deployment whose provenance records say exactly this, and nothing about anything else. */
 function provenanceBacked(taints: Record<string, TrustLabel>): AgentMeshOptions {
-  return { resolveProvenance: (id) => Promise.resolve(taints[id] ?? null) };
+  return { resolveProvenance: (id) => Promise.resolve(taints[id] ?? null), authorize: ALLOW };
 }
 
 const dispatch = { skillId: 'build-api', capability: 'implement-api', payload: { contract: 'x' } };

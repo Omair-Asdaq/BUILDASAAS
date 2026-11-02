@@ -92,27 +92,35 @@ The at-most-once contract is recorded; the remaining items are why the verdict i
    removes its container). Claims are still never released, completed, deleted or re-owned, and
    `canceled` is written only where the attempt stopped without an unknown effect — an aborted stage is
    `unresolved` and leaves the run `unresolved` for a human. What it is not: a custom port that ignores
-   the optional signal is not aborted, a mesh-dispatched stage is not given the signal, no worker is
-   fenced, no UI control exists, and a provider that already received a request may still complete and
-   bill it. Docker-daemon startup failure and a genuine server outage remain unexercised; a skipped
-   scenario is not a pass.
-6. **Policy binding is enforced for the built-in handlers; four gaps are named, and isolation is not
-   claimed.** Every effectful built-in handler now declares the action/resource it performs — agent path,
-   the four research stages, `specify` and `package` — and a generic sandbox handler binds when the
-   operator names its resource, so a forged stage label is `denied` before the handler, its approval and
-   its effect (`evidence/policy-binding-2026-11-01/`). The remaining gaps are named in FA-013 rather than
-   guessed: `WORKER_HANDLERS` modules (binding stays optional for compatibility), mesh dispatch (no local
-   handler to bind), the deployment handler (its resource is the caller-supplied target the service
-   authorizes from trusted state), and a sandbox handler registered without a resource. The built-in
-   effect seams check policy where the effect happens, including the two that did not — the agent path's
-   rejected-revision knowledge write and a release registry push (now `egress` on the registry host).
-   **An approval-held internal call still fails the stage instead of entering the inbox**, with the exact
-   blocker recorded in FA-013; project ids remain caller-supplied and a stage's project is only checked
-   for consistency with the run's product and its own run row, never authenticated. A **custom port can
-   still ignore an optional guard** — the per-attempt model callback, the acceptance per-case callback and
-   the research request guard are optional hooks, so a deployment that injects its own implementation gets
-   the decisions only at the seams that implementation consults. General policy isolation must not be
-   claimed.
+   the optional signal is not aborted, no worker is fenced, no UI control exists, and a provider that
+   already received a request may still complete and bill it. **A mesh-dispatched stage now receives the
+   signal too** — the executor forwards it into `MeshOrchestrator.runStage`, the mesh settles the
+   dispatch on the abort rather than on the agent's promise, no review round follows, and the stage ends
+   `unresolved` with its claim untouched (`evidence/mesh-abort-2026-11-01/`); a worker body that ignores
+   the signal it is handed stops being waited for, not stopped. Docker-daemon startup failure and a
+   genuine server outage remain unexercised; a skipped scenario is not a pass.
+6. **Policy binding is enforced for the built-in handlers and for mesh dispatch; four remaining gaps are
+   named, and isolation is not claimed.** Every effectful built-in handler now declares the action/resource
+   it performs — agent path, the four research stages, `specify` and `package` — and a generic sandbox handler
+   binds when the operator names its resource, so a forged stage label is `denied` before the handler, its
+   approval and its effect (`evidence/policy-binding-2026-11-01/`). **A mesh-dispatched stage is bound to
+   its card**: the agent skill declares the policy action/resource (`AgentSkill.authorization`), the
+   executor reads it from the mesh and denies a stage whose label is missing or different *before* the
+   effect claim, and `AgentMesh.dispatch` requires an authorizer (`AgentMeshOptions.authorize`) and
+   authorizes the card's operation itself before the agent runs (`evidence/mesh-abort-2026-11-01/`). The
+   remaining gaps are named in FA-013 rather than guessed: `WORKER_HANDLERS` modules (binding stays
+   optional for compatibility), the deployment handler (its resource is the caller-supplied target the
+   service authorizes from trusted state), and a sandbox handler registered without a resource. A custom
+   mesh port that omits `requiredAuthorization` cannot authorize a mesh stage at all, so every mesh stage
+   through it is denied rather than dispatched on its label. The built-in effect seams check policy where
+   the effect happens, including the two that did not — the agent path's rejected-revision knowledge write
+   and a release registry push (now `egress` on the registry host). **An approval-held internal call still
+   fails the stage instead of entering the inbox**, with the exact blocker recorded in FA-013; project ids
+   remain caller-supplied and a stage's project is only checked for consistency with the run's product and
+   its own run row, never authenticated. A **custom port can still ignore an optional guard** — the
+   per-attempt model callback, the acceptance per-case callback and the research request guard are optional
+   hooks, so a deployment that injects its own implementation gets the decisions only at the seams that
+   implementation consults. General policy isolation must not be claimed.
 7. **Benchmark pass accounting is now two-phase; gateway reservations are still process-local.** All four
    live benchmark entry points (`run`, `calibrate`, `capstone`, `learn`) now record a durable attempt intent
    in the pass ledger *before* a model can be called and finalize it as complete, incomplete or unknown

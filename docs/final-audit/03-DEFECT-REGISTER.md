@@ -80,7 +80,7 @@ The package handler now supplies its own required action and resource (`apps/wor
 
 ## FA-013 — HIGH: other handler actions are caller-controlled
 
-**Confirmed; the built-in handlers are now bound, four gaps remain named.** `packages/runtime/src/types.ts`
+**Confirmed; the built-in handlers and mesh dispatch are now bound, four remaining gaps are named.** `packages/runtime/src/types.ts`
 keeps handler binding optional and `apps/api/src/app.ts:54` accepts the caller's stage action, so the label
 a run request carries is the caller's words. The full inventory of registrations and internal effect seams
 is in `evidence/policy-binding-2026-11-01/00-inventory.md`; the outcome is:
@@ -95,16 +95,26 @@ policy, approval, the effect claim and the handler body):
   `packages/contracts/src/index.ts` (`researchStages`); `specify` → `generate/research:specification`;
 - release `package` → `package/image:workspace`;
 - a generic `sandboxHandler` binds `sandbox_exec` on an operator-declared
-  `authorization.resource` when the registration supplies one.
+  `authorization.resource` when the registration supplies one;
+- **mesh dispatch** (a stage carrying `capability` selects no local handler, so there is no handler to
+  bind): the authority is the resolved agent's **skill declaration** (`AgentSkill.authorization`).
+  `RunExecutor` reads it through `MeshOrchestrator.requiredAuthorization` and denies a stage whose
+  action/resource differs from it, or whose card declares none, **before** policy, approval and the
+  effect claim; `AgentMesh.dispatch` then authorizes the card's operation itself
+  (`AgentMeshOptions.authorize`, a required dependency) and refuses a missing, empty or forged binding
+  on its own boundary too (`evidence/mesh-abort-2026-11-01/`). The roster's bindings ship in
+  `packages/agent-runtime/src/cards.ts`.
 
 **Still unbound — named, not guessed:**
 
 1. **`WORKER_HANDLERS` modules.** An operator-supplied module is not the worker's to bind. Binding stays
    optional so an existing module keeps working; a module that wants the protection declares
    `requiredAuthorization` itself. This is a deliberate compatibility decision, not an oversight.
-2. **Mesh dispatch.** A stage carrying `capability` selects no local handler (`RunExecutor.runStageBody`),
-   so there is nothing to bind. The mesh's own per-agent contract and reviewer are the boundary there, and
-   they were not audited in this pass.
+2. **A custom mesh port that omits `requiredAuthorization`.** The runtime port member is optional so an
+   existing custom mesh compiles, and that absence is **not** a bypass: a port that cannot report a
+   stage's declared binding denies every mesh stage, so the wire is fail-closed rather than
+   caller-labelled. Closing it for a deployment that supplies its own mesh means implementing one lookup
+   and declaring one binding per card skill — the same two lines the shipped mesh uses.
 3. **The deployment handler.** Its resource is the deploy target taken from caller-supplied stage params
    (`<projectId>:<environment>`), so a static registration-time binding would either be wrong or refuse a
    legitimate deployment. The authority for a deployment is inside `DeploymentService`, which authorizes
@@ -228,7 +238,7 @@ New live task records now copy the unknown-attempt details alongside the known-o
 
 Each worker agent-path registration now derives its required action and resource from `AGENT_PATH_STAGE_SPECS`; the executor's existing binding check denies mismatches before invoking the handler. A missing canonical entry fails worker registration. Offline tests cover the forged code action, altered plan/test/review authorities, an allowed plan and an approval-held code stage. A real worker with isolated PostgreSQL and Redis stored a failed run with a `stage.denied` event and made no fake model call or workspace directory. Commands and counts are in `PROGRESS.md`; commit reference: see Git history.
 
-**Residual:** existing requests using noncanonical stage actions or resources are now denied; callers must use the published stage specifications. The canonical plan and review actions remain `read`; the separate agent-path model-call guard and its limits are described in FA-031. Inner effect checks, custom handlers, alternate mesh dispatch, approval resumption and real-provider behavior are not comprehensively verified by this fix. See FA-013.
+**Residual:** existing requests using noncanonical stage actions or resources are now denied; callers must use the published stage specifications. The canonical plan and review actions remain `read`; the separate agent-path model-call guard and its limits are described in FA-031. Inner effect checks, custom handlers, a custom mesh port, approval resumption and real-provider behavior are not comprehensively verified by this fix. See FA-013.
 
 ## FA-030 — HIGH: research model calls bypassed the model-call policy
 

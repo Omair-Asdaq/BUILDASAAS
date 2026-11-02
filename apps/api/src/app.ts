@@ -343,9 +343,10 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
     if (olderThanMs === null) {
       return c.json({ error: 'olderThanMs must be a non-negative integer' }, 400);
     }
+    const runId = c.req.query('runId');
     return c.json({
       runs: await deps.runs.listUnfinished(olderThanMs),
-      effects: await deps.recovery.listStalledEffects(limit),
+      effects: await deps.recovery.listStalledEffects(limit, runId === '' ? undefined : runId),
     });
   });
 

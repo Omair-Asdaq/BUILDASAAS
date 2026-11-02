@@ -4,9 +4,9 @@ import type { MemoryGovernor, RetrievalContext, RetrievalRole } from '@buildasaa
 import type { TrustLabel } from '@buildasaas/shared-types';
 
 import type { Verifier } from './adversarial.js';
-import type { AgentMesh } from './mesh.js';
+import { throwIfAborted, type AgentMesh } from './mesh.js';
 import { splitPlan } from './model-backed.js';
-import type { Artifact } from './types.js';
+import type { Artifact, PolicyBinding } from './types.js';
 import { candidateText, verifyCandidate } from './verifier.js';
 
 export interface ReviewerPolicy {
@@ -33,6 +33,17 @@ export interface StageSpec {
   trustLabel?: TrustLabel;
   provenanceId?: string;
   kind?: string;
+  /**
+   * The binding the stage claims it needs, forwarded so the mesh can refuse it when it disagrees with
+   * what the resolved card declares. Absent, the card's declaration is still what is authorized.
+   */
+  authorization?: PolicyBinding;
+  /**
+   * The dispatching run's abort signal. On abort no further agent call starts and the producer or
+   * review round in flight settles as stopped — never as a success and never with a fabricated
+   * artifact. **Optional**: a caller with no cancellation to report supplies none.
+   */
+  signal?: AbortSignal;
 }
 
 export interface StageOutcome {
@@ -106,9 +117,22 @@ export class Orchestrator {
     return splitPlan(goal);
   }
 
+  /**
+   * The policy binding the resolved card declares for a capability and skill, or `undefined` when it
+   * declares none. `RunExecutor` reads this **before** the effect claim, so a mesh stage whose binding
+   * is missing or forged is denied before an effect exists rather than refused after one was claimed.
+   */
+  requiredAuthorization(capability: string, skillId: string): PolicyBinding | undefined {
+    return this.mesh.requiredAuthorization(capability, skillId);
+  }
+
   /** Route one stage to a specialist, then commission an independent review of the result. */
   async runStage(stage: StageSpec): Promise<StageOutcome> {
+    const signal = stage.signal;
     const injected = await this.retrieveContext(stage);
+    // Retrieval is advisory and may take a moment; a cancellation that arrived during it means no
+    // agent work starts at all, and no budget is charged for work that will not happen.
+    throwIfAborted(signal, `orchestrator: stage '${stage.id}'`);
     // Charge before the work runs: charging after dispatch let an over-budget payload do real work
     // and only then fail, so the budget gate was advisory rather than enforcing.
     this.charge(stage.payload);
@@ -121,9 +145,15 @@ export class Orchestrator {
       ...(stage.trustLabel === undefined ? {} : { trustLabel: stage.trustLabel }),
       ...(stage.provenanceId === undefined ? {} : { provenanceId: stage.provenanceId }),
       ...(stage.kind === undefined ? {} : { kind: stage.kind }),
+      ...(stage.authorization === undefined ? {} : { authorization: stage.authorization }),
+      ...(signal === undefined ? {} : { signal }),
     });
 
-    const review = await this.requestReview(artifact, task.to);
+    // The review is a second round of agent work, not a bookkeeping step: a canceled run starts none of
+    // it, so no reviewer and no fallback verifier is called on an artifact whose stage was stopped.
+    throwIfAborted(signal, `orchestrator: review of stage '${stage.id}'`);
+    const review = await this.requestReview(artifact, task.to, signal === undefined ? {} : { signal });
+    throwIfAborted(signal, `orchestrator: learning for stage '${stage.id}'`);
     await this.recordLearning(stage, task.to, review, injected?.servedIds ?? []);
     return {
       stageId: stage.id,
@@ -142,12 +172,23 @@ export class Orchestrator {
    * appears in the run tree); if it does not return a score, the orchestrator falls back to its own
    * verifier.
    *
+   * **A cancellation is not a reviewer failure.** An aborted dispatch is rethrown instead of falling
+   * back, because the fallback is another scored call — a model one, when the verifier is model-backed
+   * — and the run asked for no further call at that point. The signal is checked again before the
+   * fallback for the same reason.
+   *
    * **Family difference is enforced, not assumed.** An independent reviewer (a different declared
    * family) is preferred. When none exists the best allowed reviewer is used and the review is
    * *refused* — never a pass — with the degradation recorded as "same-family, not independent". A
    * reviewer with no declared family cannot reach here: `register` refuses such a card.
    */
-  async requestReview(artifact: Artifact, producerId: string): Promise<ReviewResult> {
+  async requestReview(
+    artifact: Artifact,
+    producerId: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<ReviewResult> {
+    const signal = options.signal;
+    throwIfAborted(signal, `orchestrator: review of '${producerId}'`);
     const candidate = this.mesh.reviewCandidateFor(producerId);
     if (candidate === undefined) {
       throw new Error(
@@ -174,9 +215,13 @@ export class Orchestrator {
         skillId: 'review-artifact',
         kind: 'review',
         payload: { artifactId: artifact.id, kind: artifact.kind },
+        ...(signal === undefined ? {} : { signal }),
       });
       dispatched = extractScore(handoff.result);
     } catch (error) {
+      if (signal?.aborted === true) {
+        throw error;
+      }
       dispatched = undefined;
       dispatchFailure = error instanceof Error ? error.message : 'reviewer dispatch failed';
     }
@@ -195,6 +240,7 @@ export class Orchestrator {
     // is a *self*-review, not an independent one: it is reported `independent: false`, its reason is
     // preserved, and the verdict is refused like a same-family review — a producer's own verifier
     // cannot vouch for the producer's work, so it must never read as a pass.
+    throwIfAborted(signal, `orchestrator: verifier fallback for '${producerId}'`);
     const score = await verifyCandidate(this.verifier, artifact.id, candidateText(artifact.content), {
       criteria: this.policy.criteria,
       repeats: this.policy.repeats,

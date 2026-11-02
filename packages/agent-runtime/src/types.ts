@@ -18,12 +18,32 @@ export type AgentRole =
 
 export type ModelTier = 'L' | 'M' | 'S';
 
+/**
+ * The policy action/resource a capability performs.
+ *
+ * Declared on the **card**, because the card is the declaration the mesh can hold: the label a
+ * dispatch request carries is a claim, and a claim that disagrees with the card is refused before any
+ * agent runs. It mirrors `StageHandler.requiredAuthorization` on the executor's local handler
+ * boundary — the trusted registration says what the work really is, and the request cannot rename it.
+ */
+export interface PolicyBinding {
+  action: string;
+  resource: string;
+}
+
 /** A discoverable capability with typed input/output contracts (A2A "agent card" style). */
 export interface AgentSkill {
   id: string;
   description: string;
   inputSchema: string;
   outputSchema: string;
+  /**
+   * The policy action/resource this skill performs. **Optional in the type** so a card written before
+   * this existed still compiles; a dispatch through a skill that declares none is refused by the mesh
+   * (and by `RunExecutor` before the effect claim), so an absent binding is a refusal rather than a
+   * silent bypass.
+   */
+  authorization?: PolicyBinding;
 }
 
 export interface AgentCard {

@@ -6,10 +6,16 @@ import {
   meshFromRoster,
   verifyCandidate,
 } from './index.js';
-import type { AgentMeshOptions } from './mesh.js';
+import type { AgentMeshOptions, MeshAuthorizer } from './mesh.js';
+
+/** The policy decision these tests inject: the subject is wiring, not authorization. */
+const ALLOW: MeshAuthorizer = () => ({ result: 'allow', reason: 'allowed by the test authorizer' });
 
 /** A deployment with no provenance store at all: every `trusted` claim reads as untrusted. */
-const NO_PROVENANCE: AgentMeshOptions = { resolveProvenance: () => Promise.resolve(null) };
+const NO_PROVENANCE: AgentMeshOptions = {
+  resolveProvenance: () => Promise.resolve(null),
+  authorize: ALLOW,
+};
 
 describe('fixed verifier', () => {
   it('scores the requested value', async () => {

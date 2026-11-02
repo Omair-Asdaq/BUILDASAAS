@@ -1113,3 +1113,119 @@ Next: (1) capture verification completion and skipped suites; (2) reproduce and 
   pieces of evidence, or a second operator, before a `not-applied` re-arm, since a single attestation is
   now sufficient to duplicate an effect; (3) page and project-scope `/api/recovery/stalled`, which is the
   list an operator has to work from.
+
+## 2026-11-01 — mesh dispatch: the abort reaches it, and the card holds the authority
+
+- Plan: the written plan in the user's plans directory (mesh-dispatched abort + authority, 2026-11-01).
+  Branch `final-audit`, tip `f537c98`, working tree as found. **Nothing committed, pushed, deployed or
+  published; no model provider was called and nothing was spent.** Every change below is uncommitted, for
+  the user to commit.
+- **Inventory first**, in `evidence/mesh-abort-2026-11-01/00-inventory.md`: every hop a mesh stage takes —
+  stage loop → mesh body → `Orchestrator.runStage` → `AgentMesh.dispatch` → the worker's `handle` → the
+  review round → the verifier fallback — with whether policy was checked at that hop and whether the
+  run's cancellation reached a call there. It found two gaps: the only decision on a mesh stage was the
+  executor's, argued from the **request's** action/resource, and the signal stopped at the port (the
+  executor's own comment said the mesh "is not given the signal"). The tool registry executes nothing, so
+  there was no tool call in the path to abort.
+- **Cancellation, threaded.** `RunExecutor` forwards the attempt's `signal` into
+  `MeshOrchestrator.runStage`; `Orchestrator.runStage` gives it to the producer dispatch and to
+  `requestReview`, and checks it before each round; `AgentMesh.dispatch` takes a `signal`, refuses to
+  start when it is already aborted (no task record — there is no in-flight work to describe), and races
+  the agent against the abort, so the dispatch settles on the abort event rather than on the agent's
+  promise. On abort the task is recorded `canceled`, no artifact is fabricated, the abandoned promise is
+  drained (no unhandled rejection), and the worker is handed the same signal in
+  `AgentDispatchOptions` so its own model/tool call can stop. An aborted review dispatch is **rethrown**
+  instead of falling back to the orchestrator's own verifier, which would be another model call; the
+  fallback is also checked before it runs. The stage ends `unresolved` (the executor's existing abort
+  rule), its claim is neither completed nor released, and `canceled` is never written for a cut-short
+  call. **The bound is the abort, not the call**: one poll interval (250 ms) to observe the intent, then
+  one event-loop turn.
+- **Authority, bound to the card.** `AgentSkill.authorization` declares the policy action/resource a
+  capability performs; the executor reads it from the mesh (`MeshOrchestrator.requiredAuthorization`) and
+  denies a mesh stage whose binding is missing, empty or different **before** policy, approval, the effect
+  claim and the dispatch — so a refused mesh stage leaves no stalled claim for an operator, unlike a
+  refusal raised after the claim. `AgentMeshOptions.authorize` is **required** (alongside
+  `resolveProvenance`), the mesh authorizes the **card's** operation immediately before the agent runs —
+  review dispatches included — and refuses a missing/empty/forged binding on its own boundary;
+  `require_approval` is a refusal there because a dispatch has no inbox. The shipped roster declares one
+  binding per skill (`read/model:planner`, `write/workspace`, `web_fetch/research:sources`,
+  `migration/database:schema`, `release/environment:release`, `sandbox_exec/sandbox:tests`,
+  `read/artifact:review`, …), and `apps/orchestrator` wires the mesh's authorizer to its own policy
+  engine. **Custom compatibility is explicit**: the card field and the port member are optional in the
+  type so existing code compiles, but neither absence is a bypass — a card that declares nothing is
+  refused at dispatch, and a custom mesh port without `requiredAuthorization` denies every mesh stage
+  rather than authorizing one on the caller's label.
+- **Tests (16 new in `agent-runtime`, 3 in `runtime`, 1 durable in `apps/orchestrator`).**
+  `agent-runtime/src/mesh-abort.test.ts` (7): a hung agent that ignores the signal settles at the abort
+  (≤250 ms) with task `canceled` and no artifact; the worker receives the same signal and its gateway
+  call sees it with **one** provider attempt (no retry, no fallback); an already-aborted dispatch records
+  nothing and calls nothing; no signal behaves exactly as before; an aborted producer starts no reviewer
+  and no verifier call; an already-canceled stage starts nothing; `throwIfAborted` carries the
+  cancellation's own reason. `mesh-authority.test.ts` (9): the declared binding is reported and
+  authorized, a forged label is refused before policy and the agent, a privileged skill renamed as a
+  cheap read is refused, a capability with no binding is refused, an empty binding is refused, a denial
+  and a hold both refuse. `runtime/src/agent-executor.test.ts` (+3): the signal reaches `runStage` and an
+  abort ends the stage `unresolved` with its claim held; a missing binding and a renamed binding are
+  `denied` before policy (zero decisions) and leave **no** claim. `apps/orchestrator/src/mesh-abort.integration.test.ts`
+  (1, real PostgreSQL): cancel via `PostgresRunStore.requestCancel` while the agent's model call is in
+  flight → `unresolved`, one agent call, no review, no second stage, claim retained and on the worklist,
+  event chain valid, spend recorded unknown.
+- **The new tests are not vacuous** — four mechanisms removed and restored, one at a time, logs in the
+  evidence directory: the mesh's abort race (`06a`, **3 failed / 4 passed** — the three hanging cases hit
+  their own bound), the executor's pre-claim binding refusal (`06b`, **2 failed / 4 passed** — the agent
+  was dispatched: `expected [ 'build-api' ] to deeply equal []`), the mesh's forged-binding check (`06c`,
+  **2 failed / 7 passed** — the forged dispatch *resolved*), and the executor forwarding `signal` (`06d`,
+  **1 failed / 5 skipped**, timed out at 10 s).
+- **Commands and counts**, Windows 11 / Node 24.15.0, `NODE_ENV=test`,
+  `NODE_OPTIONS=--max-old-space-size=768`, one package at a time, `--maxWorkers=1 --minWorkers=1`:
+  `packages/agent-runtime` **11 files / 105 passed**, exit 0; `packages/runtime` **13 files passed /
+  1 skipped, 233 passed / 3 skipped**, exit 0, and the 3 Docker-gated cases then ran with
+  `SANDBOX_DOCKER=1` → **3 passed**; `apps/orchestrator` **12 files / 42 passed**, exit 0, with
+  PostgreSQL, Redis and `BUILDASAAS_INTEGRATION_TESTS=1`; `apps/worker` **29 files / 262 passed**, 0
+  skipped, on the same services. Each package was typechecked, `agent-runtime` and `runtime` were built,
+  and `apps/orchestrator`/`apps/worker` typecheck against the rebuilt `dist`. Logs in
+  `evidence/mesh-abort-2026-11-01/`.
+- **Final gates**, on the final tree: `corepack pnpm exec turbo run build typecheck --force
+  --concurrency=1` **54/54 tasks, 0 cached**, exit 0, 1m35s; `corepack pnpm lint` exit 0 (one
+  `prefer-promise-reject-errors` in `mesh.ts` found and fixed on the way); `node scripts/verify-docs.mjs`
+  OK; `git diff --check` clean. Several edited files came back with CRLF and were normalized to LF with no
+  content change; without that, `git diff --check` read every line as trailing whitespace. The diff is
+  **24 tracked files, +998/−103**, plus three new test files and the evidence directory.
+- **A test fragility found, and a fresh database used instead of deleting evidence.** The isolated
+  database carried **1,024** unapplied `stage_effect` rows, and `listStalledEffects` orders
+  `claimed_at ASC LIMIT $1` (max 1,000), so two pre-existing cancellation assertions about *new* rows
+  failed on that database (`expected false to be true`) while passing on a clean one. Rather than
+  deleting rows from a database other evidence refers to, this pass created
+  `audit_mesh_abort_20261101` in the same disposable container and ran the service-backed suites there.
+  The ordering/limit dependency in that helper is a real latent flake and is named here, not repaired.
+  The worker package's single-process run also lost one file to Vitest's **"Worker exited unexpectedly"**
+  at ~200 MB free RAM (the host failure already recorded twice in this log, not an assertion): 28/29
+  files, 252 passed, and the lost file (`agent-path.integration.test.ts`, 10 tests) passed alone — which
+  is why the worker evidence is a per-file matrix.
+- Files changed, all uncommitted: `packages/agent-runtime/src/types.ts` (`PolicyBinding`,
+  `AgentSkill.authorization`), `src/mesh.ts` (`authorize` required, binding resolution + forged/missing
+  refusal, `signal`, `settledOrAborted`, `MeshAbortedError`, `throwIfAborted`, `requiredAuthorization`),
+  `src/orchestrator.ts` (signal + authorization forwarding, per-round checks, abort rethrow,
+  `requiredAuthorization`), `src/cards.ts` (roster bindings, `RosterExecutor` signal),
+  `src/mesh-abort.test.ts` and `src/mesh-authority.test.ts` (new), `mesh.test.ts`,
+  `mesh-injection.test.ts`, `mesh-provenance.test.ts`, `orchestrator.test.ts`, `cards.test.ts`,
+  `wiring.test.ts` (fixtures); `packages/runtime/src/types.ts` (`MeshStageBinding`, port members),
+  `src/executor.ts` (binding read + refusal, signal/authorization forwarded),
+  `src/agent-executor.test.ts`, `src/executor.test.ts`; `apps/orchestrator/src/index.ts` (authorizer
+  wiring), `src/agents.test.ts` (stage bindings), `src/mesh-abort.integration.test.ts` (new); docs
+  `AGENTIC-MESH.md` (§4.1, §4.2), `API.md`, `POLICY-AND-GOVERNANCE.md`, `SECURITY-MATRIX.md` (two rows),
+  `03-DEFECT-REGISTER.md` (FA-013), `07-KNOWN-LIMITATIONS.md` (cancellation and authority rows),
+  `08-FINAL-READINESS.md` (gaps 5 and 6), this entry, and the evidence directory.
+- What this does **not** establish (`evidence/mesh-abort-2026-11-01/08-what-it-does-not-do.md`): a worker
+  body that ignores the optional signal is not stopped (the dispatch stops waiting for it); `AgentMesh`
+  executes no tool, so a deployment's own tool call is authorized and aborted by that deployment; no
+  general policy isolation — the binding covers what a mesh **dispatch** performs; a custom mesh port or a
+  card with no declaration is a fail-closed incompatibility that a deployment must close; the abort stops
+  the caller waiting rather than proving a provider stopped its own work, and unknown usage is held rather
+  than refunded; a canceled mesh run is still `unresolved`, so a human closes it; no live model and no
+  live container ran, because no spend or approval exists for one.
+- Next three actions: (1) let an operator see and close a mesh-canceled run from the console, with the
+  wording the semantics need; (2) decide whether a mesh stage that stopped on request should ever read
+  `canceled`, which needs a stage verdict separating "stopped on request" from "effect unknown"; (3)
+  make `listStalledEffects` reflect a caller's scope (or the newest claims) instead of the oldest 1,000
+  rows, which is the flake this pass worked around rather than fixed.

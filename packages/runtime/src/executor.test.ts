@@ -300,6 +300,8 @@ describe('run executor memory wiring (G1)', () => {
 
   it('defers to the orchestrator: no executor-level retrieval when a mesh is wired (F2)', async () => {
     const orchestrator: MeshOrchestrator = {
+      // The executor reads a mesh stage's authority from this declaration, so the fixture states it.
+      requiredAuthorization: () => ({ action: 'sandbox_exec', resource: 'repo:x' }),
       runStage: () =>
         Promise.resolve({
           producerId: 'agent:backend',

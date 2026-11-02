@@ -1,20 +1,34 @@
 import { describe, expect, it } from 'vitest';
 
 import { AgentMesh } from './mesh.js';
-import type { AgentMeshOptions } from './mesh.js';
+import type { AgentMeshOptions, MeshAuthorizer } from './mesh.js';
 import type { AgentCard } from './types.js';
 
 const ORCHESTRATOR = 'agent:orchestrator';
 
+/** The policy decision these tests inject: the subject is provenance, not authorization. */
+const ALLOW: MeshAuthorizer = () => ({ result: 'allow', reason: 'allowed by the test authorizer' });
+
 /** A deployment with no provenance store at all: every `trusted` claim reads as untrusted. */
-const NO_PROVENANCE: AgentMeshOptions = { resolveProvenance: () => Promise.resolve(null) };
+const NO_PROVENANCE: AgentMeshOptions = {
+  resolveProvenance: () => Promise.resolve(null),
+  authorize: ALLOW,
+};
 
 const researchCard: AgentCard = {
   id: 'agent:research',
   role: 'research',
   displayName: 'Research',
   capabilities: ['web_fetch'],
-  skills: [{ id: 'fetch', description: 'fetch a source', inputSchema: '{}', outputSchema: '{}' }],
+  skills: [
+    {
+      id: 'fetch',
+      description: 'fetch a source',
+      inputSchema: '{}',
+      outputSchema: '{}',
+      authorization: { action: 'web_fetch', resource: 'research:sources' },
+    },
+  ],
   tools: ['web_fetch'],
   tier: 'S',
   trustInput: 'untrusted',
@@ -28,7 +42,15 @@ const devopsCard: AgentCard = {
   role: 'devops',
   displayName: 'DevOps',
   capabilities: ['deploy', 'change-external-state'],
-  skills: [{ id: 'release', description: 'release', inputSchema: '{}', outputSchema: '{}' }],
+  skills: [
+    {
+      id: 'release',
+      description: 'release',
+      inputSchema: '{}',
+      outputSchema: '{}',
+      authorization: { action: 'release', resource: 'environment:release' },
+    },
+  ],
   tools: ['deploy'],
   tier: 'M',
   trustInput: 'trusted',
@@ -62,6 +84,7 @@ function meshWith(card: AgentCard, options: AgentMeshOptions = NO_PROVENANCE): A
 /** A deployment whose provenance records say exactly this, and nothing about anything else. */
 const trusting = (id: string): AgentMeshOptions => ({
   resolveProvenance: (provenanceId) => Promise.resolve(provenanceId === id ? 'trusted' : null),
+  authorize: ALLOW,
 });
 
 /** R18–R20: an artifact says where it came from and what taint it carries, not just how to treat it. */

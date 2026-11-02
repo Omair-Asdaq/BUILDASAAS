@@ -85,8 +85,7 @@ disagrees *before* policy, approval, the effect claim and the handler body, so a
 cannot reach a handler that fetches the web, calls a model, writes a workspace or deploys. Bound in the
 running worker: `plan`/`code`/`test`/`review` (agent path), `scope`/`collect`/`normalize`/
 `score`/`specify` (research), `package` (release). Not bound, and named as gaps in FA-013: handlers
-loaded through `WORKER_HANDLERS` (binding stays optional so an existing module keeps working), mesh
-dispatch (a stage carrying `capability` selects no local handler, so there is nothing to bind), the
+loaded through `WORKER_HANDLERS` (binding stays optional so an existing module keeps working), the
 deployment handler (its resource is the caller-supplied target the *service* authorizes from trusted
 state, re-checked immediately before the provider call), and a generic `sandboxHandler` registered without
 an `authorization.resource`. A handler that performs an effect also checks policy *at that effect* —
@@ -96,6 +95,21 @@ an **advisory** one (the agent path's rejected-revision knowledge write) skips t
 changes the stage's verdict. An internal check that returns `require_approval` fails the stage rather
 than opening the inbox: the supported human gate is the stage boundary, which asks once, with the
 operation named, instead of interrupting a running stage per file or per provider attempt.
+
+**Mesh dispatch is bound to the card.** A stage carrying a `capability` selects no local handler, so its
+authority is the one the resolved agent's **skill declares** (`AgentSkill.authorization`). The executor
+reads that declaration from the mesh (`MeshOrchestrator.requiredAuthorization`) and denies a stage whose
+binding is missing or names a different action/resource — before policy, approval, the effect claim and
+the dispatch — so a label cannot describe privileged agent work as a cheaper operation. The mesh then
+authorizes the **card's** operation itself (`AgentMeshOptions.authorize`, a required dependency, which
+re-asks policy immediately before the agent runs, review dispatches included) and refuses a missing,
+empty or forged binding on its own boundary too. A mesh decision that holds for a human is a refusal:
+there is no approval inbox inside a dispatch. The shipped roster declares one binding per skill
+(`read`/`model:planner`, `write`/`workspace`, `web_fetch`/`research:sources`, `release`/
+`environment:release`, …). Not covered, and named in FA-013: a **custom mesh port** that omits
+`requiredAuthorization` cannot authorize a mesh stage at all, so every mesh stage through it is denied
+rather than dispatched on its label, and a capability whose card declares no binding is refused — which
+is why the default roster is explicit.
 
 ## 3. Human-controlled boundaries
 

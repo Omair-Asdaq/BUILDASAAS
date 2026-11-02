@@ -161,17 +161,45 @@ export interface Authorizer {
   authorize(request: AuthorizeRequest): PolicyDecision;
 }
 
+/**
+ * The policy action/resource a mesh stage's **card** declares for a capability and skill. Read from
+ * the mesh, never from the stage request: the request's label is a claim, and a claim that disagrees
+ * with the card is refused before any effect exists.
+ */
+export interface MeshStageBinding {
+  action: string;
+  resource: string;
+}
+
 /** Structural interface satisfied by `@buildasaas/agent-runtime`'s `Orchestrator`. */
 export interface MeshOrchestrator {
+  /**
+   * The binding the resolved card declares for a capability and skill, or `undefined` when it declares
+   * none. The executor denies a mesh stage whose binding is absent or disagrees with the stage's own
+   * action/resource — **before** policy, approval, the effect claim and the dispatch — so a forged
+   * label cannot reach an agent and a refused one cannot leave a stalled claim behind.
+   *
+   * Optional in the type for compatibility with a custom mesh port, and deliberately not a bypass: a
+   * port that omits it cannot authorize a mesh stage's declaration, so every mesh stage is denied
+   * rather than quietly dispatched on the caller's label. Implement it to make mesh dispatch possible.
+   */
+  requiredAuthorization?(capability: string, skillId: string): MeshStageBinding | undefined;
   runStage(stage: {
     id: string;
     capability: string;
     skillId: string;
     payload: unknown;
+    /** The stage's own binding, forwarded so the mesh can refuse a label the card disagrees with. */
+    authorization?: MeshStageBinding;
     /** A claim, substantiated by the mesh against its own resolver — each boundary checks for itself. */
     trustLabel?: TrustLabel;
     provenanceId?: string;
     kind?: string;
+    /**
+     * The attempt's abort signal. The mesh settles the dispatch on it: on abort no further agent call
+     * starts and the stage ends `unresolved`, never as a success and never with a fabricated artifact.
+     */
+    signal?: AbortSignal;
   }): Promise<{ producerId: string; reviewerId: string; score: number; accepted: boolean }>;
 }
 

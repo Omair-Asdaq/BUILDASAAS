@@ -29,7 +29,7 @@ describe('orchestrator app wiring', () => {
       actor: 'agent:orchestrator',
       kind: 'build',
       stages: [
-        { key: 'build-api', action: 'sandbox_exec', resource: 'repo:x', capability: 'implement-api', skillId: 'build-api', params: {} },
+        { key: 'build-api', action: 'write', resource: 'workspace', capability: 'implement-api', skillId: 'build-api', params: {} },
       ],
     });
 
@@ -49,7 +49,7 @@ describe('orchestrator app wiring', () => {
       actor: 'agent:orchestrator',
       kind: 'build',
       stages: [
-        { key: 'build-api', action: 'sandbox_exec', resource: 'repo:x', capability: 'implement-api', skillId: 'build-api', params: {} },
+        { key: 'build-api', action: 'write', resource: 'workspace', capability: 'implement-api', skillId: 'build-api', params: {} },
       ],
     });
 
@@ -74,7 +74,7 @@ describe('orchestrator app wiring', () => {
       actor: 'agent:orchestrator',
       kind: 'build',
       stages: [
-        { key: 'build-api', action: 'sandbox_exec', resource: 'repo:x', capability: 'implement-api', skillId: 'build-api', params: {} },
+        { key: 'build-api', action: 'write', resource: 'workspace', capability: 'implement-api', skillId: 'build-api', params: {} },
       ],
     });
 

@@ -162,7 +162,7 @@ describeDb('run cancellation <-> postgres integration', () => {
     expect(claim.rows[0]).toMatchObject({ owner_token: 'owner-a', applied_at: null });
     // A second attempt cannot take it over because a cancellation was asked for.
     expect(await ledger.claim(key, 'retry', 'owner-b')).toBe('stalled');
-    expect(await runs.listStalledEffects(1000)).toEqual(
+    expect(await runs.listStalledEffects(1000, runId)).toEqual(
       expect.arrayContaining([expect.objectContaining({ runId, ownerToken: 'owner-a' })]),
     );
     // The claim the attempt owns can still be completed by that attempt: cancellation does not fence it.

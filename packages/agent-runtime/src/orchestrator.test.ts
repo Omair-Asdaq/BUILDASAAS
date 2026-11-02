@@ -3,6 +3,9 @@ import { InMemoryKnowledgeStore, MemoryGovernor } from '@buildasaas/memory';
 import { AgentMesh, DEFAULT_ROSTER, Orchestrator } from './index.js';
 import type { AgentCard, AgentWorker, Verifier } from './index.js';
 
+/** The policy decision these tests inject: the subject is routing and review, not authorization. */
+const ALLOW = () => ({ result: 'allow' as const, reason: 'allowed by the test authorizer' });
+
 /**
  * A worker body. A reviewer (`review-artifact`) returns a score when one is supplied — so a test
  * exercises a real *dispatched* review rather than silently falling back to the orchestrator's own
@@ -36,6 +39,7 @@ function mesh(withAdversaries = true, reviewScore?: number): AgentMesh {
   }
   const built = new AgentMesh(orchestrator.id, undefined, {
     resolveProvenance: () => Promise.resolve(null),
+    authorize: ALLOW,
   });
   for (const card of DEFAULT_ROSTER) {
     if (!withAdversaries && (card.role === 'critic' || card.role === 'red-team')) {
@@ -54,6 +58,7 @@ function failingReviewerMesh(): AgentMesh {
   }
   const built = new AgentMesh(orchestrator.id, undefined, {
     resolveProvenance: () => Promise.resolve(null),
+    authorize: ALLOW,
   });
   for (const card of DEFAULT_ROSTER) {
     built.register({
@@ -250,19 +255,36 @@ describe('family-checked review (Phase 3b)', () => {
     role: 'backend',
     modelFamily: 'family-a',
     capabilities: ['implement-api'],
-    skills: [{ id: 'build-api', description: 'build', inputSchema: '{}', outputSchema: '{}' }],
+    skills: [
+      {
+        id: 'build-api',
+        description: 'build',
+        inputSchema: '{}',
+        outputSchema: '{}',
+        authorization: { action: 'write', resource: 'workspace' },
+      },
+    ],
   });
   const criticBase: Pick<AgentCard, 'id' | 'role' | 'reviewsRoles' | 'skills'> = {
     id: 'agent:critic',
     role: 'critic',
     reviewsRoles: ['backend'],
-    skills: [{ id: 'review-artifact', description: 'review', inputSchema: '{}', outputSchema: '{}' }],
+    skills: [
+      {
+        id: 'review-artifact',
+        description: 'review',
+        inputSchema: '{}',
+        outputSchema: '{}',
+        authorization: { action: 'read', resource: 'artifact:review' },
+      },
+    ],
   };
 
   function familyMesh(criticFamily: string, reviewScore?: number): AgentMesh {
     const critic = card({ ...criticBase, modelFamily: criticFamily });
     const built = new AgentMesh(orchestratorCard.id, undefined, {
       resolveProvenance: () => Promise.resolve(null),
+      authorize: ALLOW,
     });
     for (const entry of [orchestratorCard, coder, critic]) {
       built.register(worker(entry, reviewScore));
@@ -310,6 +332,7 @@ describe('family-checked review (Phase 3b)', () => {
   it('refuses to admit a card that declares no family', () => {
     const built = new AgentMesh(orchestratorCard.id, undefined, {
       resolveProvenance: () => Promise.resolve(null),
+      authorize: ALLOW,
     });
     built.register(worker(orchestratorCard));
     expect(() => built.register(worker(card({ id: 'agent:ghost', role: 'backend', modelFamily: '  ' })))).toThrow(

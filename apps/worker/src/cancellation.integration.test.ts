@@ -169,7 +169,7 @@ describe.skipIf(!gate.enabled)('cancellation <-> postgres', () => {
     ]);
     expect(second.rowCount).toBe(0);
     // Nothing was put back on the operator's stalled-claim worklist by the cancellation.
-    expect((await runs.listStalledEffects(1000)).some((effect) => effect.runId === runId)).toBe(false);
+    expect((await runs.listStalledEffects(1000, runId)).some((effect) => effect.runId === runId)).toBe(false);
     expect((await events.verify()).valid).toBe(true);
   });
 
@@ -205,7 +205,7 @@ describe.skipIf(!gate.enabled)('cancellation <-> postgres', () => {
     // It stays on the worklist, unowned by nobody and un-retryable: exactly as without a cancellation.
     expect(await effects.claim({ runId, stageKey: 'first', effectKey: 'first' }, 'retry', randomUUID()))
       .toBe('stalled');
-    expect((await runs.listStalledEffects(1000)).some((effect) => effect.runId === runId)).toBe(true);
+    expect((await runs.listStalledEffects(1000, runId)).some((effect) => effect.runId === runId)).toBe(true);
   });
 
   it('reports a canceled verdict on the run record the API reads', async () => {

@@ -147,7 +147,14 @@ export function buildAgentExecutor(
           ? { by: card.id, skillId, payload, score: reviewScore }
           : { by: card.id, skillId, payload },
       ));
-  const mesh = options.mesh ?? meshFromRoster(rosterWorker, { resolveProvenance: deps.resolveProvenance });
+  const mesh =
+    options.mesh ??
+    meshFromRoster(rosterWorker, {
+      resolveProvenance: deps.resolveProvenance,
+      // The mesh authorizes the **card's** declared binding before it dispatches, so a capability's
+      // authority is the deployment's own policy decision and not the stage's label.
+      authorize: (request) => deps.policy.authorize(request),
+    });
   const orchestrator = new Orchestrator(mesh, fixedVerifier(options.verifierScore ?? 0.8), {
     ...(options.memory === undefined ? {} : { memory: options.memory }),
     ...(options.projectId === undefined ? {} : { projectId: options.projectId }),

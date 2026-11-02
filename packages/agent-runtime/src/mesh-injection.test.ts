@@ -1,22 +1,36 @@
 import { describe, expect, it } from 'vitest';
 
 import { AgentMesh } from './mesh.js';
-import type { AgentMeshOptions } from './mesh.js';
+import type { AgentMeshOptions, MeshAuthorizer } from './mesh.js';
 import type { AgentCard } from './types.js';
 import type { TrustLabel } from '@buildasaas/shared-types';
 
 const ORCHESTRATOR = 'agent:orchestrator';
 const PROVENANCE = 'prov-trusted-1';
 
+/** The policy decision these tests inject: the subject is injection detection, not authorization. */
+const ALLOW: MeshAuthorizer = () => ({ result: 'allow', reason: 'allowed by the test authorizer' });
+
 /** A deployment with no provenance store at all: every `trusted` claim reads as untrusted. */
-const NO_PROVENANCE: AgentMeshOptions = { resolveProvenance: () => Promise.resolve(null) };
+const NO_PROVENANCE: AgentMeshOptions = {
+  resolveProvenance: () => Promise.resolve(null),
+  authorize: ALLOW,
+};
 
 const deployCard: AgentCard = {
   id: 'agent:devops',
   role: 'devops',
   displayName: 'DevOps',
   capabilities: ['deploy'],
-  skills: [{ id: 'release', description: 'release', inputSchema: '{}', outputSchema: '{}' }],
+  skills: [
+    {
+      id: 'release',
+      description: 'release',
+      inputSchema: '{}',
+      outputSchema: '{}',
+      authorization: { action: 'release', resource: 'environment:release' },
+    },
+  ],
   tools: ['deploy'],
   tier: 'M',
   trustInput: 'trusted',
@@ -31,7 +45,15 @@ const analystCard: AgentCard = {
   role: 'analyst',
   displayName: 'Analyst',
   capabilities: ['summarize'],
-  skills: [{ id: 'summarize', description: 'summarize', inputSchema: '{}', outputSchema: '{}' }],
+  skills: [
+    {
+      id: 'summarize',
+      description: 'summarize',
+      inputSchema: '{}',
+      outputSchema: '{}',
+      authorization: { action: 'read', resource: 'artifact:summary' },
+    },
+  ],
   tools: [],
   tier: 'S',
   trustInput: 'untrusted',
@@ -64,7 +86,7 @@ function meshWith(card: AgentCard, options: AgentMeshOptions = NO_PROVENANCE): A
 
 /** A deployment whose provenance records say exactly this, and nothing about anything else. */
 function provenanceBacked(taints: Record<string, TrustLabel>): AgentMeshOptions {
-  return { resolveProvenance: (id) => Promise.resolve(taints[id] ?? null) };
+  return { resolveProvenance: (id) => Promise.resolve(taints[id] ?? null), authorize: ALLOW };
 }
 
 /** Legitimate technical prose, so the injected sentence is genuinely buried rather than obvious. */

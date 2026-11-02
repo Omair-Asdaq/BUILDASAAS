@@ -1,18 +1,95 @@
 import { randomUUID } from 'node:crypto';
 import { inspect } from 'node:util';
 
-import type { TrustLabel } from '@buildasaas/shared-types';
+import type { PolicyResult, TrustLabel } from '@buildasaas/shared-types';
 
 import { MAX_REDTEAM_SCAN_CHARS, redTeam } from './adversarial.js';
-import type { AgentCard, Artifact, MeshTask, TaskState } from './types.js';
+import type { AgentCard, Artifact, MeshTask, PolicyBinding, TaskState } from './types.js';
 
 /** Bound on retained task history: an unbounded log is a slow memory leak in a long-lived mesh. */
 export const MAX_MESH_HISTORY = 1_000;
 
+/**
+ * What a dispatched worker is handed besides the task it was given.
+ *
+ * The signal is where a mesh stage's model and tool calls get their abort from: the worker forwards it
+ * the same way a local stage handler forwards `StageContext.signal`. **Optional**, deliberately — a
+ * worker written before this existed is still a valid worker, and the mesh does not depend on it
+ * noticing: the dispatch itself settles the moment the signal fires, so a worker that ignores the
+ * signal stops being *waited for* rather than being stopped. What it was already doing is unknown,
+ * which is why an aborted stage is `unresolved` and never a success.
+ */
+export interface AgentDispatchOptions {
+  signal?: AbortSignal;
+}
+
 export interface AgentWorker<TPayload = unknown, TResult = unknown> {
   card: AgentCard;
-  handle(skillId: string, payload: TPayload, task: MeshTask<TPayload>): Promise<TResult>;
+  handle(
+    skillId: string,
+    payload: TPayload,
+    task: MeshTask<TPayload>,
+    options?: AgentDispatchOptions,
+  ): Promise<TResult>;
 }
+
+/**
+ * The error an aborted dispatch raises. `name` is the standard `AbortError`, so a transport or a
+ * provider adapter that already classifies aborts recognises it, and the message carries the reason
+ * the cancellation carried — never an invented one.
+ */
+export class MeshAbortedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AbortError';
+  }
+}
+
+/** Why a signal fired, as text: the cancellation's own reason, never an invented one. */
+function abortReason(signal: AbortSignal): string {
+  const reason: unknown = signal.reason;
+  if (reason instanceof Error) {
+    return reason.message;
+  }
+  return typeof reason === 'string' && reason !== '' ? reason : 'no reason was given';
+}
+
+/**
+ * Refuse to start more work once the dispatching run has been canceled. Exported because the
+ * orchestrator has two calls after the producer's turn — the review round and its verifier fallback —
+ * and "no further model call" has to hold at each of them, not only inside `dispatch`.
+ */
+export function throwIfAborted(signal: AbortSignal | undefined, what: string): void {
+  if (signal?.aborted !== true) {
+    return;
+  }
+  throw new MeshAbortedError(`${what} was aborted: ${abortReason(signal)}`);
+}
+
+/**
+ * What the mesh asks policy about: the **card's** binding for the skill, with the input's resolved
+ * trust. `actor` is the dispatching orchestrator, not the stage's label.
+ */
+export interface MeshAuthorizeRequest {
+  actor: string;
+  action: string;
+  resource: string;
+  context: { trustLabel: TrustLabel; provenanceId?: string };
+}
+
+/**
+ * A policy decision, structurally. `PolicyEngine` from `@buildasaas/policy` satisfies this without the
+ * mesh taking a dependency on it — the same shape-not-package rule the executor's `Authorizer` uses.
+ */
+export interface MeshPolicyDecision {
+  result: PolicyResult;
+  reason: string;
+}
+
+/** Read-only decisions are synchronous; a deployment that keeps its decisions durably may not be. */
+export type MeshAuthorizer = (
+  request: MeshAuthorizeRequest,
+) => MeshPolicyDecision | Promise<MeshPolicyDecision>;
 
 /**
  * Resolves the taint a provenance record was **written** with. Injected, never read from the request:
@@ -34,6 +111,17 @@ export interface AgentMeshOptions {
    * it.
    */
   resolveProvenance: ProvenanceResolver;
+  /**
+   * **Required**: the policy decision for a dispatch. The mesh asks about the binding the **card**
+   * declares for the skill, never about a label the dispatcher supplied, so privileged work cannot be
+   * dispatched by describing it as a cheaper operation.
+   *
+   * Required for the same reason {@link AgentMeshOptions.resolveProvenance} is: a mesh that can be
+   * built without an authorizer is one where "authorized before dispatch" is configuration-dependent.
+   * A deployment with no policy engine supplies a function that denies, which stops every dispatch
+   * rather than quietly permitting one.
+   */
+  authorize: MeshAuthorizer;
 }
 
 export interface DispatchInput<TPayload = unknown> {
@@ -54,6 +142,18 @@ export interface DispatchInput<TPayload = unknown> {
   /** The provenance record that substantiates a `trusted` claim. Without one, the claim is refused. */
   provenanceId?: string;
   kind?: string;
+  /**
+   * The binding the **stage** claims it needs. A claim, checked against the resolved card's declared
+   * binding: a disagreement is refused before any agent runs, because a label cannot be allowed to
+   * describe a privileged skill as a cheaper one. Absent, the card's binding is still what is
+   * authorized — the field exists to catch a forged label, not to supply the authority.
+   */
+  authorization?: PolicyBinding;
+  /**
+   * The dispatching run's abort signal. On abort the dispatch settles as `canceled` and calls nothing
+   * further; the worker is handed the same signal so its own model or tool call can stop too.
+   */
+  signal?: AbortSignal;
 }
 
 export interface HandoffResult<TResult = unknown> {
@@ -192,7 +292,23 @@ export class AgentMesh {
     return this.history.find((task) => task.id === id);
   }
 
+  /**
+   * The policy binding a capability's card declares for a skill, or `undefined` when it declares none.
+   * `RunExecutor` reads this **before** the effect claim, so a mesh stage with a missing or forged
+   * binding is denied before anything is claimed rather than refused after a claim exists.
+   */
+  requiredAuthorization(capability: string, skillId: string): PolicyBinding | undefined {
+    const card = this.discover(capability).find((entry) =>
+      entry.skills.some((skill) => skill.id === skillId),
+    );
+    return card?.skills.find((skill) => skill.id === skillId)?.authorization;
+  }
+
   async dispatch<TResult = unknown>(input: DispatchInput): Promise<HandoffResult<TResult>> {
+    // A dispatch that starts after the run was canceled records nothing and calls nothing: there is no
+    // in-flight work to describe, so there is no task to write and no outcome to invent.
+    throwIfAborted(input.signal, `mesh: dispatch of '${input.skillId}'`);
+
     if (input.from !== this.orchestratorId) {
       throw new Error(`mesh: only the orchestrator ('${this.orchestratorId}') may dispatch (got '${input.from}')`);
     }
@@ -240,6 +356,28 @@ export class AgentMesh {
     const trustLabel = await this.substantiateTrust(input, task);
     task.trustLabel = trustLabel;
 
+    // Authority comes from the **card**, never from the label the stage carried. The card declares what
+    // the skill really does; a request naming a different action/resource is refused, and an absent
+    // declaration is refused too, so "no binding" can never be the cheaper path. Both refusals happen
+    // before the payload is scanned and long before any agent, model or tool call.
+    const binding = this.declaredBinding(target, input, task);
+    const decision = await this.options.authorize({
+      actor: input.from,
+      action: binding.action,
+      resource: binding.resource,
+      context: {
+        trustLabel,
+        ...(input.provenanceId === undefined ? {} : { provenanceId: input.provenanceId }),
+      },
+    });
+    // `require_approval` is a refusal here: the mesh has no approval inbox and no stage to hold, so
+    // asking a human is not a state it can represent. Fail closed rather than dispatch while waiting.
+    if (decision.result !== 'allow') {
+      const detail = `policy ${decision.result} for ${binding.action} on ${binding.resource}: ${decision.reason}`;
+      this.transition(task, 'rejected', detail);
+      throw new Error(`mesh: dispatch to '${target.card.id}' refused — ${detail}`);
+    }
+
     // Rule of Two: untrusted input may not drive external state change.
     if (trustLabel === 'untrusted' && target.card.capabilities.some((c) => PRIVILEGED_CAPABILITIES.includes(c))) {
       this.transition(task, 'rejected', 'untrusted input cannot be dispatched to a privileged agent');
@@ -261,7 +399,16 @@ export class AgentMesh {
 
     this.transition(task, 'working', null);
     try {
-      const result = await target.handle(input.skillId, input.payload, task);
+      const result = await this.settledOrAborted(
+        target.handle(
+          input.skillId,
+          input.payload,
+          task,
+          input.signal === undefined ? undefined : { signal: input.signal },
+        ),
+        input.signal,
+        task,
+      );
       const artifactId = randomUUID();
       const artifact: Artifact = {
         id: artifactId,
@@ -282,9 +429,97 @@ export class AgentMesh {
       this.transition(task, 'completed', null);
       return { task, artifact, result: result as TResult };
     } catch (error) {
-      this.transition(task, 'failed', error instanceof Error ? error.message : 'unknown error');
+      const detail = error instanceof Error ? error.message : 'unknown error';
+      // An abort is not the agent failing: the dispatch was stopped, so the task says `canceled` and no
+      // artifact is fabricated. Nothing is retried here — whether the agent's own work landed is
+      // exactly what nobody can say, which is why the stage ends `unresolved` upstream.
+      this.transition(task, input.signal?.aborted === true ? 'canceled' : 'failed', detail);
       throw error;
     }
+  }
+
+  /**
+   * The binding the resolved card declares for this skill, checked against the request's claim.
+   *
+   * The skill is the typed unit of work, so the declaration belongs to it; the dispatcher's label is
+   * checked *against* that declaration rather than trusted instead of it. This is the seam that stops a
+   * privileged capability being dispatched as a cheap read.
+   */
+  private declaredBinding(
+    target: AgentWorker,
+    input: DispatchInput,
+    task: MeshTask,
+  ): PolicyBinding {
+    const declared = target.card.skills.find((skill) => skill.id === input.skillId)?.authorization;
+    if (declared === undefined) {
+      const detail = `agent '${target.card.id}' declares no policy binding for skill '${input.skillId}'`;
+      this.transition(task, 'rejected', detail);
+      throw new Error(`mesh: missing policy binding — ${detail}`);
+    }
+    if (declared.action.trim() === '' || declared.resource.trim() === '') {
+      // A blank binding would authorize nothing in name only: policy would be asked about an empty
+      // action, which is not a claim anyone can review.
+      const detail = `agent '${target.card.id}' declares an empty policy binding for skill '${input.skillId}'`;
+      this.transition(task, 'rejected', detail);
+      throw new Error(`mesh: malformed policy binding — ${detail}`);
+    }
+    const claimed = input.authorization;
+    if (
+      claimed !== undefined &&
+      (claimed.action !== declared.action || claimed.resource !== declared.resource)
+    ) {
+      const detail =
+        `the stage claims ${claimed.action} on ${claimed.resource}, but agent '${target.card.id}' ` +
+        `declares ${declared.action} on ${declared.resource} for skill '${input.skillId}'`;
+      this.transition(task, 'rejected', detail);
+      throw new Error(`mesh: forged policy binding — ${detail}`);
+    }
+    return declared;
+  }
+
+  /**
+   * Wait for the agent, but never past the caller's abort.
+   *
+   * This is the bound: the dispatch settles on the abort event — one event-loop turn, not the end of a
+   * model call — and the abandoned promise is drained so a late rejection is not reported as unhandled
+   * and its value (if it ever arrives) cannot be turned into an artifact. The worker is still handed
+   * the signal; this only guarantees the mesh stops *waiting* when the worker does not stop itself.
+   */
+  private settledOrAborted<T>(
+    work: Promise<T>,
+    signal: AbortSignal | undefined,
+    task: MeshTask,
+  ): Promise<T> {
+    if (signal === undefined) {
+      return work;
+    }
+    return new Promise<T>((resolve, reject) => {
+      const onAbort = (): void => {
+        work.catch(() => undefined);
+        reject(
+          new MeshAbortedError(
+            `mesh: dispatch of '${task.skillId}' was aborted: ${abortReason(signal)}`,
+          ),
+        );
+      };
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+      work.then(
+        (value) => {
+          signal.removeEventListener('abort', onAbort);
+          resolve(value);
+        },
+        (error: unknown) => {
+          signal.removeEventListener('abort', onAbort);
+          // A worker that rejects with something other than an Error still has to settle as one: the
+          // dispatch's rejection is what the executor classifies, and it reads a message.
+          reject(error instanceof Error ? error : new Error(String(error)));
+        },
+      );
+    });
   }
 
   /**

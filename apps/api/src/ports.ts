@@ -94,7 +94,7 @@ export interface AlertInbox {
  * audited override of the claim's at-most-once rule, described where it is declared.
  */
 export interface RecoveryDesk {
-  listStalledEffects(limit?: number): Promise<StalledEffect[]>;
+  listStalledEffects(limit?: number, runId?: string): Promise<StalledEffect[]>;
   /** `audit` is written with the verdict, atomically; it is not written when nothing changed. */
   resolveStalled(
     runId: string,

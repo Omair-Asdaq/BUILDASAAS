@@ -188,11 +188,25 @@ export class RunExecutor {
         // `Object.keys(context).length === 0` guard was dead (the key set is never empty).
         context,
       };
+      // A stage carrying a capability is dispatched through the mesh, so its authority comes from the
+      // card the capability resolves to — read here, from the mesh, rather than from this request's
+      // label. `requiredAuthorization` is optional on the port; a port without it cannot authorize a
+      // mesh stage at all, and every mesh stage is denied below rather than dispatched on its label.
+      const orchestratorPort = this.deps.orchestrator;
+      const meshCapability = orchestratorPort === undefined ? undefined : spec.capability;
+      const meshBinding =
+        orchestratorPort === undefined || meshCapability === undefined
+          ? undefined
+          : orchestratorPort.requiredAuthorization?.(
+              meshCapability,
+              spec.skillId ?? meshCapability,
+            );
       // The handler is chosen by key, while action/resource come from the request. Where a handler
       // declares its actual operation, fail closed on a mismatch before policy or approval can treat
-      // a sensitive effect as a more permissive action. Mesh dispatch has a separate boundary.
+      // a sensitive effect as a more permissive action. Mesh dispatch has its own declaration, read
+      // from the card above and enforced below.
       const localHandler =
-        this.deps.orchestrator !== undefined && spec.capability !== undefined
+        meshCapability !== undefined
           ? undefined
           : Object.hasOwn(this.deps.handlers, spec.key)
             ? this.deps.handlers[spec.key]
@@ -215,7 +229,18 @@ export class RunExecutor {
           ? undefined
           : `stage '${spec.key}' supplies ${requiredProject} '${suppliedProject}' but the run's product is '${request.productId}'`;
       let refusal: string | undefined;
-      if (
+      if (meshCapability !== undefined) {
+        const meshSkill = spec.skillId ?? meshCapability;
+        // The declaration is the card's, so the request must name exactly it. Both arms refuse here —
+        // before policy, approval, the effect claim and the dispatch — which is why a refused mesh
+        // stage leaves no stalled claim behind for an operator to resolve.
+        refusal =
+          meshBinding === undefined
+            ? `stage '${spec.key}' is mesh-dispatched through capability '${meshCapability}', whose card declares no policy binding for skill '${meshSkill}'`
+            : meshBinding.action !== spec.action || meshBinding.resource !== spec.resource
+              ? `stage '${spec.key}' must request ${meshBinding.action} on ${meshBinding.resource} for capability '${meshCapability}'`
+              : undefined;
+      } else if (
         required !== undefined &&
         (required.action !== spec.action || required.resource !== spec.resource)
       ) {
@@ -649,17 +674,21 @@ export class RunExecutor {
   ): Promise<string> {
     const orchestrator = this.deps.orchestrator;
     if (orchestrator !== undefined && spec.capability !== undefined) {
-      // The mesh is a separate port with its own request shape. It is not given the signal: doing so
-      // would mean an abort contract for the orchestrator and every agent runtime behind it, which is a
-      // larger change than this one. An aborted mesh stage therefore settles at its own end, and the
-      // boundary rule records the cancellation afterwards.
+      // The mesh dispatch is given the attempt's signal, so a cancellation reaches the agent call the
+      // way it reaches a local handler's model or sandbox call. The mesh settles the dispatch on the
+      // abort itself rather than waiting for the agent to notice, so the stage ends here — `unresolved`
+      // on the abort path above, with its claim untouched — instead of at the end of a call nobody can
+      // stop. The stage's action/resource travel with it as a *claim*: the mesh refuses a claim that
+      // disagrees with what the resolved card declares.
       const outcome = await orchestrator.runStage({
         id: spec.key,
         capability: spec.capability,
         skillId: spec.skillId ?? spec.capability,
         payload: spec.params ?? {},
+        authorization: { action: spec.action, resource: spec.resource },
         ...(spec.trustLabel === undefined ? {} : { trustLabel: spec.trustLabel }),
         ...(spec.provenanceId === undefined ? {} : { provenanceId: spec.provenanceId }),
+        signal,
       });
       span.setAttribute('mesh.producer', outcome.producerId);
       span.setAttribute('mesh.reviewer', outcome.reviewerId);

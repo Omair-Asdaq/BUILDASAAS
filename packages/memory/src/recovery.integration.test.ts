@@ -52,11 +52,15 @@ describeDb('operator recovery <-> postgres integration', () => {
       [legacy, 'code', 'write', 'pre-0019 claim'],
     );
 
-    const listed = await runs.listStalledEffects(1000);
-    const mine = listed.filter((effect) => effect.runId.startsWith(TAG));
-    expect(mine.find((effect) => effect.runId === owned)?.ownerToken).toBe('owner-a');
-    expect(mine.find((effect) => effect.runId === legacy)?.ownerToken).toBeNull();
-    expect(mine.every((effect) => effect.stageKey === 'code' && effect.effectKey === 'write')).toBe(true);
+    const ownedListed = await runs.listStalledEffects(1000, owned);
+    const legacyListed = await runs.listStalledEffects(1000, legacy);
+    expect(ownedListed.find((effect) => effect.runId === owned)?.ownerToken).toBe('owner-a');
+    expect(legacyListed.find((effect) => effect.runId === legacy)?.ownerToken).toBeNull();
+    expect(
+      [...ownedListed, ...legacyListed].every(
+        (effect) => effect.stageKey === 'code' && effect.effectKey === 'write',
+      ),
+    ).toBe(true);
   });
 
   it('resolves a stalled run under evidence and leaves every claim exactly as it was', async () => {

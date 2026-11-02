@@ -192,7 +192,7 @@ describe.skipIf(!gate.enabled)('in-flight cancellation <-> postgres', () => {
     expect(claim.rows[0]?.applied_at).toBeNull();
     expect(claim.rows[0]?.owner_token).toMatch(/^[0-9a-f-]{36}$/);
     // It stays on the worklist, exactly as an uncancelled unknown effect would.
-    expect((await runs.listStalledEffects(1000)).some((effect) => effect.runId === runId)).toBe(true);
+    expect((await runs.listStalledEffects(1000, runId)).some((effect) => effect.runId === runId)).toBe(true);
     // The second stage was never claimed: no row exists for it.
     const second = await pool.query('SELECT 1 FROM stage_effect WHERE run_id = $1 AND stage_key = $2', [
       runId,

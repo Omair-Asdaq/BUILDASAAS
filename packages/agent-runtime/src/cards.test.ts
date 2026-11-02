@@ -34,6 +34,8 @@ describe('roster cards', () => {
     }
     const mesh = new AgentMesh(orchestrator.id, undefined, {
       resolveProvenance: () => Promise.resolve(null),
+      // The subject here is the roster's review graph, not a policy decision.
+      authorize: () => ({ result: 'allow', reason: 'allowed by the test authorizer' }),
     });
     for (const card of DEFAULT_ROSTER) {
       mesh.register({ card, handle: () => Promise.resolve(null) });

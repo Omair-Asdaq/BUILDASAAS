@@ -78,7 +78,7 @@ audit record, and a failed audit append rolls the mutation back.
 | `GET /api/kill-switch` / `PUT /api/kill-switch` | List, or set `{scope, scopeRef, enabled, reason}`. `global` takes no `scopeRef`; `product`/`agent` require one |
 | `GET /api/alerts?unacked=true` | `alert.raised` events, newest first, with their acknowledgement |
 | `POST /api/alerts/:seq/ack` | `acked` or `already-acked`; `404` for a sequence that is not an alert |
-| `GET /api/recovery/stalled?limit=&olderThanMs=` | The operator's worklist: unfinished `pending`/`running` runs and every `stage_effect` claim with no `applied_at`. `limit` 1–1000, default 200; `olderThanMs` default 0 (all unfinished runs). Read-only |
+| `GET /api/recovery/stalled?limit=&olderThanMs=&runId=` | The operator's worklist: unfinished `pending`/`running` runs and every `stage_effect` claim with no `applied_at`. `limit` 1–1000, default 200; `olderThanMs` default 0 (all unfinished runs); `runId` restricts the effect list to that run. The effect list is the oldest `limit` claims, so use `runId` to find a newer claim in a large backlog. Read-only |
 | `POST /api/runs/:id/resolution` | A hand-set terminal verdict for one unfinished run: `{status:'failed'\|'unresolved', reason, evidence:{workStopped:true, reference}}`. `200` with the recorded verdict and the number of stalled effects, `404` unknown run, **`409` when the run is already terminal**, `400` for a body that does not match `ResolveStalledRunBodySchema` |
 | `POST /api/runs/:id/claim-escalation` | Records one stalled claim for follow-up: `{stageKey, effectKey, reason, evidence:{workStopped:true, reference}}`. `200 {outcome:'escalated', ownerToken}`, `404` unknown claim, **`409` when the claim is already applied**. `ownerToken` is `null` for a pre-`0019` claim |
 | `POST /api/runs/:id/claim-resolution` | Resolves one stalled claim from the operator's attestation: `{stageKey, effectKey, outcome:'applied'\|'not-applied', evidence:{reference, detail?}}`. `200` with the recorded resolution — `result` is `applied`, `already-applied` or `rearmed` — `404` unknown claim, **`409` when `not-applied` is attested for a claim that is already applied** (nothing is deleted), `400` for a body that does not match `ClaimResolutionBodySchema`. **`not-applied` re-arms the effect** and is an explicit override of at-most-once (below) |
@@ -180,8 +180,18 @@ or sandbox call already in flight is aborted through the same signal.
 What this does **not** do: it does not fence or kill a worker, it does not make a canceled run
 re-runnable, and a **custom port may ignore the optional signal** — the guarantee is that the built-in
 agent, research, sandbox and acceptance paths forward it, not that every injected implementation does.
-A mesh-dispatched stage is not given the signal at all. A provider that has already received a request
-may still complete and bill it: the abort stops the caller waiting, not necessarily the provider's work.
+A provider that has already received a request may still complete and bill it: the abort stops the
+caller waiting, not necessarily the provider's work.
+
+A **mesh-dispatched** stage is given the signal too. The executor forwards the attempt's signal into
+`MeshOrchestrator.runStage`, the orchestrator passes it to both dispatches (producer and review), and
+`AgentMesh.dispatch` settles on the abort event instead of waiting for the agent — so the stage ends
+`unresolved` with its claim retained as soon as the intent is seen, and no review round or verifier
+fallback starts after it. The agent's `handle` receives the same signal in `AgentDispatchOptions`, so a
+worker that makes a model or tool call can forward it exactly as a local handler forwards
+`StageContext.signal`. The bound is the abort itself, not the call: the poll interval to notice the
+intent (250 ms), then one event-loop turn. A worker that ignores the optional signal stops being waited
+for; it is not stopped.
 
 ## The live stream
 
