@@ -1,11 +1,18 @@
+import { EFFECT_WRITE_EPOCH } from '@buildasaas/memory';
+
 /**
- * The build epoch of the token-aware effect ledger (`0019_effect_claim_owner`).
+ * The build epoch of the token-aware effect ledger (`0019_effect_claim_owner`, plus the epoch
+ * attestation `0021_stage_effect_epoch_guard` now requires of every `stage_effect` write).
  *
  * Anything older than this build does not filter `stage_effect.owner_token` on `complete`/`release`,
- * so an old worker can finish a claim a newer worker owns. Two generations must therefore not consume
- * the same queue at the same time.
+ * and does not attest the epoch every write now carries: such a worker would finish or delete a claim a
+ * newer one owns, and once the guard is installed its writes raise instead. Two generations must
+ * therefore not consume the same queue at the same time.
+ *
+ * The value is the ledger's own constant rather than a copy of it: the boot-time boundary and the
+ * database guard have to move together, and a copy is what lets them drift.
  */
-export const EFFECT_CLAIM_EPOCH = '0019_effect_claim_owner';
+export const EFFECT_CLAIM_EPOCH = EFFECT_WRITE_EPOCH;
 
 /** `boundary`: check once, while the recorded epoch differs. `always`: check every boot. */
 export type DrainMode = 'boundary' | 'always';

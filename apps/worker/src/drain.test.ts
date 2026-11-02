@@ -1,3 +1,4 @@
+import { MIGRATIONS } from '@buildasaas/memory';
 import { describe, expect, it } from 'vitest';
 
 import { EFFECT_CLAIM_EPOCH, assertQueueDrained, enforceDrain, loadDrainMode } from './drain.js';
@@ -95,6 +96,9 @@ describe('drain check across the effect-claim epoch', () => {
   });
 
   it('keeps the epoch identifier tied to the migration it guards', () => {
-    expect(EFFECT_CLAIM_EPOCH).toBe('0019_effect_claim_owner');
+    // The epoch the guard expects is a literal inside the migration SQL, so this pins the constant to a
+    // migration that exists: `0019_effect_claim_owner` alone no longer describes this boundary. Change
+    // one without the other and this fails here, or the PostgreSQL suite fails on the guard itself.
+    expect(MIGRATIONS.map((migration) => migration.id)).toContain(EFFECT_CLAIM_EPOCH);
   });
 });

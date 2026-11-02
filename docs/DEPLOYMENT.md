@@ -233,16 +233,18 @@ same host. With it, the image is pushed after it is built (the host's Docker mus
 the registry) and a target elsewhere pulls it by tag. The release's digest is the image id, which a push
 and a pull preserve, so the provider's identity check holds on the other host too.
 
-## 8. Rolling out a worker build (including across `0019_effect_claim_owner`)
+## 8. Rolling out a worker build (including across `0019_effect_claim_owner` and `0021_stage_effect_epoch_guard`)
 
 A worker of this build refuses to start consuming while the queue is not drained
 (`apps/worker/src/drain.ts`): it reads the number of connected consumers and `active` jobs, and
 refuses when either is above zero, naming both counts and what to do. The check is enforced while the
-epoch stored in `worker_epoch` differs from the build's `EFFECT_CLAIM_EPOCH`, and the build records
-its epoch once the check passes, so a second replica of the same build starts normally.
+epoch stored in `worker_epoch` differs from the build's `EFFECT_CLAIM_EPOCH` — the ledger's own
+`EFFECT_WRITE_EPOCH`, so the boot-time boundary and the database guard move together — and the build
+records its epoch once the check passes, so a second replica of the same build starts normally.
 `WORKER_DRAIN_CHECK=always` re-checks on every boot.
 
-Order, for any rollout and mandatory across `0019_effect_claim_owner`:
+Order, for any rollout and mandatory across `0019_effect_claim_owner` and
+`0021_stage_effect_epoch_guard`:
 
 1. **Stop the old workers.** Let their in-flight jobs finish; do not start the new build against a
    queue that still has an old consumer attached.
@@ -252,8 +254,18 @@ Order, for any rollout and mandatory across `0019_effect_claim_owner`:
 
 Why it matters here: a pre-`0019` worker's `complete`/`release` does not filter `owner_token`, so it
 can finish or delete a claim a token-aware worker owns, and the effect then stands for the wrong
-attempt. A rollback to a pre-`0019` build is **not** safe and is not detected by this check; it needs
-a fresh drain and a deliberate epoch change, not a redeploy of the older image.
+attempt. `0021_stage_effect_epoch_guard` is the second half of the same boundary: the `stage_effect`
+table now refuses every INSERT, UPDATE and DELETE whose session does not attest `buildasaas.effect_epoch`
+= `0021_stage_effect_epoch_guard`, and only a build carrying that epoch (through
+`PostgresEffectLedger`, which sets it with `SET LOCAL` inside each write's transaction) sets it. So a
+rolled-back binary does not merely share the queue — its claim raises before the effect body runs, which
+is why a rollback to a pre-`0019` build is refused at the database rather than only discouraged.
+
+What that does **not** buy: it is an attestation, not a fence. A writer that deliberately sets the
+setting, or a role that owns `stage_effect` and can `DROP TRIGGER`, is not stopped; and it does not make
+a *live-system* effect idempotent (`docs/final-audit/09-FENCING-TRADEOFFS.md`). Removing the guard is a
+schema decision — `DROP TRIGGER stage_effect_epoch_guard ON stage_effect` — not a redeploy, and it
+re-opens FA-049.
 Stalled claims an old generation left behind are not resolved automatically — see the operator
 recovery path in `docs/DATA-MODEL.md` §2 and `docs/API.md`.
 

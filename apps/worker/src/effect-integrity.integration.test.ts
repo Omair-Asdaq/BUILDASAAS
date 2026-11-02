@@ -1,4 +1,12 @@
-import { PostgresEffectLedger, PostgresEventLog, PostgresRunStore, createPool, runMigrations } from '@buildasaas/memory';
+import {
+  EFFECT_WRITE_EPOCH,
+  EFFECT_WRITE_EPOCH_SETTING,
+  PostgresEffectLedger,
+  PostgresEventLog,
+  PostgresRunStore,
+  createPool,
+  runMigrations,
+} from '@buildasaas/memory';
 import { Tracer } from '@buildasaas/observability';
 import { PolicyEngine } from '@buildasaas/policy';
 import { NO_PROVENANCE, RunExecutor } from '@buildasaas/runtime';
@@ -74,6 +82,36 @@ describe.skipIf(!gate.enabled)('effect integrity <-> postgres', () => {
     return rows.rows[0];
   }
 
+  /**
+   * Deletes a claim as the only kind of writer that can since `0021_stage_effect_epoch_guard`: one that
+   * attests the epoch inside its transaction. An old build cannot do this at all — that is what the
+   * guard is for — so this fixture is the hardest case left: a writer that really may remove the row.
+   */
+  async function deleteAttested(key: {
+    runId: string;
+    stageKey: string;
+    effectKey: string;
+  }): Promise<void> {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT set_config($1, $2, true)', [
+        EFFECT_WRITE_EPOCH_SETTING,
+        EFFECT_WRITE_EPOCH,
+      ]);
+      await client.query(
+        'DELETE FROM stage_effect WHERE run_id = $1 AND stage_key = $2 AND effect_key = $3',
+        [key.runId, key.stageKey, key.effectKey],
+      );
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   it('does not report success if the claimed effect row disappears before completion', async () => {
     const log = new PostgresEventLog(pool);
     const effects = new PostgresEffectLedger(pool);
@@ -82,8 +120,7 @@ describe.skipIf(!gate.enabled)('effect integrity <-> postgres', () => {
     const key = { runId, stageKey: 'charge', effectKey: 'charge' };
     const executor = assemble(log, effects, { charge: { run: async () => {
       // Simulate an unsafe database deletion after the body has begun.
-      await pool.query('DELETE FROM stage_effect WHERE run_id = $1 AND stage_key = $2 AND effect_key = $3',
-        [key.runId, key.stageKey, key.effectKey]);
+      await deleteAttested(key);
       return { detail: 'fake effect completed' };
     } } });
     const result = await executor.execute(request(runId));

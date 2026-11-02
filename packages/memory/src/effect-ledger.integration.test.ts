@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { Pool } from 'pg';
 
 import { PostgresEffectLedger, createPool, runMigrations } from './index.js';
-import { describeDb, databaseUrl } from './test-gate.js';
+import { describeDb, databaseUrl, writeAttested } from './test-gate.js';
 
 /**
  * Unique per suite execution. The ledger keys used to be fixed (`run-ledger`, `run-race`, …), which
@@ -72,9 +72,11 @@ describeDb('effect ledger <-> postgres integration', () => {
   it('keeps historical unowned claims stalled and preserves applied replays', async () => {
     const pending = { runId: `${RUN}-legacy-pending`, stageKey: 'build', effectKey: 'build' };
     const applied = { runId: `${RUN}-legacy-applied`, stageKey: 'build', effectKey: 'build' };
-    await pool.query('INSERT INTO stage_effect (run_id, stage_key, effect_key, detail) VALUES ($1, $2, $3, $4)',
+    // Pre-0019 rows: no `owner_token`, written the way an attested writer has to write since
+    // `0021_stage_effect_epoch_guard` (the guard refuses a session that does not attest the epoch).
+    await writeAttested(pool, 'INSERT INTO stage_effect (run_id, stage_key, effect_key, detail) VALUES ($1, $2, $3, $4)',
       [pending.runId, pending.stageKey, pending.effectKey, 'legacy pending']);
-    await pool.query('INSERT INTO stage_effect (run_id, stage_key, effect_key, detail, applied_at) VALUES ($1, $2, $3, $4, now())',
+    await writeAttested(pool, 'INSERT INTO stage_effect (run_id, stage_key, effect_key, detail, applied_at) VALUES ($1, $2, $3, $4, now())',
       [applied.runId, applied.stageKey, applied.effectKey, 'legacy applied']);
     expect(await ledger.claim(pending, 'new', 'owner-a')).toBe('stalled');
     await expect(ledger.complete(pending, 'new', 'owner-a')).rejects.toThrow(/claim|owner/i);

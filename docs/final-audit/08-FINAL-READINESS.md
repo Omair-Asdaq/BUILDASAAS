@@ -2,12 +2,17 @@
 
 ## Verdict: **NOT READY** for deployment
 
-Every claim below is tied to a command that was run on committed tree `8daf142`, or is named as a gap.
-The verdict is not a statement that the new code is wrong: the new recovery path (FA-048), the
-mixed-version drain guard (FA-049) and the FA-045 concurrency fix are implemented, and each is shown
-failing before its fix and passing after it. It is a statement that the system as a whole does not yet
-meet the deployment bar the audit set for itself — external fencing, exactly-once effects, a live-model
-comparison, a complete failure matrix and a fully green single-command gate are all still outstanding.
+Every claim below is tied to a command that was run on code commit `8daf142` plus the `0021` interlock
+committed alongside this document, or is named as a gap. The verdict is not a statement that the new
+code is wrong: the recovery path (FA-048), the mixed-version drain guard (FA-049), the FA-045
+concurrency fix and the `0021` rollback interlock are implemented and shown failing before their fix.
+It is a statement that the system does not yet meet the deployment bar — a live-model comparison, the
+cancellation row, policy binding/identity, accounting and a fully green single-command gate remain
+outstanding. The at-most-once contract for external effects is recorded (item 1), not a defect.
+
+The FA-049 rollback residual is closed at the database by migration `0021_stage_effect_epoch_guard`
+(gap 3, `evidence/rollback-interlock-2026-11-01/`); the gate and matrix measurements were taken on
+`8daf142`, and the affected suites were re-run on the interlock.
 
 Nothing was pushed, deployed or published. No model provider was called and nothing was spent.
 
@@ -26,12 +31,15 @@ Nothing was pushed, deployed or published. No model provider was called and noth
 | The committed tree runs as a system | Offline install (`--frozen-lockfile --offline`, 6.5 s), build, then real API → BullMQ → real worker on a fresh database: `serve:smoke` run `succeeded`; a fake-model run `run-fe1fe7a1…` `succeeded` with 6 events, 3 `model.usage`, 1 applied `stage_effect` row with an `owner_token`, event chain valid. Evidence: `evidence/demo-2026-11-01-fake-model/` |
 | The benchmark harness is sound and reproducible | `self-test` → **54 checks**; synthetic A/B/C on the test split (144 runs each) with paired bootstrap and sign test; a re-run of A produced a byte-identical results file. Evidence: `evidence/benchmark-2026-11-01-offline/` |
 
-## Named gaps — each one blocks READY on its own
+## Contract and remaining gaps
 
-1. **No external fencing, no exactly-once effects.** `owner_token` fences ledger mutations *between
-   attempts* only: it is not a lease, and an effect that already ran is untouched by it. An ack lost in
-   flight is still a duplicate execution (R7). Nothing in this session changes that, and the readiness
-   claim must not imply it.
+The at-most-once contract is recorded; the remaining items are why the verdict is not READY.
+
+1. **Contract (recorded 2026-11-01): at-most-once, no exactly-once claim.** `owner_token` fences ledger
+   mutations *between attempts* only: it is not a lease, and an effect that already ran is untouched by
+   it. An ack lost in flight is still a duplicate execution (R7). This is the product contract for
+   arbitrary external effects (`09-FENCING-TRADEOFFS.md`); per-integration fencing/idempotency may be
+   added where the target supports it, and the readiness claim does not imply exactly-once.
 2. **A claim whose outcome is unknown can never be resolved, only recorded.** Operator resolution writes a
    `failed`/`unresolved` verdict and an escalation record and never re-applies, releases or re-owns. That
    is deliberate (re-running an unknown effect is worse), but it means an operator verdict does not by
@@ -39,19 +47,26 @@ Nothing was pushed, deployed or published. No model provider was called and noth
    (FA-048 residual). `GET /api/recovery/stalled` lists every stalled claim with no project scoping and no
    paging beyond `limit`.
 3. **Mixed old/new workers are refused, not made compatible.** The boot-time check depends on what the
-   queue can report: a Redis without `CLIENT SETNAME` yields no worker count, a dead worker's locked job
-   makes the check refuse until the lock expires, and a rollback to a pre-`0019` build is not detected
-   because the stored epoch already matches (FA-049 residual). The documented rollback needs a deliberate
-   epoch change, and nothing enforces that.
+   queue can report: a Redis without `CLIENT SETNAME` yields no worker count, and a dead worker's locked
+   job makes the check refuse until the lock expires. The rollback half of this gap is closed at the
+   database: migration `0021_stage_effect_epoch_guard` makes `stage_effect` refuse any write whose
+   session does not attest the epoch, so a pre-`0019` build's claim, completion and deletion raise
+   instead of succeeding silently (`evidence/rollback-interlock-2026-11-01/`). It is an attestation,
+   not a fence — a writer that sets the setting deliberately, or a role that can `DROP TRIGGER`, is not
+   stopped — and applying it while old workers are live makes those workers fail, so the drain order in
+   `docs/DEPLOYMENT.md` §8 still has to be followed before the migration lands (FA-049 residual).
 4. **No live-model evidence in this session, and the benchmark comparison is modelled, not measured.** The
    A/B/C comparison used the harness's synthetic executor, which stamps every record *"a modelled result,
    not a scored one"*. A live comparison needs `LIVE_MODEL=1`, provider keys and an approved per-route
    spend cap — no spend was approved, so none was attempted. The last live run on record predates this
    commit.
-5. **The failure matrix is largely unexercised.** `07-KNOWN-LIMITATIONS.md` still records model API
-   failure, model timeout, malformed model output, budget exhaustion, sandbox startup failure,
-   cancellation, a PostgreSQL outage during execution and revision-limit exhaustion as not tested end to
-   end. A skipped or unrun scenario is not a pass.
+5. **The failure matrix is largely exercised; cancellation remains blocked.** Seven rows now have
+   executed evidence — model API failure, timeout, malformed output, budget exhaustion, sandbox
+   startup failure, revision-limit exhaustion and an injected mid-stage PostgreSQL outage — in
+   `07-KNOWN-LIMITATIONS.md` and `evidence/failure-matrix-2026-11-01/`. Cancellation has no path (no
+   producer, no API route, no abort to the executor), so it is recorded as blocked with the smallest
+   safe design, not half-implemented. Docker-daemon startup failure and a genuine server outage remain
+   unexercised; a skipped scenario is not a pass.
 6. **Policy binding and identity gaps remain.** Several handlers are not bound to their policy
    action/resource (FA-013); project identifiers are caller-supplied; approval-held internal calls fail
    instead of entering the approval inbox; other model ports can ignore the supplied guard. General policy
@@ -68,8 +83,8 @@ Nothing was pushed, deployed or published. No model provider was called and noth
 
 ## What would move the verdict
 
-A real lease/fencing protocol (or an explicit decision that at-most-once is the product's contract), a
-resolution path that can safely re-arm an effect after an operator *establishes* its outcome, an
-epoch/rollback interlock that a pre-`0019` build cannot bypass, an approved live A/B/C comparison, the
-`07-KNOWN-LIMITATIONS.md` rows exercised end to end, and a gate that runs in one command on a host with
-enough memory.
+A resolution path that can safely re-arm an effect after an operator *establishes* its outcome, the
+cancellation path (currently blocked), policy binding/identity and accounting, a fence strictly stronger
+than the epoch attestation (an old build cannot bypass that one; a deliberate writer still can), an
+approved live A/B/C comparison, a gate that runs in one command on a host with enough memory, and a
+deployment/rollback rehearsal.

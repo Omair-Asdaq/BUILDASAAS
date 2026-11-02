@@ -1,8 +1,10 @@
 # At-most-once vs. lease/fencing — tradeoffs
 
-**Status:** decision analysis, 2026-11-01. No code change is proposed here. The current system is
-at-most-once for a *claimed* stage effect and does **not** fence an external side effect that has
-already run (`08-FINAL-READINESS.md`, gap 1; FA-044/FA-048/FA-049).
+**Status:** **decision recorded 2026-11-01 — at-most-once is the product contract for arbitrary
+external effects.** The system is at-most-once for a *claimed* stage effect and does **not** fence an
+external side effect that has already run; that is an explicit limit, not a defect. Per-integration
+fencing/idempotency remains an option where the target supports it. See `08-FINAL-READINESS.md`
+contract note; FA-044/FA-048/FA-049.
 
 ## The three questions people usually conflate
 
@@ -61,7 +63,9 @@ equivalent. For an arbitrary SMTP server or a shell command, there is no token t
 - The token must be persisted and propagated through retries, queues, child processes and human
   approvals; a missing propagation is a silent correctness hole.
 - Rollout and migration are themselves a mixed-version problem: an old writer that ignores the token
-  can still write. The drain/epoch guard (FA-049) is a prerequisite, not a substitute.
+  can still write. The drain check and the `stage_effect` epoch attestation (FA-049) are prerequisites,
+  not substitutes: the attestation makes an old build fail at the database instead of succeeding
+  silently, which is stronger than a convention but weaker than the fences above.
 - Exactly-once still needs idempotency at the effect, so a lease is often additional complexity on top
   of the same idempotency key you would need anyway.
 
@@ -76,7 +80,11 @@ idempotency key, then mark the record. A retry reuses the key. This gives at-mos
 depending on the provider, without time-based leases. It shares Option B's requirement that the
 external system support the key, and it needs a durable outbox/dispatcher and cleanup policy.
 
-## Recommendation
+## Decision (2026-11-01)
+
+**Adopted:** at-most-once is the product contract for arbitrary external effects. It is the only
+contract that does not require cooperation the system cannot guarantee, and it is what the ledger
+actually implements. The numbered rules below are how that contract is operated.
 
 1. **Keep at-most-once as the product contract for arbitrary external effects.** It is the only
    contract that does not require cooperation the system cannot guarantee, and it is what the ledger
@@ -105,5 +113,8 @@ external system support the key, and it needs a durable outbox/dispatcher and cl
 
 - Claim/owner semantics: `packages/memory/src/effect-ledger.ts`, `packages/runtime/src/effects.ts`.
 - Recovery and escalation: `PostgresRunStore.resolveStalled` / `escalateStalledClaim`, FA-048.
-- Mixed-version guard: `apps/worker/src/drain.ts`, migration `0020_worker_epoch`, FA-049.
+- Mixed-version guard: `apps/worker/src/drain.ts`, migrations `0020_worker_epoch` and
+  `0021_stage_effect_epoch_guard`, FA-049. The attestation is an epoch in a session setting, so it stops
+  an unaware writer (an old build) and not a deliberate one — it is not the fence that Option A or B
+  describes.
 - Residuals: `docs/final-audit/08-FINAL-READINESS.md` gaps 1–3; `docs/SYSTEM-RISKS.md` R6/R7.

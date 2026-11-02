@@ -76,10 +76,10 @@ persisted.
 | applied_at | timestamptz | null while claimed — a null here is a **stalled** attempt, not a licence to re-apply |
 | owner_token | text | the attempt that owns the claim; null on rows written before `0019` |
 
-Migrations `0011_stage_effect_ledger` and `0019_effect_claim_owner`. The claim is the serialization
-point: a redelivered job loses the insert and skips the body (`stage.idempotent_replay`); a body that
-failed releases the claim so a retry can re-attempt. Semantics are at-most-once, which is why a
-stalled claim is surfaced rather than silently retried.
+Migrations `0011_stage_effect_ledger`, `0019_effect_claim_owner` and `0021_stage_effect_epoch_guard`.
+The claim is the serialization point: a redelivered job loses the insert and skips the body
+(`stage.idempotent_replay`); a body that failed releases the claim so a retry can re-attempt. Semantics
+are at-most-once, which is why a stalled claim is surfaced rather than silently retried.
 
 Each executor attempt claims with its own `owner_token`, and `complete`/`release` match it, so an
 earlier attempt cannot complete or delete a claim a later attempt recreated. Rows with a null
@@ -87,10 +87,24 @@ earlier attempt cannot complete or delete a claim a later attempt recreated. Row
 unknown old claim must not be reassigned automatically. The token fences **ledger mutations between
 attempts only** — it is not a lease and does not fence an external side effect that already ran.
 
-Rollout: `0019` is additive, but the token filter is not understood by older code. Do not run old and
-new workers concurrently through the migration: an old worker's `complete` does not check
-`owner_token` and could complete a newer worker's claim. Drain the old workers before deploying the
-new build; the worker enforces this with a boot-time drain check (§2.1).
+Writing the table at all requires attesting this build's epoch. `0021_stage_effect_epoch_guard` installs a
+`BEFORE INSERT OR UPDATE OR DELETE` row trigger that raises unless the session setting
+`buildasaas.effect_epoch` equals `0021_stage_effect_epoch_guard`; `PostgresEffectLedger` sets it with
+`set_config(…, is_local => true)` inside the transaction of every `claim`/`complete`/`release`, so it is
+scoped to that transaction and cannot leak to the next user of a pooled connection. A build that predates
+the epoch sets nothing, so its writes fail loudly instead of completing or deleting a claim a current
+attempt owns (FA-049). Reads are unaffected: historical rows stay readable, and the `owner_token` filter
+above is still what stops a new attempt from taking over a pre-`0019` claim. The guard is an
+**attestation, not a fence**: a writer that deliberately sets the value, or a role that owns the table and
+can drop the trigger, is not stopped — what it removes is the silent case, an older build corrupting a
+current attempt's claim.
+
+Rollout: `0019` is additive, but older code does not understand the token filter, and `0021` refuses any
+write that does not attest the epoch. Do not run old and new workers concurrently through this boundary:
+an old worker's `complete` does not check `owner_token` and could complete a newer worker's claim, and
+once `0021` is applied its own claim raises. Drain the old workers before deploying the new build; the
+worker enforces this with a boot-time drain check (§2.1), which uses the same epoch as the guard — so a
+rolled-back binary no longer shares the queue *and* cannot write the table.
 
 #### Operator recovery of stalled work
 
@@ -122,7 +136,7 @@ What it deliberately does **not** do:
 - Resolving a `pending` run clears its retained `dispatch_request`/`dispatch_options`, so the recovery
   dispatcher cannot submit it afterwards.
 
-### 2.1 Worker drain check across `0019_effect_claim_owner`
+### 2.1 Worker drain check across the effect-claim epoch
 
 The token filter is new code: an old worker's `complete`/`release` ignores `owner_token`. A drain
 check therefore runs before the worker starts consuming, and refuses to boot while another generation
@@ -133,12 +147,16 @@ may still be attached to the queue:
   reports *connected* clients, so a killed worker's registration disappears with its socket; a job it
   held stays `active` until the lock expires, which the check also refuses.
 - The epoch is recorded once in `worker_epoch` (migration `0020_worker_epoch`). The check is enforced
-  while the stored epoch differs from this build's (`EFFECT_CLAIM_EPOCH`), then the build adopts the
-  epoch and later boots of the same build skip it, so ordinary scale-out is not blocked.
-  `WORKER_DRAIN_CHECK=always` enforces it on every boot.
+  while the stored epoch differs from this build's (`EFFECT_CLAIM_EPOCH`, which is the ledger's
+  `EFFECT_WRITE_EPOCH` — the same value `0021_stage_effect_epoch_guard` requires of every write), then
+  the build adopts the epoch and later boots of the same build skip it, so ordinary scale-out is not
+  blocked. `WORKER_DRAIN_CHECK=always` enforces it on every boot.
 - Deploy order: (1) stop the old workers and let the queue drain; (2) start the new build, which
-  refuses while it sees a live worker or an active job; (3) scale out. A rollback to a pre-`0019`
-  build is not safe and is not detected by this check.
+  refuses while it sees a live worker or an active job; (3) scale out. A rollback to a pre-`0019` build
+  is not safe, and it is now **detected twice**: the epoch no longer matches, so the drain check runs
+  again on the way forward, and once `0021` is applied the old build's own `stage_effect` writes raise
+  instead of succeeding silently. Rolling back past `0021` still requires reverting the migration (a
+  deliberate `DROP TRIGGER`), which is a schema decision, not a redeploy.
 
 ### agent_invocation
 | column | type | notes |

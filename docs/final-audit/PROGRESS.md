@@ -559,3 +559,70 @@ Next: (1) capture verification completion and skipped suites; (2) reproduce and 
   unchanged in kind: seven failure rows now have executed evidence and cancellation is a named gap, but
   the deployment-readiness gaps (external fencing, stalled-claim recovery, mixed-version rollout,
   trusted project identity, committed-tree benchmark comparison) are untouched by this pass.
+
+## 2026-11-01 — rollback/epoch interlock: the FA-049 residual, closed at the database
+
+- Authorized scope: make a pre-`0019` writer **fail closed** at the database boundary, or record why it
+  cannot be done safely. Working from `8daf142`/`b4884e3`/`587a1cb`; **nothing committed, pushed,
+  deployed or published**, no sibling checkout touched, no reset/clean, no model call and no spend.
+- The gap, reproduced first: at schema `0020`, a plain `pg` client doing the three writes a pre-`0019`
+  build performs on `stage_effect` — claim (INSERT), complete (UPDATE), release (DELETE) — with no
+  session setting was **accepted for all three**, 1 row each. Evidence:
+  `docs/final-audit/evidence/rollback-interlock-2026-11-01/00-probe-before-guard.txt`.
+- The fix is migration `0021_stage_effect_epoch_guard`: `stage_effect_require_epoch()` plus a
+  `BEFORE INSERT OR UPDATE OR DELETE` row trigger that raises unless the session setting
+  `buildasaas.effect_epoch` equals this epoch. `PostgresEffectLedger.claim/complete/release` now run in
+  their own transaction with `set_config(…, is_local => true)` — `SET LOCAL`, not `SET`, because the
+  connection returns to the pool and a session-scoped attestation would be inherited by the next writer
+  and silently switch the guard off. `EFFECT_CLAIM_EPOCH` in `apps/worker/src/drain.ts` is now the
+  ledger's `EFFECT_WRITE_EPOCH`, so the boot-time boundary and the guard cannot drift apart; every
+  fixture that writes `stage_effect` directly makes the same attestation (no bypass, the trigger runs).
+- Same probe with the guard: INSERT, UPDATE and DELETE all **refused**, the attacked claim untouched
+  (`applied_at` null, `owner_token` still `owner-a`), and the identical UPDATE from an attested writer
+  accepted. `01-probe-after-guard.txt`; the live trigger and function read back from the catalogue in
+  `07-schema-after-migration.txt`.
+- Commands and results, all **exit 0** unless stated, Windows / Node 24.15.0 / pnpm 12.6.0, `NODE_ENV=test`,
+  `NODE_OPTIONS=--max-old-space-size=768`, one package at a time, `--maxWorkers=1 --minWorkers=1`, isolated
+  PostgreSQL `audit_recovery_20261031_v2` on 55432 and Redis on 56379, `BUILDASAAS_INTEGRATION_TESTS=1`.
+  Logs in `docs/final-audit/evidence/rollback-interlock-2026-11-01/`:
+  `@buildasaas/memory` whole package **26 files / 149 tests passed**, 0 skipped, all 16 gated suites ran
+  (`03-memory-package.log`); the four affected suites (`effect-epoch-guard`, `effect-ledger`, `recovery`,
+  `reconcile`) **4 files / 32 passed** (`02-targeted-effects.log`); `@buildasaas/worker` whole package
+  **27 files / 229 passed**, 0 skipped (`04-worker-package.log`), and `effect-integrity` + `drain` re-run
+  after the last edit **21 passed** (`08-worker-recheck.log`); `turbo run typecheck` across the repo
+  **49/49 tasks, 27 packages**; `git diff --check` clean; `node scripts/verify-docs.mjs` OK; `pnpm lint`
+  exit 0.
+- Not vacuous: with the trigger dropped, **6 of the 8** guard assertions fail — the refusal assertions —
+  and pass again once migration 0021 is re-applied (`05-guard-removed-test-can-fail.log`,
+  `06-guard-restored-green.log`). The two that still pass are the ones not about the guard: the
+  `owner_token` filter on historical rows, and the re-apply test, which re-creates the trigger itself.
+- The 8 new assertions are on rows, not on return values: no row after a refused INSERT; `applied_at`
+  still null after a refused UPDATE; the row still present after a refused DELETE; refusal of the
+  *previous* epoch `0019_effect_claim_owner` (the guard is on the value, not on any setting); the
+  attestation gone after `COMMIT` on the same session; ledger claim/complete/release over a
+  single-connection pool with no attestation left behind; historical unowned claims still stalled,
+  readable and un-completable; and the migration SQL re-applied twice with exactly one trigger and
+  `runMigrations` reporting nothing to apply.
+- Files changed, all uncommitted: `packages/memory/src/migrations.ts` (migration `0021`),
+  `packages/memory/src/effect-ledger.ts`, `packages/memory/src/test-gate.ts`,
+  `packages/memory/src/effect-ledger.integration.test.ts`,
+  `packages/memory/src/recovery.integration.test.ts`,
+  `packages/memory/src/effect-epoch-guard.integration.test.ts` (new, 8 tests),
+  `apps/worker/src/drain.ts`, `apps/worker/src/drain.test.ts`,
+  `apps/worker/src/effect-integrity.integration.test.ts`, `docs/DATA-MODEL.md`, `docs/DEPLOYMENT.md`,
+  `docs/final-audit/03-DEFECT-REGISTER.md`, `docs/final-audit/08-FINAL-READINESS.md`,
+  `docs/final-audit/09-FENCING-TRADEOFFS.md`, this entry and the evidence directory.
+- What this does **not** establish: it is an attestation, not a fence — a writer that deliberately sets
+  `buildasaas.effect_epoch`, or a role that owns `stage_effect` and can `DROP TRIGGER`, is not stopped,
+  and `TRUNCATE` is outside row triggers (same privilege as dropping the trigger). Mixed generation is
+  still wrong while it lasts, only differently: an old worker whose claim now raises can still write `run`
+  rows, so a run can end `failed`/`unresolved` although its effect was never applied. Applying `0021`
+  while old workers are live makes those workers fail on their next effect write — intended, and the
+  reason the drain order in `docs/DEPLOYMENT.md` §8 comes first. There is still no external fencing and no
+  exactly-once effect. Verdict remains **NOT READY**, unchanged in kind: the rollback/epoch interlock is
+  now enforced at the database, and the readiness gap that remains in its place is the one the register
+  already names — a fence a *deliberate* writer cannot bypass.
+- **Decision recorded 2026-11-01:** at-most-once is the product contract for arbitrary external effects.
+  External fencing and exactly-once are explicitly not claimed; per-integration fencing/idempotency may
+  be added where the target supports it. See `09-FENCING-TRADEOFFS.md` and `08-FINAL-READINESS.md`
+  contract item 1.

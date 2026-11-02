@@ -10,7 +10,7 @@ import {
   runMigrations,
 } from './index.js';
 import type { RecoveryEvidence } from './index.js';
-import { describeDb, databaseUrl } from './test-gate.js';
+import { describeDb, databaseUrl, writeAttested } from './test-gate.js';
 
 const TAG = `recovery-${Date.now()}-${randomUUID().slice(0, 8)}`;
 
@@ -43,8 +43,11 @@ describeDb('operator recovery <-> postgres integration', () => {
     const legacy = `${TAG}-listed-legacy`;
     expect(await ledger.claim({ runId: owned, stageKey: 'code', effectKey: 'write' }, 'write', 'owner-a'))
       .toBe('claimed');
-    // A row written before `0019_effect_claim_owner` has no owner token at all.
-    await pool.query(
+    // A row written before `0019_effect_claim_owner` has no owner token at all. Since
+    // `0021_stage_effect_epoch_guard` a fixture has to attest the epoch to write the table at all;
+    // the row it writes is still unowned, which is what this suite is about.
+    await writeAttested(
+      pool,
       'INSERT INTO stage_effect (run_id, stage_key, effect_key, detail) VALUES ($1, $2, $3, $4)',
       [legacy, 'code', 'write', 'pre-0019 claim'],
     );
@@ -60,7 +63,8 @@ describeDb('operator recovery <-> postgres integration', () => {
     const runId = `${TAG}-resolve`;
     expect(await ledger.claim({ runId, stageKey: 'code', effectKey: 'write' }, 'write', 'owner-a'))
       .toBe('claimed');
-    await pool.query(
+    await writeAttested(
+      pool,
       'INSERT INTO stage_effect (run_id, stage_key, effect_key, detail) VALUES ($1, $2, $3, $4)',
       [runId, 'test', 'run', 'pre-0019 claim'],
     );
@@ -211,7 +215,8 @@ describeDb('operator recovery <-> postgres integration', () => {
 
   it('keeps a historical unowned claim out of every attempt, including after a verdict', async () => {
     const runId = `${TAG}-unowned`;
-    await pool.query(
+    await writeAttested(
+      pool,
       'INSERT INTO stage_effect (run_id, stage_key, effect_key, detail) VALUES ($1, $2, $3, $4)',
       [runId, 'code', 'write', 'pre-0019 claim'],
     );

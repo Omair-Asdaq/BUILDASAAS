@@ -393,9 +393,59 @@ after a passing check, `always` re-checks, an unknown mode is refused) and Postg
 no epoch; `bootstrapWorker` refuses to boot while a live consumer holds the queue, and boots recording
 the epoch once it is drained).
 
-**Residual:** the check sees only what the queue can report. A Redis that does not support
+**Residual (queue side):** the check sees only what the queue can report. A Redis that does not support
 `CLIENT SETNAME` reports no workers, leaving only the `active`-job signal. A job a dead worker still
-holds makes the check refuse until its lock expires (expected, and named in the message). A rollback to
-a pre-`0019` build is not detected: the stored epoch already matches, so the check is skipped — which is
-why the documented rollback needs a deliberate epoch change. The guard does not make the two
-generations safe; it refuses to run them together.
+holds makes the check refuse until its lock expires (expected, and named in the message). The guard does
+not make the two generations safe; it refuses to run them together.
+
+### FA-049 residual — a rolled-back writer, closed at the database
+
+The drain check only runs in a build that has one. A rollback to a pre-`0019` build was therefore not
+detected: the stored epoch already matched, the check was skipped, and the old writer completed or
+deleted a claim a token-aware worker owned. Checking harder in code cannot fix that — the code that needs
+the check is the code that does not have it. So the requirement moved into the table.
+
+Migration `0021_stage_effect_epoch_guard` adds `stage_effect_require_epoch()` and a
+`BEFORE INSERT OR UPDATE OR DELETE` row trigger on `stage_effect`: any write whose session does not
+attest `buildasaas.effect_epoch = 0021_stage_effect_epoch_guard` raises. `PostgresEffectLedger` sets that
+setting with `set_config(…, is_local => true)` inside a transaction of its own for every
+`claim`/`complete`/`release` — `SET LOCAL`, not `SET`, because the connection returns to the pool and a
+session-scoped attestation would be inherited by the next writer and silently disable the guard.
+`EFFECT_CLAIM_EPOCH` is now the ledger's `EFFECT_WRITE_EPOCH` rather than a copy of a string, so the
+boot-time boundary and the database guard cannot drift apart.
+
+What it establishes: a pre-`0019` build sets nothing, so its INSERT, UPDATE and DELETE raise. Its claim
+raises *before* the effect body runs, so the effect is never applied on the strength of a claim it could
+not take; a rollback fails closed and loudly instead of silently finishing someone else's claim. Reads
+are untouched — historical rows stay readable, and the `owner_token` filter still stops a new attempt from
+completing or releasing a pre-`0019` claim.
+
+Tests (`packages/memory/src/effect-epoch-guard.integration.test.ts`, 8 assertions against PostgreSQL,
+plus the existing effect-ledger, recovery and reconcile suites): an unattested INSERT is refused and
+leaves no row; an unattested UPDATE of a historical claim is refused and leaves `applied_at` null; an
+unattested DELETE is refused and leaves the row; a write attesting the *previous* epoch
+(`0019_effect_claim_owner`) is refused; the attestation ends with its transaction, so the same session is
+still refused after `COMMIT`; the ledger's claim/complete/release work over a single-connection pool and
+leave no attestation behind, which is the property that makes the pool safe; historical unowned claims
+stay stalled, readable and un-completable; and re-applying the migration twice is a no-op (one trigger,
+still enforcing, `runMigrations` reports nothing new). The suite was also run with the trigger dropped —
+**6 of 8 fail**, so the assertions are on the guard and not on their own fixtures
+(`docs/final-audit/evidence/rollback-interlock-2026-11-01/05-guard-removed-test-can-fail.log`).
+
+**Residual (honest, and unchanged in kind):**
+
+- It is an attestation, not a fence. A writer that deliberately sets `buildasaas.effect_epoch`, or a role
+  that owns `stage_effect` and can `DROP TRIGGER`, is not stopped. What it removes is the *unaware* old
+  writer — the case FA-049 is about — not a hostile one.
+- `TRUNCATE` is not guarded: row triggers do not fire for it. It needs table ownership, the same privilege
+  that can drop the trigger, so it is not a weaker hole than the one above.
+- Mixed generation is still wrong while it lasts, only differently: an old worker whose claim now raises
+  can still write `run` rows, so a run may end `failed`/`unresolved` although its effect was never
+  applied. The effect ledger stays correct; the run's verdict does not. Drain before rolling.
+- Applying `0021` while old workers are live makes those workers fail on their next effect write. That is
+  the intended fail-closed behaviour, and it is why step 1 of `docs/DEPLOYMENT.md` §8 is "stop the old
+  workers" — the migration is not a no-downtime change for a mixed fleet.
+- One global epoch: the next change to the claim contract needs a new migration and a new
+  `EFFECT_WRITE_EPOCH`, not a re-use of this one.
+- This is still not external fencing and still not exactly-once. It fences *ledger mutations* between
+  builds; an effect body that already ran in the world is unaffected (`docs/final-audit/09-FENCING-TRADEOFFS.md`).

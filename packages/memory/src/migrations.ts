@@ -710,4 +710,54 @@ CREATE TABLE IF NOT EXISTS worker_epoch (
 );
 `,
   },
+  {
+    id: '0021_stage_effect_epoch_guard',
+    sql: `
+-- FA-049 residual: a pre-0019 writer ignores owner_token, so it can complete or delete a claim a
+-- token-aware worker owns. An owner filter in code cannot fence code that predates it, and a drain
+-- check only runs in builds that have one. This makes such a writer fail at the database instead: its
+-- claim raises before the effect body runs, so the effect is never applied on the strength of a claim
+-- it could not take.
+--
+-- Every write must attest this contract's build epoch in the session setting
+-- buildasaas.effect_epoch, which PostgresEffectLedger sets with set_config(..., is_local => true)
+-- inside the transaction that performs the write. A build that predates it sets nothing, so its
+-- INSERT, UPDATE and DELETE raise rather than silently succeeding.
+--
+-- Reads are untouched: historical rows stay readable, and the existing owner filter still stops a new
+-- attempt from completing or releasing a pre-0019 row whose owner_token is null.
+--
+-- This is an attestation, not a fence. A writer that deliberately sets the value, or a role that owns
+-- the table and can drop the trigger, is not stopped — the point is to remove the *silent* failure:
+-- an older build, which knows nothing about the epoch, corrupting a newer attempt's claim.
+CREATE OR REPLACE FUNCTION stage_effect_require_epoch() RETURNS trigger
+  LANGUAGE plpgsql AS $guard$
+DECLARE
+  attested text := current_setting('buildasaas.effect_epoch', true);
+  run_key  text;
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    run_key := OLD.run_id;
+  ELSE
+    run_key := NEW.run_id;
+  END IF;
+  IF attested IS DISTINCT FROM '0021_stage_effect_epoch_guard' THEN
+    RAISE EXCEPTION
+      'stage_effect % refused (run %): session setting buildasaas.effect_epoch is %, not 0021_stage_effect_epoch_guard. A build older than this epoch may not claim, complete or release an effect; drain it first (docs/DEPLOYMENT.md section 8).',
+      TG_OP, run_key, coalesce(nullif(attested, ''), '<unset>');
+  END IF;
+  IF TG_OP = 'DELETE' THEN
+    RETURN OLD;
+  END IF;
+  RETURN NEW;
+END;
+$guard$;
+
+-- Re-runnable: the drop makes a re-applied migration a no-op instead of an error on the second run.
+DROP TRIGGER IF EXISTS stage_effect_epoch_guard ON stage_effect;
+CREATE TRIGGER stage_effect_epoch_guard
+  BEFORE INSERT OR UPDATE OR DELETE ON stage_effect
+  FOR EACH ROW EXECUTE FUNCTION stage_effect_require_epoch();
+`,
+  },
 ];
