@@ -62,13 +62,19 @@ The at-most-once contract is recorded; the remaining items are why the verdict i
    not a scored one"*. A live comparison needs `LIVE_MODEL=1`, provider keys and an approved per-route
    spend cap — no spend was approved, so none was attempted. The last live run on record predates this
    commit.
-5. **The failure matrix is largely exercised; cancellation remains blocked.** Seven rows now have
-   executed evidence — model API failure, timeout, malformed output, budget exhaustion, sandbox
-   startup failure, revision-limit exhaustion and an injected mid-stage PostgreSQL outage — in
-   `07-KNOWN-LIMITATIONS.md` and `evidence/failure-matrix-2026-11-01/`. Cancellation has no path (no
-   producer, no API route, no abort to the executor), so it is recorded as blocked with the smallest
-   safe design, not half-implemented. Docker-daemon startup failure and a genuine server outage remain
-   unexercised; a skipped scenario is not a pass.
+5. **The failure matrix is largely exercised, and cancellation is now executed as a cooperative path.**
+   Eight rows have executed evidence — model API failure, timeout, malformed output, budget
+   exhaustion, sandbox startup failure, revision-limit exhaustion, an injected mid-stage PostgreSQL
+   outage and cancellation — in `07-KNOWN-LIMITATIONS.md` and
+   `evidence/failure-matrix-2026-11-01/`. Cancellation is **uncommitted work on top of `0c28395`**
+   (`evidence/cancellation-2026-11-01/`): a durable intent (`0022_run_cancel` plus a
+   `run.cancel_requested` event), `POST /api/runs/:id/cancel`, and executor boundaries before `start`,
+   before each stage `claim` and after a stage settles, with an agent-path revision hook. A stage
+   already running is never interrupted, no claim is released or re-owned, and `canceled` is written
+   only where the attempt has stopped, so an `unresolved` stage leaves the run unresolved. What it is
+   not: nothing aborts a provider call or sandbox command in flight, no worker is fenced, and there is
+   no UI control. Docker-daemon startup failure and a genuine server outage remain unexercised; a
+   skipped scenario is not a pass.
 6. **Policy binding is enforced for the built-in handlers; four gaps are named, and isolation is not
    claimed.** Every effectful built-in handler now declares the action/resource it performs — agent path,
    the four research stages, `specify` and `package` — and a generic sandbox handler binds when the
@@ -108,9 +114,10 @@ The at-most-once contract is recorded; the remaining items are why the verdict i
 
 ## What would move the verdict
 
-A resolution path that can safely re-arm an effect after an operator *establishes* its outcome, the
-cancellation path (currently blocked), the named policy-binding gaps and authenticated project ownership
-(FA-013), durable gateway accounting for process-local holds and unknown attempts (FA-024), a fence strictly
-stronger than the epoch attestation (an old build cannot bypass that one; a deliberate writer still can), an
-approved live A/B/C comparison, a gate that runs in one command on a host with enough memory, and a
-deployment/rollback rehearsal.
+A resolution path that can safely re-arm an effect after an operator *establishes* its outcome, an
+*interrupting* cancellation (a caller-supplied abort that reaches a provider call and a sandbox
+command, rather than the cooperative stage-boundary stop implemented here), the named policy-binding
+gaps and authenticated project ownership (FA-013), durable gateway accounting for process-local holds
+and unknown attempts (FA-024), a fence strictly stronger than the epoch attestation (an old build
+cannot bypass that one; a deliberate writer still can), an approved live A/B/C comparison, a gate that
+runs in one command on a host with enough memory, and a deployment/rollback rehearsal.

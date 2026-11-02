@@ -303,6 +303,7 @@ describe.skipIf(!gate.enabled)('concurrency <-> postgres + redis', () => {
       effects: new PostgresEffectLedger(pool),
       runs: {
         start: (id, attempt) => runs.start(id, attempt),
+        cancelRequested: (id) => runs.cancelRequested(id),
         finish: async (id, status, reason) => {
           if (finishCount++ === 0) {
             notifyFinishing();

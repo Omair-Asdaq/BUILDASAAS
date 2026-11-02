@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import type { ApprovalRecord } from '@buildasaas/approvals';
-import { ApprovalSchema, RunListSchema, RunSchema } from '@buildasaas/contracts';
+import { ApprovalSchema, CancelRunResultSchema, RunListSchema, RunSchema } from '@buildasaas/contracts';
 
 import { createApp } from './app.js';
 import { InMemoryControlPlane } from './fakes.js';
@@ -259,6 +259,7 @@ describe('recovery desk', () => {
       requestedAt: new Date(Date.now() - 60_000).toISOString(),
       startedAt: null,
       finishedAt: null,
+      cancelRequestedAt: null,
     });
   }
 
@@ -385,6 +386,111 @@ describe('recovery desk', () => {
     expect(plane.stalledEffects).toEqual([stalled]);
 
     expect((await escalate('write:other')).status).toBe(404);
+  });
+});
+
+describe('cancellation', () => {
+  /** A run this API has a record of, dated as a row read back from Postgres would be. */
+  function bindRun(runId: string, status: 'pending' | 'running' | 'succeeded' = 'running'): void {
+    plane.runRecords.set(runId, {
+      runId,
+      kind: 'build',
+      actor: 'operator',
+      productId: null,
+      status,
+      attempt: status === 'pending' ? null : 0,
+      reason: null,
+      requestedAt: new Date(Date.now() - 60_000).toISOString(),
+      startedAt: status === 'pending' ? null : new Date(Date.now() - 30_000).toISOString(),
+      finishedAt: null,
+      cancelRequestedAt: null,
+    });
+  }
+
+  const cancel = (runId: string, body?: unknown): Promise<Response> =>
+    Promise.resolve(
+      app.request(`/api/runs/${runId}/cancel`, {
+        method: 'POST',
+        headers: json,
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      }),
+    );
+
+  it('refuses a request with no token', async () => {
+    bindRun('run-cancel');
+    const response = await app.request('/api/runs/run-cancel/cancel', { method: 'POST' });
+    expect(response.status).toBe(401);
+    expect(plane.cancelIntents.size).toBe(0);
+  });
+
+  it('records an intent for a run that is still open, with its audit event', async () => {
+    bindRun('run-cancel');
+    const response = await cancel('run-cancel', { reason: 'the brief changed' });
+
+    expect(response.status).toBe(202);
+    const body = (await response.json()) as { runId: string; status: string; cancelRequestedAt: string };
+    expect(CancelRunResultSchema.safeParse(body).success).toBe(true);
+    expect(body.runId).toBe('run-cancel');
+    expect(body.status).toBe('cancel_requested');
+
+    // The intent is recorded as the operator and on the run record; the audit entry names it.
+    expect(plane.cancelIntents.get('run-cancel')).toMatchObject({
+      runId: 'run-cancel',
+      by: 'operator',
+      reason: 'the brief changed',
+    });
+    expect((await plane.get('run-cancel'))?.cancelRequestedAt).toBe(body.cancelRequestedAt);
+    expect(plane.eventRows.at(-1)).toMatchObject({
+      type: 'run.cancel_requested',
+      actor: 'operator',
+      payload: { runId: 'run-cancel', by: 'operator', reason: 'the brief changed' },
+    });
+    // A request, not an outcome: the run's status is untouched and no claim was recorded.
+    expect((await plane.get('run-cancel'))?.status).toBe('running');
+    expect(plane.stalledEffects).toEqual([]);
+  });
+
+  it('accepts an absent body and refuses one that does not match', async () => {
+    bindRun('run-cancel');
+    expect((await cancel('run-cancel')).status).toBe(202);
+    expect(plane.cancelIntents.get('run-cancel')?.reason).toBeNull();
+
+    bindRun('run-other');
+    expect((await cancel('run-other', { reason: '' })).status).toBe(400);
+    expect((await cancel('run-other', { reason: 'x', actor: 'admin' })).status).toBe(400);
+    expect(plane.cancelIntents.has('run-other')).toBe(false);
+  });
+
+  it('is idempotent: a second request answers 200 with the intent already recorded', async () => {
+    bindRun('run-cancel');
+    const first = await cancel('run-cancel', { reason: 'stop' });
+    const firstBody = (await first.json()) as { cancelRequestedAt: string };
+    const second = await cancel('run-cancel');
+
+    expect(second.status).toBe(200);
+    const secondBody = (await second.json()) as { cancelRequestedAt: string };
+    expect(secondBody.cancelRequestedAt).toBe(firstBody.cancelRequestedAt);
+    // One intent, one audit record: a repeated request is not a second fact.
+    expect(plane.eventRows.filter((event) => event.type === 'run.cancel_requested')).toHaveLength(1);
+    expect(plane.eventRows.at(-1)?.type).toBe('run.cancel_requested');
+  });
+
+  it('answers 404 for a run it has no record of, and writes nothing', async () => {
+    const before = plane.eventRows.length;
+    expect((await cancel('no-such-run', { reason: 'stop' })).status).toBe(404);
+    expect(plane.eventRows).toHaveLength(before);
+    expect(plane.cancelIntents.size).toBe(0);
+  });
+
+  it('refuses to cancel a run whose verdict is already written', async () => {
+    bindRun('run-done', 'succeeded');
+    const before = plane.eventRows.length;
+    const response = await cancel('run-done', { reason: 'too late' });
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: 'run already terminal', status: 'succeeded' });
+    expect(plane.eventRows).toHaveLength(before);
+    expect(plane.cancelIntents.size).toBe(0);
   });
 });
 

@@ -169,6 +169,13 @@ export interface AgentPathPorts {
    * appended to the same log, as one `governance.declined` event.
    */
   usage?: EventSink;
+  /**
+   * Consulted before each revision of a run's bounded code loop — wired from the executor's own view of
+   * the run record, so an operator's cancellation stops the agent path at a boundary it already has.
+   * `true` means a cancellation was requested; the revision loop then stops without a further model call
+   * or workspace write. Absent, the loop never stops early.
+   */
+  beforeRevision?: (runId: string) => Promise<boolean>;
 }
 
 /**
@@ -560,6 +567,8 @@ export function createAgentPathHandlers(
   const stages = new Map<string, string>();
   // The runs whose declines are on their log, so a later stage does not append them again.
   const declinesRecorded = new Set<string>();
+  // Bound once per handler set: the revision hook is per run, so it is closed over the run id below.
+  const beforeRevision = ports.beforeRevision;
   const slotFor = (
     slot: PathModelSlot,
     runId: string,
@@ -633,6 +642,7 @@ export function createAgentPathHandlers(
       ...(projectId === undefined ? {} : { projectId }),
       ...(ports.memory === undefined ? {} : { memory: ports.memory }),
       ...(ports.approvals === undefined ? {} : { approvals: ports.approvals }),
+      ...(beforeRevision === undefined ? {} : { beforeRevision: () => beforeRevision(runId) }),
     });
     // A worker serves an unbounded number of runs, so the per-run cache is bounded rather than
     // growing for the life of the process. The oldest entry is evicted once the cap is reached; a run

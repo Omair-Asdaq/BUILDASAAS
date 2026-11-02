@@ -18,6 +18,7 @@ import type {
   EffectLedger,
   MeshOrchestrator,
   RunRequest,
+  RunStore,
   StageHandler,
 } from './index.js';
 
@@ -637,5 +638,256 @@ describe('project scope before effects', () => {
     expect(result.status).toBe('succeeded');
     expect(stage.calls).toBe(1);
     expect(sink.types()).not.toContain('run.scope_mismatch');
+  });
+});
+
+/**
+ * Cancellation is a request about intent. These cases pin what makes it safe rather than merely
+ * present: a stage already running is never interrupted, its claim is never released, cancelled or
+ * re-owned to produce the verdict, and `canceled` is written only where the attempt can attest that it
+ * stopped. Two stages under one allowed policy, so every difference below is the cancellation.
+ */
+describe('cancellation stops the run at a boundary, never inside a stage', () => {
+  function stagedRun(): {
+    request: RunRequest;
+    calls: string[];
+    handlers: Record<string, StageHandler>;
+  } {
+    const calls: string[] = [];
+    const stage = (key: string): StageHandler => ({
+      run: () => {
+        calls.push(key);
+        return Promise.resolve({ detail: `${key} done` });
+      },
+    });
+    return {
+      calls,
+      handlers: { first: stage('first'), second: stage('second') },
+      request: {
+        runId: 'run-cancel',
+        actor: 'operator',
+        kind: 'build',
+        stages: [
+          { key: 'first', action: 'sandbox_exec', resource: 'repo:x' },
+          { key: 'second', action: 'sandbox_exec', resource: 'repo:x' },
+        ],
+      },
+    };
+  }
+
+  /**
+   * A run store whose cancellation intent appears from the `nth` read of it onward. The executor asks
+   * once per boundary — before the run starts, before each stage is claimed, and once after a stage
+   * settles — so counting the reads exercises exactly one boundary at a time.
+   */
+  function intentOnRead(nth: number): { runs: RunStore; reads: () => number } {
+    const records = new InMemoryRunStore();
+    let reads = 0;
+    return {
+      reads: () => reads,
+      runs: {
+        start: (runId, attempt) => records.start(runId, attempt),
+        finish: (runId, status, reason) => records.finish(runId, status, reason),
+        cancelRequested: () => {
+          reads += 1;
+          return Promise.resolve(reads >= nth);
+        },
+      },
+    };
+  }
+
+  function executorFor(
+    runs: RunStore,
+    handlers: Record<string, StageHandler>,
+    effects: EffectLedger = new InMemoryEffectLedger(),
+  ): { executor: RunExecutor; sink: InMemoryEventSink } {
+    const sink = new InMemoryEventSink();
+    return {
+      sink,
+      executor: new RunExecutor({
+        tracer: new Tracer(),
+        policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }),
+        eventLog: sink,
+        effects,
+        runs,
+        handlers,
+        resolveProvenance: NO_PROVENANCE,
+      }),
+    };
+  }
+
+  it('records a queued run canceled, with no stage and no claim, when the intent arrived first', async () => {
+    const { request, calls, handlers } = stagedRun();
+    const records = new InMemoryRunStore();
+    // A producer wrote the intent as `pending`; an operator canceled before any worker picked it up.
+    records.runs.set(request.runId, {
+      status: 'pending',
+      cancelRequestedAt: '2026-11-01T10:00:00.000Z',
+      cancelRequestedBy: 'operator',
+      cancelReason: 'no longer needed',
+    });
+    const effects = new InMemoryEffectLedger();
+    const { executor: exec, sink } = executorFor(records, handlers, effects);
+
+    const result = await exec.execute(request);
+
+    expect(result.status).toBe('canceled');
+    expect(result.stages).toEqual([]);
+    expect(calls).toEqual([]);
+    expect(records.runs.get(request.runId)?.status).toBe('canceled');
+    // One terminal event, of its own type: the run stopped, and no stage ever started.
+    expect(sink.types()).toEqual(['run.canceled']);
+    // Nothing was claimed, so a later delivery of this run has nothing to be blocked by.
+    expect(await effects.claim({ runId: request.runId, stageKey: 'first', effectKey: 'first' }, 'write', 'later'))
+      .toBe('claimed');
+  });
+
+  it('takes no claim and runs no handler when the intent is set before the first claim', async () => {
+    const { request, calls, handlers } = stagedRun();
+    const { runs, reads } = intentOnRead(2);
+    const effects = new InMemoryEffectLedger();
+    const { executor: exec, sink } = executorFor(runs, handlers, effects);
+
+    const result = await exec.execute(request);
+
+    expect(result.status).toBe('canceled');
+    expect(calls).toEqual([]);
+    expect(result.stages).toEqual([]);
+    expect(reads()).toBe(2);
+    expect(sink.types()).toEqual(['run.started', 'run.canceled']);
+    expect(await effects.claim({ runId: request.runId, stageKey: 'first', effectKey: 'first' }, 'write', 'later'))
+      .toBe('claimed');
+  });
+
+  it('lets the running stage settle, then records canceled — no further stage, no claim touched', async () => {
+    const { request, calls, handlers } = stagedRun();
+    // The intent becomes visible on the read taken after the first stage settles: exactly the case a
+    // stage that is already running produces.
+    const { runs, reads } = intentOnRead(3);
+    const effects = new InMemoryEffectLedger();
+    const { executor: exec, sink } = executorFor(runs, handlers, effects);
+
+    const result = await exec.execute(request);
+
+    expect(calls).toEqual(['first']);
+    expect(result.status).toBe('canceled');
+    // The stage that ran is recorded as it actually settled, not rewritten by the cancellation.
+    expect(result.stages).toMatchObject([
+      { key: 'first', action: 'sandbox_exec', status: 'succeeded', detail: 'first done' },
+    ]);
+    expect(result.stages[0]?.decision).toBeDefined();
+    expect(result.stages[1]).toBeUndefined();
+    expect(reads()).toBe(3);
+    expect(sink.types()).toEqual(['run.started', 'stage.succeeded', 'run.canceled']);
+    // The claim of the settled stage is completed, not released: an applied effect keeps its record.
+    expect(await effects.claim({ runId: request.runId, stageKey: 'first', effectKey: 'first' }, 'write', 'later'))
+      .toBe('already-applied');
+    // The stage that never ran was never claimed.
+    expect(await effects.claim({ runId: request.runId, stageKey: 'second', effectKey: 'second' }, 'write', 'later'))
+      .toBe('claimed');
+  });
+
+  it('does not report success for a run canceled while its only stage ran', async () => {
+    const records = new InMemoryRunStore();
+    const effects = new InMemoryEffectLedger();
+    const request: RunRequest = {
+      runId: 'run-last',
+      actor: 'operator',
+      kind: 'build',
+      stages: [{ key: 'only', action: 'sandbox_exec', resource: 'repo:x' }],
+    };
+    const { executor: exec, sink } = executorFor(
+      records,
+      {
+        only: {
+          run: async () => {
+            await records.requestCancel(request.runId, { actor: 'operator', reason: 'stop' });
+            return { detail: 'wrote everything' };
+          },
+        },
+      },
+      effects,
+    );
+
+    const result = await exec.execute(request);
+
+    // The stage did succeed — and the run still reads canceled, because the operator asked it to stop
+    // and the attempt stopped. With no later stage to block, the settled-stage check is the only
+    // boundary that can record that.
+    expect(result.stages.map((stage) => stage.status)).toEqual(['succeeded']);
+    expect(result.status).toBe('canceled');
+    expect(sink.types()).toEqual(['run.started', 'stage.succeeded', 'run.canceled']);
+    // The applied effect keeps its record: the verdict is about intent, not about undoing work.
+    expect(
+      await effects.claim({ runId: request.runId, stageKey: 'only', effectKey: 'only' }, 'retry', 'later'),
+    ).toBe('already-applied');
+    expect(records.runs.get(request.runId)?.status).toBe('canceled');
+  });
+
+  it('leaves an unresolved stage unresolved, and its claim held, when a cancel is asked for mid-stage', async () => {
+    const { request, calls, handlers } = stagedRun();
+    const records = new InMemoryRunStore();
+    const effects = new InMemoryEffectLedger();
+    const { executor: exec, sink } = executorFor(
+      records,
+      {
+        ...handlers,
+        first: {
+          run: async () => {
+            calls.push('first');
+            // The operator asks while this stage runs. It keeps running to its own verdict.
+            await records.requestCancel(request.runId, { actor: 'operator', reason: 'stop please' });
+            throw new Error('the provider never answered');
+          },
+        },
+      },
+      effects,
+    );
+
+    const result = await exec.execute(request);
+
+    // Unresolved, not canceled: whether that stage applied an effect is unknown, and a cancellation is
+    // not evidence about effects. The verdict therefore stays open for a human, as it does uncancelled.
+    expect(result.status).toBe('unresolved');
+    expect(result.stages[0]?.status).toBe('unresolved');
+    expect(calls).toEqual(['first']);
+    expect(sink.types()).toEqual(['run.started', 'stage.unresolved', 'run.finished']);
+    // The claim is retained — cancellation never releases it — and the intent is still on the record.
+    expect(await effects.claim({ runId: request.runId, stageKey: 'first', effectKey: 'first' }, 'write', 'later'))
+      .toBe('stalled');
+    expect(records.runs.get(request.runId)?.cancelRequestedAt).toBeDefined();
+    expect(records.runs.get(request.runId)?.status).toBe('unresolved');
+  });
+
+  it('records a failed stage as canceled once it settled and the intent was set', async () => {
+    const { request, calls, handlers } = stagedRun();
+    const records = new InMemoryRunStore();
+    const effects = new InMemoryEffectLedger();
+    const { executor: exec, sink } = executorFor(
+      records,
+      {
+        ...handlers,
+        first: {
+          run: async () => {
+            calls.push('first');
+            await records.requestCancel(request.runId, { actor: 'operator', reason: 'stop please' });
+            throw new StageOutcome('failed', 'the target refused the write');
+          },
+        },
+      },
+      effects,
+    );
+
+    const result = await exec.execute(request);
+
+    expect(result.status).toBe('canceled');
+    // The stage's own verdict is kept, and the run's reason names the failure the cancellation stopped on.
+    expect(result.stages[0]?.status).toBe('failed');
+    expect(sink.types()).toEqual(['run.started', 'stage.failed', 'run.canceled']);
+    expect(result.runId).toBe(request.runId);
+    // A handler that did not declare itself retry-safe keeps its claim, cancelled or not.
+    expect(await effects.claim({ runId: request.runId, stageKey: 'first', effectKey: 'first' }, 'write', 'later'))
+      .toBe('stalled');
+    expect(calls).toEqual(['first']);
   });
 });

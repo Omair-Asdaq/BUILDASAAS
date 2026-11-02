@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  CancelRunBodySchema,
+  CancelRunResultSchema,
   CreateRunBodySchema,
   agentPathStages,
   researchStages,
   DecisionBodySchema,
   RUN_KINDS,
   RUN_STATUSES,
+  RunStatusSchema,
   SetKillSwitchBodySchema,
 } from './index.js';
 
@@ -72,7 +75,29 @@ describe('contracts', () => {
   });
 
   it('keeps every persisted run state distinct', () => {
-    expect(RUN_STATUSES).toEqual(['pending', 'running', 'succeeded', 'failed', 'unresolved']);
+    // `canceled` is a persisted state of its own since `0022_run_cancel`: a run an operator stopped is
+    // never merged with `failed` or `unresolved`, and the console can filter for it.
+    expect(RUN_STATUSES).toEqual([
+      'pending',
+      'running',
+      'succeeded',
+      'failed',
+      'unresolved',
+      'canceled',
+    ]);
+    expect(RunStatusSchema.safeParse('canceled').success).toBe(true);
+    // The cancel request is intent with an optional reason, and never names the actor itself.
+    expect(CancelRunBodySchema.safeParse({}).success).toBe(true);
+    expect(CancelRunBodySchema.safeParse({ reason: 'the brief changed' }).success).toBe(true);
+    expect(CancelRunBodySchema.safeParse({ reason: '' }).success).toBe(false);
+    expect(CancelRunBodySchema.safeParse({ actor: 'admin' }).success).toBe(false);
+    expect(
+      CancelRunResultSchema.safeParse({
+        runId: 'run-1',
+        status: 'cancel_requested',
+        cancelRequestedAt: '2026-11-01T10:00:00.000Z',
+      }).success,
+    ).toBe(true);
   });
 
   it('accepts a run without an actor and refuses one that names an actor', () => {

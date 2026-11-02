@@ -2,6 +2,8 @@ import type { ApprovalRecord } from '@buildasaas/approvals';
 import type {
   AckOutcome,
   AlertRecord,
+  CancelIntent,
+  CancelRequestResult,
   ChainedEvent,
   ClaimEscalation,
   DecideApprovalInput,
@@ -10,6 +12,7 @@ import type {
   KillSwitchRecord,
   ListAlertsFilter,
   ListRunsFilter,
+  RequestCancelInput,
   ResolveStalledRunInput,
   RunRecord,
   SetKillSwitchInput,
@@ -120,6 +123,20 @@ export interface EscalatedClaim {
   evidence: EscalateStalledClaimInput['evidence'];
 }
 
+/**
+ * The operator's cancellation desk. A request records a durable intent about a run that is still open;
+ * it is never an outcome, never interrupts a stage already running, and never releases, completes or
+ * re-owns a claim.
+ */
+export interface CancelDesk {
+  /** `audit` is written with the intent, atomically; it is not written when nothing changed. */
+  requestCancel(
+    runId: string,
+    input: RequestCancelInput,
+    audit: (intent: CancelIntent) => AuditEntry,
+  ): Promise<CancelRequestResult>;
+}
+
 export interface ApiDeps {
   runs: RunReader;
   startRun: RunStarter;
@@ -129,6 +146,7 @@ export interface ApiDeps {
   killSwitch: KillSwitchControl;
   alerts: AlertInbox;
   recovery: RecoveryDesk;
+  cancel: CancelDesk;
   /** Liveness of what the API depends on; `false` turns `/api/health` into a 503. */
   ready?: () => Promise<boolean>;
 }

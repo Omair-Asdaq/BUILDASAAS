@@ -6,8 +6,19 @@ import { z } from 'zod';
  * not, so a drift between them is an error rather than a silently wrong screen.
  */
 
-/** Every persisted run state, kept distinct: `unresolved` is not `failed`, and nothing is "done". */
-export const RUN_STATUSES = ['pending', 'running', 'succeeded', 'failed', 'unresolved'] as const;
+/**
+ * Every persisted run state, kept distinct: `unresolved` is not `failed`, and nothing is "done".
+ * `canceled` says the run stopped because an operator asked it to; it is a verdict about intent, not a
+ * claim that an effect was rolled back (migration `0022_run_cancel`).
+ */
+export const RUN_STATUSES = [
+  'pending',
+  'running',
+  'succeeded',
+  'failed',
+  'unresolved',
+  'canceled',
+] as const;
 export const RunStatusSchema = z.enum(RUN_STATUSES);
 export type RunStatus = z.infer<typeof RunStatusSchema>;
 
@@ -236,6 +247,26 @@ export const EscalateStalledClaimBodySchema = z.strictObject({
   evidence: RecoveryEvidenceSchema,
 });
 export type EscalateStalledClaimBody = z.infer<typeof EscalateStalledClaimBodySchema>;
+
+/**
+ * A cancellation request — the operator's *intent*, not an outcome. The reason is optional; the actor
+ * is never part of the body, because it is the authenticated principal.
+ */
+export const CancelRunBodySchema = z.strictObject({
+  reason: z.string().trim().min(1).max(2_000).optional(),
+});
+export type CancelRunBody = z.infer<typeof CancelRunBodySchema>;
+
+/**
+ * What the cancel route answers: the run and when the intent was recorded. It deliberately says
+ * nothing about effects — no claim was released, and no stage already running was interrupted.
+ */
+export const CancelRunResultSchema = z.object({
+  runId: z.string(),
+  status: z.literal('cancel_requested'),
+  cancelRequestedAt: z.string(),
+});
+export type CancelRunResult = z.infer<typeof CancelRunResultSchema>;
 
 export const ApprovalSchema = z.object({
   id: z.string(),

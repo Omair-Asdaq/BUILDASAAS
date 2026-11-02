@@ -215,6 +215,9 @@ export async function bootstrapWorker(
       handoff,
       gateways,
       eventLog,
+      // The same intent the executor's stage boundaries read: an operator's cancellation stops an
+      // agent-path run before its next revision, not only between stages.
+      (runId) => runs.cancelRequested(runId),
     );
     // Internal runs retain their complete request and queue identity in the same database insert.
     // The dispatcher uses this producer to submit pending requests to the worker's queue.
@@ -441,6 +444,8 @@ function buildAgentPathWiring(
   handoff: DurableApprovalHandoff,
   gateways: WorkerModelGateways | undefined,
   eventLog: PostgresEventLog,
+  /** The run record's cancellation intent, consulted before each revision of a run's code loop. */
+  cancelRequested: (runId: string) => Promise<boolean>,
 ): Record<string, StageHandler> | undefined {
   if (config === undefined) {
     return undefined;
@@ -451,6 +456,7 @@ function buildAgentPathWiring(
     // Every model call a run makes is recorded on the run's own event log, so its spend outlives the
     // process (the gateway's ledger is in memory and process-wide).
     usage: eventLog,
+    beforeRevision: cancelRequested,
   });
 }
 

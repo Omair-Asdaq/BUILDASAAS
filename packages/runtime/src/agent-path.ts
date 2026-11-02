@@ -429,6 +429,13 @@ export interface AgentPathDeps {
   memory?: MemoryGovernor;
   /** When present, an exhausted loop hands off here instead of deciding for a human. */
   approvals?: ApprovalHandoff;
+  /**
+   * Consulted before each revision of the bounded loop. `true` stops the path there: no further model
+   * call and no further workspace write. The stage then declares `unresolved` rather than `failed`,
+   * because earlier revisions may have written files and a cancellation is a request about intent,
+   * never a claim that an effect was undone. Absent, the loop never stops early.
+   */
+  beforeRevision?: () => Promise<boolean>;
   now?: () => number;
 }
 
@@ -2610,6 +2617,17 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       // Why the coder's route stopped the revisions early, when it did.
       let budgetStop: string | null = null;
       for (let attempt = 1; attempt <= maxRevisions; attempt += 1) {
+        // Checked before each revision, so a cancellation costs no further model call and writes
+        // nothing further. Declared `unresolved` rather than `failed`: revisions may already have
+        // written files, and stopping on request is not a claim that they were undone.
+        if (deps.beforeRevision !== undefined && (await deps.beforeRevision())) {
+          context.span.setAttribute('agent_path.canceled_revision', attempt);
+          throw new StageOutcome(
+            'unresolved',
+            `cancellation was requested before revision ${String(attempt)} of ${String(maxRevisions)}; ` +
+              'the code stage stopped without further model or workspace work',
+          );
+        }
         if (attempt > 1) {
           await deps.workspace.restore();
         }

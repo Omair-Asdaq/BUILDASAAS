@@ -38,6 +38,127 @@ describe('PostgresRunStore intent reservation', () => {
   });
 });
 
+describe('cancellation intent transaction', () => {
+  /** A store over a scripted transaction: one run row, and whatever the intent write returns. */
+  function storeWithRun(options: {
+    status?: string;
+    requestedAt?: Date | null;
+    failAudit?: boolean;
+  } = {}): { runs: PostgresRunStore; statements: () => string[]; release: ReturnType<typeof vi.fn> } {
+    const query = vi.fn((sql: string) => {
+      if (sql.startsWith('SELECT status, cancel_requested_at')) {
+        return Promise.resolve({
+          rowCount: 1,
+          rows: [
+            {
+              status: options.status ?? 'running',
+              cancel_requested_at: options.requestedAt ?? null,
+              cancel_requested_by: options.requestedAt === undefined || options.requestedAt === null ? null : 'first-operator',
+              cancel_reason: null,
+            },
+          ],
+        });
+      }
+      if (sql.startsWith('UPDATE run SET cancel_requested_at')) {
+        return Promise.resolve({
+          rowCount: 1,
+          rows: [{ cancel_requested_at: new Date('2026-11-01T10:00:00.000Z') }],
+        });
+      }
+      if (options.failAudit === true && sql.includes('event_log')) {
+        return Promise.reject(new Error('chain unavailable'));
+      }
+      return Promise.resolve({ rowCount: 1, rows: [{ seq: '7' }] });
+    });
+    const release = vi.fn();
+    return {
+      release,
+      statements: () => query.mock.calls.map((call) => String(call[0])),
+      runs: new PostgresRunStore({
+        connect: () => Promise.resolve({ query, release }),
+      } as unknown as Pool),
+    };
+  }
+
+  it('writes the intent and its audit event in one transaction, and never touches a claim', async () => {
+    const { runs, statements, release } = storeWithRun();
+    const audit = vi.fn((intent: { runId: string }) => ({
+      actor: 'operator',
+      type: 'run.cancel_requested',
+      payload: intent,
+    }));
+
+    await expect(
+      runs.requestCancel('run-1', { actor: 'operator', reason: 'stop' }, audit),
+    ).resolves.toEqual({
+      outcome: 'requested',
+      intent: {
+        runId: 'run-1',
+        requestedAt: '2026-11-01T10:00:00.000Z',
+        by: 'operator',
+        reason: 'stop',
+      },
+    });
+
+    const sql = statements();
+    // The row is read under a lock, written once, and the transaction is committed exactly once.
+    expect(sql[0]).toBe('BEGIN');
+    expect(sql[1]).toContain('FOR UPDATE');
+    expect(sql.some((text) => text.startsWith('UPDATE run SET cancel_requested_at'))).toBe(true);
+    expect(sql.filter((text) => text === 'COMMIT')).toHaveLength(1);
+    expect(sql).not.toContain('ROLLBACK');
+    expect(sql.some((text) => text.includes('INSERT INTO event_log'))).toBe(true);
+    // A cancellation never reaches the ledger: no claim is completed, released, deleted or re-owned.
+    expect(sql.some((text) => /stage_effect/i.test(text))).toBe(false);
+    expect(audit).toHaveBeenCalledOnce();
+    expect(release).toHaveBeenCalledOnce();
+  });
+
+  it('refuses a terminal run and writes neither an intent nor an event', async () => {
+    const { runs, statements } = storeWithRun({ status: 'canceled' });
+    const audit = vi.fn(() => ({ actor: 'operator', type: 'run.cancel_requested', payload: {} }));
+
+    await expect(runs.requestCancel('run-1', { actor: 'operator' }, audit)).resolves.toEqual({
+      outcome: 'already-terminal',
+      status: 'canceled',
+    });
+    const sql = statements();
+    expect(sql.some((text) => text.startsWith('UPDATE run SET cancel_requested_at'))).toBe(false);
+    expect(sql.some((text) => text.includes('INSERT INTO event_log'))).toBe(false);
+    expect(audit).not.toHaveBeenCalled();
+  });
+
+  it('returns the intent already recorded, and writes no second event', async () => {
+    const at = new Date('2026-10-31T09:00:00.000Z');
+    const { runs, statements } = storeWithRun({ requestedAt: at });
+    const audit = vi.fn(() => ({ actor: 'operator', type: 'run.cancel_requested', payload: {} }));
+
+    await expect(runs.requestCancel('run-1', { actor: 'operator' }, audit)).resolves.toEqual({
+      outcome: 'already-requested',
+      intent: { runId: 'run-1', requestedAt: at.toISOString(), by: 'first-operator', reason: null },
+    });
+    expect(statements().some((text) => text.startsWith('UPDATE run SET cancel_requested_at'))).toBe(
+      false,
+    );
+    expect(audit).not.toHaveBeenCalled();
+  });
+
+  it('rolls back when the audit event cannot be appended', async () => {
+    const { runs, statements, release } = storeWithRun({ failAudit: true });
+
+    await expect(
+      runs.requestCancel('run-1', { actor: 'operator' }, (intent) => ({
+        actor: 'operator',
+        type: 'run.cancel_requested',
+        payload: intent,
+      })),
+    ).rejects.toThrow('chain unavailable');
+    expect(statements().at(-1)).toBe('ROLLBACK');
+    expect(statements()).not.toContain('COMMIT');
+    expect(release).toHaveBeenCalledOnce();
+  });
+});
+
 describe('reconciliation notice transaction', () => {
   it('rolls back if the audit event cannot be appended', async () => {
     const query = vi.fn()

@@ -760,4 +760,23 @@ CREATE TRIGGER stage_effect_epoch_guard
   FOR EACH ROW EXECUTE FUNCTION stage_effect_require_epoch();
 `,
   },
+  {
+    id: '0022_run_cancel',
+    sql: `
+-- Cancellation is a durable *intent* about a run that is still open, not evidence that an effect was
+-- rolled back. These three columns are that intent: who asked, when, and why. Every row written
+-- before this migration keeps NULL, which reads as "no intent has been requested".
+ALTER TABLE run ADD COLUMN IF NOT EXISTS cancel_requested_at timestamptz;
+ALTER TABLE run ADD COLUMN IF NOT EXISTS cancel_requested_by text;
+ALTER TABLE run ADD COLUMN IF NOT EXISTS cancel_reason text;
+
+-- 'canceled' joins the status union in the same change that gives it a producer: 0012 declared the
+-- CHECK inline, so PostgreSQL named it run_status_check and it has to be dropped by that name before
+-- it can be widened. Every existing row and status stays valid, and re-running the migration is a
+-- no-op because the constraint is dropped first.
+ALTER TABLE run DROP CONSTRAINT IF EXISTS run_status_check;
+ALTER TABLE run ADD CONSTRAINT run_status_check
+  CHECK (status IN ('pending','running','succeeded','failed','unresolved','canceled'));
+`,
+  },
 ];

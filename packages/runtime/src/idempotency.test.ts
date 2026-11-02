@@ -143,6 +143,7 @@ describe('stage idempotency', () => {
       effects: ledger,
       runs: {
         start: (runId, attempt) => storedRuns.start(runId, attempt),
+        cancelRequested: (runId) => storedRuns.cancelRequested(runId),
         finish: async (runId, status, reason) => {
           if (finishCount++ === 0) {
             notifyFinishing();

@@ -8,13 +8,49 @@ import type { EffectKey } from './effect-ledger.js';
 import type { ReconciliationFinding } from './reconcile.js';
 
 /**
- * Persisted run state (migration `0012_run_state`).
+ * Persisted run state (migration `0012_run_state`, `canceled` added by `0022_run_cancel`).
  *
  * `unresolved` is not a failure: it means the run did not reach a terminal state the system can
- * attest to — an effect whose outcome is unknown, or a delivery that never finished.
+ * attest to — an effect whose outcome is unknown, or a delivery that never finished. `canceled` is a
+ * verdict about *intent*: the run stopped because an operator asked it to. It says nothing about the
+ * effects of the stages that already ran, and no claim is released or re-owned to produce it.
  */
-export type PersistedRunStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'unresolved';
-export type TerminalRunStatus = 'succeeded' | 'failed' | 'unresolved';
+export type PersistedRunStatus =
+  | 'pending'
+  | 'running'
+  | 'succeeded'
+  | 'failed'
+  | 'unresolved'
+  | 'canceled';
+export type TerminalRunStatus = 'succeeded' | 'failed' | 'unresolved' | 'canceled';
+
+/** A durable cancellation intent. It is a request, not an outcome, and never an effect rollback. */
+export interface CancelIntent {
+  runId: string;
+  requestedAt: string;
+  by: string;
+  reason: string | null;
+}
+
+export interface RequestCancelInput {
+  /** The principal asking. Recorded on the run row and on the audit event. */
+  actor: string;
+  reason?: string;
+}
+
+export type CancelRequestResult =
+  | { outcome: 'requested'; intent: CancelIntent }
+  | { outcome: 'already-requested'; intent: CancelIntent }
+  | { outcome: 'missing' }
+  | { outcome: 'already-terminal'; status: PersistedRunStatus };
+
+/** A run is terminal once a verdict is recorded; a terminal run cannot be asked to cancel. */
+const TERMINAL_RUN_STATUSES: readonly PersistedRunStatus[] = [
+  'succeeded',
+  'failed',
+  'unresolved',
+  'canceled',
+];
 
 export interface RequestRunInput {
   runId: string;
@@ -107,6 +143,8 @@ export interface RunRecord {
   requestedAt: string;
   startedAt: string | null;
   finishedAt: string | null;
+  /** When a cancellation was asked for, or `null`. The intent outlives the request that set it. */
+  cancelRequestedAt: string | null;
 }
 
 interface RunRow {
@@ -120,6 +158,7 @@ interface RunRow {
   requested_at: Date;
   started_at: Date | null;
   finished_at: Date | null;
+  cancel_requested_at: Date | null;
 }
 
 function toRecord(row: RunRow): RunRecord {
@@ -134,11 +173,14 @@ function toRecord(row: RunRow): RunRecord {
     requestedAt: row.requested_at.toISOString(),
     startedAt: row.started_at === null ? null : row.started_at.toISOString(),
     finishedAt: row.finished_at === null ? null : row.finished_at.toISOString(),
+    cancelRequestedAt:
+      row.cancel_requested_at === null ? null : row.cancel_requested_at.toISOString(),
   };
 }
 
 const COLUMNS =
-  'id, kind, actor, product_id, status, attempt, reason, requested_at, started_at, finished_at';
+  'id, kind, actor, product_id, status, attempt, reason, requested_at, started_at, finished_at, ' +
+  'cancel_requested_at';
 
 /**
  * The run record. It satisfies `RunStore` in `@buildasaas/runtime` structurally, the same way
@@ -235,6 +277,98 @@ export class PostgresRunStore {
     if ((result.rowCount ?? 0) === 0) {
       throw new Error(`cannot finish run '${runId}': missing or already terminal`);
     }
+  }
+
+  /**
+   * Records the intent to cancel a run that is still open: three columns and one audit event, in the
+   * same transaction, under a row lock. Idempotent — a second request returns the intent already
+   * recorded and writes no second event — and refused for a terminal run, because a verdict that has
+   * already been written is not re-opened by asking. A request, not an outcome: nothing here releases,
+   * completes, deletes or re-owns a claim, and no stage is interrupted.
+   */
+  async requestCancel(
+    runId: string,
+    input: RequestCancelInput,
+    audit?: (intent: CancelIntent) => AppendEventInput,
+  ): Promise<CancelRequestResult> {
+    if (typeof input.actor !== 'string' || input.actor.trim() === '') {
+      throw new Error('cancel: an actor is required');
+    }
+    const reason =
+      input.reason === undefined || input.reason.trim() === '' ? null : input.reason.trim();
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const current = await client.query<{
+        status: PersistedRunStatus;
+        cancel_requested_at: Date | null;
+        cancel_requested_by: string | null;
+        cancel_reason: string | null;
+      }>(
+        `SELECT status, cancel_requested_at, cancel_requested_by, cancel_reason FROM run
+          WHERE id = $1 FOR UPDATE`,
+        [runId],
+      );
+      const recorded = current.rows[0];
+      if (recorded === undefined) {
+        await client.query('COMMIT');
+        return { outcome: 'missing' };
+      }
+      if (TERMINAL_RUN_STATUSES.includes(recorded.status)) {
+        await client.query('COMMIT');
+        return { outcome: 'already-terminal', status: recorded.status };
+      }
+      if (recorded.cancel_requested_at !== null) {
+        await client.query('COMMIT');
+        return {
+          outcome: 'already-requested',
+          intent: {
+            runId,
+            requestedAt: recorded.cancel_requested_at.toISOString(),
+            by: recorded.cancel_requested_by ?? input.actor,
+            reason: recorded.cancel_reason,
+          },
+        };
+      }
+      const updated = await client.query<{ cancel_requested_at: Date }>(
+        `UPDATE run SET cancel_requested_at = now(), cancel_requested_by = $2, cancel_reason = $3
+          WHERE id = $1 AND status IN ('pending', 'running') AND cancel_requested_at IS NULL
+          RETURNING cancel_requested_at`,
+        [runId, input.actor, reason],
+      );
+      const stamped = updated.rows[0];
+      if ((updated.rowCount ?? 0) !== 1 || stamped === undefined) {
+        throw new Error(`cannot cancel run '${runId}': the row changed under the lock`);
+      }
+      const intent: CancelIntent = {
+        runId,
+        requestedAt: stamped.cancel_requested_at.toISOString(),
+        by: input.actor,
+        reason,
+      };
+      if (audit !== undefined) {
+        await appendChained(client, audit(intent));
+      }
+      await client.query('COMMIT');
+      return { outcome: 'requested', intent };
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Whether a cancellation has been asked for. `false` for a run that does not exist: the question is
+   * "should this stop", and a record nothing can start is not a reason to stop anything.
+   */
+  async cancelRequested(runId: string): Promise<boolean> {
+    const rows = await this.pool.query<{ requested: boolean }>(
+      'SELECT (cancel_requested_at IS NOT NULL) AS requested FROM run WHERE id = $1',
+      [runId],
+    );
+    return rows.rows[0]?.requested === true;
   }
 
   async get(runId: string): Promise<RunRecord | null> {

@@ -100,6 +100,22 @@ export class RunExecutor {
     runSpan: Span,
     attemptState: { heldByAnotherAttempt: boolean },
   ): Promise<RunResult> {
+    // A run that was queued and then canceled stops here: the operator's intent arrived before any
+    // stage could act, so no claim is taken and no body runs. It is recorded `canceled` rather than
+    // started and immediately stopped. The record is written before the announcement, the same order
+    // every other terminal path uses.
+    if (await this.deps.runs.cancelRequested(request.runId)) {
+      const reason =
+        'cancellation was requested before this run started; no stage was attempted and no claim was taken';
+      await this.deps.runs.finish(request.runId, 'canceled', reason);
+      await this.deps.eventLog.append({
+        actor: request.actor,
+        type: 'run.canceled',
+        payload: { runId: request.runId, status: 'canceled', reason, stages: [] },
+      });
+      return { runId: request.runId, status: 'canceled', stages: [], traceId: trace.traceId };
+    }
+
     // The record comes before the announcement, so a run that is visible in the log is also visible in
     // the run table — which is what makes a run that vanished detectable (R55, R56).
     await this.deps.runs.start(request.runId, options.attempt);
@@ -139,8 +155,17 @@ export class RunExecutor {
     const stages: StageResult[] = [];
     const replayedStageKeys: string[] = [];
     let ok = true;
+    /** Why the run stopped for a cancellation, when it did; `null` means it was not canceled. */
+    let canceled: string | null = null;
 
     for (const spec of request.stages) {
+      // Between stages, and before this stage is authorized or claimed: if the operator asked to
+      // cancel, nothing of this stage happens — no policy decision, no claim, no body. Reaching this
+      // check means every earlier stage settled, so the stop is at a boundary the attempt can attest.
+      if (await this.deps.runs.cancelRequested(request.runId)) {
+        canceled = `cancellation was requested; no claim was taken for stage '${spec.key}' and no further stage was started`;
+        break;
+      }
       const stageSpan = runSpan.startChild(`stage:${spec.key}`, { action: spec.action });
       // The label is resolved here rather than copied from the request: a stage may claim trust, but
       // only a provenance this deployment recorded can substantiate the claim, so the claim cannot be
@@ -366,10 +391,19 @@ export class RunExecutor {
             detail,
           });
         }
+        // A stage that settled as failed has stopped, so an intent recorded while it ran is honoured and
+        // no further stage is started. Nothing is released because of the cancellation: `ledger.release`
+        // above happened only on the stage's own `retrySafe` terms, exactly as it does without a cancel.
+        if (outcome === 'failed' && (await this.deps.runs.cancelRequested(request.runId))) {
+          canceled =
+            `cancellation was requested while stage '${spec.key}' ran; the stage settled as failed ` +
+            `(${reason}) and no further stage was started`;
+        }
         ok = false;
         break;
       }
 
+      let completed = false;
       try {
         await ledger.complete(key, detail, owner);
         await this.deps.eventLog.append({
@@ -379,6 +413,7 @@ export class RunExecutor {
         });
         stageSpan.end();
         stages.push({ key: spec.key, action: spec.action, status: 'succeeded', decision, detail });
+        completed = true;
       } catch (error) {
         const reason = error instanceof Error ? error.message : 'unknown error';
         // The effect was applied; only its record failed. Do not release, and do not call it a
@@ -406,18 +441,32 @@ export class RunExecutor {
         ok = false;
         break;
       }
+      // The stage settled and its attempt has stopped, so an intent recorded while it ran can be
+      // honoured after the fact: the next stage is not started. The stage's own success is already
+      // recorded above and nothing about its claim changes.
+      if (completed && (await this.deps.runs.cancelRequested(request.runId))) {
+        canceled =
+          `cancellation was requested while stage '${spec.key}' ran; it settled and no further stage was started`;
+        break;
+      }
     }
 
     // An `unresolved` stage makes the run unresolved, not failed: a failure is a claim about the
     // world, and an effect that may or may not have been applied is not evidence for one (F2). A
     // `blocked` stage is the same kind of non-verdict — it needs a human, which is not a failure — so
-    // it too reads `unresolved` and is never conflated with `failed`.
-    const status: RunResult['status'] = ok
-      ? 'succeeded'
-      : stages.some((stage) => stage.status === 'unresolved' || stage.status === 'blocked')
-        ? 'unresolved'
-        : 'failed';
-    const reason = ok ? undefined : stages.find((stage) => stage.status !== 'succeeded')?.detail;
+    // it too reads `unresolved` and is never conflated with `failed`. A cancellation that reached a
+    // stage boundary — or was asked for while a stage ran and that stage settled — reads `canceled`,
+    // which is a verdict about intent and never a claim that an effect was rolled back.
+    const status: RunResult['status'] =
+      canceled !== null
+        ? 'canceled'
+        : ok
+          ? 'succeeded'
+          : stages.some((stage) => stage.status === 'unresolved' || stage.status === 'blocked')
+            ? 'unresolved'
+            : 'failed';
+    const reason =
+      canceled ?? (ok ? undefined : stages.find((stage) => stage.status !== 'succeeded')?.detail);
     if (attemptState.heldByAnotherAttempt) {
       // A claimed effect can belong to a still-live attempt. Do not let this observer win the
       // terminal-state race; reconciliation must handle the genuinely abandoned case.
@@ -432,7 +481,9 @@ export class RunExecutor {
     await this.deps.runs.finish(request.runId, status, reason);
     await this.deps.eventLog.append({
       actor: request.actor,
-      type: 'run.finished',
+      // A canceled verdict has its own type: it says the run stopped because it was asked to, so a
+      // consumer filtering completed work never has to read the status to tell the two apart.
+      type: status === 'canceled' ? 'run.canceled' : 'run.finished',
       payload: {
         runId: request.runId,
         status,

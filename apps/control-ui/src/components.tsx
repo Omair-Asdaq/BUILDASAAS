@@ -18,6 +18,8 @@ const STATUS_HELP: Record<RunStatus, string> = {
   succeeded: 'Every stage succeeded',
   failed: 'A stage failed or was denied',
   unresolved: 'Outcome unknown — an effect may or may not have applied; needs a human to look',
+  canceled:
+    'Stopped because an operator asked it to — a verdict about intent, not proof an effect was undone',
 };
 
 export function StatusChip({ status }: { status: RunStatus }): ReactElement {

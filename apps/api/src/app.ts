@@ -8,6 +8,7 @@ import type { z } from 'zod';
 
 import { approvalPatterns, authorizeDecision } from '@buildasaas/approvals';
 import {
+  CancelRunBodySchema,
   CreateRunBodySchema,
   DecisionBodySchema,
   EscalateStalledClaimBodySchema,
@@ -71,6 +72,31 @@ async function parseBody<S extends z.ZodType>(
   let raw: unknown;
   try {
     raw = await c.req.json();
+  } catch {
+    return { ok: false, response: c.json({ error: 'body must be JSON' }, 400) };
+  }
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      response: c.json({ error: 'invalid body', issues: parsed.error.issues }, 400),
+    };
+  }
+  return { ok: true, value: parsed.data };
+}
+
+/**
+ * A body that is optional on the wire. An absent or empty body is `{}`, so a route whose fields are
+ * all optional does not make the caller send one; a body that is present still has to match.
+ */
+async function parseOptionalBody<S extends z.ZodType>(
+  c: Context,
+  schema: S,
+): Promise<{ ok: true; value: z.infer<S> } | { ok: false; response: Response }> {
+  let raw: unknown;
+  try {
+    const text = await c.req.text();
+    raw = text.trim() === '' ? {} : JSON.parse(text);
   } catch {
     return { ok: false, response: c.json({ error: 'body must be JSON' }, 400) };
   }
@@ -369,6 +395,33 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
       return c.json({ error: 'effect claim is already applied' }, 409);
     }
     return c.json({ runId, ...result });
+  });
+
+  // A cancellation is a durable request about intent, not an outcome: it interrupts no stage that is
+  // already running, releases no claim, and re-applies nothing. `202` records a new intent, `200`
+  // returns the one already recorded (idempotent), `404` a run this system has no record of, and `409`
+  // a run whose verdict is already written.
+  app.post('/api/runs/:id/cancel', async (c) => {
+    const runId = c.req.param('id');
+    const body = await parseOptionalBody(c, CancelRunBodySchema);
+    if (!body.ok) {
+      return body.response;
+    }
+    const result = await deps.cancel.requestCancel(
+      runId,
+      { actor: config.operator, ...(body.value.reason === undefined ? {} : { reason: body.value.reason }) },
+      (intent) => ({ actor: config.operator, type: 'run.cancel_requested', payload: intent }),
+    );
+    if (result.outcome === 'missing') {
+      return c.json({ error: 'run not found' }, 404);
+    }
+    if (result.outcome === 'already-terminal') {
+      return c.json({ error: 'run already terminal', status: result.status }, 409);
+    }
+    return c.json(
+      { runId, status: 'cancel_requested', cancelRequestedAt: result.intent.requestedAt },
+      result.outcome === 'requested' ? 202 : 200,
+    );
   });
 
   app.get('/api/stream', async (c) => {

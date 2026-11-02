@@ -20,7 +20,8 @@ append-only and hash-chained. All identifiers are UUIDv7 unless noted. Timestamp
 ## 2. Execution
 
 ### run
-Implemented by migration `0012_run_state`, with pending-dispatch fields added by `0018_pending_dispatch`.
+Implemented by migration `0012_run_state`, with pending-dispatch fields added by `0018_pending_dispatch`
+and the cancellation intent added by `0022_run_cancel`.
 
 | column | type | notes |
 |---|---|---|
@@ -28,11 +29,14 @@ Implemented by migration `0012_run_state`, with pending-dispatch fields added by
 | kind | text | research/concept/spec/arch/build/verify/release/operate/improve/portfolio |
 | actor | text | who requested the run; carried onto every event |
 | product_id | text | nullable, for portfolio-wide runs |
-| status | text | pending/running/succeeded/failed/**unresolved** — `unresolved` means the outcome is unknown, not that it failed |
+| status | text | pending/running/succeeded/failed/**unresolved**/**canceled** — `unresolved` means the outcome is unknown, not that it failed; `canceled` means an operator asked the run to stop (see below) |
 | attempt | integer | the delivery number that last started it (BullMQ's `attemptsMade`) |
 | reason | text | why it ended in a non-succeeded state |
 | requested_at | timestamptz | written by the producer **before** the job is enqueued |
 | started_at, finished_at | timestamptz | |
+| cancel_requested_at | timestamptz | when a cancellation was asked for; `NULL` means none has been. Set by `0022_run_cancel`, so every older row reads "no intent" |
+| cancel_requested_by | text | the authenticated principal that asked; nullable for a row written before the column existed |
+| cancel_reason | text | the operator's reason, when one was given; `NULL` is "none stated", never an invented one |
 | dispatch_request, dispatch_options | jsonb | pending request snapshot and retry options; cleared when execution starts |
 | dispatch_queue | text | queue authorized to recover the pending request; retained after start |
 | dispatch_attempted_at | timestamptz | last confirmed dispatch attempt while pending; cleared at start |
@@ -46,9 +50,19 @@ The executor updates the row. The reconciler reports old unfinished runs in thei
 age alone cannot establish whether a job is lost or a worker has died, so it does not automatically
 write a terminal verdict. An abandoned run can remain pending or running until investigated.
 
+**Cancellation is intent, not an outcome.** `0022_run_cancel` writes the three `cancel_*` columns and
+one `run.cancel_requested` event in a single transaction, under a row lock, and touches no other table:
+no `stage_effect` row is released, completed, deleted or re-owned. The status CHECK was widened to admit
+`canceled` in the same migration that gives it a producer. `canceled` is written only where the attempt
+can attest that it stopped — before any stage started (a queued run) or after a stage already running
+settled — and never while an effect may still be in flight; the verdict is a statement that the run was
+asked to stop, not that an effect was undone. A pending run keeps its retained dispatch payload, so the
+recovery dispatcher can still deliver it; the executor's boundary then records `canceled` without
+running a stage body, and the row is no longer `pending`, so it is never dispatched twice.
+
 **Designed but not implemented:** `parent_run_id`, `budget_id` and `trace_id` are not columns of the
-implemented table, and `blocked_on_approval` / `canceled` are not among the statuses its `CHECK`
-allows. The design predates the implementation.
+implemented table, and `blocked_on_approval` is not among the statuses its `CHECK` allows. The design
+predates the implementation.
 
 ### stage
 **Designed only — there is no `stage` table.** Stage state exists as `event_log` rows and as the

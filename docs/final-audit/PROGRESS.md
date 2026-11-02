@@ -782,3 +782,104 @@ Next: (1) capture verification completion and skipped suites; (2) reproduce and 
   and a stale-hold recovery rule) so product paths can record unknown usage durably; (2) decide and implement
   an operator-settled reconciliation for an open pass intent, with the provider statement as its input;
   (3) repeat the documented live-model rehearsal on this tree once a spend approval exists.
+
+## 2026-11-01 — cancellation: durable intent, API route, stage-boundary checks
+
+- Base `0c28395`, branch `final-audit`, uncommitted working tree; every pre-existing untracked file
+  preserved (no reset, clean, force-push or sibling checkout). **No commit, push, deployment or
+  publication**, and no model provider was called. The row this closes was recorded as *blocked* in
+  `07-KNOWN-LIMITATIONS.md` and `evidence/failure-matrix-2026-11-01/05-cancellation-gap.txt`; the gap
+  record stays as the history of what was missing.
+- **The design implemented, verbatim from that record**: a cancellation is a request about *intent*,
+  never a claim that an effect was rolled back. A durable intent (`cancel_requested_at`,
+  `cancel_requested_by`, `cancel_reason`, plus one `run.cancel_requested` event, one transaction under
+  a row lock), an operator route `POST /api/runs/:id/cancel`, and stage-boundary checks in the
+  executor. A stage already running is not interrupted and its claim is not released; `canceled` is
+  terminal only where the attempt can attest that it stopped; an unresolved stage leaves the run
+  unresolved.
+- **Migration `0022_run_cancel`** (`packages/memory/src/migrations.ts`): three additive columns
+  (`ADD COLUMN IF NOT EXISTS`, so every older row reads "no intent") and the `run_status_check`
+  constraint dropped and re-added to admit `canceled` — named explicitly because `0012_run_state`
+  declared it inline as `run_status_check`. Re-runnable: the drop makes a second application a no-op.
+- **Run store** (`packages/memory/src/run-store.ts`): `requestCancel(runId, {actor, reason}, audit?)`
+  returns `requested` / `already-requested` (idempotent, no second event) / `missing` /
+  `already-terminal`, refuses a blank actor, stores an absent or blank reason as `NULL`, and issues no
+  `stage_effect` statement at all. `cancelRequested(runId)` is the read the executor uses; a run with no
+  record answers `false`. `PersistedRunStatus` and `TerminalRunStatus` admit `canceled`, `RunRecord`
+  carries `cancelRequestedAt`, and the in-memory store in `packages/runtime/src/run-store.ts` mirrors
+  every rule — including `pending`, which it could not represent before.
+- **API** (`apps/api/src/app.ts`, `ports.ts`, `fakes.ts`, `main.ts`, `packages/contracts`): the route
+  takes an optional `{reason?}` (an absent body is `{}`), writes the intent and its audit event through
+  the same store, and answers `202` for a new intent, `200` for one already recorded, `404` for an
+  unknown run, `409` for a terminal one. `RUN_STATUSES` gains `canceled` so `GET /api/runs?status=` and
+  the console's status chip cover it; `CancelRunBodySchema` and `CancelRunResultSchema` are the wire
+  contract.
+- **Executor** (`packages/runtime/src/executor.ts`): three boundary reads of the intent, none inside a
+  stage body — before `runs.start` (a queued run is recorded `canceled` with no stage attempted, no
+  claim and no `run.started`), at the top of each stage (no policy decision, no claim, no body), and
+  once after a stage settles (`completed`, or a declared `failed`), which is the only boundary that can
+  record `canceled` for a run whose last stage was already in flight. The `unresolved` paths are
+  untouched, so an unknown effect stays unknown. `finish(canceled)` writes one terminal event of its
+  own type, `run.canceled`; every claim path — take, complete, release — is exactly what it was.
+- **Agent path** (`packages/runtime/src/agent-path.ts`, `apps/worker/src/agent-path.ts`, `main.ts`): an
+  optional `beforeRevision` hook, wired from the same store the executor reads, is consulted before each
+  revision of the bounded loop. A canceled revision stops there with no further model call and no
+  further workspace write, and declares `unresolved` rather than `failed`: earlier revisions may already
+  have written files, and a cancellation is not a claim that they were undone.
+- **Tests**: `packages/memory/src/cancellation.integration.test.ts` (7, real PostgreSQL: intent +
+  audit in one transaction, `PostgresEventLog.verify()` valid, idempotency, missing/terminal, a stored
+  `canceled` verdict, a claim left exactly as it was and still completable by its owner, `NULL` reason,
+  blank actor); `packages/memory/src/run-store.test.ts` (+4 unit: one transaction, no `stage_effect`
+  statement, terminal refusal writes nothing, idempotent read, rollback when the audit cannot append);
+  `apps/worker/src/cancellation.integration.test.ts` (4, real PostgreSQL + the real executor: queued →
+  canceled with no body and no claim, and never dispatched again once terminal; a running stage settles
+  then `canceled` with its claim completed and no `stage_effect` row for the next stage; an unresolved
+  stage leaves the run unresolved, its claim stalled and on the worklist; `GET`-side `list({status})`
+  sees it); `packages/runtime/src/executor.test.ts` (+6: queued, first-claim boundary, settled stage,
+  last-stage `canceled` not `succeeded`, unresolved mid-stage, failed-then-canceled); `packages/runtime/src/agent-path.test.ts` (+1: revision boundary);
+  `apps/api/src/app.test.ts` (+6: 401, 202 + event + untouched status, absent/mismatched body,
+  idempotent 200 with one event, 404, 409); `packages/contracts/src/index.test.ts` (statuses, body and
+  result schemas). **43 new or extended tests.**
+- **The new tests are not vacuous** — five mechanisms removed and restored, one at a time
+  (`06a`–`06f` in the evidence directory): the pre-start check (`2 failed / 27 passed`), the
+  before-claim check (`2 failed / 27`), the settled-stage check (`1 failed / 29`), the agent-path
+  revision hook (`1 failed / 113`), the status CHECK reverted to its pre-`0022` form in the live
+  database (`2 failed / 5`, "violates check constraint run_status_check"), and the store's terminal
+  guard (`3 failed / 19`).
+- Windows 11 / Node 24.15.0 / pnpm 12.6.0, `NODE_ENV=test`, `NODE_OPTIONS=--max-old-space-size=768`,
+  `--maxWorkers=1 --minWorkers=1`, one package at a time, isolated PostgreSQL/Redis (`DATABASE_URL`,
+  `REDIS_URL`, `BUILDASAAS_INTEGRATION_TESTS=1`). `corepack pnpm build` **27/27 tasks** exit 0.
+  `packages/memory` **160 passed** (27/27 files); `packages/runtime` **214 passed / 3 skipped** (the
+  Docker-gated `agent-path-sandbox.integration.test.ts`, unrelated and pre-existing — run with
+  `SANDBOX_DOCKER=1` it is **3/3 passed**); `apps/api` **35 passed**; `apps/worker` **250 passed**;
+  `packages/contracts` **11 passed**; `apps/control-ui` **21 passed**; `apps/orchestrator` **41 passed**.
+  Logs in `evidence/cancellation-2026-11-01/`.
+- Files changed, all uncommitted: `packages/memory/src/migrations.ts` (`0022_run_cancel`),
+  `packages/memory/src/run-store.ts` (intent write/read, `canceled`, `cancelRequestedAt`),
+  `packages/memory/src/run-store.test.ts`, `packages/memory/src/cancellation.integration.test.ts` (new),
+  `packages/runtime/src/run-store.ts` (port + in-memory parity), `packages/runtime/src/executor.ts`
+  (boundaries, `run.canceled`), `packages/runtime/src/agent-path.ts` (`beforeRevision`),
+  `packages/runtime/src/executor.test.ts`, `packages/runtime/src/agent-path.test.ts`,
+  `packages/runtime/src/idempotency.test.ts` (the fake store satisfies the port),
+  `packages/contracts/src/index.ts` + `src/index.test.ts`, `apps/api/src/app.ts`, `ports.ts`, `fakes.ts`,
+  `main.ts`, `app.test.ts`, `apps/worker/src/agent-path.ts`, `apps/worker/src/main.ts`,
+  `apps/worker/src/concurrency.integration.test.ts`, `apps/worker/src/cancellation.integration.test.ts`
+  (new), `apps/control-ui/src/components.tsx`, `docs/API.md`, `docs/DATA-MODEL.md`,
+  `docs/final-audit/07-KNOWN-LIMITATIONS.md`, `08-FINAL-READINESS.md` (gap 5), this entry, and the
+  evidence directory.
+- What this does **not** establish (`evidence/cancellation-2026-11-01/10-what-it-does-not-do.md`):
+  nothing aborts a provider call or a sandbox command already in flight — there is no caller-supplied
+  `AbortSignal` to either, so cancellation is *cooperative* and lands at the next boundary; no worker is
+  fenced or killed, and a canceled run is not made re-runnable; the intent is polled (one indexed read
+  of the `run` row per boundary, so per stage); a canceled-but-`pending` run keeps its dispatch payload
+  and may still be delivered — the executor, not the API, records the verdict, because the API cannot
+  know whether a worker just started it; an agent-path cancel leaves the run `unresolved` rather than
+  `canceled` (its code stage may already have written files), so a human still closes it; the console
+  has no cancel control — the route is API-only; and no live-model run exercised any of this, because
+  no spend was approved.
+- Next three actions: (1) thread a caller-supplied abort through `ModelGateway` and `SandboxRunner` so a
+  cancel can interrupt a call in flight instead of waiting for the boundary; (2) add the operator
+  control to the console (`POST /api/runs/:id/cancel`, with `cancelRequestedAt` on the run page) once
+  the run record's field is on the wire contract for the UI; (3) decide whether an agent-path cancel
+  should be able to close the run `canceled` — it needs a stage verdict that separates "stopped on
+  request" from "effect unknown", which the current `StageStatus` union does not have.

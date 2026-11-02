@@ -2,6 +2,8 @@ import type { ApprovalRecord } from '@buildasaas/approvals';
 import type {
   AckOutcome,
   AlertRecord,
+  CancelIntent,
+  CancelRequestResult,
   ChainedEvent,
   ClaimEscalation,
   DecideApprovalInput,
@@ -10,6 +12,7 @@ import type {
   KillSwitchRecord,
   ListAlertsFilter,
   ListRunsFilter,
+  RequestCancelInput,
   ResolveStalledRunInput,
   RunRecord,
   SetKillSwitchInput,
@@ -24,6 +27,7 @@ import type {
   ApiDeps,
   AuditEntry,
   AuditSink,
+  CancelDesk,
   EscalatedClaim,
   EventReader,
   ResolvedStalledRun,
@@ -35,7 +39,7 @@ import type {
  * one decision per approval, ack only an alert). Not `async`: the lint rule `require-await` rejects an
  * async method with no await, so each returns `Promise.resolve` explicitly.
  */
-export class InMemoryControlPlane implements RunReader, EventReader, AuditSink {
+export class InMemoryControlPlane implements RunReader, EventReader, AuditSink, CancelDesk {
   readonly runRecords = new Map<string, RunRecord>();
   readonly started: RunRequest[] = [];
   readonly eventRows: ChainedEvent[] = [];
@@ -90,6 +94,7 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink {
       requestedAt: new Date(Date.now() - 1_000 + this.runRecords.size).toISOString(),
       startedAt: null,
       finishedAt: null,
+      cancelRequestedAt: null,
     });
     return Promise.resolve();
   };
@@ -287,6 +292,43 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink {
     return { outcome: 'escalated', ownerToken: claim.ownerToken };
   }
 
+  // CancelDesk
+  /** The intents recorded by this fake; the real store keeps them in the `run` row's columns. */
+  readonly cancelIntents = new Map<string, CancelIntent>();
+
+  async requestCancel(
+    runId: string,
+    input: RequestCancelInput,
+    audit?: (intent: CancelIntent) => AuditEntry,
+  ): Promise<CancelRequestResult> {
+    if (input.actor.trim() === '') {
+      throw new Error('cancel: an actor is required');
+    }
+    const record = this.runRecords.get(runId);
+    if (record === undefined) {
+      return { outcome: 'missing' };
+    }
+    if (record.status !== 'pending' && record.status !== 'running') {
+      return { outcome: 'already-terminal', status: record.status };
+    }
+    const held = this.cancelIntents.get(runId);
+    if (held !== undefined) {
+      return { outcome: 'already-requested', intent: held };
+    }
+    const intent: CancelIntent = {
+      runId,
+      requestedAt: new Date().toISOString(),
+      by: input.actor,
+      reason: input.reason === undefined || input.reason.trim() === '' ? null : input.reason.trim(),
+    };
+    this.cancelIntents.set(runId, intent);
+    this.runRecords.set(runId, { ...record, cancelRequestedAt: intent.requestedAt });
+    if (audit !== undefined) {
+      await this.append(audit(intent));
+    }
+    return { outcome: 'requested', intent };
+  }
+
   /** The `ApiDeps` view of this fake. Methods whose names collide across ports are adapted here. */
   deps(): ApiDeps {
     return {
@@ -317,6 +359,9 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink {
         listStalledEffects: (limit) => Promise.resolve(this.stalledEffects.slice(0, limit ?? 200)),
         resolveStalled: (runId, input, audit) => this.resolveStalled(runId, input, audit),
         escalateStalledClaim: (key, input, audit) => this.escalateStalledClaim(key, input, audit),
+      },
+      cancel: {
+        requestCancel: (runId, input, audit) => this.requestCancel(runId, input, audit),
       },
     };
   }

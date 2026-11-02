@@ -463,6 +463,46 @@ describe('the revision loop', () => {
     expect(revisionPrompt).toContain('acceptance:export failed: expected 2, got 3');
   });
 
+  it('stops before the next revision when a cancellation was requested, with no further effect', async () => {
+    const workspace = new FakeWorkspace();
+    const coder = new FakeModel((prompt) =>
+      patch(prompt.includes('Findings to address') ? 'revision' : 'first'),
+    );
+    const acceptance = new FakeAcceptance([[FAILED], [PASSED]]);
+    // Nothing is canceled for the first revision; the intent is visible before the second.
+    let consulted = 0;
+    const { handlers } = buildAgentPath(
+      base({
+        workspace,
+        acceptance,
+        coder: { family: 'family-a', tier: 'L', model: coder },
+        beforeRevision: () => {
+          consulted += 1;
+          return Promise.resolve(consulted > 1);
+        },
+      }),
+    );
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+
+    const error = await handlers.code
+      .run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() })
+      .catch((caught: unknown) => caught);
+
+    // Unresolved, not failed: revisions may already have written files, and a cancellation is not a
+    // claim that they were undone. The run therefore needs a human, exactly as an unknown effect does.
+    expect((error as StageOutcome).outcome).toBe('unresolved');
+    expect((error as StageOutcome).message).toMatch(
+      /cancellation was requested before revision 2 of 2/,
+    );
+    // No second coder reply and no second workspace write: the only write is the first candidate.
+    expect(coder.prompts.some((prompt) => prompt.includes('Findings to address'))).toBe(false);
+    expect(workspace.writes).toEqual(['src/a.ts']);
+    expect(workspace.content('src/a.ts')).toBe('first');
+    // The revision would have restored the snapshot first; it never got that far.
+    expect(workspace.restores).toBe(0);
+    expect(consulted).toBe(2);
+  });
+
   it('records each rejected attempt as negative knowledge, then hands off unresolved', async () => {
     const store = new InMemoryKnowledgeStore();
     const memory = new MemoryGovernor({ store, now: () => Date.parse('2026-10-09T00:00:00.000Z') });

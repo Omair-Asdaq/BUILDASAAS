@@ -59,6 +59,11 @@ export async function bootstrapApi(env: NodeJS.ProcessEnv = process.env): Promis
         alerts: new PostgresAlertStore(pool),
         // Stalled claims and hand-set verdicts: the same store that holds the run's truth.
         recovery: runs,
+        // A cancellation is the run record's own intent, written with its audit event in one
+        // transaction. Nothing here touches a claim or a stage that is already running.
+        cancel: {
+          requestCancel: (runId, input, audit) => runs.requestCancel(runId, input, audit),
+        },
         ready: async () => {
           await pool.query('SELECT 1');
           return true;

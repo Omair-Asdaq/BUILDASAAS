@@ -81,6 +81,7 @@ audit record, and a failed audit append rolls the mutation back.
 | `GET /api/recovery/stalled?limit=&olderThanMs=` | The operator's worklist: unfinished `pending`/`running` runs and every `stage_effect` claim with no `applied_at`. `limit` 1–1000, default 200; `olderThanMs` default 0 (all unfinished runs). Read-only |
 | `POST /api/runs/:id/resolution` | A hand-set terminal verdict for one unfinished run: `{status:'failed'\|'unresolved', reason, evidence:{workStopped:true, reference}}`. `200` with the recorded verdict and the number of stalled effects, `404` unknown run, **`409` when the run is already terminal**, `400` for a body that does not match `ResolveStalledRunBodySchema` |
 | `POST /api/runs/:id/claim-escalation` | Records one stalled claim for follow-up: `{stageKey, effectKey, reason, evidence:{workStopped:true, reference}}`. `200 {outcome:'escalated', ownerToken}`, `404` unknown claim, **`409` when the claim is already applied**. `ownerToken` is `null` for a pre-`0019` claim |
+| `POST /api/runs/:id/cancel` | Records a durable cancellation **intent** for a run that is still open: `{reason?}`. `202 {runId, status:'cancel_requested', cancelRequestedAt}` for a new intent, **`200` with the same** for one already recorded (idempotent), `404` unknown run, **`409` when the run is already terminal**, `400` for a body that does not match `CancelRunBodySchema`. It interrupts no stage, releases no claim and changes no effect |
 | `GET /api/stream` | Server-sent events (below) |
 
 A decision is atomic: `PostgresApprovalStore.decide` updates only while `decided_at IS NULL`, so of two
@@ -106,6 +107,39 @@ that loop, and they are deliberately narrow:
 - Resolving a `pending` run drops its retained dispatch payload, so it cannot be dispatched afterwards.
 - This does not fence a worker that is still live. Establishing that the work has stopped is the
   operator's evidence, not something this API can prove.
+
+## Cancellation
+
+`POST /api/runs/:id/cancel` writes a durable **intent** — `cancel_requested_at`, `cancel_requested_by`
+and `cancel_reason` on the `run` row, plus one `run.cancel_requested` audit event, in the same
+transaction. It is a request about intent, not an outcome, and four things follow from that:
+
+- **A stage already running is not interrupted.** The executor reads the intent at three boundaries it
+  already has — before `runs.start` (a queued run), before each stage `claim`, and once after a stage
+  settles — and never from inside a stage body. A stage that has begun runs to its own end; only then
+  can a verdict be written, because only then has the attempt stopped.
+- **No claim is released, completed, deleted or re-owned.** The cancel write touches the `run` row and
+  the event log and no `stage_effect` statement at all. A stage that had already applied its effect
+  keeps its completion record; one whose claim is still open keeps it, so nothing retries it blindly.
+- **`canceled` is terminal only where the attempt can attest that it stopped.** A queued run that is
+  canceled before any worker starts it is recorded `canceled` with no stage attempted, no claim taken
+  and no `run.started` event. A run canceled while a stage ran is recorded `canceled` only if that
+  stage settled (`succeeded` or a declared `failed`); the stage's own result is kept, and the run's
+  `reason` names both facts. If the stage settles `unresolved` the run stays `unresolved`: whether the
+  effect was applied is unknown, and a cancellation is not evidence about effects.
+- **It never re-opens a verdict.** `requestCancel` refuses a terminal run with `409` and answers a
+  repeated request from the intent already recorded (`200`), so one intent produces one audit record.
+  A canceled run remains cancellable-idempotent, and `POST /api/runs/:id/resolution` is still the only
+  way to set a hand-made verdict.
+
+The effect on an agent-path run is one boundary finer: the revision loop asks the same store before
+each revision, so a canceled run makes no further model call and no further workspace write. That
+stage then declares `unresolved` — earlier revisions may already have written files — so the run needs
+a human, exactly as it does when an effect's outcome is unknown.
+
+What this does **not** do: it does not stop a stage in flight (there is no caller-supplied abort to a
+provider call), it does not fence or kill a worker, and it does not make a canceled run re-runnable.
+Each stage boundary costs one indexed read of the `run` row per stage.
 
 ## The live stream
 
