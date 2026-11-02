@@ -770,7 +770,10 @@ export class SandboxAcceptance implements AcceptancePort {
     }
   }
 
-  async results(beforeCase?: () => void): Promise<readonly CheckResult[]> {
+  async results(
+    beforeCase?: () => void,
+    options?: { signal?: AbortSignal },
+  ): Promise<readonly CheckResult[]> {
     if (this.checks.length === 0) {
       return [
         {
@@ -791,6 +794,8 @@ export class SandboxAcceptance implements AcceptancePort {
         ...(this.egressAllowlist.length === 0
           ? {}
           : { egressAllowlist: [...this.egressAllowlist] }),
+        // The attempt's abort, when the path has one: a cancel stops this case's command.
+        ...(options?.signal === undefined ? {} : { signal: options.signal }),
       });
       results.push(
         !result.timedOut && result.exitCode === 0

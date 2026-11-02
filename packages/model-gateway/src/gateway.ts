@@ -139,6 +139,29 @@ export interface CallHeadroom {
   remainingUsd: number;
 }
 
+/**
+ * The error a caller-supplied abort produces: the standard `AbortError` shape, carrying the signal's own
+ * reason when it has one. It is deliberately **not** a `ProviderError`: the provider did not answer, and
+ * a run that aborted mid-call has no evidence about what the provider did — only that it was asked to
+ * stop. Retrying or falling through to another provider on it would spend for a call nobody wants.
+ */
+export function callerAbortError(signal: AbortSignal): Error {
+  const reason: unknown = signal.reason;
+  if (reason instanceof Error) {
+    return reason;
+  }
+  const error = new Error('the caller aborted the model call');
+  error.name = 'AbortError';
+  return error;
+}
+
+/** Refuses a call whose caller abort has already fired; a no-op otherwise. */
+function assertNotAborted(request: CompletionRequest): void {
+  if (request.signal?.aborted === true) {
+    throw callerAbortError(request.signal);
+  }
+}
+
 export interface ModelGateway {
   complete(request: CompletionRequest): Promise<CompletionResult>;
   embed(text: string): Promise<number[]>;
@@ -242,6 +265,9 @@ export class DefaultModelGateway implements ModelGateway {
   }
 
   async complete(request: CompletionRequest): Promise<CompletionResult> {
+    // An abort that has already fired is checked before any cache read: the caller asked the call to
+    // stop, and serving it from a cache would report work that nobody is waiting for any more.
+    assertNotAborted(request);
     // The route is resolved first: the provider and the model are part of the completion identity, so
     // a key computed without them could serve one model's completion to a request routed to another.
     const targets = this.routes[request.tier];
@@ -296,6 +322,10 @@ export class DefaultModelGateway implements ModelGateway {
     const attempts: { provider: string; reason: string }[] = [];
 
     for (const target of targets) {
+      // Between targets as well: an abort that fired while the previous provider was tried must not
+      // spend on this one. The fallback chain is for a provider that could not answer, not for a
+      // caller who stopped waiting.
+      assertNotAborted(request);
       const adapter = this.providers[target.provider];
       if (adapter === undefined) {
         attempts.push({ provider: target.provider, reason: 'adapter not configured' });
@@ -348,6 +378,9 @@ export class DefaultModelGateway implements ModelGateway {
     let reason = 'unknown error';
 
     for (let attempt = 1; attempt <= this.retry.maxAttempts; attempt += 1) {
+      // A caller abort is not a provider fault, so it is never retried: it ends the call here, before
+      // the guard, the reservation or the adapter.
+      assertNotAborted(request);
       // Run outside provider-error handling: a refusal must abort the whole request, not retry or fall back.
       await request.beforeProviderAttempt?.(target);
       const started = this.now();
@@ -409,6 +442,12 @@ export class DefaultModelGateway implements ModelGateway {
           // No usage is not proof of no spend: the provider may have processed a request whose
           // response was lost. Keep the reservation without presenting it as an actual charge.
           this.recordUnknownUsage(target, estimate, reservation, failedLatencyMs, request.promptVersion ?? null);
+        }
+        if (request.signal?.aborted === true) {
+          // The caller stopped waiting mid-attempt. What the provider did is unknown, so the
+          // reservation is kept as it is above rather than presented as a refund; the error is raised
+          // rather than retried or fallen back, because neither would answer the caller's request.
+          throw error;
         }
         reason = error instanceof Error ? error.message : 'unknown error';
         if (reported === null && providerInvoked) reason += '; provider usage unknown; any configured reservation remains held';
@@ -591,6 +630,7 @@ export class DefaultModelGateway implements ModelGateway {
    *   - a target whose adapter cannot stream is called through `complete` and yielded as one chunk.
    */
   async *stream(request: CompletionRequest): AsyncIterable<string> {
+    assertNotAborted(request);
     const targets = this.routes[request.tier];
     const primary = targets?.[0];
     if (targets === undefined || primary === undefined) {
@@ -599,6 +639,7 @@ export class DefaultModelGateway implements ModelGateway {
     const attempts: { provider: string; reason: string }[] = [];
 
     for (const target of targets) {
+      assertNotAborted(request);
       const hit = this.exactCacheHit(request, target);
       if (hit !== undefined) {
         yield hit.text;
@@ -624,6 +665,8 @@ export class DefaultModelGateway implements ModelGateway {
       // caller has text, a retry or a fallback would splice a second answer onto the first.
       let lastReason = 'unknown error';
       for (let attempt = 1; attempt <= this.retry.maxAttempts; attempt += 1) {
+        // A caller abort is checked here too: a stream that stops midway is not a flake to retry.
+        assertNotAborted(request);
         // Keep refusal outside the retry/fallback catch and before any reservation or provider effect.
         await request.beforeProviderAttempt?.(target);
         const run = this.streamTarget(request, target, adapter, estimate);
@@ -638,6 +681,11 @@ export class DefaultModelGateway implements ModelGateway {
             yield next.value;
           }
         } catch (error) {
+          if (request.signal?.aborted === true) {
+            // The caller stopped reading. The inner generator has already settled its reservation as
+            // unknown-and-held; retrying or failing over would spend for text nobody is hearing.
+            throw error;
+          }
           if (emitted) {
             throw error;
           }
@@ -974,6 +1022,9 @@ export class DefaultModelGateway implements ModelGateway {
       ...(request.seed !== undefined ? { seed: request.seed } : {}),
       ...(request.responseFormat !== undefined ? { responseFormat: request.responseFormat } : {}),
       ...(request.reasoningEffort !== undefined ? { reasoningEffort: request.reasoningEffort } : {}),
+      // Forwarded to the adapter, which forwards it to its transport. It is not part of the request
+      // body either adapter serialises.
+      ...(request.signal === undefined ? {} : { signal: request.signal }),
     };
   }
 }

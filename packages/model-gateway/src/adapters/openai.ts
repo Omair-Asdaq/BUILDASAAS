@@ -112,7 +112,7 @@ export class OpenAiAdapter implements ProviderAdapter {
   }
 
   async complete(request: ProviderCompletionRequest): Promise<ProviderCompletionResponse> {
-    const response = await this.post(this.requestBody(request));
+    const response = await this.post(this.requestBody(request), request.signal);
 
     let raw: unknown;
     try {
@@ -156,11 +156,14 @@ export class OpenAiAdapter implements ProviderAdapter {
 
   /** Chat-completions streaming. `stream_options.include_usage` makes the last chunk carry usage. */
   async *stream(request: ProviderCompletionRequest): AsyncGenerator<ProviderStreamEvent> {
-    const response = await this.post({
-      ...this.requestBody(request),
-      stream: true,
-      stream_options: { include_usage: true },
-    });
+    const response = await this.post(
+      {
+        ...this.requestBody(request),
+        stream: true,
+        stream_options: { include_usage: true },
+      },
+      request.signal,
+    );
     if (!response.ok) {
       let raw: unknown;
       try {
@@ -263,7 +266,7 @@ export class OpenAiAdapter implements ProviderAdapter {
     return body;
   }
 
-  private post(body: Record<string, unknown>) {
+  private post(body: Record<string, unknown>, signal?: AbortSignal) {
     return this.config.transport(`${this.baseUrl}/v1/chat/completions`, {
       method: 'POST',
       headers: {
@@ -271,6 +274,8 @@ export class OpenAiAdapter implements ProviderAdapter {
         authorization: `Bearer ${this.config.apiKey}`,
       },
       body: JSON.stringify(body),
+      // The caller's abort, if any: the transport combines it with its own timeout.
+      ...(signal === undefined ? {} : { signal }),
     });
   }
 

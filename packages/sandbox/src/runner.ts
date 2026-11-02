@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 
 import { buildDockerRunArgs } from './docker-args.js';
 import type { DockerRunnerConfig } from './docker-args.js';
+import { sandboxAbortError } from './types.js';
 import type { SandboxRunRecord, SandboxRunRequest, SandboxRunResult, SandboxRunner } from './types.js';
 
 /**
@@ -42,6 +43,12 @@ export class DockerSandboxRunner implements SandboxRunner {
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
       throw new Error(`sandbox timeoutMs must be a positive finite number (got ${String(request.timeoutMs)})`);
     }
+    const signal = request.signal;
+    // An abort that has already fired starts nothing: no container is created, so there is nothing to
+    // remove, and the command's effects never begin.
+    if (signal?.aborted === true) {
+      throw sandboxAbortError(signal);
+    }
     const started = Date.now();
 
     return await new Promise<SandboxRunResult>((resolve, reject) => {
@@ -49,34 +56,58 @@ export class DockerSandboxRunner implements SandboxRunner {
       let stdout = '';
       let stderr = '';
       let timedOut = false;
+      let aborted = false;
       let cleanup: Promise<void> | undefined;
 
-      const timer = setTimeout(() => {
-        timedOut = true;
+      /**
+       * Ends the command and removes its container. One path for both causes: killing the `docker run`
+       * client does not stop the workload, so Docker is asked to remove the container by name and the
+       * caller's promise settles only once that has replied. The two causes differ only in the verdict:
+       * a timeout resolves with `timedOut`, a caller's abort rejects with an `AbortError`.
+       */
+      const stop = (cause: 'timeout' | 'abort'): void => {
+        if (cleanup !== undefined) {
+          return;
+        }
+        if (cause === 'timeout') {
+          timedOut = true;
+        } else {
+          aborted = true;
+        }
+        const wording = cause === 'timeout' ? 'sandbox timed out' : 'sandbox was aborted';
         child.kill('SIGKILL');
         // Wait for Docker to remove the container: killing the CLI does not stop the workload, and
-        // returning while `docker rm -f` is still running falsely reports that the timeout is over.
+        // returning while `docker rm -f` is still running falsely reports that the stop is over.
         cleanup = new Promise<void>((done, fail) => {
           const removal = spawn(binary, ['rm', '-f', name], { stdio: ['ignore', 'ignore', 'pipe'] });
           let errorText = '';
           const cleanupTimer = setTimeout(() => {
             removal.kill('SIGKILL');
-            fail(new Error('sandbox timed out and Docker cleanup did not finish'));
+            fail(new Error(`${wording} and Docker cleanup did not finish`));
           }, 15_000);
           removal.stderr?.on('data', (chunk: Buffer) => { errorText = appendCapped(errorText, chunk.toString('utf8')); });
           removal.on('error', () => {
             clearTimeout(cleanupTimer);
-            fail(new Error('sandbox timed out and Docker cleanup could not be started'));
+            fail(new Error(`${wording} and Docker cleanup could not be started`));
           });
           removal.on('close', (code) => {
             clearTimeout(cleanupTimer);
             if (code === 0 || /no such (container|object)/i.test(errorText)) done();
-            else fail(new Error('sandbox timed out and Docker cleanup failed'));
+            else fail(new Error(`${wording} and Docker cleanup failed`));
           });
         });
         // Attach a rejection handler immediately, including when the Docker CLI has not yet closed.
         cleanup.catch(() => {});
-      }, timeoutMs);
+      };
+
+      const timer = setTimeout(() => stop('timeout'), timeoutMs);
+      const onAbort = (): void => stop('abort');
+      signal?.addEventListener('abort', onAbort, { once: true });
+      /** Removes both ways into `stop`: a settled run leaves no timer and no listener behind. */
+      const release = (): void => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+      };
 
       child.stdout?.on('data', (chunk: Buffer) => {
         stdout = appendCapped(stdout, chunk.toString('utf8'));
@@ -85,12 +116,20 @@ export class DockerSandboxRunner implements SandboxRunner {
         stderr = appendCapped(stderr, chunk.toString('utf8'));
       });
       child.on('error', (error) => {
-        clearTimeout(timer);
+        release();
         reject(error);
       });
       child.on('close', (code) => {
-        clearTimeout(timer);
-        const finish = (): void => resolve({ exitCode: code ?? -1, stdout, stderr, timedOut, durationMs: Date.now() - started });
+        release();
+        const finish = (): void => {
+          if (aborted) {
+            // Nothing is reported about an interrupted command: its exit code says nothing about what it
+            // did before it was stopped, and the caller is the reason it stopped.
+            reject(sandboxAbortError(signal));
+            return;
+          }
+          resolve({ exitCode: code ?? -1, stdout, stderr, timedOut, durationMs: Date.now() - started });
+        };
         if (cleanup === undefined) finish();
         else cleanup.then(finish, reject);
       });

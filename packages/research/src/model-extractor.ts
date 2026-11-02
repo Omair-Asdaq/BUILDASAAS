@@ -12,6 +12,11 @@ export interface ExtractionModel {
     responseFormat?: { type: 'json_object' };
     /** Optional port contract: a gateway calls this before each provider attempt. */
     beforeProviderAttempt?: (target: { provider: string; model: string }) => void | Promise<void>;
+    /**
+     * Optional: the caller's abort, forwarded to the gateway so a cancellation stops the call. The
+     * research pipeline itself never sets it — the worker's port injects the stage's signal.
+     */
+    signal?: AbortSignal;
   }): Promise<{ text: string; finishReason?: string | null }>;
 }
 

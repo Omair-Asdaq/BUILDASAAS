@@ -55,10 +55,14 @@ one `run.cancel_requested` event in a single transaction, under a row lock, and 
 no `stage_effect` row is released, completed, deleted or re-owned. The status CHECK was widened to admit
 `canceled` in the same migration that gives it a producer. `canceled` is written only where the attempt
 can attest that it stopped — before any stage started (a queued run) or after a stage already running
-settled — and never while an effect may still be in flight; the verdict is a statement that the run was
-asked to stop, not that an effect was undone. A pending run keeps its retained dispatch payload, so the
-recovery dispatcher can still deliver it; the executor's boundary then records `canceled` without
-running a stage body, and the row is no longer `pending`, so it is never dispatched twice.
+settled on its own terms — and never because a call was aborted; the verdict is a statement that the run
+was asked to stop, not that an effect was undone. While a stage body runs, the executor polls
+`cancel_requested_at` on this row every 250 ms (`CANCEL_POLL_INTERVAL_MS`) and aborts the model or
+sandbox call that is in flight; that abort leaves the stage `unresolved` with its claim retained, so a
+run whose call was cut short stays `unresolved` for a human to close. A pending run keeps its retained
+dispatch payload, so the recovery dispatcher can still deliver it; the executor's boundary then records
+`canceled` without running a stage body, and the row is no longer `pending`, so it is never dispatched
+twice.
 
 **Designed but not implemented:** `parent_run_id`, `budget_id` and `trace_id` are not columns of the
 implemented table, and `blocked_on_approval` is not among the statuses its `CHECK` allows. The design

@@ -2974,3 +2974,57 @@ describe('QA beside the planner', () => {
     expect(workspace.content('qa/spec.test.ts')).toBe(QA_FILE);
   });
 });
+
+describe('the stage signal reaches the path’s model and sandbox calls', () => {
+  it('forwards the attempt signal to every completion and every sandbox run', async () => {
+    const runner = new FakeRunner();
+    const planner = new FakeModel((prompt) =>
+      prompt.includes('Decompose this specification')
+        ? '1. add the endpoint'
+        : patch('first'),
+    );
+    const reviewer = new FakeModel(() => JSON.stringify({ accepted: true, findings: [] }));
+    const { handlers } = buildAgentPath(
+      base({
+        coder: { family: 'family-a', tier: 'L', model: planner },
+        reviewer: { family: 'family-b', tier: 'L', model: reviewer },
+        runner,
+      }),
+    );
+
+    // One attempt, one signal: every call the two stage bodies make must carry the same one.
+    const signal = new AbortController().signal;
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span(), signal });
+    await handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span(), signal });
+
+    expect(planner.requests.length).toBeGreaterThan(0);
+    expect(reviewer.requests.length).toBeGreaterThan(0);
+    expect(runner.requests.length).toBeGreaterThan(0);
+    for (const request of [...planner.requests, ...reviewer.requests]) {
+      expect(request.signal).toBe(signal);
+    }
+    for (const request of runner.requests) {
+      expect(request.signal).toBe(signal);
+    }
+  });
+
+  it('offers no signal to the ports when the executor supplies none', async () => {
+    // The documented limitation in the other direction: a custom caller with no abort gets exactly the
+    // behaviour it had, and the field is absent rather than a fabricated, never-aborting signal.
+    const runner = new FakeRunner();
+    const planner = new FakeModel(() => patch('first'));
+    const { handlers } = buildAgentPath(
+      base({ coder: { family: 'family-a', tier: 'L', model: planner }, runner }),
+    );
+
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+    await handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() });
+
+    for (const request of planner.requests) {
+      expect(request.signal).toBeUndefined();
+    }
+    for (const request of runner.requests) {
+      expect(request.signal).toBeUndefined();
+    }
+  });
+});

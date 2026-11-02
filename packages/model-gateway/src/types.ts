@@ -36,6 +36,12 @@ export interface CompletionRequest {
   /** Trusted caller's pre-effect check, run before every provider attempt; never sent to the provider. */
   beforeProviderAttempt?: (target: { provider: string; model: string }) => void | Promise<void>;
   /**
+   * The caller's abort, when it has one. The transport combines it with its own per-request timeout, so
+   * either ends the call; a caller abort also stops the fallback chain rather than spending on the next
+   * provider. Absent — every caller that has no cancellation to offer — leaves the timeout as it was.
+   */
+  signal?: AbortSignal;
+  /**
    * Explicit opt-in for the provider's JSON output mode. Absent — which is every existing caller —
    * leaves the request body unchanged and the provider on its own default.
    */
@@ -104,6 +110,11 @@ export interface ProviderCompletionRequest {
   seed?: number;
   responseFormat?: ResponseFormat;
   reasoningEffort?: ReasoningEffort;
+  /**
+   * The caller's abort, forwarded by the gateway so an adapter's transport can end a call in flight.
+   * Never serialised into the provider's request body.
+   */
+  signal?: AbortSignal;
 }
 
 export interface ProviderCompletionResponse {

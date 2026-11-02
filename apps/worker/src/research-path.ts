@@ -279,7 +279,14 @@ export function createResearchHandlers(
       const projectId = projectFor(context);
       const check = (): void => authorize(`research:${context.runId}`, 'model_call', 'model:research', projectId);
       check();
-      return ports.model.complete({ ...request, beforeProviderAttempt: check });
+      return ports.model.complete({
+        ...request,
+        beforeProviderAttempt: check,
+        // The stage's abort reaches the provider call, so a cancellation stops an extraction or
+        // clustering call in flight. The pipeline never sets this itself: one injection here covers
+        // every call it makes through this port.
+        ...(context.signal === undefined ? {} : { signal: context.signal }),
+      });
     },
   });
 

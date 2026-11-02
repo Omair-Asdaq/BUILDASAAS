@@ -16,6 +16,12 @@ export interface SandboxRunRequest {
   egressAllowlist?: string[];
   timeoutMs?: number;
   limits?: ResourceLimits;
+  /**
+   * The caller's abort, when it has one. A runner that honours it stops the command and removes its
+   * container before settling; a runner that ignores it leaves the command to its own timeout. The
+   * field is optional so a custom runner written before this existed stays a valid `SandboxRunner`.
+   */
+  signal?: AbortSignal;
 }
 
 export interface SandboxRunResult {
@@ -28,6 +34,21 @@ export interface SandboxRunResult {
 
 export interface SandboxRunner {
   run(request: SandboxRunRequest): Promise<SandboxRunResult>;
+}
+
+/**
+ * The error an aborted sandbox run rejects with: the caller's own reason when the signal carries one,
+ * otherwise a standard `AbortError`. A rejection rather than a `SandboxRunResult`, because an aborted
+ * command has no exit code worth reporting and its outcome is not evidence about the effect it ran.
+ */
+export function sandboxAbortError(signal: AbortSignal | undefined): Error {
+  const reason: unknown = signal?.reason;
+  if (reason instanceof Error) {
+    return reason;
+  }
+  const error = new Error('the sandbox run was aborted');
+  error.name = 'AbortError';
+  return error;
 }
 
 /** Egress is deny-by-default: nothing is reachable unless explicitly allowlisted. */

@@ -100,6 +100,14 @@ export interface StageContext {
   replayedStageKeys?: readonly string[];
   params: Record<string, unknown>;
   span: Span;
+  /**
+   * The attempt's abort signal: it fires when a cancellation is requested while this body runs, and the
+   * handler forwards it to the calls it makes. **Optional**, and a handler that ignores it is still a
+   * valid handler — a custom port written before this existed cannot be forced to honour it, so the
+   * guarantee is that built-in paths forward it, not that every port does. Neither `SandboxRunner` nor
+   * `ModelGateway` can be aborted by it unless the handler passes it on.
+   */
+  signal?: AbortSignal;
 }
 
 export interface StageHandler {

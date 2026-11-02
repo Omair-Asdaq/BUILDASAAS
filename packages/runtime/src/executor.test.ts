@@ -6,6 +6,7 @@ import type { Trace } from '@buildasaas/observability';
 import type { TrustLabel } from '@buildasaas/shared-types';
 
 import {
+  CANCEL_POLL_INTERVAL_MS,
   InMemoryEffectLedger,
   InMemoryEventSink,
   InMemoryRunStore,
@@ -889,5 +890,207 @@ describe('cancellation stops the run at a boundary, never inside a stage', () =>
     expect(await effects.claim({ runId: request.runId, stageKey: 'first', effectKey: 'first' }, 'write', 'later'))
       .toBe('stalled');
     expect(calls).toEqual(['first']);
+  });
+});
+
+/**
+ * The in-flight half of the cancellation path: the executor's own cancellation source, the signal it
+ * gives a stage body, and the verdicts an abort produces. Every test here would hang (and fail on its
+ * own timeout) without the source that aborts the call, which is what makes them non-vacuous.
+ */
+describe('a cancellation aborts the call that is running, without touching its claim', () => {
+  /** A body that never settles until its stage's abort fires, reporting the abort as its error. */
+  function abortedBody(record: {
+    startedAt?: number;
+    abortedAt?: number;
+    error?: unknown;
+  }): StageHandler {
+    return {
+      run: (context) =>
+        new Promise<{ detail: string }>((_resolve, reject) => {
+          record.startedAt = Date.now();
+          const signal = context.signal;
+          const fail = (): void => {
+            record.abortedAt = Date.now();
+            const reason: Error =
+              signal?.reason instanceof Error
+                ? signal.reason
+                : Object.assign(new Error('the call was aborted'), { name: 'AbortError' });
+            record.error = reason;
+            reject(reason);
+          };
+          if (signal === undefined) {
+            return;
+          }
+          if (signal.aborted) {
+            fail();
+            return;
+          }
+          signal.addEventListener('abort', fail, { once: true });
+        }),
+    };
+  }
+
+  function inFlightRun(runId: string): RunRequest {
+    return {
+      runId,
+      actor: 'operator',
+      kind: 'build',
+      stages: [
+        { key: 'first', action: 'sandbox_exec', resource: 'repo:x' },
+        { key: 'second', action: 'sandbox_exec', resource: 'repo:x' },
+      ],
+    };
+  }
+
+  it('aborts the body within the poll bound, and the stage stays unresolved with its claim held', async () => {
+    const request = inFlightRun('run-inflight');
+    const records = new InMemoryRunStore();
+    const effects = new InMemoryEffectLedger();
+    const sink = new InMemoryEventSink();
+    const record: { startedAt?: number; abortedAt?: number; error?: unknown } = {};
+    let secondRan = false;
+    const exec = new RunExecutor({
+      tracer: new Tracer(),
+      policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }),
+      eventLog: sink,
+      effects,
+      runs: records,
+      handlers: {
+        first: abortedBody(record),
+        second: {
+          run: () => {
+            secondRan = true;
+            return Promise.resolve({ detail: 'never' });
+          },
+        },
+      },
+      resolveProvenance: NO_PROVENANCE,
+    });
+
+    // The operator's intent is committed while the first stage's call is in flight.
+    const cancel = setTimeout(() => {
+      void records.requestCancel(request.runId, { actor: 'operator', reason: 'stop now' }).catch(() => undefined);
+    }, 20);
+    const result = await exec.execute(request);
+    clearTimeout(cancel);
+
+    const startedAt = record.startedAt ?? 0;
+    const abortedAt = record.abortedAt ?? 0;
+    expect(startedAt).toBeGreaterThan(0);
+    // The bound: the intent is read by the poll, so the abort fires within about one interval of it
+    // landing rather than at the end of the call. Four intervals is the generous ceiling for a loaded
+    // machine; the interval itself is what the documented bound states.
+    expect(abortedAt).toBeGreaterThan(0);
+    expect(abortedAt - startedAt).toBeLessThanOrEqual(CANCEL_POLL_INTERVAL_MS * 4);
+
+    // Unresolved, never canceled: the call was interrupted and whether it applied an effect is unknown.
+    expect(result.status).toBe('unresolved');
+    expect(result.stages.map((stage) => stage.status)).toEqual(['unresolved']);
+    expect(result.stages[0]?.detail).toContain("stage 'first'");
+    expect(result.stages[0]?.detail).toContain('aborted');
+    // No further stage, no further attempt.
+    expect(secondRan).toBe(false);
+    expect(sink.types()).toEqual(['run.started', 'stage.unresolved', 'run.finished']);
+    // The claim is held, not released: an abort is not evidence about the effect.
+    expect(
+      await effects.claim({ runId: request.runId, stageKey: 'first', effectKey: 'first' }, 'write', 'later'),
+    ).toBe('stalled');
+    expect(
+      await effects.claim({ runId: request.runId, stageKey: 'second', effectKey: 'second' }, 'write', 'later'),
+    ).toBe('claimed');
+    // The intent remains on the record, and the run is left for a human to close.
+    expect(records.runs.get(request.runId)?.cancelRequestedAt).toBeDefined();
+    expect(records.runs.get(request.runId)?.status).toBe('unresolved');
+  }, 10_000);
+
+  it('leaves the stage unresolved even when the aborted body declares a clean failure', async () => {
+    const request = inFlightRun('run-inflight-declared');
+    const records = new InMemoryRunStore();
+    const effects = new InMemoryEffectLedger();
+    const sink = new InMemoryEventSink();
+    const exec = new RunExecutor({
+      tracer: new Tracer(),
+      policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }),
+      eventLog: sink,
+      effects,
+      runs: records,
+      handlers: {
+        first: {
+          run: (context) =>
+            new Promise<{ detail: string }>((_resolve, reject) => {
+              context.signal?.addEventListener(
+                'abort',
+                // A body may believe its own interruption was a clean refusal. The executor does not:
+                // the call was cut short, so a declaration cannot make the effect known.
+                () => reject(new StageOutcome('failed', 'the provider refused the write')),
+                { once: true },
+              );
+            }),
+        },
+        second: { run: () => Promise.resolve({ detail: 'never' }) },
+      },
+      resolveProvenance: NO_PROVENANCE,
+    });
+
+    const cancel = setTimeout(() => {
+      void records.requestCancel(request.runId, { actor: 'operator' }).catch(() => undefined);
+    }, 20);
+    const result = await exec.execute(request);
+    clearTimeout(cancel);
+
+    expect(result.status).toBe('unresolved');
+    expect(result.stages[0]?.status).toBe('unresolved');
+    // Not `stage.failed`: nothing was released, and the verdict says the effect is unknown.
+    expect(sink.types()).toEqual(['run.started', 'stage.unresolved', 'run.finished']);
+    expect(
+      await effects.claim({ runId: request.runId, stageKey: 'first', effectKey: 'first' }, 'write', 'later'),
+    ).toBe('stalled');
+  }, 10_000);
+
+  it('leaves a body that finishes before the intent arrives exactly as it was', async () => {
+    const request = inFlightRun('run-inflight-quiet');
+    const records = new InMemoryRunStore();
+    const effects = new InMemoryEffectLedger();
+    const sink = new InMemoryEventSink();
+    const signals: (AbortSignal | undefined)[] = [];
+    const exec = new RunExecutor({
+      tracer: new Tracer(),
+      policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }),
+      eventLog: sink,
+      effects,
+      runs: records,
+      handlers: {
+        first: {
+          run: (context) => {
+            signals.push(context.signal);
+            return Promise.resolve({ detail: 'first done' });
+          },
+        },
+        second: {
+          run: (context) => {
+            signals.push(context.signal);
+            return Promise.resolve({ detail: 'second done' });
+          },
+        },
+      },
+      resolveProvenance: NO_PROVENANCE,
+    });
+
+    const result = await exec.execute(request);
+
+    expect(result.status).toBe('succeeded');
+    // Every stage body is given a live signal, and neither fires: an unaborted run is unchanged.
+    expect(signals).toHaveLength(2);
+    for (const signal of signals) {
+      expect(signal).toBeDefined();
+      expect(signal?.aborted).toBe(false);
+    }
+    expect(sink.types()).toEqual([
+      'run.started',
+      'stage.succeeded',
+      'stage.succeeded',
+      'run.finished',
+    ]);
   });
 });

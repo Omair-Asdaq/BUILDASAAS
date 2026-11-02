@@ -79,6 +79,11 @@ export interface PathCompletionRequest {
   responseFormat?: { type: 'json_object' };
   /** Bounds a reasoning model's thinking (`reasoning_effort`); absent leaves the provider's default. */
   reasoningEffort?: 'low' | 'medium' | 'high';
+  /**
+   * The attempt's abort, forwarded to the gateway. Absent — a caller with no cancellation to offer —
+   * leaves the call on the gateway's own per-request timeout.
+   */
+  signal?: AbortSignal;
 }
 
 export interface PathCompletion {
@@ -165,7 +170,14 @@ export interface TestEvidence {
  */
 export interface AcceptancePort {
   /** An implementation that runs multiple cases should call this before each external effect. */
-  results(beforeCase?: () => void): Promise<readonly CheckResult[]>;
+  results(
+    beforeCase?: () => void,
+    /**
+     * The attempt's abort, when it has one. **Optional**, so an acceptance port written before this
+     * existed stays valid and may ignore it; the built-in sandbox leg forwards it to the runner.
+     */
+    options?: { signal?: AbortSignal },
+  ): Promise<readonly CheckResult[]>;
 }
 
 export interface ReviewVerdict {
@@ -1501,6 +1513,14 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
   const sessions = new Map<string, Session>();
   // Each path belongs to one run. Keep its retrieved IDs here instead of in the shared governor.
   let lessonIds: string[] = [];
+  /**
+   * The abort signal of the stage body that is running, if any. A path belongs to one run and the
+   * executor runs a run's stages one at a time, so one binding is the stage's own: it is set at the top
+   * of every stage body and read by every model and sandbox call that body makes. A call that started
+   * under one stage and outlives it (the QA specialist's promise) reads the signal of the stage in
+   * flight when it reaches the provider, which is the attempt whose abort should stop it.
+   */
+  let stageSignal: AbortSignal | undefined;
   // One fence id for every planner and coder prompt of this path, so their shared prefix caches.
   const repositoryFence = randomUUID();
   const editFormat: EditFormat = deps.config.editFormat ?? 'whole';
@@ -1688,7 +1708,13 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
   const completeModel = (role: 'coder' | 'reviewer', request: PathCompletionRequest): Promise<PathCompletion> => {
     const check = (): void => authorize('model_call', `model:${role}`);
     check();
-    return deps[role].model.complete({ ...request, beforeProviderAttempt: check });
+    return deps[role].model.complete({
+      ...request,
+      beforeProviderAttempt: check,
+      // The stage's abort reaches the provider call, so a cancellation stops a model call in flight
+      // rather than waiting for it to answer. A model port that ignores the field keeps its timeout.
+      ...(stageSignal === undefined ? {} : { signal: stageSignal }),
+    });
   };
 
   /** Check every configured host before starting a network-enabled check or acceptance case. */
@@ -1736,6 +1762,8 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       ...(install.env === undefined ? {} : { env: { ...install.env } }),
       ...(install.tmpMb === undefined ? {} : { limits: { tmpMb: install.tmpMb } }),
       timeoutMs: install.timeoutMs ?? DEFAULT_INSTALL_TIMEOUT_MS,
+      // A cancellation stops the install's command; the runner removes its container before settling.
+      ...(stageSignal === undefined ? {} : { signal: stageSignal }),
     });
     if (!result.timedOut && result.exitCode === 0) {
       // The package manager's own summary ("added 1 package in 2s"), so the evidence says what landed.
@@ -1804,6 +1832,8 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         ...(deps.config.egressAllowlist === undefined
           ? {}
           : { egressAllowlist: [...deps.config.egressAllowlist] }),
+        // A cancellation stops this check's command; the runner removes its container before settling.
+        ...(stageSignal === undefined ? {} : { signal: stageSignal }),
       });
       if (!result.timedOut && result.exitCode === 0) {
         checks.push({ name: check.name, status: 'passed', detail: result.stdout.trim() || 'ok' });
@@ -1822,7 +1852,10 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       authorizeCheckEgress();
     };
     authorizeAcceptance();
-    for (const result of await deps.acceptance.results(authorizeAcceptance)) {
+    for (const result of await deps.acceptance.results(
+      authorizeAcceptance,
+      { ...(stageSignal === undefined ? {} : { signal: stageSignal }) },
+    )) {
       checks.push(result);
     }
     const evidence = summarize(checks);
@@ -1845,6 +1878,8 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       image: deps.config.image,
       command: [...qa.command],
       ...(deps.config.workspacePath === undefined ? {} : { workspace: deps.config.workspacePath }),
+      // A cancellation stops the QA command; the runner removes its container before settling.
+      ...(stageSignal === undefined ? {} : { signal: stageSignal }),
     });
     if (!result.timedOut && result.exitCode === 0) {
       return withQa(evidence, { name: 'qa', status: 'passed', detail: 'every QA test passed' });
@@ -1887,6 +1922,8 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         image: deps.config.image,
         command: [...qa.command],
         ...(deps.config.workspacePath === undefined ? {} : { workspace: deps.config.workspacePath }),
+        // A cancellation stops the QA command; the runner removes its container before settling.
+        ...(stageSignal === undefined ? {} : { signal: stageSignal }),
       });
       if (result.exitCode === 0 || result.timedOut) {
         return;
@@ -2331,6 +2368,8 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
    */
   const planHandler: StageHandler = {
     async run(context) {
+      // The stage's abort: every model and sandbox call this body makes forwards it.
+      stageSignal = context.signal;
       const session = sessions.get(deps.runId) ?? {
         plan: '',
         baseline: null,
@@ -2360,6 +2399,10 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
 
   const codeHandler: StageHandler = {
     async run(context) {
+      // The stage's abort: the revision loop's model and sandbox calls forward it. `beforeRevision` is
+      // still the coarser boundary that stops the loop between revisions; this is what reaches a call
+      // already in flight.
+      stageSignal = context.signal;
       const session = sessions.get(deps.runId) ?? {
         plan: '',
         baseline: null,
@@ -2758,6 +2801,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
 
   const testHandler: StageHandler = {
     async run(context) {
+      stageSignal = context.signal;
       const session = sessions.get(deps.runId);
       // Reuse the evidence the `code` stage already recorded for this candidate: the checks were run
       // there, and re-executing the sandbox for a fact already known only doubles the time and the

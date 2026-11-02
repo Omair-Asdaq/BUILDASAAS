@@ -943,3 +943,83 @@ Next: (1) capture verification completion and skipped suites; (2) reproduce and 
   + a real queue) so the state→`StageOutcome` mapping is exercised against Docker and not only unit
   tests; (3) either promote the rehearsal into a gated integration test that CI runs, or accept it as a
   manual check — the current state is coverage that exists only when someone runs it.
+
+## 2026-11-01 — in-flight abort: a cancellation now reaches a model call and a sandbox command
+
+- Branch `final-audit`, tip `4db9ffd`, uncommitted working tree on top of it; every pre-existing
+  untracked file preserved (no reset, clean, force-push or sibling checkout). **No commit, push,
+  deployment or publication**, and no model provider was called and nothing was spent. Evidence:
+  `evidence/in-flight-abort-2026-11-01/`.
+- **What changed, in one sentence**: the cooperative cancellation from earlier today also aborts the call
+  a running stage has in flight, and an abort is still not evidence about an effect — the stage stays
+  `unresolved`, its claim is untouched, and `canceled` is never written because a call was cut short.
+- **Run-scoped cancellation source** (`packages/runtime/src/cancellation.ts`, new): one
+  `AbortController` plus a poll of `RunStore.cancelRequested` every `CANCEL_POLL_INTERVAL_MS = 250` while
+  a stage body runs. Started immediately before the body and stopped in a `finally` when it settles, so
+  nothing polls between stages. A true intent aborts with a `CancellationRequestedError` (`name:
+  'AbortError'`); a **failed** read is reported and ignored, never treated as a cancel; the timer is
+  `unref()`d and cleared; `start()` is idempotent and refuses to restart an aborted source; one read is
+  in flight at a time. The cost is named in `docs/API.md`: ~240 primary-key reads for a minute-long call.
+- **The signal is threaded, and every combination is tested**: `StageContext.signal` (optional) →
+  `handler.run`; `CompletionRequest.signal` → `ProviderCompletionRequest.signal` → `HttpRequestInit.signal`
+  → `guardedTransport`, which sends `AbortSignal.any([caller, AbortSignal.timeout(...)])` — the timeout is
+  combined with the caller's abort, never replaced by it, so a caller with no signal keeps exactly the
+  behaviour it had; `SandboxRunRequest.signal` → the Docker runner, which kills the client and runs the
+  existing `docker rm -f` cleanup before settling, rejecting with an `AbortError` (an already-aborted
+  signal starts no container, and the listener is removed on settle).
+- **Semantics, kept deliberately narrow**: an abort of the executor's own source makes the stage
+  `unresolved` **whatever its body declared** and adds no claim write at all — a `retrySafe` stage that
+  fails normally still releases (unchanged), an aborted one never reaches that branch. The run therefore
+  reads `unresolved` with a reason naming the cancellation, and a human closes it. The boundary rules for
+  `canceled` are unchanged. In the gateway, a caller abort is not retried and does not fall through to the
+  next provider; the attempt is recorded as unknown usage with its reservation held.
+- **Built-in paths forward it**: the agent path (every completion through `completeModel`, every
+  `runner.run` — install, checks, QA, triage — and the acceptance leg, via an optional second parameter on
+  `AcceptancePort.results`), the sandbox stage handler, and the research path (one injection point in
+  `authorizedModel` covers extraction, clustering and the spec draft). **Custom ports may ignore the
+  optional field, and a mesh-dispatched stage is not given it** — documented as limitations, with no
+  bypass flag.
+- **Tests (19 new or extended)**: `packages/runtime/src/cancellation.test.ts` (new, 6),
+  `executor.test.ts` (+3), `sandbox-handler.test.ts` (+1), `agent-path.test.ts` (+2);
+  `packages/model-gateway/src/signal.test.ts` (new, 10); `packages/sandbox/src/runner-abort.test.ts`
+  (new, 4); `packages/research/src/model-extractor.ts` type only;
+  `apps/worker/src/in-flight-abort.integration.test.ts` (new, 2, real PostgreSQL — a model call that never
+  answers and a sandbox command that sleeps, both canceled through `PostgresRunStore.requestCancel`);
+  `apps/worker/src/research-path.test.ts` (+1).
+- **The tests are not vacuous** — five mechanisms removed and restored, one at a time, with the log of
+  each run kept (`08a`–`08e`): the signal handed to a handler (**4 failed / 37 passed**, the in-flight
+  tests timing out at their own bound), the poll (**6 failed / 33 passed**), the transport's combination
+  (**3 failed / 7 passed**, the slow local call ending at 2024 ms against a 1.5 s bound), the sandbox
+  abort listener (**1 failed / 3 passed**), and the gateway's three abort stops (**1 failed / 9 passed** —
+  the aborted call resolved with the fallback provider's answer). The gateway mutation is recorded twice:
+  removing only two of its three checks still passed, which is why the kept log is the run with all three
+  removed.
+- **Counts**: `corepack pnpm build` **27/27 tasks** exit 0. `packages/model-gateway` **138 passed**;
+  `packages/sandbox` **43 passed / 5 skipped** (Docker gate; opened, **5 passed / 1 skipped**);
+  `packages/research` **60 passed**; `packages/runtime` **226 passed / 3 skipped** (Docker gate; opened,
+  **3 passed**); `apps/worker` **253 passed** (29 files, PostgreSQL + Redis, gate open); `apps/api`
+  **35 passed**; `packages/memory` **160 passed**. Logs in `evidence/in-flight-abort-2026-11-01/`.
+- Files changed, all uncommitted: `packages/runtime/src/cancellation.ts` (new),
+  `packages/runtime/src/types.ts` (`StageContext.signal`), `packages/runtime/src/executor.ts` (the source,
+  the abort verdict, the signal into the body), `packages/runtime/src/agent-path.ts`
+  (`PathCompletionRequest.signal`, the stage binding, every runner call, `AcceptancePort`),
+  `packages/runtime/src/sandbox-handler.ts`, `packages/runtime/src/index.ts`,
+  `packages/model-gateway/src/types.ts`, `packages/model-gateway/src/transport.ts`,
+  `packages/model-gateway/src/gateway.ts`, `packages/model-gateway/src/adapters/openai.ts`,
+  `packages/model-gateway/src/adapters/anthropic.ts`, `packages/sandbox/src/types.ts`,
+  `packages/sandbox/src/runner.ts`, `packages/research/src/model-extractor.ts`,
+  `apps/worker/src/agent-path.ts`, `apps/worker/src/research-path.ts`, and the test files above; docs `API.md`,
+  `DATA-MODEL.md`, `07-KNOWN-LIMITATIONS.md`, `08-FINAL-READINESS.md`, the failure-matrix README row 5,
+  this entry, and the evidence directory.
+- What this does **not** establish (`evidence/in-flight-abort-2026-11-01/10-what-it-does-not-do.md`): a
+  custom port that ignores the optional `signal` is not aborted; a mesh-dispatched stage is not given it;
+  the abort stops the caller waiting rather than proving the provider stopped its own work (unknown usage
+  is held, not refunded); an aborted stage is `unresolved`, so a canceled run still needs a human; the
+  claim is never re-armed; no worker is fenced; the poll costs a read every 250 ms per running body; the
+  Docker abort path is proven with a mocked `spawn` (the identical timeout path is proven against real
+  Docker); and no live model or live sandbox was exercised, because no spend was approved.
+- Next three actions: (1) give the operator a control for this in the console, with the wording the
+  semantics need ("this stops the call in flight; it does not undo anything"); (2) decide whether an
+  agent-path or abort-stopped run should ever read `canceled`, which needs a stage verdict separating
+  "stopped on request" from "effect unknown"; (3) thread the signal through `MeshOrchestrator` so the
+  mesh path has the same reach as the local handlers.

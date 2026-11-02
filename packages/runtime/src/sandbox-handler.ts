@@ -45,6 +45,9 @@ export function sandboxHandler(runner: SandboxRunner, config: SandboxStageConfig
         ...(config.workspace === undefined ? {} : { workspace: config.workspace }),
         ...(config.egressAllowlist === undefined ? {} : { egressAllowlist: [...config.egressAllowlist] }),
         ...(config.timeoutMs === undefined ? {} : { timeoutMs: config.timeoutMs }),
+        // The attempt's abort, when the executor supplied one: a cancel reaches the running command
+        // instead of waiting for its timeout. Absent, the runner's own timeout is the only bound.
+        ...(context.signal === undefined ? {} : { signal: context.signal }),
       });
       context.span.setAttribute('sandbox.exitCode', result.exitCode);
       if (result.timedOut) {

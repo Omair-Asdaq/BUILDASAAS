@@ -9,6 +9,8 @@ export interface HttpRequestInit {
   method: string;
   headers: Record<string, string>;
   body?: string;
+  /** The caller's abort, when it has one. Combined with the guard's timeout, never instead of it. */
+  signal?: AbortSignal;
 }
 
 export interface HttpResponse {
@@ -114,6 +116,20 @@ export function dispatcherTimeouts(timeoutMs: number): { headersTimeout: number;
   return { headersTimeout: timeoutMs, bodyTimeout: timeoutMs };
 }
 
+/**
+ * The signal one guarded request is sent under: the caller's own abort, when it has one, **combined**
+ * with the guard's timeout — never substituted for it. `AbortSignal.any` (Node 20+) keeps both sources
+ * live, so a caller that offers no signal keeps exactly the timeout it had before, and a caller that
+ * offers one gains a second way to end the call rather than losing the ceiling.
+ */
+export function requestSignal(
+  init: Pick<HttpRequestInit, 'signal'>,
+  timeoutMs: number,
+): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return init.signal === undefined ? timeout : AbortSignal.any([init.signal, timeout]);
+}
+
 export function guardedTransport(guard: OutboundGuard = {}): Transport {
   const timeoutMs = guard.timeoutMs ?? 30_000;
   // A non-finite or non-positive timeout would make `AbortSignal.timeout` throw per request (or fire
@@ -128,7 +144,7 @@ export function guardedTransport(guard: OutboundGuard = {}): Transport {
     const safe = assertSafeOutboundUrl(url, guard);
     const response = await undiciFetch(safe, {
       ...init,
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: requestSignal(init, timeoutMs),
       dispatcher,
     });
     return {

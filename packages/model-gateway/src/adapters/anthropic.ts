@@ -53,7 +53,7 @@ export class AnthropicAdapter implements ProviderAdapter {
   }
 
   async complete(request: ProviderCompletionRequest): Promise<ProviderCompletionResponse> {
-    const response = await this.post(this.requestBody(request));
+    const response = await this.post(this.requestBody(request), request.signal);
 
     let raw: unknown;
     try {
@@ -100,7 +100,10 @@ export class AnthropicAdapter implements ProviderAdapter {
 
   /** Messages streaming: text arrives as `content_block_delta`, usage on `message_start`/`message_delta`. */
   async *stream(request: ProviderCompletionRequest): AsyncGenerator<ProviderStreamEvent> {
-    const response = await this.post({ ...this.requestBody(request), stream: true });
+    const response = await this.post(
+      { ...this.requestBody(request), stream: true },
+      request.signal,
+    );
     if (!response.ok) {
       let raw: unknown;
       try {
@@ -200,7 +203,7 @@ export class AnthropicAdapter implements ProviderAdapter {
     return body;
   }
 
-  private post(body: Record<string, unknown>) {
+  private post(body: Record<string, unknown>, signal?: AbortSignal) {
     return this.config.transport(`${this.baseUrl}/v1/messages`, {
       method: 'POST',
       headers: {
@@ -209,6 +212,8 @@ export class AnthropicAdapter implements ProviderAdapter {
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify(body),
+      // The caller's abort, if any: the transport combines it with its own timeout.
+      ...(signal === undefined ? {} : { signal }),
     });
   }
 

@@ -6,6 +6,7 @@ import type { AuthorizeRequest, PolicyContext } from '@buildasaas/policy';
 import type { TrustLabel } from '@buildasaas/shared-types';
 
 import type { EffectKey } from './effects.js';
+import { RunCancellationSource } from './cancellation.js';
 import { StageOutcome } from './stage-outcome.js';
 import type {
   EventSink,
@@ -326,18 +327,38 @@ export class RunExecutor {
       // the next delivery apply it again (audit F1), so the completion has its own failure path that
       // never releases.
       let detail: string;
+      // The run's cancellation source for this body. It is created per stage, started immediately before
+      // the body and stopped the moment the body settles, so the poll exists only while there is
+      // something in flight to stop. Its signal is what reaches the model and sandbox calls.
+      const cancellation = new RunCancellationSource(this.deps.runs, request.runId);
       try {
-        detail = await this.runStageBody(request, spec, stageSpan, replayedStageKeys);
+        cancellation.start();
+        detail = await this.runStageBody(
+          request,
+          spec,
+          stageSpan,
+          replayedStageKeys,
+          cancellation.signal,
+        );
       } catch (error) {
         const reason = error instanceof Error ? error.message : 'unknown error';
+        // An abort of this attempt's own source is not evidence about the effect: the call was
+        // interrupted, so whatever the body declared, the stage is `unresolved` and its claim stays. A
+        // `canceled` verdict is still only written where the attempt can attest it stopped (the boundary
+        // rules below), never because a call was cut short.
+        const aborted = cancellation.signal.aborted;
         // A body may declare its outcome (`StageOutcome`) rather than let `retrySafe` infer it: a
         // confirmed failure and an unknown outcome are different facts, and a provider that answered
         // "no" is not the same as one that never answered. Without a declaration the previous rule
         // applies unchanged, so every existing stage behaves exactly as before.
         const declared = error instanceof StageOutcome ? error.outcome : undefined;
-        const outcome: 'failed' | 'unresolved' =
-          declared ?? (retrySafe ? 'failed' : 'unresolved');
+        const outcome: 'failed' | 'unresolved' = aborted
+          ? 'unresolved'
+          : (declared ?? (retrySafe ? 'failed' : 'unresolved'));
         stageSpan.setError(reason);
+        if (aborted) {
+          stageSpan.setAttribute('stage.aborted', true);
+        }
         stageSpan.end();
         if (outcome === 'failed') {
           // Re-running a body that cannot duplicate an effect is safe, so the claim is released and a
@@ -369,8 +390,10 @@ export class RunExecutor {
           // executor cannot know (M39). The `retrySafe` arm is unreachable here (a retry-safe stage
           // without a declaration takes the `failed` branch above), so only a declaration of
           // `unresolved` reads the reason bare.
-          const detail =
-            declared !== undefined
+          const detail = aborted
+            ? `cancellation was requested while stage '${spec.key}' ran; the in-flight call was aborted ` +
+              `and whether it applied an effect is unknown: ${reason}`
+            : declared !== undefined
               ? reason
               : `body failed and retry safety was not established: ${reason}`;
           await this.deps.eventLog.append({
@@ -380,7 +403,9 @@ export class RunExecutor {
               runId: request.runId,
               key: spec.key,
               reason,
-              note: 'the body failed; whether it applied an effect is unknown, so no retry is attempted',
+              note: aborted
+                ? 'the body was aborted by the cancellation; whether it applied an effect before it stopped is unknown, so no retry is attempted'
+                : 'the body failed; whether it applied an effect is unknown, so no retry is attempted',
             },
           });
           stages.push({
@@ -394,6 +419,8 @@ export class RunExecutor {
         // A stage that settled as failed has stopped, so an intent recorded while it ran is honoured and
         // no further stage is started. Nothing is released because of the cancellation: `ledger.release`
         // above happened only on the stage's own `retrySafe` terms, exactly as it does without a cancel.
+        // An aborted stage reads `unresolved` above, so it never reaches this rule: an unknown effect, by
+        // the plan's own rule, keeps the run unresolved and leaves the human to close it.
         if (outcome === 'failed' && (await this.deps.runs.cancelRequested(request.runId))) {
           canceled =
             `cancellation was requested while stage '${spec.key}' ran; the stage settled as failed ` +
@@ -401,6 +428,9 @@ export class RunExecutor {
         }
         ok = false;
         break;
+      } finally {
+        // The body has settled, one way or another: nothing is in flight to stop, so nothing polls.
+        cancellation.stop();
       }
 
       let completed = false;
@@ -610,9 +640,19 @@ export class RunExecutor {
       : 'untrusted';
   }
 
-  private async runStageBody(request: RunRequest, spec: StageSpec, span: Span, replayedStageKeys: readonly string[]): Promise<string> {
+  private async runStageBody(
+    request: RunRequest,
+    spec: StageSpec,
+    span: Span,
+    replayedStageKeys: readonly string[],
+    signal: AbortSignal,
+  ): Promise<string> {
     const orchestrator = this.deps.orchestrator;
     if (orchestrator !== undefined && spec.capability !== undefined) {
+      // The mesh is a separate port with its own request shape. It is not given the signal: doing so
+      // would mean an abort contract for the orchestrator and every agent runtime behind it, which is a
+      // larger change than this one. An aborted mesh stage therefore settles at its own end, and the
+      // boundary rule records the cancellation afterwards.
       const outcome = await orchestrator.runStage({
         id: spec.key,
         capability: spec.capability,
@@ -647,6 +687,7 @@ export class RunExecutor {
       replayedStageKeys: [...replayedStageKeys],
       params: spec.params ?? {},
       span,
+      signal,
     });
     return outcome.detail;
   }

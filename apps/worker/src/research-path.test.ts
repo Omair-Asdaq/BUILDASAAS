@@ -428,6 +428,32 @@ describe('the research path', () => {
     expect(result.stages[0]?.detail).toMatch(/policy deny.*model_call.*fixture switch/);
   });
 
+  it('forwards the stage signal to every research model call', async () => {
+    const seen: (AbortSignal | undefined)[] = [];
+    const base = model();
+    const tracked: ExtractionModel = {
+      complete: (input) => {
+        seen.push(input.signal);
+        return base.complete(input);
+      },
+    };
+    const policy = new PolicyEngine({ allowedActions: ['read', 'web_fetch', 'model_call'] });
+    const handlers = createResearchHandlers({ maxSources: 12 }, { fetcher: fetcher(), model: tracked, policy });
+    const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(),
+      effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
+    const result = await executor.execute({ runId: 'signal-research-model', actor: 'operator', kind: 'research',
+      stages: [{ key: 'normalize', action: 'read', resource: 'model:extractor', params }] });
+
+    expect(result.stages[0]?.status).toBe('succeeded');
+    // One injection point covers every call the pipeline makes through this port: each one carries the
+    // stage's own, live signal — the same field the gateway forwards to the provider's transport.
+    expect(seen.length).toBeGreaterThan(1);
+    for (const signal of seen) {
+      expect(signal).toBeInstanceOf(AbortSignal);
+      expect(signal?.aborted).toBe(false);
+    }
+  });
+
   it('fails the stage when the model policy check errors during grouping', async () => {
     let modelCalls = 0;
     const basePolicy = new PolicyEngine({ allowedActions: ['read', 'web_fetch', 'model_call'] });

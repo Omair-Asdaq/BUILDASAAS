@@ -184,3 +184,77 @@ describe('sandbox stage handler', () => {
     });
   });
 });
+
+describe('sandbox stage handler and an in-flight cancellation', () => {
+  it('aborts the running command, keeps its claim and starts nothing further', async () => {
+    const records = new InMemoryRunStore();
+    const effects = new InMemoryEffectLedger();
+    const signals: (AbortSignal | undefined)[] = [];
+    let commands = 0;
+    // A command that sleeps until it is stopped: only the signal settles it.
+    const runner: SandboxRunner = {
+      run: (input) => {
+        commands += 1;
+        signals.push(input.signal);
+        return new Promise((_resolve, reject) => {
+          if (input.signal === undefined) {
+            return;
+          }
+          input.signal.addEventListener(
+            'abort',
+            () => reject(new Error('the sandbox command was stopped')),
+            { once: true },
+          );
+        });
+      },
+    };
+    let secondRan = false;
+    const exec = new RunExecutor({
+      tracer: new Tracer(),
+      policy: { authorize: () => ({ result: 'allow', reason: 'ok', at: 'now' }) },
+      eventLog: { append: () => Promise.resolve({ seq: 1, hash: 'h' }) },
+      effects,
+      runs: records,
+      handlers: {
+        test: sandboxHandler(runner, { image: 'node:20', command: ['npm', 'test'] }),
+        again: {
+          run: () => {
+            secondRan = true;
+            return Promise.resolve({ detail: 'never' });
+          },
+        },
+      },
+      resolveProvenance: NO_PROVENANCE,
+    });
+
+    // One run id for the request, the intent and the claim: an intent written for another id would
+    // cancel nothing, and the test would be waiting on a body nothing can stop.
+    const runId = 'run-2-inflight';
+    const cancel = setTimeout(() => {
+      void records.requestCancel(runId, { actor: 'operator', reason: 'stop' }).catch(() => undefined);
+    }, 20);
+    const result = await exec.execute({
+      ...request,
+      runId,
+      stages: [
+        request.stages[0] as RunRequest['stages'][number],
+        { key: 'again', action: 'sandbox_exec', resource: 'repo:y', retrySafe: true },
+      ],
+    });
+    clearTimeout(cancel);
+
+    // The handler forwarded the attempt's signal to the runner, so the command could be stopped.
+    expect(signals).toHaveLength(1);
+    expect(signals[0]).toBeDefined();
+    expect(commands).toBe(1);
+    expect(secondRan).toBe(false);
+    // The command's outcome is unknown, so the stage is unresolved and its claim stays — never released
+    // by a cancellation, even though this stage declared itself retry-safe.
+    expect(result.status).toBe('unresolved');
+    expect(result.stages[0]?.status).toBe('unresolved');
+    expect(result.stages[0]?.detail).toContain('aborted');
+    expect(
+      await effects.claim({ runId, stageKey: 'test', effectKey: 'test' }, 'write', 'later'),
+    ).toBe('stalled');
+  }, 10_000);
+});
