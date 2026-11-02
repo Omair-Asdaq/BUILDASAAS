@@ -16,6 +16,8 @@ import {
 import { resolveConfiguration } from './configurations.js';
 import type { Executor } from './executors.js';
 import { record, writeTaskFixture } from './fixtures.js';
+import { createPassRecorder, runAttemptHooks } from './pass-accounting.js';
+import { readPassLedger } from './pass-budget.js';
 
 const roots: string[] = [];
 
@@ -131,6 +133,23 @@ describe('a calibration run', () => {
     expect(result.passed).toBe(false);
     expect(result.verdict).toContain('NO PASS');
     expect(result.verdict).toContain('the coder returned no files');
+  });
+
+  it('records a live attempt per run, and closes it with the usage the run reported', async () => {
+    const root = corpus();
+    const ledgerPath = join(root, 'live-pass.json');
+    const result = await runCalibration(options(root, {
+      executor: (input) =>
+        Promise.resolve({
+          ...record({ taskId: input.task.manifest.id, configuration: 'A', repeat: input.repeat }),
+          efficiency: { tokensIn: 10, tokensOut: 5, reasoningTokens: null, costUsd: 0.03, wallClockMs: 1, unknownUsage: [] },
+        }),
+      ...runAttemptHooks(createPassRecorder(ledgerPath)),
+    }));
+
+    expect(result.records).toHaveLength(1);
+    expect(readPassLedger(ledgerPath)).toEqual({ spentUsd: 0.03, runs: 1, unknownUsage: false });
+    expect(readPassLedger(ledgerPath)).not.toHaveProperty('openAttempts');
   });
 
   it('prefers the run’s own reason over an acceptance report it never reached', async () => {

@@ -7,8 +7,8 @@ committed alongside this document, or is named as a gap. The verdict is not a st
 code is wrong: the recovery path (FA-048), the mixed-version drain guard (FA-049), the FA-045
 concurrency fix and the `0021` rollback interlock are implemented and shown failing before their fix.
 It is a statement that the system does not yet meet the deployment bar — a live-model comparison, the
-cancellation row, policy binding/identity, accounting and a fully green single-command gate remain
-outstanding. The at-most-once contract for external effects is recorded (item 1), not a defect.
+cancellation row, policy binding/identity, durable gateway accounting and a fully green single-command gate
+remain outstanding. The at-most-once contract for external effects is recorded (item 1), not a defect.
 
 The FA-049 rollback residual is closed at the database by migration `0021_stage_effect_epoch_guard`
 (gap 3, `evidence/rollback-interlock-2026-11-01/`); the gate and matrix measurements were taken on
@@ -86,8 +86,18 @@ The at-most-once contract is recorded; the remaining items are why the verdict i
    the research request guard are optional hooks, so a deployment that injects its own implementation gets
    the decisions only at the seams that implementation consults. General policy isolation must not be
    claimed.
-7. **Benchmark and gateway accounting are incomplete on some paths.** Gateway reservations for unknown
-   provider usage are held in memory, and several benchmark paths still omit usage accounting.
+7. **Benchmark pass accounting is now two-phase; gateway reservations are still process-local.** All four
+   live benchmark entry points (`run`, `calibrate`, `capstone`, `learn`) now record a durable attempt intent
+   in the pass ledger *before* a model can be called and finalize it as complete, incomplete or unknown
+   after, with serialized atomic writes; an intent left by a crash refuses the next live preflight, and a
+   corrupt ledger is still refused rather than reset (`evidence/accounting-2026-11-01/`, FA-034). What is
+   still not durable: the gateway holds a provider attempt's reservation and its unknown-attempt record in
+   memory, so a restart forgets them (FA-024), and the product's worker and orchestrator paths have no pass
+   ledger — they record reported `model.usage` events only, with an unknown attempt surviving as a warning.
+   No durable hold hook was added: it would have to write on every provider attempt from inside
+   `DefaultModelGateway`, with no store, no bound on the writes and no recovery rule for holds left by a
+   killed process. Recovery of an unfinished pass intent is manual. The preflight ceiling is an estimate,
+   not a provider-billing limit.
 8. **The single-command full-tree gate cannot run on this host.** 7.7 GB RAM with ~0.6 GB free: a
    `turbo run test --force --concurrency=1` OOMs a Vitest worker after the benchmark. The matrix above is
    per package plus the benchmark package, and it was run that way deliberately. One Docker-gated suite
@@ -100,6 +110,7 @@ The at-most-once contract is recorded; the remaining items are why the verdict i
 
 A resolution path that can safely re-arm an effect after an operator *establishes* its outcome, the
 cancellation path (currently blocked), the named policy-binding gaps and authenticated project ownership
-(FA-013), accounting, a fence strictly stronger than the epoch attestation (an old build cannot bypass that
-one; a deliberate writer still can), an approved live A/B/C comparison, a gate that runs in one command on a
-host with enough memory, and a deployment/rollback rehearsal.
+(FA-013), durable gateway accounting for process-local holds and unknown attempts (FA-024), a fence strictly
+stronger than the epoch attestation (an old build cannot bypass that one; a deliberate writer still can), an
+approved live A/B/C comparison, a gate that runs in one command on a host with enough memory, and a
+deployment/rollback rehearsal.

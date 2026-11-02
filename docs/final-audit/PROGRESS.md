@@ -706,3 +706,79 @@ Next: (1) capture verification completion and skipped suites; (2) reproduce and 
   deployment handler and an unconfigured sandbox registration keep the behaviour documented in FA-013.
   Verdict remains **NOT READY**, unchanged in kind: the readiest of the policy gaps are now closed with
   evidence and the remaining ones are named with what would close them.
+
+## 2026-11-01 — two-phase pass accounting on every live benchmark path
+
+- Base `fe945e1`, branch `final-audit`, uncommitted working tree; every pre-existing untracked file preserved
+  (no reset, clean, force-push or sibling checkout). **No commit, push, deployment or publication**, and no
+  model provider was called: `LIVE_MODEL` was unset for every command in this pass.
+- **Inventory first** (`evidence/accounting-2026-11-01/00-inventory.md`): 14 paths that can call a model, read
+  from the source. Four can spend on a live pass — `run --executor live`, `calibrate`, `capstone` and
+  `learn` (drafting via `routeModel`, validation via `createLiveExecutor`). Before this pass all four could
+  spend **before recording**: `run` recorded on `onRecord` (after the executor *and* the acceptance scorer),
+  calibration and the capstone wrote the ledger once at the end from spend held in memory, `learn` added both
+  kinds at the end with a single `addToPassLedger`, and `routeModel` returned only `costUsd`, so a drafting
+  call whose provider reported nothing was recorded as a known `$0`. `verify-live` and `self-test` inject a
+  fake transport (cannot spend), `train` refuses any non-stub port, and the remaining commands have no model
+  port. Product paths (worker agent path, research path, orchestrator gateway) call models through the
+  gateway with a **process-local** ledger; they are named gaps, not claimed.
+- **Two-phase ledger** (`benchmark/src/pass-budget.ts`): `beginPassAttempt` writes a durable intent (unique
+  id, route, ISO time) **before** a live call can reach a model; `finalizePassAttempt` closes it with the
+  measured usage or as unknown; `assertKnownPassUsage` refuses when an intent is still open, with the route
+  and id in the message, alongside the existing unknown-usage and legacy-nonempty refusals. A corrupt or
+  unreadable ledger is still refused, never reset; an absent one is still an empty pass. Updates are
+  serialized by a lock file (`withPassLedgerLock`; a stale lock is broken after `PASS_LOCK_STALE_MS`, a lock
+  that does not clear inside `PASS_LOCK_WAIT_MS` is refused) and written temp-then-rename, so a failed write
+  leaves the previous content and no reader sees a half-written ledger.
+- **One recorder, four entry points** (`benchmark/src/pass-accounting.ts` plus hooks in `runner.ts`,
+  `calibration.ts`, `capstone.ts`): `runSplit` gained `onAttemptStart`/`onAttemptEnd` (the end hook runs
+  exactly once per start, including when the run throws), `runCalibration` forwards them, `runCapstone` gained
+  `attempts`, and `cli.ts` wires `run`, `calibrate`, `capstone` and `learn` through `runAttemptHooks` /
+  `capstoneAttemptHooks` / `withRecordedAttempt`. A draft counts as zero runs; a validation as one. A run or
+  scenario whose usage is incomplete is finalized as unknown and **stops the pass** rather than letting the
+  next one spend against a subtotal. `routeModel` now returns the unknown attempts its own call produced. The
+  held-out split refusals (freeze, `--confirm-test`, corpus re-verification) are untouched.
+- **Tests, all fakes** (`benchmark/src/pass-budget.test.ts`, new `pass-accounting.test.ts`, plus
+  `runner`/`calibration`/`capstone`): an intent refuses a preflight until finalized; a finalized intent adds
+  spend and clears; missing usage becomes unknown; a second intent while one is open is refused; finalizing
+  an unknown id is refused with the ledger unchanged; a real **child process** that dies between intent and
+  outcome leaves the intent and refuses; a nonsense spend is refused with the file byte-identical; the write
+  leaves no temp file; a held lock is refused and a stale lock broken; **three processes × four updates
+  produce exactly twelve** (12 × 0.01 = 0.12) on one ledger; a pass stops after one run on unknown usage; a
+  thrown run is closed as unknown and its own error rethrown; a crashed intent stops the pass before the
+  executor runs; and a live capstone with a no-usage provider stops before its second scenario.
+- **The new tests are not vacuous.** Three mechanisms removed and restored: the recorder's refusal
+  (3 failed / 10 passed), the `onAttemptStart` call in `runSplit` (4 failed / 2 passed), and the lock body on
+  a copy of the module (7 of 12 updates survived and one writer failed). Logs: `06`, `07`, `09` in the
+  evidence directory.
+- Windows 11 / Node 24.15.0 / pnpm 12.6.0, `NODE_ENV=test`, `NODE_OPTIONS=--max-old-space-size=768`,
+  `--maxWorkers=1 --minWorkers=1`, `LIVE_MODEL` unset. `benchmark` TypeScript no-emit and build exit 0;
+  `src/pass-budget.test.ts` **29 passed**; `src/pass-accounting.test.ts src/runner.test.ts
+  src/calibration.test.ts src/capstone.test.ts` **40 passed**, exit 0; the whole benchmark package
+  **333 passed / 8 skipped** (24 files passed, 1 skipped = the Docker-gated acceptance-image suite), exit 0,
+  853.44 s; `packages/model-gateway` **128 passed**, exit 0. `git diff --check` exit 0, `node
+  scripts/verify-docs.mjs` OK, `corepack pnpm lint` exit 0. Logs in `evidence/accounting-2026-11-01/`.
+- Five edited files came back with CRLF against `.editorconfig`'s `end_of_line = lf` and were normalized to
+  LF; `git diff --ignore-cr-at-eol` shows the same hunks, so no content changed, and the targeted suites were
+  re-run afterwards. The diff is **9 code files + 3 documents + 2 new test/source files**, +814/−98 tracked.
+- Files changed, all uncommitted: `benchmark/src/pass-budget.ts` (two-phase protocol, lock, atomic write),
+  `benchmark/src/pass-accounting.ts` (new), `benchmark/src/runner.ts` (attempt hooks),
+  `benchmark/src/calibration.ts` (forwarding), `benchmark/src/capstone.ts` (per-scenario hooks),
+  `benchmark/src/live-executor.ts` (`routeModel` reports unknown usage), `benchmark/src/cli.ts` (four entry
+  points wired), `benchmark/src/pass-budget.test.ts`, `benchmark/src/pass-accounting.test.ts` (new),
+  `benchmark/src/calibration.test.ts`, `benchmark/src/capstone.test.ts`, `docs/final-audit/03-DEFECT-REGISTER.md`
+  (FA-034), `05-EVALUATION.md`, `08-FINAL-READINESS.md` (gap 7), this entry, and the evidence directory.
+- What this does **not** establish (`evidence/accounting-2026-11-01/08-closed-vs-gaps.md`): gateway cost
+  reservations and unknown-attempt holds stay **process-local** and are lost on restart, and no durable hook
+  was added — it would have to write on every provider attempt from inside `DefaultModelGateway`, with no
+  store, no bound on the writes and no recovery rule for holds left by a killed process; `recordUnknown`
+  remains optional, so a custom ledger can omit it. The product's worker and orchestrator paths record only
+  reported usage durably. An unfinished intent is reconciled **manually** (no automatic settlement), and the
+  lock's staleness rule is a heuristic. No live pass was run, so nothing here is evidence about a real
+  provider's bill; the held-out split was not run. Verdict remains **NOT READY**, unchanged in kind: pass
+  accounting is closed on the live benchmark paths with evidence, and the named remainder is gateway
+  durability plus manual recovery.
+- Next three actions: (1) design a durable gateway ledger seam (attempt-intent + settle, with a bounded store
+  and a stale-hold recovery rule) so product paths can record unknown usage durably; (2) decide and implement
+  an operator-settled reconciliation for an open pass intent, with the provider statement as its input;
+  (3) repeat the documented live-model rehearsal on this tree once a spend approval exists.

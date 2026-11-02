@@ -28,6 +28,7 @@ import type {
   ProviderId,
   RouteKey,
   Transport,
+  UnknownUsageAttempt,
 } from '@buildasaas/model-gateway';
 import { DockerSandboxRunner } from '@buildasaas/sandbox';
 import type { SandboxRunResult, SandboxRunner } from '@buildasaas/sandbox';
@@ -432,30 +433,45 @@ function adapterFor(route: LiveRoute, transport: Transport): OpenAiAdapter | Ant
 
 /**
  * One route's model as a plain completion port, budgeted like a run (`LiveBudget`), for the work around
- * a pass that is not a scored run — drafting a lesson from a failure. What it spends is returned on
- * every call, so the caller can put it on the pass ledger.
+ * a pass that is not a scored run — drafting a lesson from a failure. What it spends, and whether the
+ * provider answered without reporting usage, is returned on every call, so the caller can put both on
+ * the pass ledger: a draft whose usage was unknown is not a free draft.
  */
 export function routeModel(
   route: LiveRoute,
   budget: LiveBudget,
   maxTokens: number,
-): { complete(prompt: string): Promise<{ text: string; costUsd: number }> } {
+): {
+  complete(prompt: string): Promise<{
+    text: string;
+    costUsd: number;
+    unknownUsage: readonly UnknownUsageAttempt[];
+  }>;
+} {
+  const ledger = new InMemoryCostLedger();
   const gateway = gatewayFor(
     route,
     liveTransport(),
     runBudget({ budget, coder: route, reviewer: route }),
-    new InMemoryCostLedger(),
+    ledger,
     maxTokens,
   );
   return {
     complete: async (prompt) => {
+      // Read the unknown attempts this call added, not the ledger's whole history: a later draft must
+      // not be charged again for an earlier one's unknown usage.
+      const before = ledger.unknownUsage.length;
       const result = await gateway.complete({
         tier: 'L',
         prompt,
         temperature: 0,
         responseFormat: { type: 'json_object' },
       });
-      return { text: result.text, costUsd: result.costUsd };
+      return {
+        text: result.text,
+        costUsd: result.costUsd,
+        unknownUsage: ledger.unknownUsage.slice(before),
+      };
     },
   };
 }

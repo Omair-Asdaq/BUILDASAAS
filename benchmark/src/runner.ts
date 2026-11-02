@@ -1,7 +1,7 @@
 import { assertRunAuthorised, TestSplitNotAuthorisedError, type RunAuthorisation } from './freeze.js';
 import { verifyChecksums } from './checksums.js';
 import { summarize, type BenchmarkReport } from './reporter.js';
-import type { Executor } from './executors.js';
+import type { Executor, RunInput } from './executors.js';
 import type { AcceptanceScore, Scorer } from './live-executor.js';
 import { SPLIT_NAMES, type ChecksumManifest, type RecordedSplit, type SplitName, type Task, type TaskRunRecord, type TaskSet, type ResolvedConfiguration } from './types.js';
 
@@ -53,6 +53,22 @@ export interface RunOptions {
    * stops answering) keeps what it measured rather than losing it with the process.
    */
   onRecord?: (record: TaskRunRecord) => void;
+  /**
+   * Two-phase accounting around each run, for callers that must mark a live attempt before it can
+   * spend: `onAttemptStart` runs before the executor, and `onAttemptEnd` runs exactly once per start —
+   * after the record was scored, or with `record: null` when the run threw. A caller that leaves an
+   * intent open makes a crash indistinguishable from a run still in progress, so both are closed here.
+   */
+  onAttemptStart?: (input: RunInput) => void;
+  onAttemptEnd?: (input: RunInput, outcome: RunAttemptOutcome) => void;
+}
+
+/** What one run produced when its two-phase accounting hook fired. */
+export interface RunAttemptOutcome {
+  /** The scored record, or `null` when the run threw before one existed. */
+  record: TaskRunRecord | null;
+  /** The error the run threw, or `null`. */
+  error: unknown;
 }
 
 export interface RunResult {
@@ -152,22 +168,39 @@ export async function runSplit(options: RunOptions): Promise<RunResult> {
       continue;
     }
     for (const task of tasks) {
-      const record = await options.executor({
+      const input = {
         task,
         configuration: options.configuration,
         repeat,
         seed: options.split.seed,
         split: splitName,
-      });
-      if (record.taskId !== task.manifest.id || record.configuration !== options.configuration.id || record.repeat !== repeat) {
-        throw new RecordMismatchError(
-          `the executor returned a record for ${record.taskId} / ${record.configuration} / repeat ` +
-            `${String(record.repeat)} when asked for ${task.manifest.id} / ${options.configuration.id} / repeat ${String(repeat)}`,
-        );
+      };
+      // Before the executor: a live path records its intent here, so a process killed inside the run
+      // leaves a mark that refuses the next pass instead of a ledger that looks complete.
+      options.onAttemptStart?.(input);
+      let scored: TaskRunRecord | null = null;
+      // Boxed, so a thrown `null` or `undefined` is still a failure rather than an absent one.
+      let failure: { error: unknown } | null = null;
+      try {
+        const record = await options.executor(input);
+        if (record.taskId !== task.manifest.id || record.configuration !== options.configuration.id || record.repeat !== repeat) {
+          throw new RecordMismatchError(
+            `the executor returned a record for ${record.taskId} / ${record.configuration} / repeat ` +
+              `${String(record.repeat)} when asked for ${task.manifest.id} / ${options.configuration.id} / repeat ${String(repeat)}`,
+          );
+        }
+        scored = options.scorer === undefined ? record : applyScore(record, await options.scorer({ task, record }));
+        records.push(scored);
+        options.onRecord?.(scored);
+      } catch (error) {
+        failure = { error };
       }
-      const scored = options.scorer === undefined ? record : applyScore(record, await options.scorer({ task, record }));
-      records.push(scored);
-      options.onRecord?.(scored);
+      // Exactly once, whether the run produced a record or threw. A throw from this hook is the
+      // caller's own refusal (an incomplete usage stops the pass), and the ledger is already written.
+      options.onAttemptEnd?.(input, { record: scored, error: failure === null ? null : failure.error });
+      if (failure !== null) {
+        throw failure.error instanceof Error ? failure.error : new Error(String(failure.error));
+      }
     }
   }
 

@@ -13,6 +13,7 @@ import { writeTaskFixture } from './fixtures.js';
 import {
   createGatedAuthorizer,
   createLiveExecutor,
+  type AcceptanceScore,
   type LiveBudget,
   type LiveExecutorOptions,
   type LiveRoute,
@@ -123,6 +124,19 @@ export interface CapstoneOptions {
   /** The configuration to drive. `C` by default: the full system, which is the point of a capstone. */
   configuration?: ConfigurationId;
   execution?: CapstoneDeterministicExecution | CapstoneLiveExecution;
+  /**
+   * Two-phase pass accounting for a live capstone. Each of the two scenarios is one live attempt, so its
+   * intent is recorded before the scenario can call a model and closed with the spend it measured —
+   * or as unknown when the scenario produced no record. A throw from `end` is the caller's refusal and
+   * stops the capstone before the next scenario spends.
+   */
+  attempts?: CapstoneAttemptHooks;
+}
+
+/** The two calls a caller makes around one scenario; `null` usage means the scenario threw. */
+export interface CapstoneAttemptHooks {
+  begin(label: string): void;
+  end(label: string, usage: { costUsd: number; unknownUsage?: readonly unknown[] } | null): void;
 }
 
 /** The fake model: it answers the three prompts the agent path sends and never reaches a network. */
@@ -281,7 +295,17 @@ export async function runCapstone(options: CapstoneOptions): Promise<CapstoneRes
 
     const scenarios: CapstoneScenario[] = [];
     const observed: string[] = [];
-    const base: ScenarioCommon = { execution, task, work, configuration, now, started, entries, observed };
+    const base: ScenarioCommon = {
+      execution,
+      task,
+      work,
+      configuration,
+      now,
+      started,
+      entries,
+      observed,
+      ...(options.attempts === undefined ? {} : { attempts: options.attempts }),
+    };
 
     const scenarioOne = await runScenario({
       ...base,
@@ -341,6 +365,7 @@ interface ScenarioCommon {
   started: number;
   entries: CapstoneEntry[];
   observed: string[];
+  attempts?: CapstoneAttemptHooks;
 }
 
 async function runScenario(
@@ -408,14 +433,28 @@ async function runScenario(
   };
 
   const live = createLiveExecutor(executorOptions);
-  const record = await live.executor({
-    task,
-    configuration,
-    repeat: 0,
-    seed: 'capstone',
-    split: 'dev',
-  });
-  const score = await live.score({ task, record });
+  // One scenario is one live attempt: its intent is durable before the path can call a model, and it is
+  // closed with what the scenario measured — or as unknown when the scenario threw or `score` did.
+  const attemptLabel = `capstone scenario '${suffix}'`;
+  input.attempts?.begin(attemptLabel);
+  let record: TaskRunRecord;
+  let score: AcceptanceScore;
+  try {
+    record = await live.executor({
+      task,
+      configuration,
+      repeat: 0,
+      seed: 'capstone',
+      split: 'dev',
+    });
+    score = await live.score({ task, record });
+  } catch (error) {
+    input.attempts?.end(attemptLabel, null);
+    throw error;
+  }
+  // A refusal here (a scenario whose usage could not be measured) stops the capstone before the second
+  // scenario spends, and the ledger already holds the unknown marker.
+  input.attempts?.end(attemptLabel, record.efficiency);
 
   // The stage bars come from the record's own per-stage numbers, laid end to end: the record is the
   // fact, and a second stopwatch in this module would be a second, disagreeing fact.

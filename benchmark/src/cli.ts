@@ -37,7 +37,14 @@ import {
 import { loadTasks } from './manifest.js';
 import { cleanOut, renderClean } from './housekeeping.js';
 import { lintCorpus, renderLint } from './lint.js';
-import { PASS_LEDGER_FILE, addToPassLedger, assertKnownPassUsage, passPreflight, readPassLedger, recordLivePassRun, writePassLedger } from './pass-budget.js';
+import { PASS_LEDGER_FILE, assertKnownPassUsage, passPreflight, readPassLedger } from './pass-budget.js';
+import {
+  capstoneAttemptHooks,
+  createPassRecorder,
+  recordUsage,
+  runAttemptHooks,
+  withRecordedAttempt,
+} from './pass-accounting.js';
 import { renderReport, writeReports } from './reporter.js';
 import { applyScore, runSplit } from './runner.js';
 import type { TaskRunRecord } from './types.js';
@@ -289,7 +296,7 @@ async function commandRun(root: string, flags: Map<string, string>): Promise<num
   let scorer: Scorer | undefined;
   let label: string;
   /** Set for a live run: the pass ledger this invocation reads before and updates after. */
-  let pass: { path: string; spentUsd: number; runs: number; ceilingUsd: number } | null = null;
+  let pass: { path: string; ceilingUsd: number } | null = null;
   if (executorFlag.startsWith('replay:')) {
     const path = executorFlag.slice('replay:'.length);
     executor = replayExecutor(readJsonFile<Parameters<typeof replayExecutor>[0]>(path));
@@ -329,7 +336,7 @@ async function commandRun(root: string, flags: Map<string, string>): Promise<num
       console.error(`run refused — ${decision.reason}`);
       return 1;
     }
-    pass = { path: passPath, spentUsd: ledger.spentUsd, runs: ledger.runs, ceilingUsd: passCap };
+    pass = { path: passPath, ceilingUsd: passCap };
 
     const liveRoot = (process.env.LIVE_ROOT ?? '').trim() || join(root, '.out', 'live-runs');
     const live = loadLiveRun(process.env, {
@@ -354,7 +361,10 @@ async function commandRun(root: string, flags: Map<string, string>): Promise<num
   const partialPath = join(outDir, PARTIAL_RESULTS_FILE);
   mkdirSync(outDir, { recursive: true });
   rmSync(partialPath, { force: true });
-  const ledgerPath = pass?.path;
+  // Two-phase pass accounting: an intent per executed run, durable before the executor can call a
+  // model, closed from the record the run produced — or as unknown when it threw. A process killed
+  // inside a run leaves the intent, and the next live preflight refuses it (FA-034).
+  const attempts = pass === null ? null : runAttemptHooks(createPassRecorder(pass.path));
 
   const result = await runSplit({
     benchmarkRoot: root,
@@ -371,14 +381,9 @@ async function commandRun(root: string, flags: Map<string, string>): Promise<num
     checksums,
     now: () => new Date().toISOString(),
     ...(onlySets === undefined ? {} : { sets: onlySets }),
+    ...(attempts === null ? {} : attempts),
     onRecord: (entry) => {
       appendFileSync(partialPath, `${JSON.stringify(entry)}\n`, 'utf8');
-      // The ceiling is only real if what a run was *measured* to cost is on the ledger before the next
-      // invocation reads it. A killed pass keeps earlier recorded runs, but concurrent invocations
-      // can lose updates and a run that throws before recording can have unaccounted spend.
-      if (ledgerPath !== undefined) {
-        recordLivePassRun(ledgerPath, entry.efficiency);
-      }
     },
   });
 
@@ -452,6 +457,11 @@ async function commandCalibrate(root: string, flags: Map<string, string>): Promi
     return 1;
   }
 
+  // The calibration run is a live run: it records one intent per run before any call and closes it
+  // from the record, so a calibration that spends and dies is refused by the next preflight instead of
+  // leaving a ledger that reads as a complete pass.
+  const attempts = runAttemptHooks(createPassRecorder(passPath));
+
   const result = await runCalibration({
     benchmarkRoot: root,
     tasks,
@@ -461,15 +471,14 @@ async function commandCalibrate(root: string, flags: Map<string, string>): Promi
     scorer: live.score,
     outDir: flags.get('out') ?? join(root, '.out', 'calibration'),
     now: () => new Date().toISOString(),
+    ...attempts,
   });
 
   const measuredUsd = result.records.reduce((total, entry) => total + entry.efficiency.costUsd, 0);
-  const spentUsd = ledger.spentUsd + measuredUsd;
-  const runs = ledger.runs + result.records.length;
-  writePassLedger(passPath, { spentUsd, runs });
+  const after = readPassLedger(passPath);
   console.log(
-    `live pass ledger: $${measuredUsd.toFixed(6)} measured this run, $${spentUsd.toFixed(6)} of ` +
-      `$${passCap.toFixed(6)} (LIVE_PASS_CAP_USD) over ${String(runs)} run(s)`,
+    `live pass ledger: $${measuredUsd.toFixed(6)} measured this run, $${after.spentUsd.toFixed(6)} of ` +
+      `$${passCap.toFixed(6)} (LIVE_PASS_CAP_USD) over ${String(after.runs)} run(s)`,
   );
 
   console.log(renderCalibration(result));
@@ -489,7 +498,7 @@ async function commandCalibrate(root: string, flags: Map<string, string>): Promi
 async function commandCapstone(root: string, flags: Map<string, string>): Promise<number> {
   const configuration = (flags.get('config') ?? 'C') as ConfigurationId;
   let execution: CapstoneDeterministicExecution | CapstoneLiveExecution = { mode: 'deterministic' };
-  let pass: { path: string; spentUsd: number; runs: number; ceilingUsd: number } | null = null;
+  let pass: { path: string; ceilingUsd: number } | null = null;
 
   if ((process.env.LIVE_MODEL ?? '').trim() === '1') {
     if (flags.get('confirm-live') !== 'true') {
@@ -538,21 +547,27 @@ async function commandCapstone(root: string, flags: Map<string, string>): Promis
       maxRevisions: parts.maxRevisions,
       maxTokens: parts.maxTokens,
     };
-    pass = { path: passPath, spentUsd: ledger.spentUsd, runs: ledger.runs, ceilingUsd: passCap };
+    pass = { path: passPath, ceilingUsd: passCap };
     console.log('capstone: LIVE — real models are called, within the caps printed above');
   } else {
     console.log('capstone: deterministic — a fake model is answering; no request leaves this machine');
   }
 
-  const result = await runCapstone({ benchmarkRoot: root, configuration, execution });
+  const result = await runCapstone({
+    benchmarkRoot: root,
+    configuration,
+    execution,
+    // One intent per scenario, both written before the scenario can call a model. The first scenario
+    // whose usage cannot be measured stops the capstone before the second one spends.
+    ...(pass === null ? {} : { attempts: capstoneAttemptHooks(createPassRecorder(pass.path)) }),
+  });
   for (const line of renderCapstone(result)) {
     console.log(line);
   }
   if (pass !== null) {
-    const spentUsd = pass.spentUsd + result.spentUsd;
-    writePassLedger(pass.path, { spentUsd, runs: pass.runs + result.scenarios.length });
+    const after = readPassLedger(pass.path);
     console.log(
-      `live pass ledger: $${result.spentUsd.toFixed(6)} measured this capstone, $${spentUsd.toFixed(6)} of ` +
+      `live pass ledger: $${result.spentUsd.toFixed(6)} measured this capstone, $${after.spentUsd.toFixed(6)} of ` +
         `$${pass.ceilingUsd.toFixed(6)} (LIVE_PASS_CAP_USD)`,
     );
   }
@@ -614,6 +629,9 @@ async function commandLearn(root: string, flags: Map<string, string>): Promise<n
   const liveRoot = (process.env.LIVE_ROOT ?? '').trim() || join(root, '.out', 'live-runs');
   const drafter = routeModel(parts.coder, parts.budget, parts.maxTokens);
   let draftingUsd = 0;
+  // Every call this command makes is one recorded attempt: a draft is one completion (and not a run),
+  // a validation is a whole C run. Neither is allowed to spend before its intent is on the ledger.
+  const recorder = createPassRecorder(passPath);
 
   const result = await learnLessons({
     traces,
@@ -624,7 +642,16 @@ async function commandLearn(root: string, flags: Map<string, string>): Promise<n
     ports: {
       draft: async (record, task) => {
         const spec = readFileSync(join(task.dir, task.manifest.spec), 'utf8');
-        const reply = await drafter.complete(draftPrompt(record, spec));
+        const reply = await withRecordedAttempt(
+          recorder,
+          `learn draft ${task.manifest.id}`,
+          () => drafter.complete(draftPrompt(record, spec)),
+          (completed) => ({
+            costUsd: completed.costUsd,
+            unknownUsage: completed.unknownUsage,
+          }),
+          0,
+        );
         draftingUsd += reply.costUsd;
         return parseDraft(reply.text);
       },
@@ -635,19 +662,21 @@ async function commandLearn(root: string, flags: Map<string, string>): Promise<n
           ...parts,
           lessons: [lesson],
         });
-        const record = await executor({ task, configuration, repeat: 100 + attempt, seed: split.seed, split: 'dev' });
-        return applyScore(record, await score({ task, record }));
+        return withRecordedAttempt(
+          recorder,
+          `learn validate ${task.manifest.id} attempt ${String(attempt)}`,
+          async () => {
+            const record = await executor({ task, configuration, repeat: 100 + attempt, seed: split.seed, split: 'dev' });
+            return applyScore(record, await score({ task, record }));
+          },
+          recordUsage,
+        );
       },
     },
   });
 
   const spentUsd = draftingUsd + result.attempts.reduce((total, attempt) => total + attempt.costUsd, 0);
-  // Added to the ledger as it stands now, so a pass running beside this one keeps its own runs.
-  const after = addToPassLedger(
-    passPath,
-    spentUsd,
-    result.attempts.filter((attempt) => attempt.statement !== null).length,
-  );
+  const after = readPassLedger(passPath);
   for (const attempt of result.attempts) {
     console.log(`  ${attempt.kept ? 'KEPT   ' : 'dropped'} ${attempt.taskId}: ${attempt.statement ?? '(none)'} — ${attempt.reason}`);
   }

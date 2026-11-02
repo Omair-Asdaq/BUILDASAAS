@@ -4,10 +4,13 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import type { Transport } from '@buildasaas/model-gateway';
 import type { SandboxRunRequest, SandboxRunResult, SandboxRunner } from '@buildasaas/sandbox';
 
 import { capstoneFakeModel, renderCapstone, runCapstone, type CapstoneResult } from './capstone.js';
 import type { LiveRoute } from './live-executor.js';
+import { capstoneAttemptHooks, createPassRecorder } from './pass-accounting.js';
+import { readPassLedger } from './pass-budget.js';
 
 /** Injected into the live-mode test so no test of this module reaches a Docker daemon. */
 class AlwaysZeroRunner implements SandboxRunner {
@@ -153,5 +156,64 @@ describe('the capstone: one pass, and who decided what', () => {
     expect(seen.length).toBeGreaterThan(0);
     expect(seen.every((url) => url.startsWith('https://capstone-test.invalid'))).toBe(true);
     expect(renderCapstone(result).join('\n')).toContain('mode: LIVE');
+  });
+
+  it('records one attempt per scenario, and stops before the second when a scenario’s usage is unknown', async () => {
+    const ledgerPath = join(work, 'live-pass.json');
+    const hooks = capstoneAttemptHooks(createPassRecorder(ledgerPath));
+    const began: string[] = [];
+    const route = (model: string, family: string): LiveRoute => ({
+      provider: 'openai',
+      model,
+      family,
+      apiKey: 'capstone-test-key-never-sent',
+      baseUrl: 'https://capstone-test.invalid',
+      inputPerMillion: 1,
+      outputPerMillion: 2,
+    });
+    /** A provider that answers and reports **no** usage: the charge is unknown, not zero. */
+    const noUsage: Transport = (_url, init) => {
+      const prompt = init.body ?? '';
+      const content = prompt.includes('You are the implementation agent')
+        ? JSON.stringify({ summary: 'no usage', files: [{ path: 'src/added.ts', content: 'export const added: number = 1;\n' }] })
+        : prompt.includes('You are the reviewer')
+          ? JSON.stringify({ accepted: true, findings: [] })
+          : '1. add the file the brief asks for';
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve({ choices: [{ message: { content }, finish_reason: 'stop' }] }),
+        text: () => Promise.resolve(content),
+      });
+    };
+
+    await expect(runCapstone({
+      benchmarkRoot: process.cwd(),
+      workDir: work,
+      now: tickingClock(),
+      execution: {
+        mode: 'live',
+        transport: noUsage,
+        routes: { coder: route('capstone-test-coder', 'family-a'), reviewer: route('capstone-test-reviewer', 'family-b') },
+        image: 'capstone-test:no-image',
+        checks: [{ name: 'check-1', command: ['node', '/opt/acceptance/check.mjs'] }],
+        acceptanceCommand: ['node', '/opt/acceptance/run.mjs'],
+        budget: { maxTokens: 100_000, capUsd: 1 },
+        runner: new AlwaysZeroRunner(),
+      },
+      attempts: {
+        begin: (label) => {
+          began.push(label);
+          hooks.begin(label);
+        },
+        end: (label, usage) => hooks.end(label, usage),
+      },
+    })).rejects.toThrow(/unknown provider usage/);
+
+    // The second scenario is never begun: an unknown charge stops the capstone, as it stops a run.
+    expect(began).toHaveLength(1);
+    const ledger = readPassLedger(ledgerPath);
+    expect(ledger).toMatchObject({ runs: 1, unknownUsage: true });
+    expect(ledger).not.toHaveProperty('openAttempts');
   });
 });

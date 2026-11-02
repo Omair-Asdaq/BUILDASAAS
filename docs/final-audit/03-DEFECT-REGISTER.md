@@ -272,11 +272,35 @@ The agent and research model ports now pass a trusted pre-attempt policy check t
 
 ## FA-034 — HIGH: normal live benchmark pass discarded unknown usage
 
-**Confirmed with fake data; normal live-run path partially corrected.** At `e020522`, the pass ledger stored only known reported spend and run count. An offline regression recorded a fake run with unknown provider usage and found no uncertainty in the reloaded ledger; the test exited 1. Consequently a later preflight could treat an incomplete subtotal as complete. No provider call was made.
+**Confirmed with fake data; the ledger now records intent before spend.** At `e020522`, the pass ledger
+stored only known reported spend and run count. An offline regression recorded a fake run with unknown
+provider usage and found no uncertainty in the reloaded ledger; the test exited 1. Consequently a later
+preflight could treat an incomplete subtotal as complete. No provider call was made.
 
-`benchmark/src/pass-budget.ts` now preserves an explicit uncertainty marker. The normal live `run` callback records that marker and stops before the next task when usage is missing or unknown. All four live-command preflights refuse a marked ledger and a nonempty legacy ledger with no marker; existing files are not deleted. Fixture tests cover persistent uncertainty, an invalid marker, legacy data and a runner that stops after one simulated task. See `PROGRESS.md` for verification and Git history for the commit.
+`benchmark/src/pass-budget.ts` first preserved an explicit uncertainty marker, and the normal live `run`
+callback recorded it and stopped before the next task when usage was missing or unknown. All four
+live-command preflights refuse a marked ledger and a nonempty legacy ledger with no marker; existing files
+are not deleted. Fixture tests cover persistent uncertainty, an invalid marker, legacy data and a runner
+that stops after one simulated task. See `PROGRESS.md` for verification and Git history for the commit.
 
-**Residual:** calibration, capstone and learning can still make multiple calls before recording their results and do not reliably carry unknown attempts into their ledger; their unmarked nonempty ledger is refused on a later preflight. A crash, a failure before the callback or a concurrent writer can still lose spend or uncertainty. A missing/deleted file is still treated as a new pass, and a valid marker is not proof of accurate provider billing. No automatic reconciliation or safe clearing procedure has been established. This partial mitigation does not remove FA-024 or authorize live benchmarking.
+**Then (2026-11-01, uncommitted): two-phase accounting on every live path.** The remaining defect was that
+a marker could only be written *after* a flow produced a record: calibration, capstone and `learn` wrote
+the ledger once at the end, `learn`'s drafting calls could not report unknown usage at all (`routeModel`
+returned only `costUsd`), and a crash, a scorer throw or a second writer could leave spend unrecorded while
+the ledger read as complete. The ledger now has an intent phase: `beginPassAttempt` writes a unique id and
+the route **before** the call can reach a model, `finalizePassAttempt` closes it with the measured usage or
+as unknown, an unfinished intent makes `assertKnownPassUsage` refuse like an unknown-usage marker, updates
+are serialized by a lock file and written temp-then-rename, and `benchmark/src/pass-accounting.ts` is the
+single recorder that `run`, `calibrate`, `capstone` and `learn` (draft and validation) speak. Inventory,
+tests, non-vacuity probes and the remaining gaps are in `evidence/accounting-2026-11-01/`.
+
+**Residual:** a missing/deleted ledger file is still treated as a new pass, a valid marker is not proof of
+accurate provider billing, and there is no automatic reconciliation: an unfinished intent has to be settled
+by an operator against the provider's records before another live pass. Gateway cost reservations and
+unknown-attempt holds remain process-local and are lost on restart (FA-024); a custom ledger may omit the
+optional `recordUnknown` hook, and the product's worker/orchestrator paths record only reported usage
+durably. The lock's staleness rule is a heuristic. No live benchmark was run, so nothing here is evidence
+about a real provider's bill, and the live-comparison blocker in `05-EVALUATION.md` stands.
 
 ## FA-035 — MEDIUM: research policy error could be reported as successful grouping
 

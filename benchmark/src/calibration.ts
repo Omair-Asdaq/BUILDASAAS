@@ -6,7 +6,7 @@ import type { Scorer } from './live-executor.js';
 import { loadTasks } from './manifest.js';
 import { renderReport, writeReports } from './reporter.js';
 import type { BenchmarkReport } from './reporter.js';
-import { runSplit } from './runner.js';
+import { runSplit, type RunOptions } from './runner.js';
 import type { RecordedSplit, ResolvedConfiguration, Task, TaskRunRecord } from './types.js';
 
 /**
@@ -78,6 +78,12 @@ export interface CalibrationOptions {
   /** Where `results.json` and `summary.json` are written. */
   outDir: string;
   now: () => string;
+  /**
+   * Two-phase accounting, forwarded to `runSplit` unchanged: the calibration run is a live run, so it
+   * records its intent before the first call like any other.
+   */
+  onAttemptStart?: RunOptions['onAttemptStart'];
+  onAttemptEnd?: RunOptions['onAttemptEnd'];
 }
 
 export interface CalibrationResult {
@@ -144,6 +150,8 @@ export async function runCalibration(options: CalibrationOptions): Promise<Calib
     confirmed: false,
     checksums: null,
     now: options.now,
+    ...(options.onAttemptStart === undefined ? {} : { onAttemptStart: options.onAttemptStart }),
+    ...(options.onAttemptEnd === undefined ? {} : { onAttemptEnd: options.onAttemptEnd }),
   });
 
   const written = writeReports(options.outDir, result.records, result.report);
