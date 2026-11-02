@@ -21,6 +21,7 @@ import type {
   ProviderId,
   RouteKey,
   Transport,
+  UnknownUsageSink,
 } from '@buildasaas/model-gateway';
 import { isEgressAllowed } from '@buildasaas/sandbox';
 import type { DockerRunnerConfig, SandboxRunner } from '@buildasaas/sandbox';
@@ -237,7 +238,9 @@ export function specialistOf(promptVersion: string | undefined): string | null {
 /**
  * A path model that appends each completed call's usage to `sink`. Recording is observability: an
  * append that fails is reported on stderr and never fails the call it describes. A call that fails before
- * the provider answered has no usage to record here; the gateway's own ledger keeps those attempts.
+ * the provider answered has no usage to record here; the gateway's own ledger keeps those attempts,
+ * and the run and stage it names here are what a durable unknown-usage record is attributed to
+ * (`CompletionRequest.runId`/`stage`, FA-024).
  */
 export function usageRecordingModel(
   model: PathModel,
@@ -247,7 +250,11 @@ export function usageRecordingModel(
     // The budget the path asks about is the wrapped model's: recording usage must not hide it.
     ...(model.headroom === undefined ? {} : { headroom: (request) => model.headroom?.(request) }),
     complete: async (request) => {
-      const result = await model.complete(request);
+      const result = await model.complete({
+        ...request,
+        runId: input.runId,
+        stage: input.stage(),
+      });
       const payload: ModelUsagePayload = {
         runId: input.runId,
         stage: input.stage(),
@@ -948,6 +955,7 @@ function gatewayFor(
   providerCaps: ProviderCostBudget | undefined,
   transport: Transport,
   maxTokens: number,
+  unknownUsageSink: UnknownUsageSink | undefined,
 ): ModelGateway {
   return new DefaultModelGateway({
     providers: { [model.provider]: adapterFor(model.provider, model, transport) },
@@ -963,6 +971,8 @@ function gatewayFor(
           ],
         }),
     ...(providerCaps === undefined ? {} : { providerCaps }),
+    // Attached only when the caller has a store. Absent keeps the in-memory behaviour exactly.
+    ...(unknownUsageSink === undefined ? {} : { unknownUsageSink }),
   });
 }
 
@@ -971,6 +981,9 @@ function gatewayFor(
  * at the coder's model answers a **review** call with the coder's model, so the declared-family
  * independence claim describes configuration that the call does not follow (L0 gap; Phase L1). Both
  * gateways share one `providerCaps` so a run's ceilings hold across roles, not per role.
+ *
+ * `unknownUsageSink`, when supplied, is the durable record of every attempt whose usage was never
+ * reported (FA-024). The reservation itself stays process-local either way.
  */
 export function createPathGateways(input: {
   coder: ModelEnv;
@@ -979,12 +992,27 @@ export function createPathGateways(input: {
   providerCaps?: ProviderCostBudget;
   transport?: Transport;
   maxTokens?: number;
+  unknownUsageSink?: UnknownUsageSink;
 }): { coder: ModelGateway; reviewer: ModelGateway } {
   const transport = input.transport ?? defaultTransport;
   const maxTokens = input.maxTokens ?? DEFAULT_AGENT_PATH_MAX_TOKENS;
   return {
-    coder: gatewayFor(input.coder, input.tier, input.providerCaps, transport, maxTokens),
-    reviewer: gatewayFor(input.reviewer, input.tier, input.providerCaps, transport, maxTokens),
+    coder: gatewayFor(
+      input.coder,
+      input.tier,
+      input.providerCaps,
+      transport,
+      maxTokens,
+      input.unknownUsageSink,
+    ),
+    reviewer: gatewayFor(
+      input.reviewer,
+      input.tier,
+      input.providerCaps,
+      transport,
+      maxTokens,
+      input.unknownUsageSink,
+    ),
   };
 }
 
@@ -1048,6 +1076,7 @@ export const DEFAULT_MODEL_REQUEST_TIMEOUT_MS = 180_000;
 export function createWorkerModelGateways(
   env: NodeJS.ProcessEnv,
   maxTokens?: number,
+  options: { unknownUsageSink?: UnknownUsageSink } = {},
 ): WorkerModelGateways {
   const tier: ModelTier = 'L';
   const timeoutMs = readInt(env, 'MODEL_REQUEST_TIMEOUT_MS', DEFAULT_MODEL_REQUEST_TIMEOUT_MS, 1);
@@ -1069,6 +1098,9 @@ export function createWorkerModelGateways(
     tier,
     ...(caps === undefined ? {} : { providerCaps: new ProviderCostCaps(caps) }),
     ...(maxTokens === undefined ? {} : { maxTokens }),
+    ...(options.unknownUsageSink === undefined
+      ? {}
+      : { unknownUsageSink: options.unknownUsageSink }),
     transport: guardedTransport({ timeoutMs }),
   });
   return { ...gateways, reviewerConfigured: reviewerModel !== undefined, tier };

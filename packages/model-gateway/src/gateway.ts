@@ -12,6 +12,8 @@ import { DEFAULT_PRICING, boundingPrice, computeCost, upperBoundCost } from './p
 import type { ModelPrice } from './pricing.js';
 import type { BudgetCheck, ProviderCostBudget } from './budget.js';
 import type { SemanticCache } from './semantic-cache.js';
+import { describeUnknownUsageSinkFailure } from './unknown-usage.js';
+import type { UnknownUsageReason, UnknownUsageSink } from './unknown-usage.js';
 import { routeKey } from './types.js';
 import type {
   ProviderCompletionResponse,
@@ -64,6 +66,13 @@ export interface ModelGatewayConfig {
   semanticCache?: SemanticCache;
   embeddingCache?: EmbeddingCache;
   ledger?: CostLedger;
+  /**
+   * A durable destination for unknown-usage records, **off unless provided**. Absent — every existing
+   * construction — leaves behaviour exactly as it was: the unknown attempt is held in the ledger and
+   * warned about. The sink records the attempt; it does not make the reservation durable, and a sink
+   * failure is a warning that cannot change the call's outcome.
+   */
+  unknownUsageSink?: UnknownUsageSink;
   budget?: BudgetCheck;
   /**
    * A USD ceiling **per route** (`provider|model`, Phase L1). Off unless provided. When set, a route
@@ -130,6 +139,24 @@ function isRetryable(error: unknown): boolean {
     !error.malformed &&
     (error.status === 429 || error.status >= 500)
   );
+}
+
+/**
+ * Why an invoked attempt's usage is unknown, from the error that ended it.
+ *
+ * A caller abort is named first: the provider's behaviour is unknown because nobody was waiting for it
+ * any more, not because it failed. A `malformed` provider error means the provider answered and its
+ * body carried no usable usage. Anything else failed with no answer read, so it may still have been
+ * processed.
+ */
+function unknownReasonOf(error: unknown, request: CompletionRequest): UnknownUsageReason {
+  if (request.signal?.aborted === true) {
+    return 'caller-aborted';
+  }
+  if (error instanceof ProviderError && error.malformed) {
+    return 'usage-not-reported';
+  }
+  return 'attempt-failed';
 }
 
 /** A call's worst-case cost against what its route may still spend. */
@@ -213,6 +240,7 @@ export class DefaultModelGateway implements ModelGateway {
   private readonly semanticCache: SemanticCache | undefined;
   private readonly embeddingCache: EmbeddingCache;
   private readonly ledger: CostLedger;
+  private readonly unknownUsageSink: UnknownUsageSink | undefined;
   private readonly budget: BudgetCheck | undefined;
   private readonly providerCaps: ProviderCostBudget | undefined;
   private readonly pricing: readonly ModelPrice[];
@@ -226,6 +254,8 @@ export class DefaultModelGateway implements ModelGateway {
   private embeddingHits = 0;
   /** Ledger/cache writes that failed without changing the provider outcome. */
   private bookkeepingFailures = 0;
+  /** Unknown-usage sink writes that failed without changing the provider outcome. */
+  private unknownUsageSinkFailures = 0;
   private embeddingMisses = 0;
 
   constructor(config: ModelGatewayConfig) {
@@ -235,6 +265,7 @@ export class DefaultModelGateway implements ModelGateway {
     this.semanticCache = config.semanticCache;
     this.embeddingCache = config.embeddingCache ?? new InMemoryEmbeddingCache();
     this.ledger = config.ledger ?? new InMemoryCostLedger();
+    this.unknownUsageSink = config.unknownUsageSink;
     this.budget = config.budget;
     this.providerCaps = config.providerCaps;
     this.pricing = config.pricing ?? DEFAULT_PRICING;
@@ -441,7 +472,14 @@ export class DefaultModelGateway implements ModelGateway {
         } else {
           // No usage is not proof of no spend: the provider may have processed a request whose
           // response was lost. Keep the reservation without presenting it as an actual charge.
-          this.recordUnknownUsage(target, estimate, reservation, failedLatencyMs, request.promptVersion ?? null);
+          await this.recordUnknownUsage(
+            request,
+            target,
+            unknownReasonOf(error, request),
+            estimate,
+            reservation,
+            failedLatencyMs,
+          );
         }
         if (request.signal?.aborted === true) {
           // The caller stopped waiting mid-attempt. What the provider did is unknown, so the
@@ -726,10 +764,14 @@ export class DefaultModelGateway implements ModelGateway {
     let settled = false;
     let providerInvoked = false;
     let text = '';
-    const unfinished = (reported: ProviderUsage | null): void => {
+    const unfinished = async (
+      reported: ProviderUsage | null,
+      reason: UnknownUsageReason,
+    ): Promise<void> => {
       if (settled) {
         return;
       }
+      // Set before any await: a sink that hangs must not let a second exit record the attempt twice.
       settled = true;
       const latencyMs = this.now() - started;
       if (reported === null) {
@@ -739,7 +781,7 @@ export class DefaultModelGateway implements ModelGateway {
             this.providerCaps?.release(routeKey(target.provider, target.model), reservation);
           }
         } else {
-          this.recordUnknownUsage(target, estimate, reservation, latencyMs, request.promptVersion ?? null);
+          await this.recordUnknownUsage(request, target, reason, estimate, reservation, latencyMs);
         }
         return;
       }
@@ -800,11 +842,17 @@ export class DefaultModelGateway implements ModelGateway {
       // The provider closed the stream without its final event: an incomplete answer.
       throw new ProviderError(target.provider, 0, 'stream ended without a final event', null, true);
     } catch (error) {
-      unfinished(error instanceof ProviderError ? error.usage : null);
+      await unfinished(
+        error instanceof ProviderError ? error.usage : null,
+        request.signal?.aborted === true ? 'caller-aborted' : 'stream-terminated',
+      );
       throw error;
     } finally {
       // Reached unsettled only when the caller stopped reading partway.
-      unfinished(null);
+      await unfinished(
+        null,
+        request.signal?.aborted === true ? 'caller-aborted' : 'stream-terminated',
+      );
     }
   }
 
@@ -813,19 +861,67 @@ export class DefaultModelGateway implements ModelGateway {
     return this.bookkeepingFailures;
   }
 
-  private recordUnknownUsage(
+  /**
+   * How many unknown-usage sink writes failed. Non-zero is a warning to read, never a change to a
+   * call's outcome: the attempt is still held and still recorded in the ledger.
+   */
+  unknownUsageSinkFailureCount(): number {
+    return this.unknownUsageSinkFailures;
+  }
+
+  /**
+   * Records one invoked attempt whose usage nobody reported.
+   *
+   * Three things happen in a fixed order, and the order is the guarantee:
+   *   1. the in-memory ledger record (synchronous, cannot fail on I/O) — the record that exists even
+   *      when the sink is absent, fails or hangs;
+   *   2. the optional durable sink, awaited, with its own failure counted and warned, never thrown;
+   *   3. the warning that the attempt's actual cost is unknown and the reservation is still held.
+   *
+   * Nothing here is added to `ledger.record` or reconciled against a cost cap: an estimate is not a
+   * known cost, so the priced ledger does not move and the reservation stays held.
+   */
+  private async recordUnknownUsage(
+    request: CompletionRequest,
     target: RouteTarget,
+    reason: UnknownUsageReason,
     estimatedTokens: number,
     estimatedUsd: number | undefined,
     latencyMs: number,
-    promptVersion: string | null,
-  ): void {
+  ): Promise<void> {
     this.bestEffort('ledger.recordUnknown', () => {
       this.ledger.recordUnknown?.({
         provider: target.provider, model: target.model, estimatedTokens,
-        estimatedUsd: estimatedUsd ?? null, latencyMs, promptVersion,
+        estimatedUsd: estimatedUsd ?? null, latencyMs, promptVersion: request.promptVersion ?? null,
       });
     });
+    const sink = this.unknownUsageSink;
+    if (sink !== undefined) {
+      try {
+        await sink.record({
+          provider: target.provider,
+          model: target.model,
+          route: routeKey(target.provider, target.model),
+          tier: request.tier,
+          reason,
+          estimatedTokens,
+          estimatedUsd: estimatedUsd ?? null,
+          latencyMs,
+          promptVersion: request.promptVersion ?? null,
+          ...(request.runId === undefined ? {} : { runId: request.runId }),
+          ...(request.stage === undefined ? {} : { stage: request.stage }),
+          at: new Date(this.now()).toISOString(),
+        });
+      } catch (error) {
+        // Recorded and reported, not raised: the provider outcome is already decided, and a store that
+        // refused the write must not make the caller believe the call failed differently.
+        this.unknownUsageSinkFailures += 1;
+        console.warn(
+          `model-gateway: unknown-usage sink did not record ${target.provider}/${target.model} ` +
+            `(${reason}): ${describeUnknownUsageSinkFailure(error)} — the in-process record is kept`,
+        );
+      }
+    }
     console.warn(
       `model-gateway: ${target.provider}/${target.model} ended without reported usage; ` +
         'actual cost is unknown and any budget reservation remains held in this process',

@@ -8,6 +8,28 @@ The gateway now retains any configured reservations after an invoked attempt wit
 
 **Residual and tradeoffs:** the holds and unknown-attempt records are in memory and reset on restart. Custom ledgers may not implement the optional unknown-attempt hook; successful fallback exposes the warning in process logs, not a durable run event. The benchmark now preserves attempts in new task records and withholds incomplete aggregates (FA-028), but its pass ledger still ignores unknown attempts. A hold can reduce availability even when a provider charged nothing. Token estimates, provider behavior and configured prices are not hard billing bounds; do not claim the cap guarantees a provider bill. Missing or partial usage in the two adapters is addressed separately (FA-025), with provider-specific accounting still unverified.
 
+**Then (2026-11-01, uncommitted): the unknown attempt is recorded durably; the reservation is still process-local.**
+`DefaultModelGateway` now takes an optional `unknownUsageSink`, and every invoked attempt with unknown
+usage is still written to the in-memory ledger **and then** handed to the sink once, with its provider,
+model, route, tier, reason (`usage-not-reported`, `attempt-failed`, `caller-aborted`,
+`stream-terminated`), the token and cost reservations it holds and, when the caller supplied them, the
+run and stage. A sink failure is counted, warned about with any URL redacted, and changes nothing: not
+the call's outcome, not the in-memory record, and never an estimate into a known cost. The Postgres
+implementation (`packages/memory/src/unknown-usage-store.ts`, migration `0024_model_unknown_usage`) is
+wired into the worker's coder and reviewer gateways (which serve the agent and research paths) and the
+orchestrator's gateway — the two production constructions that own a pool. The benchmark has no pool and
+keeps its own durable pass ledger. Evidence: `evidence/durable-accounting-2026-11-01/`, including four
+non-vacuity probes.
+
+**What is still not durable, and what this does not establish:** the **reservation** — the token hold and
+the per-route cost hold — remains in the gateway's process and is forgotten by a restart; nothing
+re-establishes it, and no code treats a row as headroom. The sink is optional, so a gateway built without
+one behaves exactly as before and a custom `ModelGateway` can ignore the port. The record is not a
+provider invoice: the cost column is a reservation upper bound, and a provider that charged nothing still
+leaves a row. There is no automatic retention and no reconciliation against a provider statement; a
+`model_unknown_usage` row has to be settled by a human reading it. Markers are only as good as the
+caller's attribution: a path that does not name its run leaves `run_id` NULL.
+
 ## FA-023 — HIGH: null provider usage details abort a real model response
 
 **Confirmed and repaired locally.** A clean local clone at `6872983` reached the provider with `inclusionai/ling-3.1-flash-1019:free`, then the plan stage became `unresolved` with `Cannot read properties of null (reading 'reasoning_tokens')`. No usage event was recorded for that response. The exact provider response and billing are unavailable, so do not infer the number of tokens used or a successful model completion. A separate advertised free Laguna model was rejected as unavailable. Both runs and their events are preserved under `evidence/demo-2026-10-31/`.
@@ -307,9 +329,12 @@ tests, non-vacuity probes and the remaining gaps are in `evidence/accounting-202
 **Residual:** a missing/deleted ledger file is still treated as a new pass, a valid marker is not proof of
 accurate provider billing, and there is no automatic reconciliation: an unfinished intent has to be settled
 by an operator against the provider's records before another live pass. Gateway cost reservations and
-unknown-attempt holds remain process-local and are lost on restart (FA-024); a custom ledger may omit the
-optional `recordUnknown` hook, and the product's worker/orchestrator paths record only reported usage
-durably. The lock's staleness rule is a heuristic. No live benchmark was run, so nothing here is evidence
+unknown-attempt **holds** remain process-local and are lost on restart (FA-024); a custom ledger may omit the
+optional `recordUnknown` hook. The product's worker and orchestrator gateways can now record an unknown
+attempt durably through the opt-in `unknownUsageSink` (migration `0024_model_unknown_usage`), so an attempt
+that reported no usage is visible after a restart — but the record is not a hold and not an invoice, the
+benchmark's own pass ledger is a separate artefact, and the gateway's reservations are not re-established at
+boot. The lock's staleness rule is a heuristic. No live benchmark was run, so nothing here is evidence
 about a real provider's bill, and the live-comparison blocker in `05-EVALUATION.md` stands.
 
 ## FA-035 — MEDIUM: research policy error could be reported as successful grouping

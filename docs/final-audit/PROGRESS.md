@@ -1229,3 +1229,90 @@ Next: (1) capture verification completion and skipped suites; (2) reproduce and 
   `canceled`, which needs a stage verdict separating "stopped on request" from "effect unknown"; (3)
   make `listStalledEffects` reflect a caller's scope (or the newest claims) instead of the oldest 1,000
   rows, which is the flake this pass worked around rather than fixed.
+
+## 2026-11-01 — durable unknown-usage accounting: an opt-in sink, a record, not a hold
+
+- Base `e61f78f`, branch `final-audit`, uncommitted working tree; every pre-existing untracked file and
+  evidence directory preserved (no reset, clean, force-push, sibling checkout or database reset).
+  **No commit, push, deployment, publication or paid model call**; `LIVE_MODEL` unset throughout. The
+  inventory of every unknown-usage path and every production gateway construction is
+  `evidence/durable-accounting-2026-11-01/00-inventory.md`.
+- **The problem, exactly.** The gateway held three things for an attempt whose usage nobody reported: a
+  token reservation, a per-route cost reservation, and one `UnknownUsageAttempt` in the
+  `InMemoryCostLedger`. All three were process state, so a restart forgot that the attempt had ever
+  happened (FA-024). Two call sites produce them: `callTarget`'s catch (a failed attempt with no usage, a
+  provider response whose usage could not be read, a caller abort) and `streamTarget`'s unfinished exit (a
+  stream that ended without its final event, a caller that stopped reading).
+- **The design implemented.** `DefaultModelGateway` takes an optional `unknownUsageSink`. When it is
+  configured, an invoked attempt with unknown usage is written **in memory first** (unchanged), then
+  handed to the sink **once**, then warned about as before. The record carries provider, model, route,
+  tier, reason (`usage-not-reported` / `attempt-failed` / `caller-aborted` / `stream-terminated`), the
+  token reservation, the cost reservation (`null` unless a per-route cap exists), latency, prompt version
+  and — via the new optional `CompletionRequest.runId`/`stage`, set by the agent path's
+  `usageRecordingModel` and the research path's model port — the run and stage. A sink failure is counted
+  (`unknownUsageSinkFailureCount`), warned about with any URL redacted, and changes nothing: not the
+  outcome, not the in-memory record, never an estimate into a known cost. Absent — every pre-existing
+  construction — behaviour is byte-for-byte what it was.
+- **The store and the wiring.** `packages/memory/src/unknown-usage-store.ts` (structural, no `pg` in the
+  gateway) with migration `0024_model_unknown_usage`: `record` and a paged newest-first `list` (limit
+  capped at 1000, validated), indexed by `(at, id)` and `(run_id, at)`, with the tier and reason unions
+  asserted in the schema. It is wired into the two production constructions that own a pool: the worker's
+  coder/reviewer gateways (`createWorkerModelGateways` → `createPathGateways`), which serve both the agent
+  and research paths, and the orchestrator's `buildGateway`. The benchmark has no pool and keeps its own
+  durable pass ledger, so no sink was invented there.
+- **Tests, all fakes/Postgres** (`packages/model-gateway/src/unknown-usage-sink.test.ts`,
+  `packages/memory/src/unknown-usage.integration.test.ts`, `apps/worker/src/unknown-usage.integration.test.ts`,
+  `apps/worker/src/unknown-usage-wiring.test.ts`, plus one case in `apps/orchestrator/src/gateway.test.ts`):
+  one record per unknown path with the right reason and route; a caller abort and a stream the caller
+  stopped reading each recorded once; no record when the provider was never invoked; a throwing or
+  rejecting sink changes neither the outcome nor the in-memory record and leaves the priced ledger and the
+  route cap untouched; a sink that cannot write (a closed pool) is warned about and the call is
+  unchanged; the reservation is reported as an estimate and charged nowhere; **a second pool and a second
+  store read the row back while a fresh gateway has its full cap again** (restart simulation); one row per
+  attempt across a retry, none for a reported call; a reason outside the union is refused by the database.
+- **The new tests are not vacuous.** Four probes, each applied, run and reverted (logs 07-10): sink call
+  disabled → 9 failed / 1 passed; sink failure re-thrown → 2 failed / 8 passed; in-memory record written
+  only when no sink is configured → 4 failed / 6 passed; `list` ignoring its `runId` filter → 1 failed / 3
+  passed.
+- Windows 11 / Node 24.15.0 / pnpm 12.6.0, `NODE_ENV=test`, `NODE_OPTIONS=--max-old-space-size=768`,
+  `--maxWorkers=1 --minWorkers=1`. `packages/model-gateway` **8 files, 148 passed**; `packages/memory`
+  **29 files, 174 passed**; `apps/worker` **31 files, 260 passed**; `apps/orchestrator` **12 files, 43
+  passed**; `packages/runtime` **233 passed / 3 skipped** (the pre-existing Docker-gated sandbox checks);
+  `packages/research` **60 passed**. Turbo typecheck over the six affected packages exit 0; targeted
+  ESLint exit 0.
+- **The service-backed suites were re-run on both databases.** A fresh `audit_durable` database was
+  created in the reused `buildasaas-final-audit-pg` container for the first pass. The container's
+  default `audit` database is separately drifted — its `run` table lacks `dispatch_queue`,
+  `dispatch_attempted_at` and `dispatch_fingerprint` while `schema_migrations` records `0018` — and
+  an initial run there produced **20 failed / 154 passed**. That is not the repository's isolated
+  database: `audit_recovery_20261031_v2` has the `0018` columns, was at `0023`, and after the new test
+  applied `0024` all four suites pass there too (model-gateway 148, memory 174, worker 260,
+  orchestrator 43). Neither database was reset; log 11 records the default-`audit` failure.
+- Files changed, all uncommitted: `packages/model-gateway/src/unknown-usage.ts` (new: reason, record, sink,
+  sink-failure describer), `src/gateway.ts` (option, ordered record → sink → warn, failure counter,
+  reasons per exit path), `src/types.ts` (`runId`/`stage` attribution), `src/index.ts` (export),
+  `src/unknown-usage-sink.test.ts` (new); `packages/memory/src/unknown-usage-store.ts` (new),
+  `src/migrations.ts` (`0024_model_unknown_usage`), `src/index.ts` (export),
+  `src/unknown-usage.integration.test.ts` (new); `apps/worker/src/agent-path.ts` (sink option through
+  `createPathGateways`/`createWorkerModelGateways`, run/stage attribution),
+  `src/main.ts` (sink over the pool), `src/research-path.ts` (attribution),
+  `src/unknown-usage.integration.test.ts` and `src/unknown-usage-wiring.test.ts` (new);
+  `apps/orchestrator/src/gateway.ts` (option), `src/main.ts` (sink over the pool), `src/gateway.test.ts`
+  (one case); `packages/runtime/src/agent-path.ts` and `packages/research/src/model-extractor.ts` (the
+  optional attribution fields); `docs/DATA-MODEL.md` (the new table),
+  `docs/final-audit/03-DEFECT-REGISTER.md` (FA-024, FA-034), `08-FINAL-READINESS.md` (gap 7 and the verdict
+  paragraph), this entry, and the evidence directory.
+- What this does **not** establish (`evidence/durable-accounting-2026-11-01/12-closed-vs-gaps.md`): the
+  **reservation** — the token hold and the per-route cost hold — is still process-local and a restart still
+  forgets it; a row is a record, not headroom, and nothing re-establishes one. The record is not a provider
+  invoice and nothing reconciles it: `estimated_usd` is a reservation upper bound, a provider that charged
+  nothing still leaves a row, and settling a row is a human reading it against a provider statement. There
+  is no automatic retention. The sink is optional, so a gateway built without one behaves as before and a
+  custom gateway can ignore the port; only the two pool-owning production constructions were wired. A path
+  that does not name its run leaves `run_id` NULL. No live model was called, so nothing here is evidence
+  about a real provider's bill.
+- Next three actions: (1) give an operator a read of `model_unknown_usage` — a console/API view with the
+  run's own rows — and a documented way to settle one against a provider statement; (2) decide whether a
+  reservation should be *durable* (an attempt-intent hold with a recovery rule for a killed process), which
+  is a different seam from this record and was deliberately not smuggled in; (3) repeat the documented
+  live-model rehearsal on this tree once a spend approval exists.

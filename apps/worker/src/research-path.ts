@@ -286,6 +286,10 @@ export function createResearchHandlers(
         // clustering call in flight. The pipeline never sets this itself: one injection here covers
         // every call it makes through this port.
         ...(context.signal === undefined ? {} : { signal: context.signal }),
+        // Names the run and stage on a durable unknown-usage record, so an attempt the provider never
+        // reported is attributable after a restart (FA-024). Never sent to the provider.
+        runId: context.runId,
+        stage: context.stageKey,
       });
     },
   });

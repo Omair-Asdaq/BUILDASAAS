@@ -21,6 +21,7 @@ import {
   PostgresKnowledgeStore,
   PostgresProvenanceStore,
   PostgresRunStore,
+  PostgresUnknownUsageStore,
   createPool,
   loadDatabaseUrl,
   runMigrations,
@@ -202,10 +203,14 @@ export async function bootstrapWorker(
     // registry the worker loads through WORKER_HANDLERS, so the path is reachable from a running worker.
     // A duplicate key is a coin toss about which handler ran, so it is refused the same way.
     // One set of model gateways for every subsystem that calls a model, so MODEL_COST_CAP_USD is one
-    // ceiling per route for the whole worker rather than one per subsystem.
+    // ceiling per route for the whole worker rather than one per subsystem. The unknown-usage sink is
+    // attached here because this process owns a pool: an attempt whose usage was never reported is
+    // recorded durably instead of only warned about (FA-024). The reservation stays process-local.
     const gateways =
       agentPathConfig !== undefined || researchConfig !== undefined
-        ? createWorkerModelGateways(env, agentPathConfig?.maxTokens)
+        ? createWorkerModelGateways(env, agentPathConfig?.maxTokens, {
+            unknownUsageSink: new PostgresUnknownUsageStore(pool),
+          })
         : undefined;
     const agentPath = buildAgentPathWiring(
       agentPathConfig,

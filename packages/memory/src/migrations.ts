@@ -830,4 +830,50 @@ CREATE TRIGGER stage_effect_resolution_no_rewrite
   FOR EACH ROW EXECUTE FUNCTION stage_effect_resolution_append_only();
 `,
   },
+  {
+    id: '0024_model_unknown_usage',
+    sql: `
+-- Every invoked provider attempt whose usage nobody reported (FA-024).
+--
+-- The gateway holds such an attempt's token and cost reservations and its unknown-attempt record in
+-- memory, so a process restart forgets them. This table is the **record** of the attempt, written
+-- through the optional sink: what was called, why its usage is unknown, the reservation that was taken
+-- and, when the caller supplied it, which run and stage the call belonged to.
+--
+-- It is deliberately NOT a hold. The reservation itself stays process-local and is not re-established
+-- at boot; a row here says "this attempt happened and its cost is unknown", never "this much money is
+-- reserved". Every number in it is an estimate or a reservation upper bound: estimated_usd is NULL
+-- unless a per-route cost cap was configured, and a row is never added to the priced ledger or to a
+-- cost cap, because an estimate is not a provider invoice.
+--
+-- The reason union is asserted in the schema rather than trusted from an application cast: a value
+-- outside it would otherwise persist and be read back as something the gateway can never produce.
+CREATE TABLE IF NOT EXISTS model_unknown_usage (
+  id               bigserial PRIMARY KEY,
+  provider         text NOT NULL,
+  model            text NOT NULL,
+  -- provider|model: the accounting identity, so a read can group by route without concatenating.
+  route            text NOT NULL,
+  tier             text NOT NULL CHECK (tier IN ('L','M','S')),
+  reason           text NOT NULL CHECK (reason IN ('usage-not-reported','attempt-failed','caller-aborted','stream-terminated')),
+  estimated_tokens integer NOT NULL CHECK (estimated_tokens >= 0),
+  estimated_usd    numeric(12,6) CHECK (estimated_usd IS NULL OR estimated_usd >= 0),
+  latency_ms       integer NOT NULL CHECK (latency_ms >= 0),
+  prompt_version   text,
+  run_id           text,
+  stage            text,
+  at               timestamptz NOT NULL DEFAULT now()
+);
+
+-- The operator's read is newest-first and paged, so it is an index order, not a scan.
+CREATE INDEX IF NOT EXISTS model_unknown_usage_at ON model_unknown_usage (at DESC, id DESC);
+
+-- "What is unaccounted for in this run", the question the run attribution exists to answer.
+CREATE INDEX IF NOT EXISTS model_unknown_usage_run
+  ON model_unknown_usage (run_id, at DESC) WHERE run_id IS NOT NULL;
+
+-- No retention rule and no automatic prune: rows are append-only in code (the store has record and
+-- list, nothing else), and how long an unaccounted attempt must be kept is an operator's decision.
+`,
+  },
 ];

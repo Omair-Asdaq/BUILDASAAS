@@ -31,6 +31,14 @@ export interface CompletionRequest {
   promptVersion?: string;
   /** Isolation scope for cache hits; a hit may never cross scopes. Defaults to `'global'`. */
   cacheScope?: string;
+  /**
+   * Attribution for the durable unknown-usage record (`UnknownUsageSink`), when the caller knows which
+   * run and stage it is calling for. Never sent to a provider and never part of a cache key: it names
+   * who asked, not what was asked, so it cannot change a hit.
+   */
+  runId?: string;
+  /** See `runId`: the stage the call belongs to, when the caller has one. */
+  stage?: string;
   /** Explicit opt-in for the semantic cache; the default is off. */
   semanticEligible?: boolean;
   /** Trusted caller's pre-effect check, run before every provider attempt; never sent to the provider. */

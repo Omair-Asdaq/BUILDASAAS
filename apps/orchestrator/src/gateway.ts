@@ -8,7 +8,13 @@ import {
   OpenAiAdapter,
   defaultTransport,
 } from '@buildasaas/model-gateway';
-import type { BudgetCheck, ModelGateway, ProviderAdapter, Transport } from '@buildasaas/model-gateway';
+import type {
+  BudgetCheck,
+  ModelGateway,
+  ProviderAdapter,
+  Transport,
+  UnknownUsageSink,
+} from '@buildasaas/model-gateway';
 
 import type { ModelConfig } from './config.js';
 
@@ -22,6 +28,11 @@ export interface GatewayOptions {
   semantic?: boolean;
   semanticThreshold?: number;
   pricePerMillion?: { input: number; output: number };
+  /**
+   * Durable unknown-usage record, when a store is available. Off unless provided: the caller decides,
+   * because a gateway built without a database must keep working exactly as before.
+   */
+  unknownUsageSink?: UnknownUsageSink;
 }
 
 /**
@@ -66,6 +77,9 @@ export function buildGateway(config: ModelConfig, options: GatewayOptions = {}):
     }),
     embeddingCache: new InMemoryEmbeddingCache(),
     ledger: new InMemoryCostLedger(),
+    ...(options.unknownUsageSink === undefined
+      ? {}
+      : { unknownUsageSink: options.unknownUsageSink }),
     ...(options.budget === undefined ? {} : { budget: options.budget }),
     ...semantic,
     pricing: [

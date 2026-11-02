@@ -17,6 +17,12 @@ export interface ExtractionModel {
      * research pipeline itself never sets it — the worker's port injects the stage's signal.
      */
     signal?: AbortSignal;
+    /**
+     * Optional attribution for a durable unknown-usage record: the run and stage this call belongs to.
+     * Never sent to a provider. The research pipeline does not set it — the worker's port does.
+     */
+    runId?: string;
+    stage?: string;
   }): Promise<{ text: string; finishReason?: string | null }>;
 }
 

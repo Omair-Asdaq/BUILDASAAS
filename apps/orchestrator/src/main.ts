@@ -7,6 +7,7 @@ import {
   PostgresEventLog,
   PostgresKillSwitchStore,
   PostgresRunStore,
+  PostgresUnknownUsageStore,
   createPool,
   loadDatabaseUrl,
   runMigrations,
@@ -82,7 +83,11 @@ export async function bootstrapOrchestrator(
   // here deliberately: a missing or malformed MODEL_* then fails the boot rather than the first run,
   // and the same configuration is what the run path will use. (Requiring MODEL_* from the producer is
   // therefore intentional; a producer-only deployment still supplies it.)
-  const gateway = buildGateway(modelConfig);
+  // The unknown-usage sink is attached because this process owns a pool: an attempt whose usage was
+  // never reported is recorded durably rather than only warned about (FA-024).
+  const gateway = buildGateway(modelConfig, {
+    unknownUsageSink: new PostgresUnknownUsageStore(pool),
+  });
   const engine = new BullMqEngine<RunRequest>(redisUrl, queueName, queueConfig, {
     // Report what happened to the *run*, not to the job. A job marked 'completed' says nothing about
     // whether the run succeeded, which made every failed run read as succeeded (R60).

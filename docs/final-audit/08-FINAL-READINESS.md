@@ -121,18 +121,27 @@ The at-most-once contract is recorded; the remaining items are why the verdict i
    per-attempt model callback, the acceptance per-case callback and the research request guard are optional
    hooks, so a deployment that injects its own implementation gets the decisions only at the seams that
    implementation consults. General policy isolation must not be claimed.
-7. **Benchmark pass accounting is now two-phase; gateway reservations are still process-local.** All four
-   live benchmark entry points (`run`, `calibrate`, `capstone`, `learn`) now record a durable attempt intent
-   in the pass ledger *before* a model can be called and finalize it as complete, incomplete or unknown
-   after, with serialized atomic writes; an intent left by a crash refuses the next live preflight, and a
-   corrupt ledger is still refused rather than reset (`evidence/accounting-2026-11-01/`, FA-034). What is
-   still not durable: the gateway holds a provider attempt's reservation and its unknown-attempt record in
-   memory, so a restart forgets them (FA-024), and the product's worker and orchestrator paths have no pass
-   ledger — they record reported `model.usage` events only, with an unknown attempt surviving as a warning.
-   No durable hold hook was added: it would have to write on every provider attempt from inside
-   `DefaultModelGateway`, with no store, no bound on the writes and no recovery rule for holds left by a
-   killed process. Recovery of an unfinished pass intent is manual. The preflight ceiling is an estimate,
-   not a provider-billing limit.
+7. **An unknown provider attempt is now recorded durably; the reservation is still process-local.** All four
+   live benchmark entry points (`run`, `calibrate`, `capstone`, `learn`) record a durable attempt intent in
+   the pass ledger *before* a model can be called and finalize it as complete, incomplete or unknown after,
+   with serialized atomic writes; an intent left by a crash refuses the next live preflight, and a corrupt
+   ledger is still refused rather than reset (`evidence/accounting-2026-11-01/`, FA-034). The gateway's
+   unknown-attempt record is now durable too, through an **opt-in** sink: `DefaultModelGateway` takes an
+   optional `unknownUsageSink`, called once per invoked attempt with unknown usage — after the in-memory
+   record, never instead of it — with the provider, model, route, tier, reason, the reservation it holds and
+   (when the caller knows them) the run and stage. A sink failure is counted and warned with any URL
+   redacted; it cannot change a call's outcome, cannot hide the in-memory record and never turns an estimate
+   into a known cost. The Postgres implementation is `packages/memory/src/unknown-usage-store.ts`
+   (migration `0024_model_unknown_usage`, paged reads indexed by `at` and `(run_id, at)`) and is wired into
+   the two production constructions that own a pool — the worker's coder/reviewer gateways, which serve the
+   agent **and** research paths, and the orchestrator's gateway; the benchmark has no pool and keeps its own
+   pass ledger (`evidence/durable-accounting-2026-11-01/`, FA-024). **What is still not durable: the
+   reservation itself.** The token hold and the per-route cost hold live in the process, are forgotten by a
+   restart, and nothing re-establishes them — the row says "this attempt happened and its cost is unknown",
+   never "this much money is reserved", and it is not a provider invoice. Reading the rows is manual: no
+   automatic retention, no reconciliation against a provider statement, and a path that does not name its run
+   leaves `run_id` NULL. Recovery of an unfinished pass intent is manual. The preflight ceiling is an
+   estimate, not a provider-billing limit.
 8. **The single-command full-tree gate cannot run on this host.** 7.7 GB RAM with ~0.6 GB free: a
    `turbo run test --force --concurrency=1` OOMs a Vitest worker after the benchmark. The matrix above is
    per package plus the benchmark package, and it was run that way deliberately. One Docker-gated suite
@@ -162,10 +171,10 @@ The at-most-once contract is recorded; the remaining items are why the verdict i
 
 A resolution path that can safely re-arm an effect after an operator *establishes* its outcome, an
 operator control for the cancellation path that now reaches an in-flight call (the route is API-only),
-the named policy-binding
-gaps and authenticated project ownership (FA-013), durable gateway accounting for process-local holds
-and unknown attempts (FA-024), a fence strictly stronger than the epoch attestation (an old build
-cannot bypass that one; a deliberate writer still can), an approved live A/B/C comparison, a gate that
-runs in one command on a host with enough memory, and a **production** deployment path: the local
-compose rehearsal is done, but a soak, a rollout against a real queue and a deployment to a provider or
-registry are not, and the rollback it rehearsed is a redeploy rather than a traffic switch.
+the named policy-binding gaps and authenticated project ownership (FA-013), a durable *hold* for the
+gateway reservations that are still process-local (the unknown attempts themselves are now recorded —
+FA-024), a fence strictly stronger than the epoch attestation (an old build cannot bypass that one; a
+deliberate writer still can), an approved live A/B/C comparison, a gate that runs in one command on a
+host with enough memory, and a **production** deployment path: the local compose rehearsal is done, but
+a soak, a rollout against a real queue and a deployment to a provider or registry are not, and the
+rollback it rehearsed is a redeploy rather than a traffic switch.

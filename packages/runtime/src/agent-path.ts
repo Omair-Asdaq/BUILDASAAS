@@ -84,6 +84,13 @@ export interface PathCompletionRequest {
    * leaves the call on the gateway's own per-request timeout.
    */
   signal?: AbortSignal;
+  /**
+   * Attribution for a durable unknown-usage record (`UnknownUsageSink`), when the path knows which run
+   * and stage it is calling for. Never sent to a provider and never part of a cache key.
+   */
+  runId?: string;
+  /** See `runId`: the stage the call belongs to. */
+  stage?: string;
 }
 
 export interface PathCompletion {

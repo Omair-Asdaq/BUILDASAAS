@@ -249,6 +249,34 @@ may still be attached to the queue:
 | cost | numeric(12,6) | |
 | prompt_hash | text | cache key |
 
+### model_unknown_usage
+
+Migration `0024_model_unknown_usage`. One row per **invoked provider attempt whose usage nobody
+reported**, written through the gateway's optional `unknownUsageSink`; the Postgres implementation is
+`packages/memory/src/unknown-usage-store.ts`.
+
+| column | type | notes |
+|---|---|---|
+| id | bigserial pk | |
+| provider | text | anthropic/openai/google/local |
+| model | text | |
+| route | text | route key (`provider\|model`), so a read can group by route |
+| tier | text | L/M/S, asserted in the schema |
+| reason | text | `usage-not-reported` / `attempt-failed` / `caller-aborted` / `stream-terminated`, asserted in the schema |
+| estimated_tokens | integer | the token reservation taken before the call — an estimate |
+| estimated_usd | numeric(12,6) nullable | the cost reservation; NULL when no per-route cost cap was configured |
+| latency_ms | integer | |
+| prompt_version | text | |
+| run_id | text | nullable: the run the caller attributed the call to |
+| stage | text | nullable |
+| at | timestamptz | when the gateway observed the attempt end |
+
+It is a **record, not a hold** (FA-024). The gateway's token and cost reservations stay in its process
+and a restart forgets them; this row is what survives. Every number in it is an estimate or a
+reservation upper bound, and no row is added to the priced ledger or reconciled against a cost cap.
+Reads are paged (`list`, newest first, `limit` capped) and indexed by `at` and by `(run_id, at)`.
+There is no automatic retention: how long an unaccounted attempt is kept is an operator's decision.
+
 ## 3. Knowledge
 
 ### source

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { BudgetCheck, HttpResponse, Transport } from '@buildasaas/model-gateway';
+import type { BudgetCheck, HttpResponse, Transport, UnknownUsageRecord } from '@buildasaas/model-gateway';
 
 import { buildGateway, loadModelConfig } from './index.js';
 import type { ModelConfig } from './index.js';
@@ -92,5 +92,47 @@ describe('buildGateway', () => {
     const near = await gateway.complete({ ...base, prompt: 'a slightly different prompt' });
 
     expect(near.cacheKind).toBe('none');
+  });
+
+  it('forwards unknown usage to the sink when one is supplied, and to nothing when it is not', async () => {
+    // A provider error with no reported usage: the attempt was invoked, so its cost is unknown rather
+    // than zero. A 400 is not retried, so this is exactly one attempt.
+    const transport: Transport = () =>
+      Promise.resolve({
+        ok: false,
+        status: 400,
+        json: () => Promise.resolve({}),
+        text: () => Promise.resolve('{"error":"fixture refused"}'),
+      });
+    const records: UnknownUsageRecord[] = [];
+    const gateway = buildGateway(config, {
+      transport,
+      unknownUsageSink: {
+        record: (attempt) => {
+          records.push(attempt);
+        },
+      },
+    });
+
+    await expect(gateway.complete({ tier: 'M', prompt: 'p1', maxTokens: 8 })).rejects.toThrow(
+      /all providers failed/,
+    );
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      provider: 'openai',
+      model: 'test-model',
+      tier: 'M',
+      reason: 'attempt-failed',
+      // `buildGateway` configures no cost cap, so there is no cost reservation to report.
+      estimatedUsd: null,
+    });
+
+    // The default — no sink — keeps the old behaviour: the call still fails, and nothing is asked of
+    // a store that does not exist.
+    const plain = buildGateway(config, { transport });
+    await expect(plain.complete({ tier: 'M', prompt: 'p2', maxTokens: 8 })).rejects.toThrow(
+      /all providers failed/,
+    );
+    expect(records).toHaveLength(1);
   });
 });
