@@ -292,3 +292,18 @@ The `docker-compose` provider has its own unit suite (with a fake command runner
 image, health with and without a behavioural check, and every deferred path) and a Docker-gated
 integration suite (`docker-compose.integration.test.ts`) that deploys two real releases, verifies one by
 identity/health/behaviour, observes `other-release` for the other, and re-applies a previous image.
+
+That suite exercises the **provider**, not the subsystem. `scripts/rehearse-deployment-compose.mjs`
+drives `DeploymentService` over the same provider and records the whole path — deploy by digest,
+verify, roll back with `rollbackOf`, and three non-success directions — against a disposable Compose
+project, the real Postgres store and the real event chain (`docs/final-audit/evidence/deployment-rehearsal-2026-11-01/`).
+It is a local Compose rehearsal and is not CI coverage.
+
+**Caveat on the gated suite's teardown.** `docker-compose.integration.test.ts` passes and then fails to
+remove the stack it created: its `afterAll` runs `docker compose down` **without** `RELEASE_IMAGE`, and
+the fixture declares `image: ${RELEASE_IMAGE}`, so Compose refuses the project
+(`service "web" has neither an image nor a build context specified`) — with `stdio` ignored and the exit
+code discarded. Each run leaves one `buildasaas-dep-<epoch>` container and its network behind. Pass the
+image to the teardown (`{ ...process.env, RELEASE_IMAGE: IMAGE_A }`) and assert `down`'s exit code; until
+then, remove the leftovers by project label (`docker ps -aq --filter label=com.docker.compose.project=…`).
+Evidence and the reproduction: `docs/final-audit/evidence/deployment-rehearsal-2026-11-01/06-gated-suite-teardown.txt`.

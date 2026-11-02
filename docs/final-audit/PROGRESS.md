@@ -883,3 +883,63 @@ Next: (1) capture verification completion and skipped suites; (2) reproduce and 
   the run record's field is on the wire contract for the UI; (3) decide whether an agent-path cancel
   should be able to close the run `canceled` — it needs a stage verdict that separates "stopped on
   request" from "effect unknown", which the current `StageStatus` union does not have.
+
+## 2026-11-01 — deployment/rollback rehearsal against the local compose provider
+
+- Base `b1e7ab0`, branch `final-audit`, uncommitted working tree; every pre-existing untracked file
+  preserved (no reset, clean, force-push or sibling checkout). **No commit, push, deployment to a real
+  environment or publication**, and no model provider was called and nothing was spent. This closes
+  readiness gap 9 *to the extent it was actually exercised*: a local Compose rehearsal, not a production
+  soak, rollout or provider deployment. Evidence: `evidence/deployment-rehearsal-2026-11-01/`.
+- **What was rehearsed, against real Docker.** `scripts/rehearse-deployment-compose.mjs` drives
+  `DeploymentService` — not just the provider — over `DockerComposeProvider`, `PostgresDeploymentStore`
+  and `PostgresEventLog`, on a disposable Compose project and an isolated database
+  (`audit_deployment_20261101`, migrated to `0022_run_cancel`). **55 assertions, 55 passed, exit 0.**
+  - **A:** release A (`alpine:3`, digest `be2656061b53…`) `succeeded` — `requested → preparing →
+    deploying → verifying → succeeded`, identity/health/behaviour `passed`, and `docker inspect` showed
+    the container running exactly the requested digest (`Config.Image` `alpine:3`, `.Image`
+    `be2656061…`), so identity is read from the environment rather than echoed from the request.
+  - **B:** release B (`redis:7`, digest `b6b6e3dc0c09…`) `succeeded`, then a rollback to A's digest
+    recorded **`rolled_back`** (not `succeeded`), `mechanism=redeploy-artifact` (the provider's declared
+    capability, and `provider.calls.rollback` stayed 0 — the redeploy path was the one taken),
+    `rollbackOf` naming B's deployment, the previous digest observed running again in a **new** container
+    (`396d21bd…` → `1b602d63…`), i.e. a redeploy and not a switch.
+  - **C, three non-success directions, each recorded honestly.** C1 a release declaring digest `c…c`
+    while `redis:7` really runs: `failed` with `identity=failed, health=passed, behaviour=passed` — the
+    digest check refused it, not the behavioural one. C2 an actor authorized only for `development`:
+    `rejected`, the environment byte-identical before and after, the provider never called (`deploy=0
+    rollback=0`), and no `deployment.deploying` in the chain. C3 a provider declaring `rollback: 'none'`
+    (simulated, and labelled so): `rejected` by preflight on `provider.rollback`, no effect attempted.
+    C1b rolled the failed deployment back to the known-good digest (`rolled_back`, `redeploy-artifact`).
+  - **The record and the chain.** Six `deployment` rows: 2 `succeeded`, 2 `rolled_back` (both carrying
+    `mechanism` and the id they reverted), 1 `failed`, 1 `rejected`. 36 events, every transition
+    present, `PostgresEventLog.verify()` → `{valid: true, brokenAtSeq: null}`.
+- **The gated suite, with the gate open.** `DEPLOYMENT_DOCKER=1 … vitest run src/docker-compose.integration.test.ts`
+  → **3 passed, 0 skipped**; the whole package with both gates open → **8 files, 107 passed, 0 skipped**.
+  No deployment coverage is hiding behind a gate.
+- **Two things the rehearsal found.** (1) `DeploymentService.approvalFor` consults the approval store only
+  when the request names a `runId`: the first attempt omitted it and every deploy sat at `blocked`, which
+  is the documented fail-closed direction — the rehearsal was wrong, not the service, and the chain
+  recorded `deployment.requested → deployment.blocked` with nothing attempted. (2)
+  `docker-compose.integration.test.ts` passes and then **cannot tear down**: its `afterAll` runs
+  `docker compose down` without `RELEASE_IMAGE`, so Compose rejects the project and the failure is
+  swallowed (`stdio: 'ignore'`, exit code discarded) — one leaked container and network per run, which is
+  where the pre-existing `buildasaas-dep-*` remnants on this daemon came from. Recorded, not repaired
+  (outside this plan's scope), with the one-argument fix and a by-label cleanup in
+  `docs/DEPLOYMENT.md` §9 and `evidence/deployment-rehearsal-2026-11-01/06-gated-suite-teardown.txt`. This
+  rehearsal's own leftovers were removed; the daemon is back to the 15 containers it started with.
+- **What it does not establish**, stated in the evidence rather than implied: no production, provider or
+  registry deployment; no traffic switch (a rollback is a redeploy, so the service is down between the
+  two containers); no run-driven deployment through `createDeploymentHandler`; no reconciliation sweep
+  against real Docker; no provider failure mode (refusal/timeout/lost-ack) against a real-but-broken
+  daemon; no concurrent, repeated or soaked cycle; and the two releases were `alpine:3` and `redis:7`,
+  not an artifact built from this repository. The rehearsal is a script, so CI does not get this coverage.
+- **Docs updated**: `08-FINAL-READINESS.md` gap 9 (rewritten: local rehearsal done, what remains named)
+  and the "what would move" paragraph, plus a new proven-claim row; `docs/DEPLOYMENT.md` §9 (subsystem
+  rehearsal and the teardown caveat). Gates: `git diff --check`, `node scripts/verify-docs.mjs`,
+  `corepack pnpm lint` — see the evidence directory's `08-final-gates.md`.
+- Next three actions: (1) fix the gated suite's teardown and assert `down`'s exit code, so a green run
+  leaves nothing behind; (2) drive one deployment through the run-facing path (`createDeploymentHandler`
+  + a real queue) so the state→`StageOutcome` mapping is exercised against Docker and not only unit
+  tests; (3) either promote the rehearsal into a gated integration test that CI runs, or accept it as a
+  manual check — the current state is coverage that exists only when someone runs it.

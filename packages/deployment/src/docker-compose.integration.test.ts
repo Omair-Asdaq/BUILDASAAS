@@ -62,8 +62,8 @@ function requestFor(releaseIdentity: ReleaseIdentity): DeployRequest {
   };
 }
 
-function docker(args: string[]): void {
-  spawnSync('docker', args, { stdio: 'ignore' });
+function docker(args: string[], env: NodeJS.ProcessEnv = process.env): number {
+  return spawnSync('docker', args, { stdio: 'ignore', env }).status ?? 1;
 }
 
 describe.skipIf(!enabled)('docker compose provider <-> docker', () => {
@@ -99,16 +99,35 @@ describe.skipIf(!enabled)('docker compose provider <-> docker', () => {
   }, 180_000);
 
   afterAll(() => {
-    docker([
-      'compose',
-      '-f',
-      join(workdir, 'compose.staging.yml'),
-      '-p',
-      project,
-      'down',
-      '-v',
-      '--remove-orphans',
-    ]);
+    // The compose file declares `image: ${RELEASE_IMAGE}`, so `down` needs the variable too — without
+    // it Compose rejects the project as invalid and the stack is left behind.
+    const env = { ...process.env, RELEASE_IMAGE: IMAGE_A };
+    const down = docker(
+      [
+        'compose',
+        '-f',
+        join(workdir, 'compose.staging.yml'),
+        '-p',
+        project,
+        'down',
+        '-v',
+        '--remove-orphans',
+      ],
+      env,
+    );
+    expect(down).toBe(0);
+    const containers = spawnSync(
+      'docker',
+      ['ps', '-aq', '--filter', `label=com.docker.compose.project=${project}`],
+      { encoding: 'utf8', env },
+    );
+    expect(containers.stdout.trim()).toBe('');
+    const networks = spawnSync(
+      'docker',
+      ['network', 'ls', '-q', '--filter', `label=com.docker.compose.project=${project}`],
+      { encoding: 'utf8', env },
+    );
+    expect(networks.stdout.trim()).toBe('');
     rmSync(workdir, { recursive: true, force: true });
   }, 120_000);
 

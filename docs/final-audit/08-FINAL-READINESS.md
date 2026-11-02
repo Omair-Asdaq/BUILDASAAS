@@ -16,6 +16,13 @@ The FA-049 rollback residual is closed at the database by migration `0021_stage_
 **uncommitted work on top of `2990e7c`**: its commands, counts and the inventory it is based on are in
 `evidence/policy-binding-2026-11-01/`, and no commit, push, deployment or publication was made.
 
+The deployment/rollback rehearsal behind gap 9 is **uncommitted work on top of `b1e7ab0`**: deploy,
+verify, rollback and three non-success directions were executed against the real `docker compose`
+provider with real Docker, the real Postgres store and the real event chain —
+`evidence/deployment-rehearsal-2026-11-01/` (55 assertions, 0 failed). It is a **local compose
+rehearsal**: no production, no provider, no registry and no traffic switch. No commit, push, deployment
+to a real environment or publication was made.
+
 Nothing was pushed, deployed or published. No model provider was called and nothing was spent.
 
 ## What is proven, and by what
@@ -32,6 +39,7 @@ Nothing was pushed, deployed or published. No model provider was called and noth
 | The drain/epoch guard works against PostgreSQL + Redis | `drain.integration.test.ts` 3, including `bootstrapWorker` refusing to boot beside a live consumer and recording `0019_effect_claim_owner` once drained |
 | The committed tree runs as a system | Offline install (`--frozen-lockfile --offline`, 6.5 s), build, then real API → BullMQ → real worker on a fresh database: `serve:smoke` run `succeeded`; a fake-model run `run-fe1fe7a1…` `succeeded` with 6 events, 3 `model.usage`, 1 applied `stage_effect` row with an `owner_token`, event chain valid. Evidence: `evidence/demo-2026-11-01-fake-model/` |
 | The benchmark harness is sound and reproducible | `self-test` → **54 checks**; synthetic A/B/C on the test split (144 runs each) with paired bootstrap and sign test; a re-run of A produced a byte-identical results file. Evidence: `evidence/benchmark-2026-11-01-offline/` |
+| A release is deployed, verified and rolled back against real Docker | `node scripts/rehearse-deployment-compose.mjs` → **55 assertions, 0 failed**: deploy by digest `succeeded` with the running digest confirmed by `docker inspect`, rollback `rolled_back` with `mechanism=redeploy-artifact` and `rollbackOf` naming the reverted deployment, three non-success directions recorded honestly (`failed`, `rejected`, `rejected`), `PostgresEventLog.verify()` valid over 36 events. Gated compose suite with `DEPLOYMENT_DOCKER=1` **3/3**; package with both gates open **107/107, 0 skipped**. Local Compose only. Evidence: `evidence/deployment-rehearsal-2026-11-01/` |
 
 ## Contract and remaining gaps
 
@@ -109,8 +117,25 @@ The at-most-once contract is recorded; the remaining items are why the verdict i
    per package plus the benchmark package, and it was run that way deliberately. One Docker-gated suite
    also timed out once under that pressure (`sandbox timed out and Docker cleanup did not finish`) and
    passed on retry after a stray compose container was removed — recorded as host load, not repaired code.
-9. **Nothing is deployed or live.** No push, deployment, publication or provider call was made. There is no
-   production soak, no rollout rehearsal against a real queue, and no rollback rehearsal.
+9. **Nothing is live.** No push, deployment to a real environment, publication or provider call was made.
+   A deployment and rollback **have** been rehearsed against the local `docker compose` provider with real
+   Docker, the real Postgres store and the real event chain (`evidence/deployment-rehearsal-2026-11-01/`):
+   a release deployed by digest reached `succeeded` with identity/health/behaviour verified and
+   `docker inspect` confirming the running digest; deploying a second release and rolling back produced
+   `rolled_back` with `mechanism=redeploy-artifact`, `rollbackOf` naming the reverted deployment, and the
+   previous digest observed running in a *new* container; and three non-success directions were recorded
+   honestly — a wrong declared digest `failed` (refused by the identity check while behaviour passed), an
+   unauthorized environment `rejected` with the environment untouched and the provider never called, and a
+   rollback the provider declares it cannot perform `rejected` by preflight with no effect attempted. The
+   gated compose suite was run with `DEPLOYMENT_DOCKER=1` (**3 passed, 0 skipped**) and the package with
+   both gates open (**107 passed, 0 skipped**); `PostgresEventLog.verify()` is valid over the 36 events.
+   What that does **not** cover, and what this gap therefore still includes: no production soak, no
+   rollout against a real queue, no provider or registry deployment, no traffic switch (the capability is
+   `redeploy-artifact`, so a rollback is a redeploy and the service is down between the two containers),
+   no run-driven deployment through `createDeploymentHandler`, no reconciliation sweep against real
+   Docker, no provider-failure mode against a broken daemon, and no concurrent or repeated cycle. The two
+   releases were `alpine:3` and `redis:7`, not an artifact built from this repository. The rehearsal is a
+   script, not CI coverage. Details and residual risks: `evidence/deployment-rehearsal-2026-11-01/07-what-it-does-not-do.md`.
 
 ## What would move the verdict
 
@@ -120,4 +145,6 @@ command, rather than the cooperative stage-boundary stop implemented here), the 
 gaps and authenticated project ownership (FA-013), durable gateway accounting for process-local holds
 and unknown attempts (FA-024), a fence strictly stronger than the epoch attestation (an old build
 cannot bypass that one; a deliberate writer still can), an approved live A/B/C comparison, a gate that
-runs in one command on a host with enough memory, and a deployment/rollback rehearsal.
+runs in one command on a host with enough memory, and a **production** deployment path: the local
+compose rehearsal is done, but a soak, a rollout against a real queue and a deployment to a provider or
+registry are not, and the rollback it rehearsed is a redeploy rather than a traffic switch.
