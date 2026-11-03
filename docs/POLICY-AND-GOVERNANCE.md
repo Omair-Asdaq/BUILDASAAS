@@ -79,22 +79,40 @@ Policy is enforced at the boundaries, not left to agents:
 7. **Kill switch** — checked first on every action.
 
 **Stage label ≠ authority.** The action and resource a run request carries are the caller's words, so
-a registered handler may declare the operation it performs (`StageHandler.requiredAuthorization`) and the
-param that names the run's project (`requiredProjectParam`). The executor then refuses a stage that
-disagrees *before* policy, approval, the effect claim and the handler body, so a stage labelled `read`
-cannot reach a handler that fetches the web, calls a model, writes a workspace or deploys. Bound in the
-running worker: `plan`/`code`/`test`/`review` (agent path), `scope`/`collect`/`normalize`/
-`score`/`specify` (research), `package` (release). Not bound, and named as gaps in FA-013: handlers
-loaded through `WORKER_HANDLERS` (binding stays optional so an existing module keeps working), the
-deployment handler (its resource is the caller-supplied target the *service* authorizes from trusted
-state, re-checked immediately before the provider call), and a generic `sandboxHandler` registered without
-an `authorization.resource`. A handler that performs an effect also checks policy *at that effect* —
-model completion, workspace write, sandbox command, egress host, knowledge write — because the stage that
-surrounds it is not the same operation. A refusal raised by one of those internal checks ends the stage;
-an **advisory** one (the agent path's rejected-revision knowledge write) skips the effect and never
-changes the stage's verdict. An internal check that returns `require_approval` fails the stage rather
-than opening the inbox: the supported human gate is the stage boundary, which asks once, with the
-operation named, instead of interrupting a running stage per file or per provider attempt.
+a registered handler declares the operation it performs (`StageHandler.requiredAuthorization`) and the
+param that names the run's project (`requiredProjectParam`). The declaration is either a fixed
+`{ action, resource }` or a **resolver** over the stage context: a deployment's target arrives in its
+params, so no fixed resource could be honest about it. The executor resolves it once per attempt, from
+the same params the body will act on, and refuses a stage that disagrees *before* policy, approval, the
+effect claim and the handler body; a resolver that answers `undefined` — or throws — has not established
+the operation, and that is a refusal, not a pass. A stage labelled `read` therefore cannot reach a
+handler that fetches the web, calls a model, writes a workspace, runs a sandbox command or deploys.
+
+Bound in the running worker: `plan`/`code`/`test`/`review` (agent path), `scope`/`collect`/`normalize`/
+`score`/`specify` (research), `package` (release), the deployment stages, a generic `sandboxHandler`, and
+every handler loaded from `WORKER_HANDLERS`:
+
+- **the deployment handler** declares a resolver that derives `request_deploy`/`request_rollback` on
+  `deployment:<projectId>:<environment>` from the stage's own target params, so a stage labelled `read`,
+  or one naming another project's or another environment's target, is refused before the handler.
+  `DeploymentService` remains the authority for the `deploy`/`rollback` it performs — it asks policy for
+  the concrete operation from trusted state, checks the configured environment authority and a
+  fingerprint-bearing approval, and re-checks all of it immediately before the provider call;
+- **`sandboxHandler` requires `authorization.resource`** in the type and refuses at construction when it
+  is absent or empty, so an unbound sandbox registration is not buildable;
+- **a `WORKER_HANDLERS` module handler must declare** `requiredAuthorization` (a binding or a resolver)
+  **or** `readOnly: true`, and the loader refuses the module at boot — naming the handler and the reason —
+  otherwise. This is a deliberate **fail-closed compatibility break**: a module written before this rule
+  and left unannotated no longer loads. One line per handler fixes it, and "this handler performs no
+  effect" is itself a declaration worth making someone type.
+
+A handler that performs an effect also checks policy *at that effect* — model completion, workspace
+write, sandbox command, egress host, knowledge write — because the stage that surrounds it is not the
+same operation. A refusal raised by one of those internal checks ends the stage; an **advisory** one (the
+agent path's rejected-revision knowledge write) skips the effect and never changes the stage's verdict.
+An internal check that returns `require_approval` fails the stage rather than opening the inbox: the
+supported human gate is the stage boundary, which asks once, with the operation named, instead of
+interrupting a running stage per file or per provider attempt.
 
 **Mesh dispatch is bound to the card.** A stage carrying a `capability` selects no local handler, so its
 authority is the one the resolved agent's **skill declares** (`AgentSkill.authorization`). The executor

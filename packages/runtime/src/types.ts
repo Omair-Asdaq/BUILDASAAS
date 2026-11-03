@@ -110,13 +110,43 @@ export interface StageContext {
   signal?: AbortSignal;
 }
 
+/** The policy action and resource a handler registration binds itself to. */
+export interface StageBinding {
+  action: string;
+  resource: string;
+}
+
+/**
+ * The binding a handler performs **for this attempt**, derived from the stage context the executor is
+ * about to use — the same params the body will receive.
+ *
+ * A handler whose operation depends on its params (a deployment's target, for instance) cannot state
+ * one static resource honestly: a fixed value would either be wrong or refuse a legitimate stage. This
+ * lets the registration compute the exact operation from the params, so a stage label that disagrees
+ * with the work is still refused before policy, approval, the effect claim and the body.
+ *
+ * Returning `undefined` is a **refusal, not a pass**: it says the registration could not establish what
+ * this stage would do, and the executor denies the stage rather than running it on the caller's label.
+ */
+export type StageBindingResolver = (context: StageContext) => StageBinding | undefined;
+
 export interface StageHandler {
   /**
-   * Trusted handler registration can bind its policy decision to the operation it performs. A run
-   * request must match both values; it cannot turn a sensitive handler into a permitted `read` by
-   * supplying different stage metadata. Handlers without this binding retain the legacy behavior.
+   * Trusted handler registration can bind its policy decision to the operation it performs — either a
+   * fixed declaration, or a resolver the executor calls once per attempt with the stage context. A run
+   * request must match the resolved values; it cannot turn a sensitive handler into a permitted `read`
+   * by supplying different stage metadata. A resolver that answers `undefined` refuses the stage.
+   * Handlers without this binding retain the legacy behavior (see `readOnly` for module-loaded ones).
    */
-  requiredAuthorization?: Readonly<{ action: string; resource: string }>;
+  requiredAuthorization?: StageBinding | StageBindingResolver;
+  /**
+   * An explicit assertion that this handler performs **no effect**: no model call, no write, no sandbox
+   * command, no egress, no deployment. It is what a handler loaded from `WORKER_HANDLERS` declares
+   * instead of a binding, and the loader refuses a module handler that declares neither — a module has
+   * to say what it does. The executor enforces nothing for it: `readOnly` is a declaration, not a
+   * proof, so a handler that also supplies `requiredAuthorization` is bound by that.
+   */
+  readOnly?: true;
   /**
    * The stage parameter that names the **run's** project scope (`projectId` for the built-in agent and
    * research paths). Trusted registration declares it so the executor can reject a stage whose supplied

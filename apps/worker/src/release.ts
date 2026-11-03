@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 
-import { ENVIRONMENTS, imageTag } from '@buildasaas/deployment';
+import { ENVIRONMENTS, REQUEST_DEPLOY_ACTION, imageTag, releaseRequestResource } from '@buildasaas/deployment';
 import type { Environment, ImageBuilder, ReleaseIdentity } from '@buildasaas/deployment';
 import { StageOutcome } from '@buildasaas/runtime';
 import type { Authorizer, RunRequest, StageHandler, StageSpec } from '@buildasaas/runtime';
@@ -33,8 +33,14 @@ export const PACKAGE_STAGE_SPEC: StageSpec = {
   retrySafe: true,
 };
 
-/** The action of a release run's stage: a request the deployment subsystem authorizes on its own terms. */
-export const REQUEST_DEPLOY_ACTION = 'request_deploy';
+/**
+ * The action of a release run's stage: a request the deployment subsystem authorizes on its own terms.
+ *
+ * Declared by `@buildasaas/deployment` beside the handler that performs it, and re-exported here so the
+ * worker's producers and the deployment's registration cannot drift: the release run below and the
+ * handler's binding use the same constants and the same `releaseRequestResource` label.
+ */
+export { REQUEST_DEPLOY_ACTION };
 
 export interface ReleaseConfig {
   /** The deployment target a built product is released to. */
@@ -211,7 +217,9 @@ export function createPackageHandler(config: ReleaseConfig, ports: ReleasePorts)
           {
             key: config.deployStage,
             action: REQUEST_DEPLOY_ACTION,
-            resource: `deployment:${target}`,
+            // The same label the deployment handler's binding derives from these params, so the release
+            // run is not refused by the executor as a forged label.
+            resource: releaseRequestResource(config.projectId, config.environment),
             params: {
               projectId: config.projectId,
               environment: config.environment,

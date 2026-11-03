@@ -1316,3 +1316,25 @@ Next: (1) capture verification completion and skipped suites; (2) reproduce and 
   reservation should be *durable* (an attempt-intent hold with a recovery rule for a killed process), which
   is a different seam from this record and was deliberately not smuggled in; (3) repeat the documented
   live-model rehearsal on this tree once a spend approval exists.
+
+## 2026-11-01 — policy registration residuals closed
+
+- FA-013 items 1, 3 and 4 are closed. `StageHandler.requiredAuthorization` now accepts either a static
+  binding or a resolver over the stage context; the executor resolves it before policy, approval, the
+  effect claim and the body, and an `undefined` result is a refusal. The deployment handler uses a
+  resolver for `request_deploy`/`request_rollback` on `deployment:<projectId>:<environment>` from its own
+  target params, while `DeploymentService` remains the authority for the real operation. `sandboxHandler`
+  requires `authorization.resource` and throws at construction without it. `loadStageHandlers` refuses a
+  module handler that declares neither a binding nor `readOnly: true`. The release producer and the
+  registration share one resource helper, so the labels cannot drift.
+- Verification: `packages/runtime` **240 passed / 3 skipped** (gated sandbox suite with `SANDBOX_DOCKER=1`:
+  **9 passed**), `packages/deployment` **109 passed / 3 skipped** (compose suite with `DEPLOYMENT_DOCKER=1`:
+  **3 passed**), `apps/worker` **264 passed**, `packages/agent-runtime` **105**, `apps/api` **39**,
+  `apps/orchestrator` **43**; typecheck for runtime, deployment, worker and agent-runtime exit 0;
+  `git diff --check`, `verify:docs` and repo-wide lint exit 0. Seven fail-before/pass-after probes are in
+  `evidence/policy-registration-2026-11-01/`.
+- Still open, recorded rather than guessed: a custom mesh port that omits `requiredAuthorization`
+  (fail-closed: every mesh stage is denied), approval-held internal calls (the stage boundary remains the
+  supported human gate), and caller-supplied project identity. The compatibility break is deliberate: an
+  operator module must now say what it does, and an old deployment resource label is denied.
+- No commit, push, deployment, publication or paid model call was made.

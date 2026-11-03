@@ -102,10 +102,11 @@ The package handler now supplies its own required action and resource (`apps/wor
 
 ## FA-013 — HIGH: other handler actions are caller-controlled
 
-**Confirmed; the built-in handlers and mesh dispatch are now bound, four remaining gaps are named.** `packages/runtime/src/types.ts`
-keeps handler binding optional and `apps/api/src/app.ts:54` accepts the caller's stage action, so the label
+**Confirmed; every built-in registration, module-loaded handler and mesh dispatch is now bound, and two gaps remain named.** `packages/runtime/src/types.ts`
+keeps handler binding optional in the type and `apps/api/src/app.ts:54` accepts the caller's stage action, so the label
 a run request carries is the caller's words. The full inventory of registrations and internal effect seams
-is in `evidence/policy-binding-2026-11-01/00-inventory.md`; the outcome is:
+is in `evidence/policy-binding-2026-11-01/00-inventory.md`; the registration residuals closed in this pass are in
+`evidence/policy-registration-2026-11-01/`; the outcome is:
 
 **Bound at registration** (executor refuses a forged action, a forged resource or a forged project before
 policy, approval, the effect claim and the handler body):
@@ -116,8 +117,22 @@ policy, approval, the effect claim and the handler body):
   `read/model:extractor`, `read/research:score`, matching the public template in
   `packages/contracts/src/index.ts` (`researchStages`); `specify` → `generate/research:specification`;
 - release `package` → `package/image:workspace`;
-- a generic `sandboxHandler` binds `sandbox_exec` on an operator-declared
-  `authorization.resource` when the registration supplies one;
+- **the deployment handler** (`packages/deployment/src/handler.ts`, `deploymentBinding`): its operation
+  depends on its params, so the registration declares a **resolver** over the stage context instead of a
+  fixed resource. It derives `request_deploy` — or `request_rollback` when the params carry `rollbackOf` —
+  on `deployment:<projectId>:<environment>` from the stage's own `projectId`/`environment`, and answers
+  `undefined` (a refusal) when the target is malformed or names an environment this package does not know.
+  A stage labelled `read`, or one naming another project's or environment's target, is `denied` before the
+  effect claim and before `DeploymentService` is reached. **The service is still the authority** for the
+  real `deploy`/`rollback`: policy on the concrete operation from trusted state, the configured environment
+  authority, a fingerprint-bearing approval and a re-check immediately before the provider call — all
+  unchanged by this pass;
+- a generic `sandboxHandler` **requires** `sandbox_exec` on an operator-declared `authorization.resource`
+  (`SandboxStageConfig`), and refuses at construction when the resource is absent or empty, so an unbound
+  sandbox registration is no longer buildable;
+- **every `WORKER_HANDLERS` module handler** must declare `requiredAuthorization` (a binding or a resolver)
+  **or** `readOnly: true`. `loadStageHandlers` refuses the module at boot otherwise, naming the handler and
+  the reason. The worker's own registrations do not pass through that loader and are unchanged;
 - **mesh dispatch** (a stage carrying `capability` selects no local handler, so there is no handler to
   bind): the authority is the resolved agent's **skill declaration** (`AgentSkill.authorization`).
   `RunExecutor` reads it through `MeshOrchestrator.requiredAuthorization` and denies a stage whose
@@ -129,24 +144,20 @@ policy, approval, the effect claim and the handler body):
 
 **Still unbound — named, not guessed:**
 
-1. **`WORKER_HANDLERS` modules.** An operator-supplied module is not the worker's to bind. Binding stays
-   optional so an existing module keeps working; a module that wants the protection declares
-   `requiredAuthorization` itself. This is a deliberate compatibility decision, not an oversight.
-2. **A custom mesh port that omits `requiredAuthorization`.** The runtime port member is optional so an
+1. **A custom mesh port that omits `requiredAuthorization`.** The runtime port member is optional so an
    existing custom mesh compiles, and that absence is **not** a bypass: a port that cannot report a
    stage's declared binding denies every mesh stage, so the wire is fail-closed rather than
    caller-labelled. Closing it for a deployment that supplies its own mesh means implementing one lookup
    and declaring one binding per card skill — the same two lines the shipped mesh uses.
-3. **The deployment handler.** Its resource is the deploy target taken from caller-supplied stage params
-   (`<projectId>:<environment>`), so a static registration-time binding would either be wrong or refuse a
-   legitimate deployment. The authority for a deployment is inside `DeploymentService`, which authorizes
-   the concrete operation from trusted state, checks the configured environment authority and a
-   fingerprint-bearing approval, and re-checks all of it immediately before the provider call (FA-042,
-   FA-043). A forged stage label reaches a service that refuses, so no effect follows — but the refusal is
-   a service refusal, not a pre-handler one.
-4. **A generic sandbox handler registered without `authorization.resource`.** What the command is about
-   cannot be inferred from its image or argv, and inventing a resource here would be the code making a
-   policy decision. Registering one without the field keeps the old, unbound behavior.
+
+**Compatibility breaks, both fail-closed and deliberate.** (1) A `WORKER_HANDLERS` module handler that
+declares neither a binding nor `readOnly: true` no longer loads: the worker refuses the module at boot and
+names the handler, so an existing operator module has to say what it does. (2) The deployment stage's
+resource label is now `deployment:<projectId>:<environment>` instead of
+`deployment:<projectId>/<environment>/<service>`, derived by one function (`releaseRequestResource`) that
+both the registration and the release producer use, so the producer and the binding cannot drift; a
+hand-written release request still carrying the old label is now `denied`. The only in-repo producer
+(`apps/worker/src/release.ts`) was updated in the same pass.
 
 **Internal effect seams** are separately checked where the effect happens: model completion `model_call`,
 workspace write `write`, sandbox command `sandbox_exec`, web/registry egress `egress`, knowledge write
@@ -176,9 +187,11 @@ The supported human gate is the stage boundary, which asks once with the operati
 per-operation internal approvals (a gate identity per internal call, a console that can answer it, and a
 lease that survives a long wait) or bound what a threshold means for internal effects.
 
-**Next:** decide items 1-4 (bind custom modules by an explicit declaration; audit mesh dispatch; give the
-deployment handler a target-independent binding or accept the service boundary as the documented one),
-and close the internal-approval blocker above.
+**Next:** (1) close the custom-mesh-port gap by implementing `requiredAuthorization` in any deployment's own
+mesh (one lookup, one binding per card skill); (2) close the internal-approval blocker above by designing
+per-operation internal approvals, or by bounding what a threshold means for internal effects. The
+registration-time gaps this entry opened are closed; what a handler *does* with its authority, and
+authenticated project ownership, remain separate — see FA-014, FA-031 and the project-identity paragraph.
 
 ## FA-011 — HIGH: overlapping snapshot paths can delete the source tree
 

@@ -6,6 +6,7 @@ import {
   InMemoryDeploymentStore,
   SimulatedDeploymentProvider,
   createDeploymentHandler,
+  deploymentBinding,
 } from '@buildasaas/deployment';
 import type { ImageBuildInput } from '@buildasaas/deployment';
 import { Tracer } from '@buildasaas/observability';
@@ -201,7 +202,8 @@ describe('releasing a reviewed build', () => {
       {
         key: 'deploy',
         action: REQUEST_DEPLOY_ACTION,
-        resource: 'deployment:invoices/staging/web',
+        // The label `deploymentBinding` derives from the params below — one function, one shape.
+        resource: 'deployment:invoices:staging',
         params: {
           projectId: 'invoices',
           environment: 'staging',
@@ -219,6 +221,16 @@ describe('releasing a reviewed build', () => {
     expect(detail).toContain('release run release-build-1 recorded for dispatch to deploy it to invoices/staging/web');
     expect(releaseRunIdFor('build-1')).toBe('release-build-1');
     expect(PACKAGE_STAGE_SPEC).toMatchObject({ key: 'package', action: 'package', retrySafe: true });
+
+    // The producer and the deployment registration must agree on the label, or the executor would refuse
+    // every release run as a forged one. The registration derives it from the same params it is given.
+    const stage = request.stages[0];
+    if (stage === undefined) {
+      throw new Error('the release run has no stage');
+    }
+    expect(
+      deploymentBinding({ ...context(request.runId), stageKey: stage.key, params: stage.params ?? {} }),
+    ).toEqual({ action: stage.action, resource: stage.resource });
   });
 
   it('queues a stage the deployment handler deploys, once an operator approves it', async () => {

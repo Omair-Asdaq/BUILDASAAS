@@ -14,6 +14,8 @@ import type {
   RunExecutorDeps,
   RunRequest,
   RunResult,
+  StageBinding,
+  StageContext,
   StageResult,
   StageSpec,
 } from './types.js';
@@ -211,7 +213,46 @@ export class RunExecutor {
           : Object.hasOwn(this.deps.handlers, spec.key)
             ? this.deps.handlers[spec.key]
             : undefined;
+      // The context this attempt's handler will be given, built **before** policy, approval, the claim
+      // and the body. A registration may declare its operation as a resolver over it, and the binding
+      // has to be derived from the same params the body will act on — not from the label the request
+      // carries. The attempt's abort signal is added when the body starts, because it does not exist
+      // yet and a binding resolver has no use for it.
+      const stageContext: StageContext = {
+        runId: request.runId,
+        stageKey: spec.key,
+        ...(request.productId === undefined ? {} : { productId: request.productId }),
+        replayedStageKeys: [...replayedStageKeys],
+        params: spec.params ?? {},
+        span: stageSpan,
+      };
       const required = localHandler?.requiredAuthorization;
+      // Resolved once per attempt. A resolver that answers `undefined` has not established what this
+      // stage would do, and a resolver that throws has not either: both are a refusal, never a pass.
+      // Neither runs the body on the caller's label, and neither leaves a claim behind.
+      let resolved: StageBinding | undefined;
+      let unresolvedRefusal: string | undefined;
+      if (typeof required === 'function') {
+        try {
+          resolved = required(stageContext);
+        } catch (error) {
+          unresolvedRefusal =
+            `stage '${spec.key}' could not establish the operation its handler performs: ` +
+            `${error instanceof Error ? error.message : 'unknown error'}`;
+        }
+      } else {
+        resolved = required;
+      }
+      const bindingRefusal =
+        required === undefined
+          ? undefined
+          : unresolvedRefusal !== undefined
+            ? unresolvedRefusal
+            : resolved === undefined
+              ? `stage '${spec.key}' is handled by a registration whose binding no stage parameter establishes`
+              : resolved.action !== spec.action || resolved.resource !== spec.resource
+                ? `stage '${spec.key}' must request ${resolved.action} on ${resolved.resource}`
+                : undefined;
       // The request can ask for retries, but only trusted handler registration can assert safety.
       // An unannotated handler or mesh dispatch keeps its claim if the body outcome is uncertain.
       const retrySafe = spec.retrySafe === true && localHandler?.retrySafe === true;
@@ -240,11 +281,8 @@ export class RunExecutor {
             : meshBinding.action !== spec.action || meshBinding.resource !== spec.resource
               ? `stage '${spec.key}' must request ${meshBinding.action} on ${meshBinding.resource} for capability '${meshCapability}'`
               : undefined;
-      } else if (
-        required !== undefined &&
-        (required.action !== spec.action || required.resource !== spec.resource)
-      ) {
-        refusal = `stage '${spec.key}' must request ${required.action} on ${required.resource}`;
+      } else if (bindingRefusal !== undefined) {
+        refusal = bindingRefusal;
       } else {
         refusal = projectRefusal;
       }
@@ -358,13 +396,7 @@ export class RunExecutor {
       const cancellation = new RunCancellationSource(this.deps.runs, request.runId);
       try {
         cancellation.start();
-        detail = await this.runStageBody(
-          request,
-          spec,
-          stageSpan,
-          replayedStageKeys,
-          cancellation.signal,
-        );
+        detail = await this.runStageBody(spec, stageContext, cancellation.signal);
       } catch (error) {
         const reason = error instanceof Error ? error.message : 'unknown error';
         // An abort of this attempt's own source is not evidence about the effect: the call was
@@ -666,10 +698,8 @@ export class RunExecutor {
   }
 
   private async runStageBody(
-    request: RunRequest,
     spec: StageSpec,
-    span: Span,
-    replayedStageKeys: readonly string[],
+    stageContext: StageContext,
     signal: AbortSignal,
   ): Promise<string> {
     const orchestrator = this.deps.orchestrator;
@@ -690,9 +720,9 @@ export class RunExecutor {
         ...(spec.provenanceId === undefined ? {} : { provenanceId: spec.provenanceId }),
         signal,
       });
-      span.setAttribute('mesh.producer', outcome.producerId);
-      span.setAttribute('mesh.reviewer', outcome.reviewerId);
-      span.setAttribute('mesh.review.score', outcome.score);
+      stageContext.span.setAttribute('mesh.producer', outcome.producerId);
+      stageContext.span.setAttribute('mesh.reviewer', outcome.reviewerId);
+      stageContext.span.setAttribute('mesh.review.score', outcome.score);
       if (!outcome.accepted) {
         throw new Error(
           `adversarial review rejected '${spec.key}' (score ${outcome.score.toFixed(3)})`,
@@ -709,15 +739,9 @@ export class RunExecutor {
     if (handler === undefined) {
       throw new Error(`no handler for stage '${spec.key}'`);
     }
-    const outcome = await handler.run({
-      runId: request.runId,
-      stageKey: spec.key,
-      ...(request.productId === undefined ? {} : { productId: request.productId }),
-      replayedStageKeys: [...replayedStageKeys],
-      params: spec.params ?? {},
-      span,
-      signal,
-    });
+    // The same context the registration's binding was resolved from, plus the attempt's abort: a
+    // resolver saw exactly the params this body acts on, and the signal exists from here on.
+    const outcome = await handler.run({ ...stageContext, signal });
     return outcome.detail;
   }
 }

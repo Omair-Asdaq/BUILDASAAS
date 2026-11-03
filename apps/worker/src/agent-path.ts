@@ -41,6 +41,7 @@ import type {
   EventSink,
   PathModel,
   PathModelSlot,
+  StageBinding,
   StageContext,
   StageHandler,
 } from '@buildasaas/runtime';
@@ -718,7 +719,7 @@ export function createAgentPathHandlers(
     }
   };
 
-  const authorizationFor = (key: (typeof AGENT_PATH_STAGES)[number]): NonNullable<StageHandler['requiredAuthorization']> => {
+  const authorizationFor = (key: (typeof AGENT_PATH_STAGES)[number]): StageBinding => {
     const spec = AGENT_PATH_STAGE_SPECS.find((entry) => entry.key === key);
     if (spec === undefined) throw new Error(`missing canonical authorization for agent stage '${key}'`);
     return { action: spec.action, resource: spec.resource };

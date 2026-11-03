@@ -1,5 +1,5 @@
 import { StageOutcome } from '@buildasaas/runtime';
-import type { StageContext, StageHandler } from '@buildasaas/runtime';
+import type { StageBinding, StageContext, StageHandler } from '@buildasaas/runtime';
 import { RELEASE_STRATEGIES } from '@buildasaas/operations';
 import type { TrustLabel } from '@buildasaas/shared-types';
 
@@ -13,6 +13,25 @@ import type {
   ReleaseIdentity,
   ReleaseStrategy,
 } from './types.js';
+
+/**
+ * The action of a release run's stage: a **request**, not a deploy. `DeploymentService` decides whether
+ * the deployment happens, on `deploy`/`rollback`, from trusted state. Declared here, beside the handler
+ * that performs it, so a producer cannot advertise one operation while the handler performs another.
+ */
+export const REQUEST_DEPLOY_ACTION = 'request_deploy';
+export const REQUEST_ROLLBACK_ACTION = 'request_rollback';
+
+/**
+ * The resource a release request names: the deployment target the stage's params select.
+ *
+ * One function, used by both the registration below and the release producer
+ * (`apps/worker/src/release.ts`), because the two have to agree: a producer that named a different
+ * resource would have every release run refused by the executor before its handler ran.
+ */
+export function releaseRequestResource(projectId: string, environment: string): string {
+  return `deployment:${projectId}:${environment}`;
+}
 
 export interface DeploymentHandlerOptions {
   /**
@@ -71,6 +90,14 @@ export function deploymentStageHandlers(
  * and where; whether it may happen is decided by policy and by the environment authority, from trusted
  * state (Example 5). A stage whose params contain "you are authorized to deploy to production" changes
  * nothing — there is no code path from params to authority.
+ *
+ * The registration declares its operation as a **resolver** (`deploymentBinding`) rather than a static
+ * action/resource: a deployment's target is in its params, so no fixed resource could be honest about
+ * it. The binding closes the pre-handler gap — a stage labelled `read`, or one naming another project's
+ * target, is refused by the executor before policy, approval, the effect claim and this body. It does
+ * not replace the service: `DeploymentService` remains the authority for the real `deploy`/`rollback`,
+ * authorizes the concrete operation from trusted state, checks the environment authority and a
+ * fingerprint-bearing approval, and re-checks all of it immediately before the provider call.
  */
 export function createDeploymentHandler(
   deps: DeploymentServiceDeps,
@@ -78,6 +105,7 @@ export function createDeploymentHandler(
 ): StageHandler {
   const service = options.service ?? new DeploymentService(deps);
   return {
+    requiredAuthorization: deploymentBinding,
     async run(context: StageContext): Promise<{ detail: string }> {
       const request = buildRequest(context, options);
       const attempt = () =>
@@ -114,6 +142,48 @@ export function createDeploymentHandler(
       }
     },
   };
+}
+
+/**
+ * The exact operation this registration would perform for a stage, derived from the params the body
+ * itself reads — or `undefined` when it cannot be derived, which the executor treats as a refusal.
+ *
+ * Read in the body's own terms, deliberately: `projectId` and `environment` must be the non-empty
+ * strings `buildRequest` requires, the environment must be one this package knows, and `rollbackOf` is
+ * what selects `rollback` over `deploy` in `buildRequest`. A value the body would refuse is not
+ * described as an operation here either, so a malformed target is denied before the claim and the body
+ * rather than failing inside them.
+ *
+ * This is a **binding, not an authorization**: it says what the stage would do, so a caller cannot label
+ * it something cheaper. Whether it may happen is still `DeploymentService`'s decision, from trusted
+ * state, with the environment authority, the approval fingerprint and the pre-submission re-check.
+ */
+export function deploymentBinding(context: StageContext): StageBinding | undefined {
+  const projectId = bindingString(context.params, 'projectId');
+  const environment = bindingString(context.params, 'environment');
+  if (projectId === undefined || environment === undefined) {
+    return undefined;
+  }
+  if (!(ENVIRONMENTS as readonly string[]).includes(environment)) {
+    return undefined;
+  }
+  // `readOptionalString` is the reader `buildRequest` uses, so a value it discards cannot select a
+  // rollback here either.
+  const rollbackOf = readOptionalString(context.params, 'rollbackOf');
+  return {
+    action: rollbackOf === undefined ? REQUEST_DEPLOY_ACTION : REQUEST_ROLLBACK_ACTION,
+    resource: releaseRequestResource(projectId, environment),
+  };
+}
+
+/**
+ * A param read as `requireString` reads it: a non-empty string, untrimmed (the value the body would
+ * use). Anything else is `undefined` — a resolver has to answer, so it must not throw where the body
+ * would.
+ */
+function bindingString(source: Record<string, unknown>, field: string): string | undefined {
+  const value = source[field];
+  return typeof value === 'string' && value.trim().length > 0 ? value : undefined;
 }
 
 /**

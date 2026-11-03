@@ -24,6 +24,7 @@ import type {
   ApprovalHandoff,
   Authorizer,
   RunRequest,
+  StageBinding,
   StageContext,
   StageHandler,
   StageSpec,
@@ -67,7 +68,7 @@ export const RESEARCH_SCOPE_GATE = 'research.scope';
  * `collect` is `web_fetch` (not `read`) for exactly that reason: the handler reads external pages.
  */
 export const RESEARCH_STAGE_AUTHORIZATIONS: Readonly<
-  Record<(typeof RESEARCH_STAGES)[number], NonNullable<StageHandler['requiredAuthorization']>>
+  Record<(typeof RESEARCH_STAGES)[number], StageBinding>
 > = {
   scope: { action: 'read', resource: 'research:scope' },
   collect: { action: 'web_fetch', resource: 'research:sources' },

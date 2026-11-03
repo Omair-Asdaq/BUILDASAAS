@@ -2,8 +2,18 @@ import { describe, expect, it } from 'vitest';
 import { Tracer } from '@buildasaas/observability';
 
 import { InMemoryEffectLedger, InMemoryRunStore, NO_PROVENANCE, RunExecutor, sandboxHandler } from './index.js';
-import type { RunRequest } from './index.js';
+import type { RunRequest, SandboxStageConfig } from './index.js';
 import type { SandboxRunner } from '@buildasaas/sandbox';
+
+/**
+ * The registration these tests use. `authorization` is required: a sandbox handler has to say which
+ * resource its command is about, and the request below names the same one so the stage is not refused.
+ */
+const sandboxConfig: SandboxStageConfig = {
+  image: 'node:20',
+  command: ['npm', 'test'],
+  authorization: { resource: 'repo:y' },
+};
 
 const request: RunRequest = {
   runId: 'run-2',
@@ -24,7 +34,7 @@ describe('sandbox stage handler', () => {
       eventLog: { append: () => Promise.resolve({ seq: 1, hash: 'h' }) },
       effects: new InMemoryEffectLedger(),
       runs: new InMemoryRunStore(),
-      handlers: { test: sandboxHandler(runner, { image: 'node:20', command: ['npm', 'test'] }) },
+      handlers: { test: sandboxHandler(runner, sandboxConfig) },
       resolveProvenance: NO_PROVENANCE,
     });
 
@@ -43,7 +53,7 @@ describe('sandbox stage handler', () => {
       eventLog: { append: () => Promise.resolve({ seq: 1, hash: 'h' }) },
       effects,
       runs: new InMemoryRunStore(),
-      handlers: { test: sandboxHandler(runner, { image: 'node:20', command: ['npm', 'test'] }) },
+      handlers: { test: sandboxHandler(runner, sandboxConfig) },
       resolveProvenance: NO_PROVENANCE,
     });
 
@@ -72,7 +82,7 @@ describe('sandbox stage handler', () => {
       eventLog: { append: () => Promise.resolve({ seq: 1, hash: 'h' }) },
       effects: new InMemoryEffectLedger(),
       runs: new InMemoryRunStore(),
-      handlers: { test: sandboxHandler(runner, { image: 'node:20', command: ['npm', 'test'] }) },
+      handlers: { test: sandboxHandler(runner, sandboxConfig) },
       resolveProvenance: NO_PROVENANCE,
     });
 
@@ -91,7 +101,7 @@ describe('sandbox stage handler', () => {
       eventLog: { append: () => Promise.resolve({ seq: 1, hash: 'h' }) },
       effects: new InMemoryEffectLedger(),
       runs: new InMemoryRunStore(),
-      handlers: { test: sandboxHandler(runner, { image: 'node:20', command: ['npm', 'test'] }) },
+      handlers: { test: sandboxHandler(runner, sandboxConfig) },
       resolveProvenance: NO_PROVENANCE,
     });
     const result = await exec.execute(request);
@@ -100,9 +110,9 @@ describe('sandbox stage handler', () => {
   });
 
   /**
-   * A generic sandbox registration has no resource of its own to bind: what a command is *about* is
-   * the operator's decision. Declaring it makes the registration refuse a cheaper label; leaving it
-   * out is the documented gap this test pins, so a later change that silently binds nothing fails here.
+   * What a command is *about* is the operator's decision, so the registration names it and the executor
+   * refuses a cheaper label. A registration that names nothing is no longer constructible at all, which
+   * is the second half of this block: the unbound sandbox handler is gone rather than documented.
    */
   describe('a declared authorization resource', () => {
     const countingRunner = (): SandboxRunner & { calls: number } => {
@@ -182,6 +192,27 @@ describe('sandbox stage handler', () => {
       expect(runner.calls).toBe(1);
       expect(allowed).toEqual(['sandbox_exec sandbox:tests']);
     });
+
+    /**
+     * The type says `authorization` is required; a JavaScript caller or a stale build can still omit it,
+     * so the construction refuses it too. A handler that quietly bound nothing would be reachable on
+     * whatever label the stage carried, which is the gap this closes.
+     */
+    it('cannot be constructed without a resource', () => {
+      const runner = countingRunner();
+      const refuse = (config: unknown): unknown =>
+        sandboxHandler(runner, config as SandboxStageConfig);
+
+      expect(() => refuse({ image: 'node:20', command: ['npm', 'test'] })).toThrow(
+        /authorization\.resource/,
+      );
+      expect(() => refuse({ image: 'node:20', command: ['npm', 'test'], authorization: {} })).toThrow(
+        /authorization\.resource/,
+      );
+      expect(() =>
+        refuse({ image: 'node:20', command: ['npm', 'test'], authorization: { resource: '  ' } }),
+      ).toThrow(/authorization\.resource/);
+    });
   });
 });
 
@@ -216,7 +247,7 @@ describe('sandbox stage handler and an in-flight cancellation', () => {
       effects,
       runs: records,
       handlers: {
-        test: sandboxHandler(runner, { image: 'node:20', command: ['npm', 'test'] }),
+        test: sandboxHandler(runner, sandboxConfig),
         again: {
           run: () => {
             secondRan = true;

@@ -211,10 +211,19 @@ gaining any authority to deploy:
    is the build context unchanged. The tag is `<RELEASE_IMAGE_REPOSITORY>:<build run id>` and the digest is
    the image id: the two things the Compose provider checks a running container against.
 4. **A release run asks to deploy it.** The stage queues run `release-<build run id>` (a fixed id, so a
-   redelivered stage cannot queue a second deployment) with one stage whose action is `request_deploy`:
-   a request, not a deploy. Its handler is the ordinary deployment stage, so `DeploymentService` asks the
-   four authorization questions on `deploy` — policy, the environment authority, a recorded approval,
-   substantiated trust — then verifies the running release and keeps the record a rollback returns to.
+   redelivered stage cannot queue a second deployment) with one stage whose action is `request_deploy` on
+   `deployment:<projectId>:<environment>`: a request, not a deploy. Its handler is the ordinary deployment
+   stage, so `DeploymentService` asks the four authorization questions on `deploy` — policy, the
+   environment authority, a recorded approval, substantiated trust — then verifies the running release and
+   keeps the record a rollback returns to.
+   The deployment handler **binds that label itself**: `deploymentBinding` derives
+   `request_deploy`/`request_rollback` and `deployment:<projectId>:<environment>` from the stage's own
+   target params, and the executor refuses a stage labelled anything else before policy, approval, the
+   effect claim and the handler — so a release request cannot be relabelled as a cheaper action, and one
+   naming another project or environment is refused rather than passed to the service. Both producers use
+   one function (`releaseRequestResource`), so the queueing side and the binding cannot drift. A
+   hand-written release request still naming the older `deployment:<projectId>/<environment>/<service>`
+   label is now refused; only this file's own producer built it in this repository.
 
 | Variable | Meaning |
 |---|---|

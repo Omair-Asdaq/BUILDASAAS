@@ -11,31 +11,39 @@ export interface SandboxStageConfig {
   egressAllowlist?: string[];
   timeoutMs?: number;
   /**
-   * Binds this registration to the policy action it performs (`sandbox_exec`) on a resource the
-   * operator names. With it, a stage the caller labels `read` is refused by the executor before a
-   * command starts; without it the handler stays unbound, which is the documented gap: the resource a
-   * sandbox stage is *about* cannot be inferred from its image or its command, so guessing one would
-   * be a policy decision made by the code instead of by the operator.
+   * **Required.** Binds this registration to the policy action it performs (`sandbox_exec`) on a
+   * resource the operator names. With it, a stage the caller labels `read` — or `sandbox_exec` on a
+   * different resource — is refused by the executor before a command starts.
+   *
+   * It has no default because the resource a sandbox stage is *about* cannot be inferred from its image
+   * or its command: guessing one would be a policy decision made by the code instead of by the operator.
+   * An earlier revision left the field optional, so a registration could be built with no binding at all;
+   * that configuration is now refused at construction (see `sandboxHandler`).
    */
-  authorization?: { resource: string };
+  authorization: { resource: string };
 }
 
 /**
  * Runs a stage's command in the sandbox and reports the result.
  *
  * The sandbox's own egress allowlist is a separate network control: it restricts where a command may
- * connect, and is not a policy decision. The policy decision for this handler is the binding above.
+ * connect, and is not a policy decision. The policy decision for this handler is the binding below,
+ * which is why `authorization` is required: a sandbox registration that cannot say what it is about
+ * would be an effectful handler reachable on the caller's label.
  */
 export function sandboxHandler(runner: SandboxRunner, config: SandboxStageConfig): StageHandler {
+  // A JavaScript caller can still omit the field, so the requirement is enforced at runtime too rather
+  // than only in the type: an unbound registration is not constructible, which is the whole point.
+  const resource = config.authorization?.resource;
+  if (typeof resource !== 'string' || resource.trim() === '') {
+    throw new Error(
+      "sandboxHandler requires authorization.resource: name the resource this stage's command is about " +
+        "(for example 'sandbox:tests'), because a sandbox registration with no binding would run on " +
+        "whatever action/resource the caller's stage label carries",
+    );
+  }
   return {
-    ...(config.authorization === undefined
-      ? {}
-      : {
-          requiredAuthorization: {
-            action: 'sandbox_exec' as const,
-            resource: config.authorization.resource,
-          },
-        }),
+    requiredAuthorization: { action: 'sandbox_exec' as const, resource },
     async run(context) {
       const result = await runner.run({
         image: config.image,

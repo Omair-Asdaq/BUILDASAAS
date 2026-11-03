@@ -20,7 +20,10 @@ import type {
   MeshOrchestrator,
   RunRequest,
   RunStore,
+  StageBinding,
+  StageContext,
   StageHandler,
+  StageSpec,
 } from './index.js';
 
 function handler(detail: string): StageHandler {
@@ -641,6 +644,191 @@ describe('project scope before effects', () => {
     expect(result.status).toBe('succeeded');
     expect(stage.calls).toBe(1);
     expect(sink.types()).not.toContain('run.scope_mismatch');
+  });
+});
+
+/**
+ * A registration whose operation depends on its params cannot declare one static resource honestly.
+ * These cases pin the rule the resolver is held to: it is resolved once, from the same context the body
+ * would receive, **before** policy, approval, the effect claim and the body — and `undefined` is a
+ * refusal, not a pass. A forged label therefore never reaches the handler, whatever the request says.
+ */
+describe('a handler binding resolved from the stage context', () => {
+  /** The release request the deployment handler serves: its target is in the params, not in the label. */
+  const releaseStage = (overrides: Partial<StageSpec> = {}): StageSpec => ({
+    key: 'deploy',
+    action: 'request_deploy',
+    resource: 'deployment:proj-1:staging',
+    params: { projectId: 'proj-1', environment: 'staging' },
+    ...overrides,
+  });
+
+  const releaseRequest = (stage: StageSpec): RunRequest => ({
+    runId: 'run-binding',
+    actor: 'agent:devops',
+    kind: 'release',
+    stages: [stage],
+  });
+
+  /** What a resolver over the params derives: the exact operation, or nothing it can establish. */
+  const resolvedBinding = (context: StageContext): StageBinding | undefined => {
+    const projectId = context.params.projectId;
+    const environment = context.params.environment;
+    return typeof projectId === 'string' && typeof environment === 'string'
+      ? { action: 'request_deploy', resource: `deployment:${projectId}:${environment}` }
+      : undefined;
+  };
+
+  interface Counted extends StageHandler {
+    calls: number;
+    seen: StageContext[];
+  }
+
+  function counted(binding: StageHandler['requiredAuthorization']): Counted {
+    const stage: Counted = {
+      calls: 0,
+      seen: [],
+      run: (context) => {
+        stage.calls += 1;
+        stage.seen.push(context);
+        return Promise.resolve({ detail: 'shipped' });
+      },
+    };
+    if (binding !== undefined) {
+      stage.requiredAuthorization = binding;
+    }
+    return stage;
+  }
+
+  function wiring(
+    stage: StageHandler,
+    options: { hold?: boolean; approvals?: ApprovalHandoff } = {},
+  ) {
+    const sink = new InMemoryEventSink();
+    const effects = new InMemoryEffectLedger();
+    const decisions: string[] = [];
+    const result: 'require_approval' | 'allow' =
+      options.hold === true ? 'require_approval' : 'allow';
+    const executor = new RunExecutor({
+      tracer: new Tracer(),
+      policy: {
+        authorize: (input) => {
+          decisions.push(`${input.action} ${input.resource}`);
+          return { result, reason: 'fixture', at: 'now' };
+        },
+      },
+      eventLog: sink,
+      effects,
+      runs: new InMemoryRunStore(),
+      handlers: { deploy: stage },
+      resolveProvenance: NO_PROVENANCE,
+      ...(options.approvals === undefined ? {} : { approvals: options.approvals }),
+    });
+    return { executor, effects, decisions, sink };
+  }
+
+  /** True when nothing holds this effect: the stage never reached the claim. */
+  const unclaimed = async (effects: InMemoryEffectLedger): Promise<boolean> =>
+    (await effects.claim(
+      { runId: 'run-binding', stageKey: 'deploy', effectKey: 'deploy' },
+      'request_deploy',
+      'observer',
+    )) === 'claimed';
+
+  it('runs a stage that requests exactly the static binding', async () => {
+    const stage = counted({ action: 'request_deploy', resource: 'deployment:proj-1:staging' });
+    const { executor: exec, decisions } = wiring(stage);
+
+    const result = await exec.execute(releaseRequest(releaseStage()));
+
+    expect(result.stages[0]?.status).toBe('succeeded');
+    expect(stage.calls).toBe(1);
+    expect(decisions).toEqual(['request_deploy deployment:proj-1:staging']);
+  });
+
+  it('denies a stage whose label differs from the static binding, before policy and the body', async () => {
+    const stage = counted({ action: 'request_deploy', resource: 'deployment:proj-1:staging' });
+    const { executor: exec, decisions } = wiring(stage);
+
+    const result = await exec.execute(releaseRequest(releaseStage({ action: 'read' })));
+
+    expect(result.stages[0]?.status).toBe('denied');
+    expect(result.stages[0]?.detail).toContain(
+      'must request request_deploy on deployment:proj-1:staging',
+    );
+    expect(stage.calls).toBe(0);
+    expect(decisions).toEqual([]);
+  });
+
+  it('resolves the binding from the stage context, and runs the stage that matches it', async () => {
+    const stage = counted(resolvedBinding);
+    const { executor: exec, decisions } = wiring(stage);
+
+    const result = await exec.execute(releaseRequest(releaseStage()));
+
+    expect(result.stages[0]?.status).toBe('succeeded');
+    expect(stage.calls).toBe(1);
+    expect(stage.seen[0]?.params).toEqual({ projectId: 'proj-1', environment: 'staging' });
+    expect(decisions).toEqual(['request_deploy deployment:proj-1:staging']);
+  });
+
+  it('denies a forged label before policy, approval, the claim and the body', async () => {
+    const stage = counted(resolvedBinding);
+    const inboxes = inbox('approved');
+    // The policy would hold the *labelled* operation for a human, so a refusal that arrived any later
+    // would show up as a raised approval or a taken claim rather than as a denial.
+    const { executor: exec, effects, decisions, sink } = wiring(stage, {
+      hold: true,
+      approvals: inboxes.approvals,
+    });
+
+    const result = await exec.execute(
+      // The params name staging in a project this run may deploy to; the label names production in
+      // another project — the label is the caller's, and the resolver ignores it.
+      releaseRequest(releaseStage({ resource: 'deployment:other:production' })),
+    );
+
+    expect(result.stages[0]?.status).toBe('denied');
+    expect(result.stages[0]?.detail).toContain(
+      'must request request_deploy on deployment:proj-1:staging',
+    );
+    expect(stage.calls).toBe(0);
+    expect(decisions).toEqual([]);
+    expect(inboxes.raised).toEqual([]);
+    expect(await unclaimed(effects)).toBe(true);
+    expect(sink.types()).toEqual(['run.started', 'stage.denied', 'run.finished']);
+  });
+
+  it('refuses the stage when the resolver cannot establish the operation', async () => {
+    const stage = counted(resolvedBinding);
+    const { executor: exec, effects, decisions } = wiring(stage);
+
+    const result = await exec.execute(
+      // No `environment`: the resolver cannot say what would be deployed, and undefined is a refusal
+      // rather than an invitation to fall back to the label.
+      releaseRequest(releaseStage({ params: { projectId: 'proj-1' } })),
+    );
+
+    expect(result.stages[0]?.status).toBe('denied');
+    expect(result.stages[0]?.detail).toContain('no stage parameter establishes');
+    expect(stage.calls).toBe(0);
+    expect(decisions).toEqual([]);
+    expect(await unclaimed(effects)).toBe(true);
+  });
+
+  it('refuses the stage when the resolver throws, instead of running it on the label', async () => {
+    const stage = counted(() => {
+      throw new Error('the target could not be read');
+    });
+    const { executor: exec, decisions } = wiring(stage);
+
+    const result = await exec.execute(releaseRequest(releaseStage()));
+
+    expect(result.stages[0]?.status).toBe('denied');
+    expect(result.stages[0]?.detail).toContain('could not establish the operation');
+    expect(result.stages[0]?.detail).toContain('the target could not be read');
+    expect(stage.calls).toBe(0);
+    expect(decisions).toEqual([]);
   });
 });
 
