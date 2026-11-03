@@ -51,7 +51,8 @@ single operator's **submission allowlist**: with `API_PROJECT_IDS` set, `POST /a
 same list through `WORKER_PROJECT_IDS` before any stage is authorized or claimed, recording
 `run.scope_forbidden`. This is not a project access boundary: run reads and other control-plane
 operations are not scoped by that list. An isolated fake-store probe showed that a run for a different
-project is returned both by its direct URL and by the run list. Multi-tenant per-user authorization
+project is returned both by its direct URL and by the run list; a cancellation intent for that run was
+also accepted. Multi-tenant per-user authorization
 is not implemented; do not use this allowlist to separate untrusted users or project data (FA-052).
 
 **Where pending approvals come from.** The worker raises them through `DurableApprovalHandoff`

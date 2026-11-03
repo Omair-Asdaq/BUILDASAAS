@@ -10,7 +10,8 @@ operator credential and browser storage still do not provide multi-user authenti
 against XSS.
 
 `API_PROJECT_IDS` restricts run submission, but it is not an ownership boundary for existing data:
-an isolated API probe returned a different project's run through both list and direct-read routes.
+an isolated API probe returned a different project's run through both list and direct-read routes and
+accepted a cancellation request for that run.
 Other control-plane endpoints require a comprehensive authorization audit. See FA-052.
 
 The control UI now lets an operator request cancellation for a pending or running run. It reports the
