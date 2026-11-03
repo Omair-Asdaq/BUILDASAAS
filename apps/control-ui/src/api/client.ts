@@ -2,6 +2,7 @@ import {
   AlertListSchema,
   ApprovalListSchema,
   ApprovalSchema,
+  CancelRunResultSchema,
   CreatedRunSchema,
   GovernancePatternsSchema,
   ErrorSchema,
@@ -14,6 +15,8 @@ import {
 import type {
   Alert,
   Approval,
+  CancelRunBody,
+  CancelRunResult,
   CreateRunBody,
   DecisionBody,
   Event,
@@ -44,6 +47,7 @@ export interface ControlPlaneClient {
   health(): Promise<boolean>;
   listRuns(filter?: { status?: RunStatus }): Promise<Run[]>;
   getRun(runId: string): Promise<Run>;
+  cancelRun(runId: string, body: CancelRunBody): Promise<CancelRunResult>;
   runEvents(runId: string): Promise<Event[]>;
   runApprovals(runId: string): Promise<Approval[]>;
   createRun(body: CreateRunBody): Promise<string>;
@@ -79,6 +83,10 @@ export class HttpClient implements ControlPlaneClient {
 
   getRun(runId: string): Promise<Run> {
     return this.get(`/runs/${encodeURIComponent(runId)}`, RunSchema);
+  }
+
+  cancelRun(runId: string, body: CancelRunBody): Promise<CancelRunResult> {
+    return this.send('POST', `/runs/${encodeURIComponent(runId)}/cancel`, body, CancelRunResultSchema);
   }
 
   async runEvents(runId: string): Promise<Event[]> {

@@ -1,4 +1,4 @@
-import { useQueries, useQuery } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import type { ReactElement } from 'react';
 import { Link, useParams } from 'react-router-dom';
@@ -10,6 +10,36 @@ import { declinedParts, formatUsd, relatedRunCandidates, summarizeUsage } from '
 import type { DeclinedPart, RunUsage } from '../usage';
 
 type Tab = 'timeline' | 'approvals';
+
+function CancellationControl({ runId }: { runId: string }): ReactElement {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  const [reason, setReason] = useState('');
+  const cancel = useMutation({
+    mutationFn: () => client.cancelRun(runId, reason.trim() === '' ? {} : { reason: reason.trim() }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['run', runId] }),
+  });
+  return (
+    <section className="card" aria-label="cancel run" style={{ marginTop: 20 }}>
+      <h2>Request cancellation</h2>
+      <p>Cancellation requests a stop; it does not undo effects or guarantee an immediate stop.</p>
+      {cancel.isSuccess ? (
+        <p role="status">Cancellation requested. Follow the run status and timeline for the outcome.</p>
+      ) : (
+        <div className="stack">
+          <label>
+            Cancellation reason (optional)
+            <textarea value={reason} maxLength={2000} onChange={(event) => setReason(event.target.value)} rows={2} />
+          </label>
+          <button type="button" className="btn danger" disabled={cancel.isPending} onClick={() => cancel.mutate()}>
+            Request cancellation
+          </button>
+          {cancel.isError ? <ErrorNote error={cancel.error} /> : null}
+        </div>
+      )}
+    </section>
+  );
+}
 
 /**
  * A stage's `detail` is prose (a plan, a summary, a failure reason) and is shown as text; the rest of
@@ -222,6 +252,7 @@ export function RunDetailPage(): ReactElement {
           <dd>{data.reason ?? '—'}</dd>
         </div>
       </dl>
+      {data.status === 'pending' || data.status === 'running' ? <CancellationControl key={data.runId} runId={data.runId} /> : null}
       {linked.length === 0 ? null : (
         <section className="card" aria-label="related runs" style={{ marginTop: 20 }}>
           <h2>Related runs</h2>

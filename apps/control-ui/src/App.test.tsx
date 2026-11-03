@@ -61,6 +61,8 @@ class FakeClient implements ControlPlaneClient {
   decisions: { id: string; body: DecisionBody }[] = [];
   switchCalls: SetKillSwitchBody[] = [];
   created: CreateRunBody[] = [];
+  cancelCalls: { runId: string; reason?: string }[] = [];
+  cancelError: ApiError | null = null;
   events: Event[] = [];
   gateHistory: GovernancePatterns = { decisionsRead: 0, patterns: [] };
 
@@ -96,6 +98,11 @@ class FakeClient implements ControlPlaneClient {
   createRun(body: CreateRunBody): Promise<string> {
     this.created.push(body);
     return Promise.resolve('run-new');
+  }
+  cancelRun(runId: string, body: { reason?: string }): Promise<{ runId: string; status: 'cancel_requested'; cancelRequestedAt: string }> {
+    this.cancelCalls.push({ runId, ...body });
+    if (this.cancelError !== null) return Promise.reject(this.cancelError);
+    return Promise.resolve({ runId, status: 'cancel_requested', cancelRequestedAt: '2026-10-16T10:00:00.000Z' });
   }
   pendingApprovals(): Promise<Approval[]> {
     return Promise.resolve(this.approvals.filter((a) => a.decidedAt === null));
@@ -155,6 +162,31 @@ afterEach(() => {
 });
 
 describe('control UI', () => {
+  it('requests cancellation without claiming the run has stopped', async () => {
+    const fake = new FakeClient(TOKEN);
+    fake.runs = [run('run-a', 'running')];
+    mount(fake, { path: '/runs/run-a' });
+    fireEvent.change(await screen.findByLabelText('Cancellation reason (optional)'), { target: { value: 'stop the task' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Request cancellation' }));
+    expect(await screen.findByText(/Cancellation requested/)).toBeTruthy();
+    expect(fake.cancelCalls).toEqual([{ runId: 'run-a', reason: 'stop the task' }]);
+    expect(screen.getByText('running', { selector: '.chip' })).toBeTruthy();
+  });
+
+  it('reports a rejected cancellation and hides the control for terminal runs', async () => {
+    const fake = new FakeClient(TOKEN);
+    fake.runs = [run('run-a', 'running')];
+    fake.cancelError = new ApiError(409, 'run already terminal');
+    mount(fake, { path: '/runs/run-a' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Request cancellation' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('run already terminal');
+    expect(screen.queryByText(/Cancellation requested/)).toBeNull();
+    cleanup();
+    fake.runs = [run('run-a', 'succeeded')];
+    mount(fake, { path: '/runs/run-a' });
+    await screen.findByText('succeeded', { selector: '.chip' });
+    expect(screen.queryByRole('button', { name: 'Request cancellation' })).toBeNull();
+  });
   it('refuses a wrong token at sign-in and lets the right one in', async () => {
     const fake = new FakeClient(TOKEN);
     mount(fake, { signedIn: false });

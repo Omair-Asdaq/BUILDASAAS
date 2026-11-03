@@ -1,5 +1,19 @@
 # Final readiness — verdict 2026-11-01
 
+## Update 2026-11-03
+
+The control UI now lets an operator request cancellation for a pending or running run. It reports the
+request separately from the final run status and warns that cancellation does not undo effects or
+guarantee an immediate stop. UI and HTTP-client tests use fakes; the new screen has not been exercised
+against a running API. The recovery and reservation controls remain API-only. The verdict remains
+**NOT READY**; the evidence below predates this UI change unless explicitly stated otherwise.
+
+An actual provider-backed rehearsal was performed separately on 2026-11-01 at earlier, uncommitted
+code based on `f09d3a2`: DeepSeek and Beam completed a small seeded addition task. It does not verify
+the current commit or constitute a controlled benchmark. See `PROGRESS.md` for its run ID and limits.
+Many evidence directories cited below are local untracked files and are not reproducible from this
+commit alone.
+
 ## Verdict: **NOT READY** for deployment
 
 Every claim below is tied to a command run on the current `final-audit` tree (through the ownership,
