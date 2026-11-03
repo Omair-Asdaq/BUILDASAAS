@@ -1,4 +1,4 @@
-# Final readiness — verdict 2026-11-01
+# Final readiness — NOT READY
 
 ## Updates 2026-11-03–04
 
@@ -56,9 +56,12 @@ caller uncertain of the outcome. This does not reconcile operator attestations w
 
 ## Verdict: **NOT READY** for deployment
 
-Every claim below is tied to a command run on the current `final-audit` tree (through the ownership,
-durable holds, paging, provider-fence and request-bound approval changes committed with this document),
-and every remaining limitation is named as a gap. The verdict is not a statement that the code is wrong:
+The following evidence and numbered gaps were recorded on 2026-11-01 at earlier revisions; they are
+historical, not verification of the latest commit. The updates above and `PROGRESS.md` record later
+changes and their narrower checks. In particular, a successful small provider-backed rehearsal was
+recorded on 2026-11-03 at `c361162`; it predates the latest code and was not a clean-environment run.
+Full current-revision migration, end-to-end and deployment verification remain outstanding. The
+following describes the historical state at the time of that earlier assessment:
 the recovery path (FA-048), the mixed-version drain guard (FA-049), the FA-045 concurrency fix, the
 `0021` rollback interlock, cancellation and in-flight abort, mesh authority, claim re-arm, durable
 unknown-usage accounting, the per-route cost hold, the reservation-hold operator API, operator paging, the
@@ -85,10 +88,10 @@ with real Docker, the real Postgres store and the real event chain —
 `evidence/deployment-rehearsal-2026-11-01/` (55 assertions, 0 failed). It is a **local compose
 rehearsal**: no production, no provider, no registry and no traffic switch.
 
-No deployment, publication or paid provider call was made. The branch push is source control, not a
-deployment.
+The 2026-11-01 assessment recorded no production deployment or publication. Later provider-backed
+rehearsals incurred small estimated costs, recorded in `PROGRESS.md`; estimates are not invoices.
 
-## What is proven, and by what
+## Historical evidence recorded on 2026-11-01
 
 | Claim | Evidence |
 |---|---|
@@ -104,9 +107,11 @@ deployment.
 | The benchmark harness is sound and reproducible | `self-test` → **54 checks**; synthetic A/B/C on the test split (144 runs each) with paired bootstrap and sign test; a re-run of A produced a byte-identical results file. Evidence: `evidence/benchmark-2026-11-01-offline/` |
 | A release is deployed, verified and rolled back against real Docker | `node scripts/rehearse-deployment-compose.mjs` → **55 assertions, 0 failed**: deploy by digest `succeeded` with the running digest confirmed by `docker inspect`, rollback `rolled_back` with `mechanism=redeploy-artifact` and `rollbackOf` naming the reverted deployment, three non-success directions recorded honestly (`failed`, `rejected`, `rejected`), `PostgresEventLog.verify()` valid over 36 events. Gated compose suite with `DEPLOYMENT_DOCKER=1` **3/3**; package with both gates open **107/107, 0 skipped**. Local Compose only. Evidence: `evidence/deployment-rehearsal-2026-11-01/` |
 
-## Contract and remaining gaps
+## Historical contract and gaps recorded on 2026-11-01
 
-The at-most-once contract is recorded; the remaining items are why the verdict is not READY.
+The at-most-once contract and gaps below describe that assessment. Later changes may address parts of
+individual gaps; consult the updates above, defect register and progress log before treating a detail
+as current. The overall verdict remains NOT READY.
 
 1. **Contract (recorded 2026-11-01): at-most-once, no exactly-once claim.** `owner_token` fences ledger
    mutations *between attempts* only: it is not a lease, and an effect that already ran is untouched by
@@ -141,16 +146,16 @@ The at-most-once contract is recorded; the remaining items are why the verdict i
    not a fence — a writer that sets the setting deliberately, or a role that can `DROP TRIGGER`, is not
    stopped — and applying it while old workers are live makes those workers fail, so the drain order in
    `docs/DEPLOYMENT.md` §8 still has to be followed before the migration lands (FA-049 residual).
-4. **No live-model evidence in this session, and the benchmark comparison is modelled, not measured.** The
+4. **At the 2026-11-01 assessment, the benchmark comparison was modelled, not measured.** The
    A/B/C comparison used the harness's synthetic executor, which stamps every record *"a modelled result,
    not a scored one"*. A live comparison needs `LIVE_MODEL=1`, provider keys and an approved per-route
-   spend cap — no spend was approved, so none was attempted. The last live run on record predates this
-   commit.
+   spend cap; no live comparison was attempted in that assessment. Subsequent small live rehearsals
+   were not controlled benchmark comparisons; see `PROGRESS.md`.
 5. **The failure matrix is largely exercised, and cancellation is now executed as a path that reaches a
    call in flight.** Eight rows have executed evidence — model API failure, timeout, malformed output,
    budget exhaustion, sandbox startup failure, revision-limit exhaustion, an injected mid-stage
    PostgreSQL outage and cancellation — in `07-KNOWN-LIMITATIONS.md` and
-   `evidence/failure-matrix-2026-11-01/`. Cancellation is **uncommitted work** (
+   `evidence/failure-matrix-2026-11-01/`. At that assessment cancellation was uncommitted work (
    `evidence/cancellation-2026-11-01/` and `evidence/in-flight-abort-2026-11-01/`): a durable intent
    (`0022_run_cancel` plus a `run.cancel_requested` event), `POST /api/runs/:id/cancel`, executor
    boundaries before `start`, before each stage `claim` and after a stage settles, an agent-path revision
@@ -159,8 +164,9 @@ The at-most-once contract is recorded; the remaining items are why the verdict i
    removes its container). Claims are still never released, completed, deleted or re-owned, and
    `canceled` is written only where the attempt stopped without an unknown effect — an aborted stage is
    `unresolved` and leaves the run `unresolved` for a human. What it is not: a custom port that ignores
-   the optional signal is not aborted, no worker is fenced, no UI control exists, and a provider that
-   already received a request may still complete and bill it. **A mesh-dispatched stage now receives the
+   the optional signal is not aborted, no worker is fenced, and a provider that
+   already received a request may still complete and bill it. A cancellation UI was added later and has
+   not been tested against a running API; see the update above. **A mesh-dispatched stage receives the
    signal too** — the executor forwards it into `MeshOrchestrator.runStage`, the mesh settles the
    dispatch on the abort rather than on the agent's promise, no review round follows, and the stage ends
    `unresolved` with its claim untouched (`evidence/mesh-abort-2026-11-01/`); a worker body that ignores
