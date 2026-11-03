@@ -54,7 +54,11 @@ The at-most-once contract is recorded; the remaining items are why the verdict i
    mutations *between attempts* only: it is not a lease, and an effect that already ran is untouched by
    it. An ack lost in flight is still a duplicate execution (R7). This is the product contract for
    arbitrary external effects (`09-FENCING-TRADEOFFS.md`); per-integration fencing/idempotency may be
-   added where the target supports it, and the readiness claim does not imply exactly-once.
+   added where the target supports it, and the readiness claim does not imply exactly-once. The built-in
+   agent path now derives a **provider idempotency key** from the stage attempt's claim owner and call
+   index (`StageContext.fenceToken`), route-scopes it in the gateway, and the OpenAI-compatible adapter
+   sends it as `Idempotency-Key`; a provider that does not support the header (Anthropic today) ignores
+   it. This is per-integration fencing for one provider, not a general external fence.
 2. **A claim whose outcome is unknown can be resolved by an operator, and that resolution is an
    override of at-most-once.** `POST /api/runs/:id/claim-resolution` now acts on the evidence rather
    than only recording it: `applied` sets `applied_at` (never deleting the claim), and `not-applied`

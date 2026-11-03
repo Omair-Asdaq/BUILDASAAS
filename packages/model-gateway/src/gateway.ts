@@ -463,7 +463,7 @@ export class DefaultModelGateway implements ModelGateway {
           throw error;
         }
         providerInvoked = true;
-        response = await adapter.complete(this.toProviderRequest(effective, target.model));
+        response = await adapter.complete(this.toProviderRequest(effective, target));
         latencyMs = this.now() - started;
       } catch (error) {
         const failedLatencyMs = this.now() - started;
@@ -883,7 +883,7 @@ export class DefaultModelGateway implements ModelGateway {
       reservation = this.reserveProviderCost(effective, target);
       holdId = await this.openHold(effective, target, estimate, reservation);
       providerInvoked = true;
-      for await (const event of adapter.stream(this.toProviderRequest(effective, target.model))) {
+      for await (const event of adapter.stream(this.toProviderRequest(effective, target))) {
         if (event.type === 'text') {
           text += event.text;
           yield event.text;
@@ -1265,9 +1265,12 @@ export class DefaultModelGateway implements ModelGateway {
     return maxTokens === request.maxTokens ? request : { ...request, maxTokens };
   }
 
-  private toProviderRequest(request: CompletionRequest, model: string): ProviderCompletionRequest {
+  private toProviderRequest(
+    request: CompletionRequest,
+    target: { provider: string; model: string },
+  ): ProviderCompletionRequest {
     return {
-      model,
+      model: target.model,
       prompt: request.prompt,
       ...(request.system !== undefined ? { system: request.system } : {}),
       ...(request.maxTokens !== undefined ? { maxTokens: request.maxTokens } : {}),
@@ -1278,6 +1281,11 @@ export class DefaultModelGateway implements ModelGateway {
       // Forwarded to the adapter, which forwards it to its transport. It is not part of the request
       // body either adapter serialises.
       ...(request.signal === undefined ? {} : { signal: request.signal }),
+      // Route-scoped so a fallback target cannot replay the previous target's idempotency key. The
+      // adapter decides whether its provider supports the header; Anthropic does not today.
+      ...(request.idempotencyKey === undefined
+        ? {}
+        : { idempotencyKey: `${request.idempotencyKey}:${target.provider}:${target.model}` }),
     };
   }
 }

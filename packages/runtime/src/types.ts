@@ -121,6 +121,12 @@ export interface StageContext {
    * declared actions the policy allows without asking carries none.
    */
   approvedActions?: ReadonlySet<string>;
+  /**
+   * The claim owner generated for **this** stage attempt. It fences the ledger row; built-in handlers
+   * also derive provider idempotency keys from it, so a retry of the same logical provider call carries
+   * the same key while a new attempt carries a new one. It is not a secret and not a lease.
+   */
+  fenceToken?: string;
 }
 
 /** The policy action and resource a handler registration binds itself to. */

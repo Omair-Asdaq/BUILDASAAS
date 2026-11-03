@@ -92,6 +92,11 @@ export interface PathCompletionRequest {
   runId?: string;
   /** See `runId`: the stage the call belongs to. */
   stage?: string;
+  /**
+   * A stable fence for one logical provider call, built from the stage attempt's claim owner and the
+   * role/call index. The gateway route-scopes it and a supporting provider deduplicates a retransmit.
+   */
+  idempotencyKey?: string;
 }
 
 export interface PathCompletion {
@@ -1558,9 +1563,13 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
    */
   let stageApprovedActions: ReadonlySet<string> | undefined;
   let stageApprovedKey = '';
+  let stageFenceToken: string | undefined;
+  let modelCallIndex = 0;
   const enterStage = (context: StageContext): void => {
     stageApprovedActions = context.approvedActions;
     stageApprovedKey = context.stageKey;
+    stageFenceToken = context.fenceToken;
+    modelCallIndex = 0;
   };
   // One fence id for every planner and coder prompt of this path, so their shared prefix caches.
   const repositoryFence = randomUUID();
@@ -1766,8 +1775,11 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
   const completeModel = (role: 'coder' | 'reviewer', request: PathCompletionRequest): Promise<PathCompletion> => {
     const check = (): void => authorize('model_call', `model:${role}`);
     check();
+    const idempotencyKey =
+      stageFenceToken === undefined ? undefined : `${stageFenceToken}:${role}:${++modelCallIndex}`;
     return deps[role].model.complete({
       ...request,
+      ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
       beforeProviderAttempt: check,
       // The stage's abort reaches the provider call, so a cancellation stops a model call in flight
       // rather than waiting for it to answer. A model port that ignores the field keeps its timeout.

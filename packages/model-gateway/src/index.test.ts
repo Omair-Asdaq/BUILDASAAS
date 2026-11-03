@@ -219,6 +219,39 @@ describe('model-gateway secret hygiene', () => {
   });
 });
 
+describe('provider idempotency', () => {
+  it('forwards a route-scoped idempotency key to the OpenAI-compatible wire', async () => {
+    let headers: Record<string, string> | undefined;
+    const transport: Transport = (_url, init) => {
+      headers = init.headers;
+      return Promise.resolve(gptOk());
+    };
+    const adapter = new OpenAiAdapter({ apiKey: 'k', transport });
+
+    await adapter.complete({
+      model: 'gpt-4.1',
+      prompt: 'hello',
+      maxTokens: 8,
+      idempotencyKey: 'fence-1:openai:gpt-4.1',
+    });
+
+    expect(headers?.['idempotency-key']).toBe('fence-1:openai:gpt-4.1');
+  });
+
+  it('sends no idempotency header when the request carries none', async () => {
+    let headers: Record<string, string> | undefined;
+    const transport: Transport = (_url, init) => {
+      headers = init.headers;
+      return Promise.resolve(gptOk());
+    };
+    const adapter = new OpenAiAdapter({ apiKey: 'k', transport });
+
+    await adapter.complete({ model: 'gpt-4.1', prompt: 'hello', maxTokens: 8 });
+
+    expect(headers).not.toHaveProperty('idempotency-key');
+  });
+});
+
 describe('Anthropic usage accounting', () => {
   it.each([null, { input_tokens: 10 }, { input_tokens: -1, output_tokens: 2 }])(
     'holds its reservation when a successful response has missing usage: %s', async (usage) => {

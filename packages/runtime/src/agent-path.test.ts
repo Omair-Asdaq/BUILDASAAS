@@ -745,6 +745,30 @@ describe('review independence', () => {
 });
 
 describe('authority', () => {
+  it('derives a provider idempotency key from the attempt fence token', async () => {
+    const coder = new FakeModel(() => 'a plan');
+    const reviewer = new FakeModel(() => '{}');
+    const { handlers } = buildAgentPath(
+      base({
+        coder: { family: 'family-a', tier: 'L', model: coder },
+        reviewer: { family: 'family-b', tier: 'L', model: reviewer },
+      }),
+    );
+
+    await handlers.plan.run({
+      runId: 'run-fence',
+      stageKey: 'plan',
+      params: {},
+      span: span(),
+      fenceToken: 'fence-1',
+    });
+
+    const requests = [...coder.requests, ...reviewer.requests];
+    expect(requests.length).toBeGreaterThan(0);
+    expect(requests.every((request) => request.idempotencyKey?.startsWith('fence-1:'))).toBe(true);
+    expect(new Set(requests.map((request) => request.idempotencyKey)).size).toBe(requests.length);
+  });
+
   it('does not call the planner when model_call is not authorized', async () => {
     const coder = new FakeModel(() => 'a plan');
     const { handlers } = buildAgentPath(base({

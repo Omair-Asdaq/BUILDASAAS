@@ -1515,3 +1515,17 @@ Next: (1) capture verification completion and skipped suites; (2) reproduce and 
   `verify-final-after-ownership-holds-paging.log`.
 - No deployment, publication, provider call or spend was made. The verdict remains **NOT READY** for
   production for the externally blocked and design-scoped items in `08-FINAL-READINESS.md`.
+
+## 2026-11-01 — provider idempotency fence for model calls
+
+- The executor now gives a successfully claimed stage body its claim owner as `StageContext.fenceToken`.
+  The built-in agent path derives a stable per-call key from that token plus the role and call index, and
+  the gateway route-scopes it (`<key>:<provider>:<model>`) before forwarding it. The OpenAI-compatible
+  adapter sends it as `Idempotency-Key` on both buffered and streamed calls; an adapter/provider that does
+  not support it ignores the field. A stage retry gets a new claim owner and therefore a new key; the
+  gateway's retries within one logical call reuse the same key.
+- Tests: model-gateway `src/index.test.ts` **63 passed** (header present/absent), runtime
+  `src/agent-path.test.ts` **123 passed** (one unique fence-scoped key per logical call), executor test
+  (claim owner reaches the body); typecheck for model-gateway and runtime exit 0. This is a
+  per-integration fence for providers that support idempotency, **not** general external fencing and not
+  exactly-once; the at-most-once contract and the Anthropic gap are unchanged.

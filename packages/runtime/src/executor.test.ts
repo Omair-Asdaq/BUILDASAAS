@@ -103,6 +103,25 @@ const request: RunRequest = {
 };
 
 describe('run executor', () => {
+  it('passes the successful claim owner to the handler as its fence token', async () => {
+    let fenceToken: string | undefined;
+    const stage: StageHandler = {
+      run: (context) => {
+        fenceToken = context.fenceToken;
+        return Promise.resolve({ detail: 'ok' });
+      },
+    };
+    const { executor: exec } = executor({
+      policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }),
+      handlers: { scaffold: stage },
+    });
+
+    const result = await exec.execute(request);
+
+    expect(result.status).toBe('succeeded');
+    expect(fenceToken).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
   it('does not report success when another actor already finalized the run', async () => {
     const runs = new InMemoryRunStore();
     const sink = new InMemoryEventSink();

@@ -446,6 +446,9 @@ export class RunExecutor {
         replayedStageKeys.push(spec.key);
         continue;
       }
+      // The successful claim's owner is this attempt's fence token. Built-in handlers derive provider
+      // idempotency keys from it; a new attempt gets a new owner and therefore a new key.
+      stageContext.fenceToken = owner;
 
       // The body and the completion are separated deliberately. A failure *after* the body returned is
       // not a failure of the effect: the effect happened, and the only thing that can be lost is the

@@ -112,7 +112,11 @@ export class OpenAiAdapter implements ProviderAdapter {
   }
 
   async complete(request: ProviderCompletionRequest): Promise<ProviderCompletionResponse> {
-    const response = await this.post(this.requestBody(request), request.signal);
+    const response = await this.post(
+      this.requestBody(request),
+      request.signal,
+      request.idempotencyKey,
+    );
 
     let raw: unknown;
     try {
@@ -163,6 +167,7 @@ export class OpenAiAdapter implements ProviderAdapter {
         stream_options: { include_usage: true },
       },
       request.signal,
+      request.idempotencyKey,
     );
     if (!response.ok) {
       let raw: unknown;
@@ -266,12 +271,13 @@ export class OpenAiAdapter implements ProviderAdapter {
     return body;
   }
 
-  private post(body: Record<string, unknown>, signal?: AbortSignal) {
+  private post(body: Record<string, unknown>, signal?: AbortSignal, idempotencyKey?: string) {
     return this.config.transport(`${this.baseUrl}/v1/chat/completions`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
         authorization: `Bearer ${this.config.apiKey}`,
+        ...(idempotencyKey === undefined ? {} : { 'idempotency-key': idempotencyKey }),
       },
       body: JSON.stringify(body),
       // The caller's abort, if any: the transport combines it with its own timeout.

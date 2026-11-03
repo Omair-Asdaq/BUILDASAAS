@@ -44,6 +44,13 @@ export interface CompletionRequest {
   /** Trusted caller's pre-effect check, run before every provider attempt; never sent to the provider. */
   beforeProviderAttempt?: (target: { provider: string; model: string }) => void | Promise<void>;
   /**
+   * A stable fence for one **logical** provider call, forwarded by the gateway to adapters that support
+   * provider-side idempotency. The gateway retries within the call with the same key, and adds the route
+   * so a fallback to another provider/model cannot reuse it. Absent, the behaviour is unchanged; a
+   * provider that does not support idempotency ignores it (the adapter decides).
+   */
+  idempotencyKey?: string;
+  /**
    * The caller's abort, when it has one. The transport combines it with its own per-request timeout, so
    * either ends the call; a caller abort also stops the fallback chain rather than spending on the next
    * provider. Absent — every caller that has no cancellation to offer — leaves the timeout as it was.
@@ -123,6 +130,11 @@ export interface ProviderCompletionRequest {
    * Never serialised into the provider's request body.
    */
   signal?: AbortSignal;
+  /**
+   * Provider-side idempotency key, when the adapter supports one. Already route-scoped by the gateway;
+   * never serialised into the request body.
+   */
+  idempotencyKey?: string;
 }
 
 export interface ProviderCompletionResponse {
