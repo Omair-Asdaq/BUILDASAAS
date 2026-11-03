@@ -1066,6 +1066,7 @@ describe('the reviewer route is wired to the reviewer’s model (Phase L1)', () 
       apiKey: 'k',
       baseUrl: 'https://api.commandcode.ai',
       model: 'shared-model',
+      price: { inputPerMillion: 2, outputPerMillion: 8 },
     };
     const seen: string[] = [];
     const caps: ProviderCostBudget = {

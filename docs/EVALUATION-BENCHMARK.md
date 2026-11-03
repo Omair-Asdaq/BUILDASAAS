@@ -539,7 +539,9 @@ rests on more than one sample. Producer and reviewer unchanged from pilot6: prod
 ids were **probed for routability before the pass**: one `max_tokens: 1` completion each against
 `/provider/v1/chat/completions`, both **HTTP 200** with a `usage` block (`finish_reason: length`, i.e. served
 and cut off at the ceiling the probe asked for). Both routes declare **their own** published rate, because
-`computeCost` records 0 for an unpriced model while the cap still reserves against a default.
+`computeCost` records 0 for an unpriced model while the cap still reserves against a default. Historical
+note: this describes the gateway at the time of the pilot; the current gateway refuses a capped model
+without an exact pricing entry instead of using another model's rate.
 
 - **The per-route cap, sized rather than inherited.** `LIVE_BUDGET_CAP_USD=0.04`. One request **reserves its
   whole `max_tokens` at the output rate** before it is sent, so the binding quantity is the reviewer's own

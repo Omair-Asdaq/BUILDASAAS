@@ -844,8 +844,8 @@ export interface ModelEnv {
   model: string;
   /**
    * The model's published rate, USD per million tokens (`<prefix>PRICE_IN`/`<prefix>PRICE_OUT`).
-   * Without it a model outside the built-in table is recorded at a cost of 0 and its cost cap is
-   * bounded by the provider's most expensive known rate, not by its own.
+   * Without it a model outside the built-in table is recorded at a cost of 0 when uncapped. With a
+   * configured cost cap, a model with no exact pricing entry is refused before the provider call.
    */
   price?: { inputPerMillion: number; outputPerMillion: number; cachedInputPerMillion?: number };
 }

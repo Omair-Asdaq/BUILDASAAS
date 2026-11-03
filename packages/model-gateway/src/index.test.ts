@@ -442,11 +442,16 @@ describe('per-route cost cap (Phase L1)', () => {
     expect(caps.spentUsd(GPT)).toBe(0);
   });
 
-  it('bounds an unpriced model by the provider’s most expensive known rate', () => {
+  it('requires the exact model price for a cost estimate', () => {
     const price = boundingPrice(PRICING, 'anthropic', 'claude-opus-5-unknown');
-    expect(price?.model).toBe('claude-sonnet-4-5');
+    expect(price).toBeUndefined();
     expect(boundingPrice(PRICING, 'google', 'gemini')).toBeUndefined();
-    expect(price === undefined ? null : upperBoundCost(price, 1_000_000)).toBeCloseTo(15, 10);
+    expect(boundingPrice(PRICING, 'anthropic', 'claude-sonnet-4-5')?.model).toBe('claude-sonnet-4-5');
+  });
+
+  it('includes the cached input rate when estimating the highest configured token rate', () => {
+    expect(upperBoundCost({ provider: 'openai', model: 'fixture', inputPerMillion: 1,
+      outputPerMillion: 2, cachedInputPerMillion: 9 }, 1_000_000)).toBe(9);
   });
 
   it('blocks a call before it reaches a provider whose cap it would cross', async () => {
@@ -497,6 +502,20 @@ describe('per-route cost cap (Phase L1)', () => {
 
     await expect(gateway.complete({ tier: 'M', prompt: 'hi' })).rejects.toThrow(/no pricing for provider/);
     expect(calls).toHaveLength(0);
+  });
+
+  it('refuses an unpriced model even when a different model from the same provider has a price', async () => {
+    const { transport, calls } = makeTransport();
+    const unknownRoute = routeKey('openai', 'unknown-expensive-model');
+    const gateway = new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport }) },
+      routes: { M: [{ provider: 'openai', model: 'unknown-expensive-model' }] },
+      providerCaps: new ProviderCostCaps({ [unknownRoute]: 1 }),
+      pricing: PRICING,
+    });
+    await expect(gateway.complete({ tier: 'M', prompt: 'hi' })).rejects.toThrow(/no pricing/);
+    expect(calls).toHaveLength(0);
+    expect(gateway.headroom({ tier: 'M', prompt: 'hi' })?.worstCaseUsd).toBe(Number.POSITIVE_INFINITY);
   });
 
   it('states what a route has left after its spend and its reservations, and nothing for an uncapped one', () => {

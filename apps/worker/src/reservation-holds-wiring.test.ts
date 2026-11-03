@@ -73,6 +73,22 @@ const ROUTE = routeKey('openai', 'fixture/coder');
  * could not re-apply a hold to, fails here.
  */
 describe('createWorkerModelGateways: the durable store and the cap instance reach the gateways', () => {
+  it('does not invoke an unpriced custom model under the worker cost cap', async () => {
+    const { store, opened } = fakeStore();
+    const env = { ...MODEL_ENV };
+    delete env.MODEL_PRICE_IN;
+    delete env.MODEL_PRICE_OUT;
+    let calls = 0;
+    const gateways = createWorkerModelGateways(env, 64, {
+      reservations: store,
+      transport: (...args) => { calls++; return answering(...args); },
+    });
+    await expect(gateways.coder.complete({ tier: gateways.tier, prompt: 'plan', maxTokens: 16 }))
+      .rejects.toThrow(/no pricing/);
+    expect(calls).toBe(0);
+    expect(opened).toHaveLength(0);
+  });
+
   it('passes the store to both roles and exposes the shared cap instance', async () => {
     const { store, opened, settled } = fakeStore();
     const gateways = createWorkerModelGateways(MODEL_ENV, 64, {

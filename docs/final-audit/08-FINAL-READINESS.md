@@ -2,6 +2,12 @@
 
 ## Update 2026-11-03
 
+The model gateway no longer estimates a capped model's price from another model on the same
+provider, and its per-token estimate includes the configured cached-input rate. This is still not
+a hard spending limit: token estimates and configured prices may differ from provider billing,
+accounting is process-local across workers, and an uncapped unpriced call can still be recorded as
+zero cost. See FA-053.
+
 The control UI's live event stream now uses a bearer header instead of placing the operator token in
 the URL. The API no longer accepts query-string tokens, so older stream clients must migrate to a
 header-capable client. A loopback HTTP test covers the API stream, and isolated UI tests cover

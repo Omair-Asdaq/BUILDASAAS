@@ -35,8 +35,9 @@ failure is retried a bounded number of times, and each role gets its own route.*
 - **`ProviderCostBudget` is keyed by route (`provider|model`).** `RouteKey` is a template-literal type
   and `routeKey(provider, model)` builds it. `readCostCaps` gives each distinct route the
   `MODEL_COST_CAP_USD` ceiling. A route with no cap is unbounded — the map is the whole policy — and a
-  capped route whose cost cannot be bounded (no pricing entry at all) is refused rather than called
-  unpriced.
+  capped route without an exact model pricing entry is refused rather than called unpriced. This
+  supersedes the earlier fallback to another model's price; token and price estimates do not guarantee
+  the final provider bill.
 - **Reasoning tokens count as output tokens.** `usageOf` in the OpenAI adapter adds
   `completion_tokens_details.reasoning_tokens` to `tokensOut`, so the result, `computeCost`, the
   ledger and the budget all see them.

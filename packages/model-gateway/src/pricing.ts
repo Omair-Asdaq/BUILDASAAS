@@ -45,36 +45,18 @@ export function computeCost(
   );
 }
 
-/**
- * The price that **bounds** a provider's cost when the model has no entry of its own: the provider's
- * most expensive known rate. A cost cap computed from a 0-cost unknown model would never trigger —
- * which is exactly the runaway it exists to stop — so a cap uses this instead of `computeCost`.
- * `undefined` means the provider has no pricing at all, which a configured cap refuses to guess at.
- */
+/** A configured model price; another model's price cannot establish a bound for this route. */
 export function boundingPrice(
   pricing: readonly ModelPrice[],
   provider: ProviderId,
   model: string,
 ): ModelPrice | undefined {
-  const exact = pricing.find((entry) => entry.provider === provider && entry.model === model);
-  if (exact !== undefined) {
-    return exact;
-  }
-  const known = pricing.filter((entry) => entry.provider === provider);
-  if (known.length === 0) {
-    return undefined;
-  }
-  // Selected by the largest *single* rate, not the sum: `upperBoundCost` prices every estimated
-  // token at `Math.max(input, output)`, so a bound chosen by the sum can pick a candidate whose max
-  // rate is lower than another's and thus under-bound the very call this exists to cap.
-  return known.reduce((max, entry) =>
-    Math.max(entry.inputPerMillion, entry.outputPerMillion) > Math.max(max.inputPerMillion, max.outputPerMillion)
-      ? entry
-      : max,
-  );
+  return pricing.find((entry) => entry.provider === provider && entry.model === model);
 }
 
 /** The cost of the supplied token estimate at the higher configured rate; actual usage may differ. */
 export function upperBoundCost(price: ModelPrice, estimatedTokens: number): number {
-  return (estimatedTokens / 1_000_000) * Math.max(price.inputPerMillion, price.outputPerMillion);
+  return (estimatedTokens / 1_000_000) * Math.max(
+    price.inputPerMillion, price.outputPerMillion, price.cachedInputPerMillion ?? price.inputPerMillion,
+  );
 }

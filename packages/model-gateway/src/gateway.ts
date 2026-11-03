@@ -83,7 +83,7 @@ export interface ModelGatewayConfig {
   budget?: BudgetCheck;
   /**
    * A USD ceiling **per route** (`provider|model`, Phase L1). Off unless provided. When set, a route
-   * whose cost cannot be bounded — one with no pricing entry at all — is refused rather than called
+   * whose cost cannot be estimated — one with no exact model pricing entry — is refused rather than called
    * unpriced.
    */
   providerCaps?: ProviderCostBudget;
@@ -1048,10 +1048,9 @@ export class DefaultModelGateway implements ModelGateway {
   }
 
   /**
-   * Reserves an estimated route cost, or `undefined` when no cap is configured. The calculation uses
-   * the model's own price when it has one and the provider's most expensive known rate otherwise, so
-   * an unknown model cannot slip past the cap at a computed cost of zero. A route with no pricing
-   * entry at all cannot be bounded, so it is refused rather than called unpriced.
+   * Reserves an estimated route cost, or `undefined` when no cap is configured. An exact model price
+   * is required: another model's rate cannot bound this model's charges. Token estimates and configured
+   * prices still cannot guarantee the provider's final bill.
    */
   private reserveProviderCost(request: CompletionRequest, target: RouteTarget): number | undefined {
     const caps = this.providerCaps;
@@ -1070,11 +1069,8 @@ export class DefaultModelGateway implements ModelGateway {
   }
 
   /**
-   * Replaces a reservation with the cost estimated from reported usage. An **unpriced** model computes a
-   * cost of 0 (`computeCost` has no price to use), which would let a per-route cap never accumulate
-   * spend and never trip — so for a model with no pricing entry the cap is settled at the reserved
-   * upper bound instead. The ledger still records the computed cost, so "unmeasured" stays distinct
-   * from "measured zero".
+   * Replaces a reservation with the cost estimated from reported usage. The guard above requires an
+   * exact model price whenever provider caps are configured.
    */
   private reconcileProviderCost(
     target: RouteTarget,

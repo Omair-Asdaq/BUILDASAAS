@@ -104,6 +104,24 @@ describe('OpenAI-compatible streaming usage', () => {
 });
 
 describe('gateway streaming', () => {
+  it('refuses an unpriced capped model before sending a streamed request', async () => {
+    let calls = 0;
+    const model = 'unknown-expensive-model';
+    const budget = new TokenBudget(100);
+    const ledger = new InMemoryCostLedger();
+    const instance = new DefaultModelGateway({
+      providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport: () => {
+        calls++; return Promise.resolve(streamed(OPENAI_EVENTS));
+      } }) },
+      routes: { M: [{ provider: 'openai', model }] },
+      budget, ledger, providerCaps: new ProviderCostCaps({ [routeKey('openai', model)]: 1 }),
+      pricing: [{ provider: 'openai', model: 'gpt-4.1', inputPerMillion: 2, outputPerMillion: 8 }],
+    });
+    await expect(collect(instance.stream({ tier: 'M', prompt: 'hold', maxTokens: 16 }))).rejects.toThrow(/no pricing/);
+    expect({ calls, reserved: budget.reservedTokens, unknown: ledger.unknownUsage.length })
+      .toEqual({ calls: 0, reserved: 0, unknown: 0 });
+  });
+
   it('aborts a stream before a retried provider attempt when the guard refuses', async () => {
     let calls = 0;
     let checks = 0;

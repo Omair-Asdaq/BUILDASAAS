@@ -95,11 +95,12 @@ Budget is reserved only on a **miss**; a cache hit reserves and reconciles nothi
 A **per-route cost cap** (`ProviderCostCaps`, Phase 3b; keyed per route in Phase L1) bounds money
 rather than volume: each route (`provider|model`) is accounted for separately, so one model's spend
 cannot consume another model's headroom — not even when both sit behind one provider. The reservation
-is an **upper bound** taken before the call — every estimated token priced at the provider's *most
-expensive* rate, using the model's own pricing entry when it has one and the provider's highest known
-rate otherwise, so an unknown model cannot slip past the cap at a computed cost of zero. A route with
-no pricing entry at all cannot be bounded, so a configured cap refuses the call rather than calling it
-unpriced; the refusal is one attempt's failure and the route's next target is tried. `TokenBudget`
+is an estimate taken before the call — every estimated token priced at the highest configured input,
+output or cached-input rate for that exact model. Another model's rate is not a reliable bound, so a
+configured cap refuses a route with no exact model price before calling it; the refusal is one
+attempt's failure and the route's next target is tried. An uncapped route can still run without a
+price and currently reports zero computed cost; do not treat that as evidence of a free call. The
+estimate is not a provider billing guarantee. `TokenBudget`
 still applies, and now has a `release`: every attempt settles its own reservation.
 
 Three rules follow from "a call is charged for what the provider actually used" (`docs/adr/0014-real-provider-gateway.md`):
