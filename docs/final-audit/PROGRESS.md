@@ -1540,3 +1540,16 @@ Next: (1) capture verification completion and skipped suites; (2) reproduce and 
 - Tests: runtime executor **56 passed** (operation line shape, different params → different question,
   same params → same line; all existing internal-approval and approval tests updated). The full runtime
   and worker suites are re-run in the final gate. No deployment, publication or paid call was made.
+
+## 2026-11-01 — final serial gate after provider fence and approval binding
+
+- `node scripts/verify-serial.mjs` (`pnpm verify`) passed at `735f90b`: **27 packages**,
+  build/typecheck/lint/docs/diff green, no gated suite skipped. Runtime **264**, worker **287**,
+  model-gateway **167**, memory **182**, API **41**, benchmark acceptance image **8/8**, deployment
+  compose **3/3**. Logs: `evidence/verify-serial-2026-11-01/02-final-rerun-fences.md` and
+  `verify-final-after-fences.log`.
+- An earlier attempt failed on three worker research assertions that still expected the pre-fingerprint
+  approval text; they were updated in `735f90b`, the full worker suite was re-run (287 passed), and the
+  successful gate followed.
+- The verdict remains **NOT READY** for production for the externally blocked and design-scoped items in
+  `08-FINAL-READINESS.md`. No deployment, publication, provider call or spend was made.

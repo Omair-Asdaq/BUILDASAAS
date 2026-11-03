@@ -2,20 +2,23 @@
 
 ## Verdict: **NOT READY** for deployment
 
-Every claim below is tied to a command run on the current `final-audit` tree (through the ownership and
-durable-holds changes committed with this document), and every remaining limitation is named as a gap. The
-verdict is not a statement that the code is wrong: the recovery path (FA-048), the mixed-version drain
-guard (FA-049), the FA-045 concurrency fix, the `0021` rollback interlock, cancellation and in-flight
-abort, mesh authority, claim re-arm, durable unknown-usage accounting, the policy-binding/registration
-work and the internal-approval boundary are implemented and shown failing before their fix.
+Every claim below is tied to a command run on the current `final-audit` tree (through the ownership,
+durable holds, paging, provider-fence and request-bound approval changes committed with this document),
+and every remaining limitation is named as a gap. The verdict is not a statement that the code is wrong:
+the recovery path (FA-048), the mixed-version drain guard (FA-049), the FA-045 concurrency fix, the
+`0021` rollback interlock, cancellation and in-flight abort, mesh authority, claim re-arm, durable
+unknown-usage accounting, the per-route cost hold, operator paging, the single-operator project allowlist,
+the OpenAI-compatible provider idempotency fence, the policy-binding/registration work, the
+internal-approval boundary and its request-bound approval are implemented and shown failing before their
+fix.
 
 It is a statement that the system does not yet meet the deployment bar — an approved live-model
 comparison, a production deployment and soak, per-resource (per-call) internal approvals, **multi-tenant**
 authenticated project ownership (the single-operator allowlist is enforced), a fence stronger than the
-epoch attestation, a durable **token** budget (the per-route cost hold is now durable), a custom mesh port
-that implements `requiredAuthorization`, and operator UI/paging for the recovery and cancellation paths
-remain outstanding. The at-most-once contract for external effects is
-recorded (item 1), not a defect.
+epoch attestation, a durable **token** budget (the per-route cost hold is durable), a custom mesh port that
+implements `requiredAuthorization`, a provider-side fence for Anthropic (the OpenAI-compatible path has
+one), and operator UI for the recovery and cancellation paths (paging is implemented) remain outstanding.
+The at-most-once contract for external effects is recorded (item 1), not a defect.
 
 The FA-049 rollback residual is closed at the database by migration `0021_stage_effect_epoch_guard`
 (gap 3, `evidence/rollback-interlock-2026-11-01/`). The policy-binding, recovery, cancellation, mesh,
@@ -35,7 +38,7 @@ deployment.
 | Claim | Evidence |
 |---|---|
 | The commit builds and typechecks | `turbo run build typecheck --force --concurrency=1` → **54/54 tasks, 0 cached**, exit 0 — in the working tree and again in a `git archive` copy of `8daf142` |
-| Every package's suite passes | Final `pnpm verify` serial rerun at `6771de2` → **27/27 packages exit 0**, no gated suite skipped: runtime **261**, worker **287**, model-gateway **165**, memory **182**, API **41**, acceptance image **8/8**, deployment compose **3/3**. The earlier `8daf142` matrix (1,573 passed / 26 skipped) is historical |
+| Every package's suite passes | Final `pnpm verify` serial rerun after the provider fence and approval binding (`735f90b`) → **27/27 packages exit 0**, no gated suite skipped: runtime **264**, worker **287**, model-gateway **167**, memory **182**, API **41**, acceptance image **8/8**, deployment compose **3/3**. The earlier `8daf142` matrix (1,573 passed / 26 skipped) is historical |
 | Service-gated suites actually run | `node scripts/verify-db.mjs` → **27 gated suites / 7 packages, 24 RAN, 3 named GATED OFF**, exit 0; the 3 were run manually (`SANDBOX_DOCKER=1` ×2, `DEPLOYMENT_DOCKER=1`) → 5 + 1 marker skipped, 3, 3 |
 | The acceptance image scores against the real runner | `LIVE_ACCEPTANCE_DOCKER=1` benchmark suite → **8/8**, exit 0 |
 | The agent path's live wiring works without a provider | `corepack pnpm verify:live` → **9 checks**, exit 0, deterministic fake model, no network |
@@ -206,8 +209,8 @@ The at-most-once contract is recorded; the remaining items are why the verdict i
    `scripts/verify-serial.mjs`: build, typecheck, lint, the docs and diff checks, then every workspace
    package's tests one after another with one Vitest worker and the PostgreSQL/Redis/Docker gates open.
    It passed here — **27 packages**, build/typecheck/lint/docs/diff green, no gated suite skipped; the
-   final rerun after ownership, durable holds and paging at `6771de2` is logged in
-   `evidence/verify-serial-2026-11-01/01-final-rerun.md`. `turbo run test --force --concurrency=1` still OOMs on this
+   final rerun after the provider fence and approval binding at `735f90b` is logged in
+   `evidence/verify-serial-2026-11-01/02-final-rerun-fences.md`. `turbo run test --force --concurrency=1` still OOMs on this
    host; `pnpm test` remains the parallel path for hosts with headroom. The single-command gate no longer
    depends on memory for more than one worker.
 9. **Nothing is live.** No push, deployment to a real environment, publication or provider call was made.
@@ -232,14 +235,14 @@ The at-most-once contract is recorded; the remaining items are why the verdict i
 
 ## What would move the verdict
 
-A resolution path that can safely re-arm an effect after an operator *establishes* its outcome, an
-operator control for the cancellation path that now reaches an in-flight call (the route is API-only),
-the policy-binding gap that remains (a custom mesh port that omits `requiredAuthorization`) and
-authenticated project ownership (FA-013), per-resource (and per-call) internal approvals — a
-per-operation inbox with a console vocabulary and a lease — since the boundary probe covers an action,
-not every resource it may touch (FA-013), a durable *hold* for the
-gateway reservations that are still process-local (the unknown attempts themselves are now recorded —
-FA-024), a fence strictly stronger than the epoch attestation (an old build cannot bypass that one; a
-deliberate writer still can), an approved live A/B/C comparison, and a **production** deployment path: the local compose rehearsal is done, but
-a soak, a rollout against a real queue and a deployment to a provider or registry are not, and the
-rollback it rehearsed is a redeploy rather than a traffic switch.
+An operator control for the cancellation path that now reaches an in-flight call (the route is API-only
+and paging is implemented), a custom mesh port that implements `requiredAuthorization`, **multi-tenant**
+authenticated project ownership (the single-operator allowlist is enforced), per-resource (and per-call)
+internal approvals — a per-operation inbox with a console vocabulary and a lease — since the boundary
+probe covers an action, not every resource it may touch (FA-013), a durable **token** budget (the
+per-route cost hold and the unknown-attempt record are durable; the worker configures no token budget), a
+fence strictly stronger than the epoch attestation (an old build cannot bypass that one; a deliberate
+writer still can), a provider-side idempotency fence for Anthropic (the OpenAI-compatible path has one),
+an approved live A/B/C comparison, and a **production** deployment path: the local compose rehearsal is
+done, but a soak, a rollout against a real queue and a deployment to a provider or registry are not, and
+the rollback it rehearsed is a redeploy rather than a traffic switch.
