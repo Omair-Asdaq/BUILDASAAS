@@ -8,6 +8,8 @@ import type { Event } from '@buildasaas/contracts';
 export interface StageUsage {
   stage: string;
   calls: number;
+  /** Calls for which no usable cost estimate was recorded. */
+  unknownCalls: number;
   costUsd: number;
   tokensIn: number;
   cachedTokensIn: number;
@@ -20,8 +22,6 @@ export interface SpecialistUsage extends Omit<StageUsage, 'stage'> {
 }
 
 export interface RunUsage extends Omit<StageUsage, 'stage'> {
-  /** Calls whose cost was not reported. */
-  unknownCalls: number;
   byStage: StageUsage[];
   /** Empty when no call named its specialist (a record written before specialists were recorded). */
   bySpecialist: SpecialistUsage[];
@@ -34,6 +34,7 @@ const numberOr = (value: unknown, fallback: number): number =>
 
 const empty = (): Omit<StageUsage, 'stage'> => ({
   calls: 0,
+  unknownCalls: 0,
   costUsd: 0,
   tokensIn: 0,
   cachedTokensIn: 0,
@@ -47,7 +48,7 @@ export function summarizeUsage(events: readonly Event[]): RunUsage | null {
   }
   const stages = new Map<string, StageUsage>();
   const specialists = new Map<string, SpecialistUsage>();
-  const total: RunUsage = { ...empty(), unknownCalls: 0, byStage: [], bySpecialist: [] };
+  const total: RunUsage = { ...empty(), byStage: [], bySpecialist: [] };
   let named = false;
   for (const event of usage) {
     const payload = (event.payload ?? {}) as Record<string, unknown>;
@@ -56,12 +57,11 @@ export function summarizeUsage(events: readonly Event[]): RunUsage | null {
     named ||= typeof payload.specialist === 'string';
     const byStage = stages.get(stage) ?? { stage, ...empty() };
     const bySpecialist = specialists.get(specialist) ?? { specialist, ...empty() };
-    if (typeof payload.costUsd !== 'number') {
-      total.unknownCalls += 1;
-    }
+    const costKnown = typeof payload.costUsd === 'number' && Number.isFinite(payload.costUsd) && payload.costUsd >= 0;
     for (const target of [byStage, bySpecialist, total]) {
       target.calls += 1;
-      target.costUsd += numberOr(payload.costUsd, 0);
+      if (costKnown) target.costUsd += payload.costUsd as number;
+      else target.unknownCalls += 1;
       target.tokensIn += numberOr(payload.tokensIn, 0);
       target.cachedTokensIn += numberOr(payload.cachedTokensIn, 0);
       target.tokensOut += numberOr(payload.tokensOut, 0);
@@ -75,7 +75,14 @@ export function summarizeUsage(events: readonly Event[]): RunUsage | null {
 }
 
 export function formatUsd(value: number): string {
-  return `$${value.toFixed(value !== 0 && value < 0.01 ? 4 : 2)}`;
+  if (value > 0 && value < 0.000001) return '<$0.000001';
+  return `$${value.toFixed(value !== 0 && value < 0.0001 ? 6 : value !== 0 && value < 0.01 ? 4 : 2)}`;
+}
+
+/** Render a known subtotal without presenting it as the cost of calls with unknown prices. */
+export function formatUsageCost(usage: Pick<StageUsage, 'calls' | 'unknownCalls' | 'costUsd'>): string {
+  if (usage.unknownCalls === usage.calls) return 'Unknown';
+  return `${formatUsd(usage.costUsd)}${usage.unknownCalls > 0 ? ' + unknown' : ''}`;
 }
 
 /** A part of a run's brief the rules guard declined, with the rule it conflicts with. */

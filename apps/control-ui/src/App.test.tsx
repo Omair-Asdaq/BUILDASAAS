@@ -434,14 +434,14 @@ describe('control UI', () => {
     mount(fake, { path: '/runs/run-m' });
 
     const panel = await screen.findByRole('region', { name: 'model usage' });
-    expect(panel.textContent).toContain('$0.0040 over 3 calls');
+    expect(panel.textContent).toContain('$0.0040 + unknown over 3 recorded calls');
     expect(panel.textContent).toContain('2,000 tokens in (1,600 cached)');
     expect(panel.textContent).toContain('The cost of 1 call was not reported');
     const rows = within(within(panel).getByRole('table', { name: 'by stage' })).getAllByRole('row');
     expect(rows.map((row) => row.textContent)).toEqual([
-      'StageCallsCostTokens inTokens out',
+      'StageCallsEstimated costTokens inTokens out',
       'plan1$0.00151,000200',
-      'code2$0.00251,000200',
+      'code2$0.0025 + unknown1,000200',
     ]);
     // These calls name no specialist, so there is nothing to break down by one.
     expect(within(panel).queryByRole('table', { name: 'by specialist' })).toBeNull();
@@ -459,6 +459,35 @@ describe('control UI', () => {
     const panel = await screen.findByRole('region', { name: 'model usage' });
     expect(panel.textContent).toContain('12 tokens in');
     expect(panel.textContent).toContain('The cost of 1 call was not reported');
+    expect(panel.textContent).toContain('Unknown over 1 recorded call');
+    expect(within(panel).getByRole('table', { name: 'by stage' }).textContent).toContain('code1Unknown123');
+  });
+
+  it('labels partial costs for each stage and specialist, and never rounds a positive estimate to zero', async () => {
+    const fake = new FakeClient(TOKEN);
+    fake.runs = [run('run-mixed', 'succeeded')];
+    fake.events = [
+      { seq: 1, actor: 'worker', type: 'model.usage', payload: { stage: 'code', specialist: 'coder', costUsd: 0.0000004 }, at: '2026-10-16T10:00:00.000Z' },
+      { seq: 2, actor: 'worker', type: 'model.usage', payload: { stage: 'code', specialist: 'coder', costUsd: null }, at: '2026-10-16T10:00:00.000Z' },
+    ];
+    mount(fake, { path: '/runs/run-mixed' });
+    const panel = await screen.findByRole('region', { name: 'model usage' });
+    expect(panel.textContent).toContain('<$0.000001 + unknown over 2 recorded calls');
+    expect(within(panel).getByRole('table', { name: 'by stage' }).textContent).toContain('code2<$0.000001 + unknown');
+    expect(within(panel).getByRole('table', { name: 'by specialist' }).textContent).toContain('coder2<$0.000001 + unknown');
+  });
+
+  it('treats invalid recorded costs as unknown', async () => {
+    const fake = new FakeClient(TOKEN);
+    fake.runs = [run('run-invalid-cost', 'succeeded')];
+    fake.events = [
+      { seq: 1, actor: 'worker', type: 'model.usage', payload: { stage: 'code', costUsd: -1 }, at: '2026-10-16T10:00:00.000Z' },
+      { seq: 2, actor: 'worker', type: 'model.usage', payload: { stage: 'code', costUsd: Number.NaN }, at: '2026-10-16T10:00:00.000Z' },
+    ];
+    mount(fake, { path: '/runs/run-invalid-cost' });
+    const panel = await screen.findByRole('region', { name: 'model usage' });
+    expect(panel.textContent).toContain('Unknown over 2 recorded calls');
+    expect(panel.textContent).toContain('The cost of 2 calls was not reported');
   });
 
   it('breaks a run’s usage down by specialist where the calls name one', async () => {
@@ -483,7 +512,7 @@ describe('control UI', () => {
     const panel = await screen.findByRole('region', { name: 'model usage' });
     const table = within(panel).getByRole('table', { name: 'by specialist' });
     expect(within(table).getAllByRole('row').map((row) => row.textContent)).toEqual([
-      'SpecialistCallsCostTokens inTokens out',
+      'SpecialistCallsEstimated costTokens inTokens out',
       'governance1$0.001010010',
       'planner1$0.002010010',
       'coder2$0.008020020',

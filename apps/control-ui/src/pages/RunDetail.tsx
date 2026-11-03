@@ -6,7 +6,7 @@ import { Link, useParams } from 'react-router-dom';
 import { ApiError } from '../api/client';
 import { useClient } from '../api/context';
 import { ApprovalCard, ErrorNote, StatusChip, Time } from '../components';
-import { declinedParts, formatUsd, relatedRunCandidates, summarizeUsage } from '../usage';
+import { declinedParts, formatUsageCost, relatedRunCandidates, summarizeUsage } from '../usage';
 import type { DeclinedPart, RunUsage } from '../usage';
 
 type Tab = 'timeline' | 'approvals';
@@ -69,14 +69,15 @@ function UsagePanel({ usage }: { usage: RunUsage }): ReactElement {
     <section className="card" aria-label="model usage" style={{ marginTop: 20 }}>
       <h2>Model usage</h2>
       <p>
-        <strong>{formatUsd(usage.costUsd)}</strong> over {usage.calls} call
+        Estimated cost: <strong>{formatUsageCost(usage)}</strong> over {usage.calls} recorded call
         {usage.calls === 1 ? '' : 's'} · {count(usage.tokensIn)} tokens in (
         {count(usage.cachedTokensIn)} cached) · {count(usage.tokensOut)} out
       </p>
+      <p className="muted">Only recorded completed calls are shown; failed attempts or missing events may be absent.</p>
       {usage.unknownCalls > 0 ? (
         <p className="muted">
           The cost of {usage.unknownCalls} call{usage.unknownCalls === 1 ? ' was' : 's was'} not
-          reported, so the total above leaves {usage.unknownCalls === 1 ? 'it' : 'them'} out.
+          reported. Amounts are estimates based on configured prices, not provider invoices.
         </p>
       ) : null}
       <table aria-label="by stage">
@@ -84,7 +85,7 @@ function UsagePanel({ usage }: { usage: RunUsage }): ReactElement {
           <tr>
             <th>Stage</th>
             <th>Calls</th>
-            <th>Cost</th>
+            <th>Estimated cost</th>
             <th>Tokens in</th>
             <th>Tokens out</th>
           </tr>
@@ -94,7 +95,7 @@ function UsagePanel({ usage }: { usage: RunUsage }): ReactElement {
             <tr key={stage.stage}>
               <td>{stage.stage}</td>
               <td>{stage.calls}</td>
-              <td>{formatUsd(stage.costUsd)}</td>
+              <td>{formatUsageCost(stage)}</td>
               <td>{count(stage.tokensIn)}</td>
               <td>{count(stage.tokensOut)}</td>
             </tr>
@@ -107,7 +108,7 @@ function UsagePanel({ usage }: { usage: RunUsage }): ReactElement {
             <tr>
               <th>Specialist</th>
               <th>Calls</th>
-              <th>Cost</th>
+              <th>Estimated cost</th>
               <th>Tokens in</th>
               <th>Tokens out</th>
             </tr>
@@ -117,7 +118,7 @@ function UsagePanel({ usage }: { usage: RunUsage }): ReactElement {
               <tr key={entry.specialist}>
                 <td>{entry.specialist}</td>
                 <td>{entry.calls}</td>
-                <td>{formatUsd(entry.costUsd)}</td>
+                <td>{formatUsageCost(entry)}</td>
                 <td>{count(entry.tokensIn)}</td>
                 <td>{count(entry.tokensOut)}</td>
               </tr>
