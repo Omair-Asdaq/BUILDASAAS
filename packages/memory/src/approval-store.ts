@@ -59,17 +59,12 @@ const COLUMNS =
 export class PostgresApprovalStore {
   constructor(private readonly pool: Pool) {}
 
+  /** Create one record. Existing approvals are never reopened or rewritten through this method. */
   async record(record: ApprovalRecord): Promise<void> {
-    await this.pool.query(
+    const result = await this.pool.query(
       `INSERT INTO approval (${COLUMNS})
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-       ON CONFLICT (id) DO UPDATE SET
-         decided_at = EXCLUDED.decided_at,
-         outcome = EXCLUDED.outcome,
-         actor = EXCLUDED.actor,
-         role = EXCLUDED.role,
-         rationale = EXCLUDED.rationale,
-         latency_ms = EXCLUDED.latency_ms`,
+       ON CONFLICT (id) DO NOTHING`,
       [
         record.id,
         record.runId,
@@ -86,6 +81,7 @@ export class PostgresApprovalStore {
         record.latencyMs,
       ],
     );
+    if (result.rowCount !== 1) throw new Error(`approval '${record.id}' already exists`);
   }
 
   async listByRun(runId: string): Promise<ApprovalRecord[]> {
@@ -120,7 +116,7 @@ export class PostgresApprovalStore {
   /**
    * Records a decision on a pending approval, atomically: the update applies only while
    * `decided_at IS NULL`, so of two concurrent decisions exactly one lands and the other gets `null`.
-   * `record` cannot give that guarantee — it upserts, so a second decision would overwrite the first.
+   * `record` only creates a row; decisions must use this guarded transition.
    * Authorization (`authorizeDecision`) is the caller's job and must happen before this call.
    */
   async decide(

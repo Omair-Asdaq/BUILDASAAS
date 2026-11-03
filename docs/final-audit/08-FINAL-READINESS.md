@@ -15,6 +15,8 @@ shared across workers or establish provider billing.
 Migration `0027_approval_latency_bigint` addresses overflow when an approval waits more than roughly
 24.8 days. Its SQL and API handling passed isolated temporary-table tests, but the full migration chain
 and mixed-version rollout have not been tested; older readers require coordinated replacement. See FA-063.
+The approval store now refuses duplicate creation IDs instead of allowing a stale record to overwrite a
+decision. Direct privileged writes and concurrent distinct approvals remain outside this safeguard; see FA-067.
 
 The model gateway's default transport now checks DNS answers at socket connection and does not follow
 redirects; the previous guard checked only the initial URL. Loopback and injected-DNS tests cover these

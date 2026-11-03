@@ -9,6 +9,7 @@ class MemoryRecords implements ApprovalRecords {
   readonly rows = new Map<string, ApprovalRecord>();
 
   record(record: ApprovalRecord): Promise<void> {
+    if (this.rows.has(record.id)) return Promise.reject(new Error('approval already exists'));
     this.rows.set(record.id, record);
     return Promise.resolve();
   }

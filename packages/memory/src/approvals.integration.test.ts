@@ -47,17 +47,12 @@ describeDb('approval <-> postgres integration', () => {
 
   it('persists an approval and its decision', async () => {
     const store = new PostgresApprovalStore(pool);
-    await store.record(record({}));
-    await store.record(
-      record({
-        decidedAt: Date.now(),
-        outcome: 'approved',
-        actor: 'alice',
-        role: 'release-manager',
-        rationale: 'ok',
-        latencyMs: 42,
-      }),
-    );
+    const raisedAt = Date.now();
+    await store.record(record({ raisedAt }));
+    await store.decide(ID, {
+      decidedAt: raisedAt + 42, outcome: 'approved', actor: 'alice',
+      role: 'release-manager', rationale: 'ok',
+    });
 
     const stored = await store.get(ID);
     expect(stored).toMatchObject({ outcome: 'approved', actor: 'alice', latencyMs: 42, rationale: 'ok' });

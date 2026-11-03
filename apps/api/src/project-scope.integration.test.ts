@@ -113,6 +113,35 @@ describeDb('project-scoped API with PostgreSQL run reader', () => {
     expect(events.rows).toHaveLength(1);
   });
 
+  it('does not reopen or replace a decided approval when a stale record is written', async () => {
+    const adapter = {
+      query: client.query.bind(client),
+      connect: () => Promise.resolve({ query: client.query.bind(client), release: () => {} }),
+    } as unknown as ConstructorParameters<typeof PostgresRunStore>[0];
+    const approvals = new PostgresApprovalStore(adapter);
+    const stale = await approvals.get('foreign-2');
+    if (stale === null) throw new Error('fixture approval missing');
+    const decided = await approvals.decide('foreign-2', {
+      outcome: 'denied', actor: 'fixture', role: null, rationale: 'not approved',
+    }, (record) => ({ actor: 'fixture', type: 'approval.decided', payload: { approvalId: record.id } }));
+    expect(decided?.outcome).toBe('denied');
+    let error: unknown;
+    try { await approvals.record(stale); } catch (caught) { error = caught; }
+    expect(await approvals.get('foreign-2')).toMatchObject({ outcome: 'denied', actor: 'fixture' });
+    expect(String(error)).toMatch(/already exists/);
+    await expect(approvals.record({ ...stale, decidedAt: Date.now(), outcome: 'approved', actor: 'other' }))
+      .rejects.toThrow(/already exists/);
+    expect(await approvals.get('foreign-2')).toMatchObject({ outcome: 'denied', actor: 'fixture' });
+    const audit = await client.query("SELECT 1 FROM event_log WHERE payload->>'approvalId' = $1", ['foreign-2']);
+    expect(audit.rowCount).toBe(1);
+    const fresh = { ...stale, id: 'fresh-approval', runId: 'owned-new' };
+    await approvals.record(fresh);
+    await expect(approvals.record(fresh)).rejects.toThrow(/already exists/);
+    expect((await approvals.decide('fresh-approval', {
+      outcome: 'approved', actor: 'fixture', role: null, rationale: '',
+    }))?.outcome).toBe('approved');
+  });
+
   it('migrates old approval latencies and records waits longer than 25 days', async () => {
     await client.query(`INSERT INTO approval (id, run_id, stage_id, gate_key, operations, required_roles, raised_at, latency_ms)
       VALUES ('long-wait', 'owned-new', 'review', 'review', '[]'::jsonb, ARRAY[]::text[], '2026-01-01T00:00:00Z', NULL),
