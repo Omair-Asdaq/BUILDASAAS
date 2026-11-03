@@ -30,7 +30,13 @@ import type { ApiDeps } from './ports.js';
 type AppConfig = Pick<
   ApiConfig,
   'token' | 'operator' | 'operatorRoles' | 'corsOrigin' | 'streamPollMs'
->;
+> & {
+  /**
+   * Projects the authenticated operator may submit runs for. Optional so existing embedders keep the
+   * prior behaviour; a non-empty list is enforced here before any run is written.
+   */
+  projectIds?: readonly string[];
+};
 
 /** How many events one SSE poll delivers; a backlog drains over successive polls. */
 const STREAM_BATCH = 200;
@@ -185,6 +191,17 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
     const body = await parseBody(c, CreateRunBodySchema);
     if (!body.ok) {
       return body.response;
+    }
+    // The API token authenticates one operator; the project allowlist is that operator's ownership.
+    // Enforced before the run is written, and again by the worker before any stage is claimed.
+    const ownedProjects = config.projectIds ?? [];
+    if (ownedProjects.length > 0) {
+      if (body.value.productId === undefined) {
+        return c.json({ error: 'productId is required when project ownership is configured' }, 400);
+      }
+      if (!ownedProjects.includes(body.value.productId)) {
+        return c.json({ error: 'project is not owned by this operator' }, 403);
+      }
     }
     const runId = body.value.runId ?? `run-${randomUUID()}`;
     const request: RunRequest = {

@@ -53,6 +53,7 @@ import { EFFECT_CLAIM_EPOCH, enforceDrain, loadDrainMode } from './drain.js';
 import { WebhookNotifier, breakerTripAlert, loadNotifyConfig, notifyingSink } from './notifier.js';
 import { KILL_SWITCH_REFRESH_MS, KillSwitchSnapshot } from './kill-switches.js';
 import { loadStageHandlers } from './handlers.js';
+import { parseProjectIds, projectAuthorizer } from './projects.js';
 import { startPendingDispatcher, submitPendingRun } from './pending-dispatch.js';
 import { MAINTENANCE_JOB, runScheduledMaintenance, scheduleMaintenance } from './maintenance.js';
 import { RECONCILE_JOB, runReconciliation, scheduleReconciliation } from './reconcile-job.js';
@@ -118,6 +119,9 @@ export async function bootstrapWorker(
   const liveSwitches = new KillSwitchSnapshot();
   const policy = loadPolicyEngine(env, { liveKillSwitches: () => liveSwitches.current() });
   const deploymentConfig = loadDeploymentConfigIfConfigured(env);
+  // The worker-side half of the single-operator ownership allowlist. Empty keeps the prior
+  // caller-supplied scope; a configured list refuses an unowned or unscoped run before any stage.
+  const allowedProjectIds = parseProjectIds(env.WORKER_PROJECT_IDS);
   const agentPathConfig = loadAgentPathWorkerConfig(env);
   const researchConfig = loadResearchConfig(env);
   const releaseConfig = loadReleaseConfig(env);
@@ -307,6 +311,11 @@ export async function bootstrapWorker(
       // cannot move the run to another product. Reads the row the same producer wrote; a run with no
       // record is a store error at `start`, not something this comparison has to decide.
       runProductOf: async (runId) => (await runs.get(runId))?.productId ?? null,
+      // The same ownership boundary as the API, re-checked before any stage is claimed. Absent when
+      // `WORKER_PROJECT_IDS` is unset, preserving local/dev behavior rather than silently granting.
+      ...(allowedProjectIds.length === 0
+        ? {}
+        : { authorizeProject: projectAuthorizer(allowedProjectIds) }),
     });
 
     // The alert consumer (R26/R40): a repair task is a new run, queued through the same producer.

@@ -12,6 +12,12 @@ export interface ApiConfig {
   operator: string;
   /** The roles that principal holds, for role-restricted approvals. Configured, never requested. */
   operatorRoles: string[];
+  /**
+   * Projects this single operator may submit runs for. Empty means the allowlist is not configured and
+   * the caller-supplied `productId` remains the weaker documented case; a non-empty list is enforced at
+   * submission and again in the worker. Production should set `API_PROJECT_IDS`.
+   */
+  projectIds: string[];
   /** Absent means no CORS header at all (the UI is served same-origin through its proxy). */
   corsOrigin: string | null;
   streamPollMs: number;
@@ -49,6 +55,14 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     throw new Error('API_OPERATOR must not be empty');
   }
   const corsOrigin = (env.API_CORS_ORIGIN ?? '').trim();
+  const projectIds = [
+    ...new Set(
+      (env.API_PROJECT_IDS ?? '')
+        .split(',')
+        .map((project) => project.trim())
+        .filter((project) => project !== ''),
+    ),
+  ];
   return {
     token,
     port: integer(env, 'API_PORT', 8787, 1, 65535),
@@ -58,6 +72,7 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
       .split(',')
       .map((role) => role.trim())
       .filter((role) => role !== ''),
+    projectIds,
     corsOrigin: corsOrigin === '' ? null : corsOrigin,
     streamPollMs: integer(env, 'API_STREAM_POLL_MS', 1000, 100, 60_000),
   };

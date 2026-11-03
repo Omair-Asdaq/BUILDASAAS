@@ -41,10 +41,14 @@ supplied, and a registered handler declares the operation it actually performs: 
 research path and `package` refuse a stage that names a different one, before policy, approval, the
 effect claim and the handler (`docs/POLICY-AND-GOVERNANCE.md` §2). So a run request that relabels a
 handler as a cheaper action is `denied` rather than authorized — `stage.denied` on the timeline, and the
-handler and its effects never run. `productId` is likewise caller-supplied, not authenticated: a stage's
-`params.projectId` must match the run's product when both are given, and the request's product must match
-the product recorded on its own run row, or the run fails with `run.scope_mismatch` before any stage. That
-is consistency between records, not ownership: this API has one principal and no per-product authorization.
+handler and its effects never run. `productId` has two layers: a stage's `params.projectId` must match the
+run's product when both are given, and the request's product must match the product recorded on its own run
+row, or the run fails with `run.scope_mismatch` before any stage. On top of that consistency check is the
+single operator's **project allowlist**: with `API_PROJECT_IDS` set, `POST /api/runs` requires a listed
+`productId` (`400` when absent, `403` when unowned) before the run is written, and the worker re-checks the
+same list through `WORKER_PROJECT_IDS` before any stage is authorized or claimed, recording
+`run.scope_forbidden`. This is ownership for the one authenticated principal; multi-tenant per-user
+authorization is not claimed.
 
 **Where pending approvals come from.** The worker raises them through `DurableApprovalHandoff`
 (`apps/worker/src/approval-handoff.ts`): a deployment stage blocked on an approval, or an agent-path
@@ -67,7 +71,7 @@ audit record, and a failed audit append rolls the mutation back.
 | Route | Answer |
 |---|---|
 | `GET /api/health` | `200 {ok:true}`, or `503` when the database does not answer. Unauthenticated |
-| `POST /api/runs` | `202 {runId}` means the intent and request were recorded for worker dispatch; it does not mean Redis accepted a job or that work started. `409` on a repeated `runId`, `400` on a body that does not match `CreateRunBodySchema` |
+| `POST /api/runs` | `202 {runId}` means the intent and request were recorded for worker dispatch; it does not mean Redis accepted a job or that work started. `409` on a repeated `runId`, `400` on a body that does not match `CreateRunBodySchema` or omits `productId` while `API_PROJECT_IDS` is configured, `403` for an unowned project |
 | `GET /api/runs?status=&limit=&before=` | Newest first. `status` is one persisted state; there is no merged "done" |
 | `GET /api/runs/:id` | The run record. **`404` when absent** — never a synthesized `pending` |
 | `GET /api/runs/:id/events` | The run's timeline from `event_log` (index `event_log_run`) |

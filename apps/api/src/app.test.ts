@@ -33,11 +33,12 @@ function approval(overrides: Partial<ApprovalRecord> = {}): ApprovalRecord {
 let plane: InMemoryControlPlane;
 let app: ReturnType<typeof createApp>;
 
-function build(roles: string[] = []): void {
+function build(roles: string[] = [], projectIds?: readonly string[]): void {
   app = createApp(plane.deps(), {
     token: TOKEN,
     operator: 'operator',
     operatorRoles: roles,
+    ...(projectIds === undefined ? {} : { projectIds }),
     corsOrigin: null,
     streamPollMs: 100,
   });
@@ -99,6 +100,34 @@ describe('runs', () => {
     expect(listed.runs.map((run) => run.runId)).toEqual([runId]);
     const one = RunSchema.parse(await (await app.request(`/api/runs/${runId}`, { headers: auth })).json());
     expect(one.status).toBe('pending');
+  });
+
+  it('enforces the operator project allowlist before writing a run', async () => {
+    build([], ['product-a']);
+
+    const owned = await app.request('/api/runs', {
+      method: 'POST',
+      headers: json,
+      body: JSON.stringify({ kind: 'build', productId: 'product-a', stages: [stage] }),
+    });
+    expect(owned.status).toBe(202);
+
+    const foreign = await app.request('/api/runs', {
+      method: 'POST',
+      headers: json,
+      body: JSON.stringify({ kind: 'build', productId: 'product-b', stages: [stage] }),
+    });
+    expect(foreign.status).toBe(403);
+
+    const missing = await app.request('/api/runs', {
+      method: 'POST',
+      headers: json,
+      body: JSON.stringify({ kind: 'build', stages: [stage] }),
+    });
+    expect(missing.status).toBe(400);
+
+    expect(plane.started).toHaveLength(1);
+    expect(plane.started[0]?.productId).toBe('product-a');
   });
 
   it('refuses a repeated run id instead of enqueueing it twice', async () => {

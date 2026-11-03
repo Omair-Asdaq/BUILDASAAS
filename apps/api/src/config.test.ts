@@ -17,10 +17,17 @@ describe('loadApiConfig', () => {
     }
   });
 
-  it('defaults to loopback, port 8787 and no CORS', () => {
+  it('defaults to loopback, port 8787, no CORS and no project allowlist', () => {
     const config = loadApiConfig({ API_TOKEN: TOKEN });
     expect(config).toMatchObject({ host: '127.0.0.1', port: 8787, corsOrigin: null, operator: 'operator' });
     expect(config.operatorRoles).toEqual([]);
+    expect(config.projectIds).toEqual([]);
+  });
+
+  it('parses the operator project allowlist, trimming and de-duplicating', () => {
+    expect(
+      loadApiConfig({ API_TOKEN: TOKEN, API_PROJECT_IDS: ' product-a, ,product-b,product-a ' }).projectIds,
+    ).toEqual(['product-a', 'product-b']);
   });
 
   it('parses roles and refuses a malformed port', () => {

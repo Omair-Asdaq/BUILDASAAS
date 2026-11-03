@@ -140,17 +140,18 @@ export class RunExecutor {
       await this.retrieveRunContext(request, runSpan);
     }
 
-    // Project identity is bounded, not authenticated: `productId` is caller-supplied. What this can
-    // still check, before any stage is authorized or claimed, is that the request agrees with the
-    // product the durable record was written with — so a payload edited in the queue cannot move the
-    // run's scope out from under an intent row that says otherwise.
+    // Project identity is checked before any stage is authorized or claimed. A configured
+    // `authorizeProject` is the authorization boundary (the worker refuses a product the operator does
+    // not own, including an unscoped run); the durable-record comparison then catches a payload edited
+    // in the queue that disagrees with the intent row. Without an authorizer the ids remain the
+    // documented caller-supplied claim, not an authenticated one.
     const scopeRefusal = await this.checkRecordedScope(request);
     if (scopeRefusal !== undefined) {
-      await this.deps.runs.finish(request.runId, 'failed', scopeRefusal);
+      await this.deps.runs.finish(request.runId, 'failed', scopeRefusal.reason);
       await this.deps.eventLog.append({
         actor: request.actor,
-        type: 'run.scope_mismatch',
-        payload: { runId: request.runId, reason: scopeRefusal },
+        type: scopeRefusal.event,
+        payload: { runId: request.runId, reason: scopeRefusal.reason },
       });
       await this.raiseAlerts(trace, request.runId);
       return { runId: request.runId, status: 'failed', stages: [], traceId: trace.traceId };
@@ -710,15 +711,37 @@ export class RunExecutor {
   }
 
   /**
-   * Whether the request agrees with the product the durable run record holds. `undefined` when it does
-   * — or when the store is not wired in, which is the documented weaker case rather than a pass claim.
+   * Whether the actor may use the requested product, and whether the request agrees with the product the
+   * durable record holds. `undefined` when both checks pass — or when neither check is wired in, which
+   * is the documented weaker case rather than a pass claim.
    *
-   * An absent product on either side is a disagreement when the other side has one: a record written
+   * The authorization check runs first: a configured `authorizeProject` is a real boundary, and a
+   * refusal there is `run.scope_forbidden`, distinct from a payload that disagrees with its intent row
+   * (`run.scope_mismatch`). An authorizer that throws is a refusal, never a pass. An absent product on
+   * either side of the record comparison is a disagreement when the other side has one: a record written
    * for no product cannot be re-scoped by a payload, and a record written for a product cannot be
-   * quietly unscoped. Both ids are caller-supplied, so this compares two records of the same claim; it
-   * does not authenticate them.
+   * quietly unscoped.
    */
-  private async checkRecordedScope(request: RunRequest): Promise<string | undefined> {
+  private async checkRecordedScope(
+    request: RunRequest,
+  ): Promise<{ event: 'run.scope_forbidden' | 'run.scope_mismatch'; reason: string } | undefined> {
+    const authorize = this.deps.authorizeProject;
+    if (authorize !== undefined) {
+      let allowed = false;
+      try {
+        allowed = await authorize({ actor: request.actor, productId: request.productId });
+      } catch {
+        allowed = false;
+      }
+      if (!allowed) {
+        return {
+          event: 'run.scope_forbidden',
+          reason:
+            `run '${request.runId}' product '${request.productId ?? 'none'}' is not owned by ` +
+            `actor '${request.actor}'; refusing to run the stages`,
+        };
+      }
+    }
     const read = this.deps.runProductOf;
     if (read === undefined) {
       return undefined;
@@ -730,10 +753,12 @@ export class RunExecutor {
     if (recorded !== null && recorded === request.productId) {
       return undefined;
     }
-    return (
-      `run '${request.runId}' requests product '${request.productId ?? 'none'}' but its record holds ` +
-      `'${recorded ?? 'none'}'; refusing to run the stages`
-    );
+    return {
+      event: 'run.scope_mismatch',
+      reason:
+        `run '${request.runId}' requests product '${request.productId ?? 'none'}' but its record holds ` +
+        `'${recorded ?? 'none'}'; refusing to run the stages`,
+    };
   }
 
   /**

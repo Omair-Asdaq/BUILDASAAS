@@ -325,4 +325,15 @@ export interface RunExecutorDeps {
    * compared with what the request itself says, and that weaker fact is documented rather than implied.
    */
   runProductOf?: (runId: string) => Promise<string | null>;
+  /**
+   * When present, the authenticated actor must be authorized to use the run's `productId` before any
+   * stage is authorized, claimed or run. The API enforces the same allowlist at submission; this is the
+   * worker boundary, so a queue payload or a row edited after submission cannot move the run into a
+   * project the operator does not own. `productId` is `undefined` for an unscoped run, which a configured
+   * authorizer may refuse. Absent, scope remains the documented caller-supplied claim.
+   */
+  authorizeProject?: (input: {
+    actor: string;
+    productId: string | undefined;
+  }) => boolean | Promise<boolean>;
 }

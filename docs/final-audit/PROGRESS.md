@@ -1424,3 +1424,17 @@ Next: (1) capture verification completion and skipped suites; (2) reproduce and 
   parallel path where memory allows. `pnpm verify` no longer depends on more than one worker's memory.
 - No deployment, publication or paid model call was made. The branch push is source control, not a
   deployment.
+
+## 2026-11-01 — single-operator project ownership allowlist
+
+- `API_PROJECT_IDS` is the authenticated operator's ownership list. With it set, `POST /api/runs`
+  requires a listed `productId` (`400` when absent, `403` when unowned) before the run is written.
+  `WORKER_PROJECT_IDS` is the same list at the execution boundary: the executor's `authorizeProject`
+  refuses an unowned or unscoped run before any stage is authorized or claimed, finishes it failed and
+  records `run.scope_forbidden`. The existing `runProductOf` consistency check still catches a payload
+  that disagrees with its intent row (`run.scope_mismatch`); ownership runs first.
+- Tests: runtime executor **54 passed** (unowned, unscoped, throwing authorizer, owned), API
+  config/app **41 passed** (allowlist parse, 202/403/400), worker project helper **3 passed**; typecheck
+  for runtime, API and worker exit 0. The empty allowlist keeps the prior local/dev behavior; the bound
+  is documented: this is one authenticated principal's ownership, not multi-tenant per-user authorization.
+- No deployment, publication or paid model call was made.

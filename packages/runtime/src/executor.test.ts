@@ -575,7 +575,13 @@ describe('project scope before effects', () => {
 
   function scopeExecutor(
     stage: StageHandler,
-    options: { recorded?: string | null } = {},
+    options: {
+      recorded?: string | null;
+      authorizeProject?: (input: {
+        actor: string;
+        productId: string | undefined;
+      }) => boolean | Promise<boolean>;
+    } = {},
   ): { executor: RunExecutor; sink: InMemoryEventSink; runs: InMemoryRunStore } {
     const sink = new InMemoryEventSink();
     const runs = new InMemoryRunStore();
@@ -594,6 +600,9 @@ describe('project scope before effects', () => {
         ...(options.recorded === undefined
           ? {}
           : { runProductOf: () => Promise.resolve(options.recorded ?? null) }),
+        ...(options.authorizeProject === undefined
+          ? {}
+          : { authorizeProject: options.authorizeProject }),
       }),
     };
   }
@@ -665,6 +674,64 @@ describe('project scope before effects', () => {
     expect(result.status).toBe('succeeded');
     expect(stage.calls).toBe(1);
     expect(sink.types()).not.toContain('run.scope_mismatch');
+  });
+
+  it('refuses an unowned product before the handler, with its own event', async () => {
+    const stage = scopedHandler('ran');
+    const { executor: exec, sink, runs } = scopeExecutor(stage, {
+      authorizeProject: ({ productId }) => productId === 'product-a',
+    });
+
+    const result = await exec.execute(scopedRequest('product-b', { projectId: 'product-b' }));
+
+    expect(result.status).toBe('failed');
+    expect(result.stages).toEqual([]);
+    expect(stage.calls).toBe(0);
+    expect(runs.runs.get('run-scope')?.status).toBe('failed');
+    expect(sink.types()).toContain('run.scope_forbidden');
+    expect(sink.types()).not.toContain('stage.succeeded');
+  });
+
+  it('refuses an unscoped run when ownership is configured', async () => {
+    const stage = scopedHandler('ran');
+    const { executor: exec, sink } = scopeExecutor(stage, {
+      authorizeProject: ({ productId }) => productId !== undefined,
+    });
+
+    const result = await exec.execute(scopedRequest(undefined, {}));
+
+    expect(result.status).toBe('failed');
+    expect(stage.calls).toBe(0);
+    expect(sink.types()).toContain('run.scope_forbidden');
+  });
+
+  it('fails closed when the ownership authorizer throws', async () => {
+    const stage = scopedHandler('ran');
+    const { executor: exec, sink } = scopeExecutor(stage, {
+      authorizeProject: () => {
+        throw new Error('ownership store unavailable');
+      },
+    });
+
+    const result = await exec.execute(scopedRequest('product-a', { projectId: 'product-a' }));
+
+    expect(result.status).toBe('failed');
+    expect(stage.calls).toBe(0);
+    expect(sink.types()).toContain('run.scope_forbidden');
+  });
+
+  it('runs an owned product through the handler', async () => {
+    const stage = scopedHandler('ran');
+    const { executor: exec, sink } = scopeExecutor(stage, {
+      recorded: 'product-a',
+      authorizeProject: ({ productId }) => productId === 'product-a',
+    });
+
+    const result = await exec.execute(scopedRequest('product-a', { projectId: 'product-a' }));
+
+    expect(result.status).toBe('succeeded');
+    expect(stage.calls).toBe(1);
+    expect(sink.types()).not.toContain('run.scope_forbidden');
   });
 });
 

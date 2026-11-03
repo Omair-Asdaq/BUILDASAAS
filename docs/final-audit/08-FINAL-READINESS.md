@@ -143,9 +143,12 @@ The at-most-once contract is recorded; the remaining items are why the verdict i
    so its internal holds still fail its stage. The
    built-in effect seams check policy where
    the effect happens, including the two that did not — the agent path's rejected-revision knowledge write
-   and a release registry push (now `egress` on the registry host). Project ids
-   remain caller-supplied and a stage's project is only checked for consistency with the run's product and
-   its own run row, never authenticated. A **custom port can still ignore an optional guard** — the
+   and a release registry push (now `egress` on the registry host). Project ids are still supplied by the
+   caller, but the single authenticated operator now has a real ownership boundary: `API_PROJECT_IDS`
+   rejects a missing `productId` (`400`) or an unowned one (`403`) before the run is written, and the
+   worker re-checks `WORKER_PROJECT_IDS` before any stage, recording `run.scope_forbidden`. Multi-tenant
+   per-user ownership and authentication are **not** claimed; the API still has one principal. A
+   **custom port can still ignore an optional guard** — the
    per-attempt model callback, the acceptance per-case callback and the research request guard are optional
    hooks, so a deployment that injects its own implementation gets the decisions only at the seams that
    implementation consults. General policy isolation must not be claimed.
