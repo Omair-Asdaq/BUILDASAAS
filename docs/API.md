@@ -61,8 +61,9 @@ The approval inbox filters before its SQL limit, and the decision transaction ch
 project again while taking a row lock; configured role checks still apply. Cancellation also checks
 the project in its row-locking transaction. Foreign, missing and legacy unscoped runs and approvals
 return `404`. Global streaming, governance, kill switches, alerts, recovery,
-reservations and all unlisted routes return `403`; the full control UI therefore does not work in this
-mode. New routes are denied until explicitly scoped. `GET /api/health` remains unauthenticated.
+reservations and all unlisted routes return `403`; those control UI pages are unavailable in this
+mode. When streaming is unavailable the UI periodically refreshes active data instead. New routes are
+denied until explicitly scoped. `GET /api/health` remains unauthenticated.
 
 This is one credential and one configured project set per API instance, not multi-user identity or a
 complete tenant-isolation system. Keep any operator-mode instance and its token inaccessible to project

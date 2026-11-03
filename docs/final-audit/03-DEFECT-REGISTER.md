@@ -858,3 +858,11 @@ The API still has a single configured bearer principal per instance, not per-use
 **Confirmed at `8d6d9ed` in an isolated UI test.** The research form had no product ID field, although the request builder can include one and a configured project allowlist rejects submissions without it. A fake UI regression failed because the field was absent; no live API or research run was invoked.
 
 **Fix:** the research form now exposes the existing product ID input and sends it with the research request. The UI regression checks the submitted payload. End-to-end research execution, scoped UI refresh and worker policy enforcement were not tested by this fix. See `PROGRESS.md` and Git history.
+
+## FA-066 — MEDIUM: UI data stopped updating when the event stream was unavailable
+
+**Confirmed at `ff0a865` with a fake-timer UI hook test.** The project-scoped API denies the global event stream, and an unsupported browser or stream refusal left the UI with no periodic query refresh. The regression advanced 15 seconds and observed only the initial run read, rather than a refreshed result. No real API or browser was used.
+
+**Fix:** while the stream is not live, the UI invalidates active queries every 15 seconds; queries that returned HTTP 403 are excluded to avoid repeatedly requesting deliberately unavailable operator controls. Polling stops on unmount and when the stream becomes live. Tests cover unsupported streaming, a 403 stream with a denied control, and a live stream. The interface labels periodic checking.
+
+**Residual:** this is best-effort polling, not a project-scoped event stream or proof that every transition is observed. Browser scheduling, network failures and inactive tabs can delay updates. Previously denied queries need a remount, focus-triggered refresh or new session if permissions change. Real browser/API behavior and full project isolation remain unverified. See `PROGRESS.md` and Git history.

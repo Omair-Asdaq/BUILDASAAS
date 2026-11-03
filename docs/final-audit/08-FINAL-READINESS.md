@@ -44,7 +44,8 @@ The default operator mode still exposes existing runs and controls across projec
 `API_ACCESS_SCOPE=project` mode now filters run and approval lists before SQL pagination, scopes run reads,
 cancellation and approval decisions, and denies global controls and streaming. Cancellation and approval
 decisions also recheck project scope in their database transactions. Its tests include a PostgreSQL temporary-table
-fixture; it does not provide per-user identity, the full UI, or end-to-end tenant isolation. Other
+fixture; the UI now polls active data when streaming is unavailable. It does not provide per-user identity,
+the full UI, or end-to-end tenant isolation. Other
 surfaces and the worker/sandbox boundaries require further work. See FA-052.
 
 The control UI now lets an operator request cancellation for a pending or running run. It reports the

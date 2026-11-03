@@ -19,8 +19,8 @@ import { RunsPage } from './pages/Runs';
 const STREAM_LABEL: Record<StreamState, string> = {
   connecting: 'connecting…',
   live: 'live',
-  down: 'disconnected — data may be stale',
-  unsupported: 'no live updates in this browser',
+  down: 'live updates unavailable — checking periodically',
+  unsupported: 'live updates unsupported — checking periodically',
 };
 
 function NavItem({ to, label, count }: { to: string; label: string; count?: number }): ReactElement {
