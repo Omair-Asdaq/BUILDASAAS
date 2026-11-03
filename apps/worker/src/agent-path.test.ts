@@ -732,6 +732,19 @@ describe('a run’s model usage is recorded on its own event log', () => {
   });
   const stage = (runId: string, stageKey: string) => ({ ...context(runId), stageKey });
 
+  it('preserves reported tokens when the model cost is unknown', async () => {
+    const events: { payload: unknown }[] = [];
+    const base = ports().coder.model;
+    const model = usageRecordingModel({
+      complete: async (request) => ({ ...(await base.complete(request)), tokensIn: 12, tokensOut: 3, costUsd: null }),
+    }, {
+      sink: { append: (input) => { events.push(input); return Promise.resolve({ seq: 1, hash: 'h' }); } },
+      runId: 'run-unpriced', role: 'coder', stage: () => 'code',
+    });
+    await model.complete({ tier: 'M', prompt: 'fixture' });
+    expect(events[0]?.payload).toMatchObject({ tokensIn: 12, tokensOut: 3, costUsd: null });
+  });
+
   it('appends one model.usage event per call, naming the stage and the role', async () => {
     const appended: { type: string; payload: unknown }[] = [];
     const usage = {

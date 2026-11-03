@@ -160,8 +160,7 @@ export interface LiveRoute {
   baseUrl: string;
   /**
    * The published rate for this exact model, in USD per million tokens. Required, never defaulted:
-   * `computeCost` returns 0 for a model with no entry of its own, so an unpriced route would record
-   * `costUsd: 0` — a number that reads as "free" rather than "unmeasured".
+   * unpriced calls have unknown cost, which cannot be compared as a numeric benchmark result.
    */
   inputPerMillion: number;
   outputPerMillion: number;
@@ -467,6 +466,7 @@ export function routeModel(
         temperature: 0,
         responseFormat: { type: 'json_object' },
       });
+      if (result.costUsd === null) throw new Error('benchmark model cost is unknown');
       return {
         text: result.text,
         costUsd: result.costUsd,
@@ -816,6 +816,14 @@ export function contextModeFor(configuration: ResolvedConfiguration, task: Task)
 const CONTEXT_LOG_LINES = 10;
 const CONTEXT_LOG_CHARS = 2_000;
 
+/** Numeric benchmark subtotals require every recorded usage entry to have an explicit model price. */
+function pricedSubtotal(entries: readonly ModelCallEntry[]): number {
+  return entries.reduce((total, entry) => {
+    if (entry.costUsd === null) throw new Error('benchmark model cost is unknown');
+    return total + entry.costUsd;
+  }, 0);
+}
+
 /** The context stage of a run as its record states it, from the path's report and the ledger. */
 export function contextStageRecord(input: {
   mode: ContextMode;
@@ -835,7 +843,7 @@ export function contextStageRecord(input: {
     calls: calls.length,
     tokensIn: calls.reduce((total, entry) => total + entry.tokensIn, 0),
     tokensOut: calls.reduce((total, entry) => total + entry.tokensOut, 0),
-    costUsd: calls.reduce((total, entry) => total + entry.costUsd, 0),
+    costUsd: pricedSubtotal(calls),
     wallClockMs: input.report?.wallClockMs ?? 0,
   };
 }
@@ -1605,7 +1613,8 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
         // Summed over the calls that reported a breakdown; `null` when none did, so an absent number is
         // never reported as a zero.
         ...reasoningEfficiency(ledger.entries),
-        costUsd: ledger.totalUsd(),
+        // Known priced subtotal; `unknownUsage` separately identifies attempts that did not report usage.
+        costUsd: pricedSubtotal(ledger.entries),
         wallClockMs,
       },
       // Copied, not shared: the record is a fact about the run, and nothing after it should be able to

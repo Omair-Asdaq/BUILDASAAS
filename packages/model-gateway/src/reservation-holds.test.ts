@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { ProviderCostCaps, TokenBudget } from './budget.js';
 import { BudgetExceededError, ProviderError, ReservationHoldError } from './errors.js';
-import { DefaultModelGateway } from './gateway.js';
+import { CACHE_ATTRIBUTES, DefaultModelGateway } from './gateway.js';
 import { InMemoryCostLedger } from './ledger.js';
 import { DEFAULT_PRICING } from './pricing.js';
 import { routeKey } from './types.js';
@@ -150,6 +150,79 @@ function gatewayWith(
 }
 
 describe('durable hold: written before the provider, settled once for a known outcome', () => {
+  it('records unpriced usage as unknown rather than a free provider call', async () => {
+    const { store, log } = fakeStore();
+    const ledger = new InMemoryCostLedger();
+    const attributes: Record<string, unknown> = {};
+    const gateway = new DefaultModelGateway({
+      providers: { openai: recordingAdapter(log.events, () => Promise.resolve(OK_RESPONSE)) },
+      routes: { M: [{ provider: 'openai', model: 'unpriced-model' }] },
+      pricing: [], ledger, reservations: store,
+      span: { setAttribute: (key, value) => { attributes[key] = value; } },
+    });
+    const request = { tier: 'M' as const, prompt: 'price unknown', maxTokens: 16 };
+    const first = await gateway.complete(request);
+    expect(first.costUsd).toBeNull();
+    expect(ledger.entries[0]?.costUsd).toBeNull();
+    expect(ledger.totalUsd()).toBeNull();
+    expect(log.settled).toHaveLength(0);
+    expect(log.released).toHaveLength(0);
+    const cached = await gateway.complete(request);
+    expect(cached.costUsd).toBe(0); // this request made no new provider call
+    expect(ledger.entries[1]?.savedUsd).toBeNull();
+    expect(ledger.savedUsd()).toBeNull();
+    expect(attributes[CACHE_ATTRIBUTES.savedUsdKnown]).toBe(false);
+  });
+
+  it('accepts an explicit zero model price as a zero estimate', async () => {
+    const ledger = new InMemoryCostLedger();
+    const gateway = new DefaultModelGateway({
+      providers: { openai: recordingAdapter([], () => Promise.resolve(OK_RESPONSE)) },
+      routes: { M: [{ provider: 'openai', model: 'free-model' }] },
+      pricing: [{ provider: 'openai', model: 'free-model', inputPerMillion: 0, outputPerMillion: 0 }],
+      ledger,
+    });
+    expect((await gateway.complete({ tier: 'M', prompt: 'explicit zero' })).costUsd).toBe(0);
+    expect(ledger.totalUsd()).toBe(0);
+  });
+
+  it('keeps an unpriced hold open for a failed call with reported tokens', async () => {
+    const { store, log } = fakeStore();
+    const ledger = new InMemoryCostLedger();
+    const adapter = recordingAdapter(log.events, () => Promise.reject(
+      new ProviderError('openai', 400, 'fixture failure', { tokensIn: 10, tokensOut: 1 }),
+    ));
+    const gateway = new DefaultModelGateway({
+      providers: { openai: adapter }, routes: { M: [{ provider: 'openai', model: 'unpriced' }] },
+      pricing: [], ledger, reservations: store, retry: { maxAttempts: 1, baseDelayMs: 0 },
+    });
+    await expect(gateway.complete({ tier: 'M', prompt: 'failed' })).rejects.toThrow();
+    expect(ledger.entries[0]).toMatchObject({ outcome: 'failed', costUsd: null, tokensIn: 10 });
+    expect(log.settled).toHaveLength(0);
+    expect(log.released).toHaveLength(0);
+  });
+
+  it('leaves a successful unpriced stream hold open and records unknown cost', async () => {
+    const { store, log } = fakeStore();
+    const ledger = new InMemoryCostLedger();
+    const adapter = recordingAdapter(log.events, () => Promise.resolve(OK_RESPONSE), {
+      stream: async function* () {
+        await Promise.resolve();
+        yield { type: 'text', text: 'ok' };
+        yield { type: 'done', tokensIn: 10, tokensOut: 2, reasoningTokens: null, finishReason: null };
+      },
+    });
+    const gateway = new DefaultModelGateway({
+      providers: { openai: adapter }, routes: { M: [{ provider: 'openai', model: 'unpriced' }] },
+      pricing: [], ledger, reservations: store,
+    });
+    let text = '';
+    for await (const part of gateway.stream({ tier: 'M', prompt: 'stream' })) text += part;
+    expect(text).toBe('ok');
+    expect(ledger.entries[0]).toMatchObject({ outcome: 'succeeded', costUsd: null });
+    expect(log.settled).toHaveLength(0);
+  });
+
   it('opens the hold before the provider call and settles it with the reported usage', async () => {
     const { store, log } = fakeStore();
 

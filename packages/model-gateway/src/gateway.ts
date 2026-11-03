@@ -44,6 +44,7 @@ export const CACHE_ATTRIBUTES = {
   kind: 'cache.kind',
   hit: 'cache.hit',
   savedUsd: 'cache.saved_usd',
+  savedUsdKnown: 'cache.saved_usd_known',
   similarity: 'cache.similarity',
 } as const;
 
@@ -52,7 +53,7 @@ export interface GatewayCacheStats {
   hits: number;
   misses: number;
   rate: number;
-  savedUsd: number;
+  savedUsd: number | null;
   savedTokens: number;
 }
 
@@ -1075,11 +1076,13 @@ export class DefaultModelGateway implements ModelGateway {
   private reconcileProviderCost(
     target: RouteTarget,
     reservation: number | undefined,
-    costUsd: number,
+    costUsd: number | null,
   ): void {
     if (reservation === undefined) {
       return;
     }
+    // Never release headroom if a price disappeared after the pre-call reservation.
+    if (costUsd === null) return;
     const route = routeKey(target.provider, target.model);
     const priced = this.pricing.some(
       (entry) => entry.provider === target.provider && entry.model === target.model,
@@ -1133,10 +1136,14 @@ export class DefaultModelGateway implements ModelGateway {
   private async settleHold(
     holdId: string | undefined,
     actualTokens: number,
-    actualUsd: number,
+    actualUsd: number | null,
   ): Promise<void> {
     const store = this.reservations;
     if (store === undefined || holdId === undefined) {
+      return;
+    }
+    if (actualUsd === null) {
+      console.warn(`model-gateway: reservation hold '${holdId}' remains open: model price is unknown`);
       return;
     }
     try {
@@ -1197,7 +1204,7 @@ export class DefaultModelGateway implements ModelGateway {
   private recordHit(
     request: CompletionRequest,
     result: CompletionResult,
-    savedUsd: number,
+    savedUsd: number | null,
     savedTokensIn: number,
     savedTokensOut: number,
   ): void {
@@ -1224,7 +1231,7 @@ export class DefaultModelGateway implements ModelGateway {
   private annotate(
     kind: CompletionResult['cacheKind'],
     hit: boolean,
-    savedUsd: number,
+    savedUsd: number | null,
     similarity: number | null,
   ): void {
     if (this.span === undefined) {
@@ -1232,7 +1239,9 @@ export class DefaultModelGateway implements ModelGateway {
     }
     this.span.setAttribute(CACHE_ATTRIBUTES.kind, kind);
     this.span.setAttribute(CACHE_ATTRIBUTES.hit, hit);
-    this.span.setAttribute(CACHE_ATTRIBUTES.savedUsd, savedUsd);
+    // A span may be reused, so consumers must check this flag before a saved-USD attribute.
+    this.span.setAttribute(CACHE_ATTRIBUTES.savedUsdKnown, savedUsd !== null);
+    if (savedUsd !== null) this.span.setAttribute(CACHE_ATTRIBUTES.savedUsd, savedUsd);
     // Always set, with `0` as the "no semantic similarity" sentinel: leaving it unset when there is
     // no value makes a non-cache call and a semantic hit with a missing score indistinguishable.
     this.span.setAttribute(CACHE_ATTRIBUTES.similarity, similarity ?? 0);

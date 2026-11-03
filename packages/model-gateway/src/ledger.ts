@@ -24,11 +24,11 @@ export interface ModelCallEntry {
    */
   outcome: 'succeeded' | 'failed';
   /** Cost the provider would have charged for this response, had it been generated here. */
-  savedUsd: number;
+  savedUsd: number | null;
   savedTokensIn: number;
   savedTokensOut: number;
   latencyMs: number;
-  costUsd: number;
+  costUsd: number | null;
   promptVersion: string | null;
 }
 
@@ -54,7 +54,7 @@ export interface CostLedger {
   hits(): number;
   misses(): number;
   hitRate(): number;
-  savedUsd(): number;
+  savedUsd(): number | null;
   savedTokens(): number;
 }
 
@@ -70,9 +70,10 @@ export class InMemoryCostLedger implements CostLedger {
     this.unknownUsage.push(entry);
   }
 
-  /** Sum priced entries only; incomplete when `unknownUsage` is nonempty. */
-  totalUsd(): number {
-    return this.entries.reduce((sum, entry) => sum + entry.costUsd, 0);
+  /** Null if any attempt was unpriced or its usage was unknown. */
+  totalUsd(): number | null {
+    if (this.unknownUsage.length > 0 || this.entries.some((entry) => entry.costUsd === null)) return null;
+    return this.entries.reduce((sum, entry) => sum + (entry.costUsd ?? 0), 0);
   }
 
   // A failed attempt is a spend record, not a cache outcome, so it is excluded from the hit rate.
@@ -93,8 +94,9 @@ export class InMemoryCostLedger implements CostLedger {
   }
 
   /** Savings are additive: they are never folded into `totalUsd()`. */
-  savedUsd(): number {
-    return this.entries.reduce((sum, entry) => sum + entry.savedUsd, 0);
+  savedUsd(): number | null {
+    if (this.entries.some((entry) => entry.savedUsd === null)) return null;
+    return this.entries.reduce((sum, entry) => sum + (entry.savedUsd ?? 0), 0);
   }
 
   savedTokens(): number {

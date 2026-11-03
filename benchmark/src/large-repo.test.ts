@@ -8,12 +8,24 @@ import { afterAll, describe, expect, it } from 'vitest';
 
 import { resolveConfiguration } from './configurations.js';
 import { writeTaskFixture } from './fixtures.js';
-import { EDIT_FORMAT, contextModeFor, createLiveExecutor, workspaceFor } from './live-executor.js';
+import { EDIT_FORMAT, contextModeFor, contextStageRecord, createLiveExecutor, workspaceFor } from './live-executor.js';
 import type { LiveExecutorOptions, LiveRoute } from './live-executor.js';
 import { loadTasks } from './manifest.js';
 import type { ConfigurationId, ResolvedConfiguration, Task, TaskRunRecord, TaskSet } from './types.js';
 
 const dirs: string[] = [];
+
+it('refuses to report an unpriced context call as a numeric benchmark cost', () => {
+  expect(() => contextStageRecord({
+    mode: 'fixed', editFormat: EDIT_FORMAT, report: null,
+    entries: [{
+      provider: 'openai', model: 'unpriced', tokensIn: 10, tokensOut: 2, reasoningTokens: null,
+      cached: false, cacheKind: 'none', outcome: 'succeeded', savedUsd: 0,
+      savedTokensIn: 0, savedTokensOut: 0, latencyMs: 1, costUsd: null,
+      promptVersion: 'agent-path/context@2',
+    }],
+  })).toThrow(/benchmark model cost is unknown/);
+});
 
 afterAll(() => {
   for (const dir of dirs) {

@@ -89,7 +89,8 @@ export interface CompletionResult {
   cacheKind: CacheKind;
   /** Cosine similarity to the request embedding for a `'semantic'` hit; `null` otherwise. */
   similarity: number | null;
-  costUsd: number;
+  /** Estimated from configured prices; null when this model has no price. Not an invoice. */
+  costUsd: number | null;
   latencyMs: number;
   /**
    * The provider's own completion status. `length` (OpenAI) and `max_tokens` (Anthropic) mean the

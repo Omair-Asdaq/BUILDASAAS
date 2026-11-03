@@ -330,10 +330,9 @@ exists to measure) **and** a stated budget.
   gated suite `benchmark/src/acceptance-image.integration.test.ts` proves the check exits 0 on a snapshot it
   finds and fails on the run's broken copy.
 - **Every route states its own published rate.** `MODEL_PRICE_IN`/`MODEL_PRICE_OUT` and
-  `REVIEW_MODEL_PRICE_IN`/`REVIEW_MODEL_PRICE_OUT` are required, because `computeCost` returns 0 for a model
-  with no pricing entry: an unpriced route would record `costUsd: 0.00`, which reads as free rather than
-  unmeasured. The cap would still reserve against a *default* rate, so the record and the ledger would
-  disagree.
+  `REVIEW_MODEL_PRICE_IN`/`REVIEW_MODEL_PRICE_OUT` are required so the comparison has a numeric estimate
+  for each route. Unpriced model costs are unknown rather than zero, and a capped route is refused
+  without an exact model price. These estimates are not provider invoices.
 - **Retries and malformed output are measured at the transport** (`retries`, `malformedOutputs` on the
   record), so the numbers come from where the events happen rather than from the gateway's own report.
 - **Nothing is inflated.** The record carries `executor`; a live record says `live`, a synthetic one says

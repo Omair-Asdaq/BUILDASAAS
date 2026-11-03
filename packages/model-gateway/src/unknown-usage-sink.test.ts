@@ -81,10 +81,10 @@ describe('unknown-usage sink: one record per invoked attempt with unknown usage'
     });
     expect(records[0]?.estimatedTokens).toBeGreaterThan(0);
     expect(Number.isNaN(Date.parse(records[0]?.at ?? ''))).toBe(false);
-    // The in-memory record is still written, and nothing was charged as a known cost.
+    // A total cannot be known while an attempted call's usage is unknown.
     expect(ledger.unknownUsage).toHaveLength(1);
     expect(ledger.entries).toEqual([]);
-    expect(ledger.totalUsd()).toBe(0);
+    expect(ledger.totalUsd()).toBeNull();
   });
 
   it('distinguishes a response whose usage could not be read from an attempt that got no answer', async () => {

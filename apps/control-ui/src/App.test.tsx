@@ -447,6 +447,20 @@ describe('control UI', () => {
     expect(within(panel).queryByRole('table', { name: 'by specialist' })).toBeNull();
   });
 
+  it('shows reported tokens even when the model cost is unknown', async () => {
+    const fake = new FakeClient(TOKEN);
+    fake.runs = [run('run-unpriced', 'succeeded')];
+    fake.events = [{
+      seq: 1, actor: 'agent-path:run-unpriced', type: 'model.usage',
+      payload: { runId: 'run-unpriced', stage: 'code', tokensIn: 12, tokensOut: 3, costUsd: null },
+      at: '2026-10-16T10:00:00.000Z',
+    }];
+    mount(fake, { path: '/runs/run-unpriced' });
+    const panel = await screen.findByRole('region', { name: 'model usage' });
+    expect(panel.textContent).toContain('12 tokens in');
+    expect(panel.textContent).toContain('The cost of 1 call was not reported');
+  });
+
   it('breaks a run’s usage down by specialist where the calls name one', async () => {
     const fake = new FakeClient(TOKEN);
     fake.runs = [run('run-s', 'succeeded')];

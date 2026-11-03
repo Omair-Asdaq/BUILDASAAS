@@ -119,7 +119,7 @@ export interface PathCompletion {
   tokensOut?: number;
   cachedTokensIn?: number;
   reasoningTokens?: number | null;
-  costUsd?: number;
+  costUsd?: number | null;
   latencyMs?: number;
 }
 

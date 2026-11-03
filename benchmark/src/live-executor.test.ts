@@ -914,7 +914,7 @@ describe('a live run is refused unless the owner asked for it', () => {
     expect(result.ok ? '' : result.reason).toMatch(/LIVE_MODEL=1/);
   });
 
-  it('refuses a route with no published rate, because an unpriced route records a cost of zero', () => {
+  it('refuses a route with no published rate, because an unpriced cost cannot be compared', () => {
     const result = load({ ...coderOnly, MODEL_PRICE_OUT: '' }, true, false);
     expect(result.ok).toBe(false);
     expect(result.ok ? '' : result.reason).toMatch(/MODEL_PRICE_OUT is required/);

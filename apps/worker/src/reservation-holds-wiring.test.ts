@@ -123,6 +123,7 @@ describe('createWorkerModelGateways: the durable store and the cap instance reac
     // The settled cost is the priced usage, and it is what the shared cap now holds as spend.
     expect(settled).toHaveLength(1);
     expect(settled[0]?.actual.actualTokens).toBe(30);
+    if (result.costUsd === null) throw new Error('configured price should produce an estimated cost');
     expect(settled[0]?.actual.actualUsd).toBeCloseTo(result.costUsd, 9);
     expect(gateways.providerCaps?.spentUsd(ROUTE)).toBeCloseTo(result.costUsd, 9);
     expect(gateways.providerCaps?.remainingUsd(ROUTE)).toBeLessThan(1);

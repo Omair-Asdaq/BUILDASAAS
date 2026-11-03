@@ -16,7 +16,7 @@ export interface ModelPrice {
 
 /**
  * Illustrative prices. Update from provider pricing pages before relying on the ledger
- * for real budgeting. Unknown models cost 0 (the ledger reports a 0-cost call).
+ * for real budgeting. An unknown model has an unknown cost, not a zero cost.
  */
 export const DEFAULT_PRICING: readonly ModelPrice[] = [
   { provider: 'anthropic', model: 'claude-sonnet-4-5', inputPerMillion: 3, outputPerMillion: 15 },
@@ -32,10 +32,10 @@ export function computeCost(
   tokensIn: number,
   tokensOut: number,
   cachedTokensIn = 0,
-): number {
+): number | null {
   const price = pricing.find((entry) => entry.provider === provider && entry.model === model);
   if (price === undefined) {
-    return 0;
+    return null;
   }
   const cached = Math.min(Math.max(cachedTokensIn, 0), tokensIn);
   return (
