@@ -1349,12 +1349,12 @@ describe('a research stage approval covers only the internal actions it declared
       stageId: 'collect',
       gateKey: 'policy',
       operations: [
-        'web_fetch on research:sources (stage collect)',
+        expect.stringMatching(/^web_fetch on research:sources \(stage collect; request [0-9a-f]{16}\)$/),
         "internal action 'web_fetch' performed by stage 'collect'",
       ],
     });
     expect(raised[1]?.operations).toEqual([
-      'read on model:extractor (stage normalize)',
+      expect.stringMatching(/^read on model:extractor \(stage normalize; request [0-9a-f]{16}\)$/),
       "internal action 'model_call' performed by stage 'normalize'",
       "internal action 'web_fetch' performed by stage 'normalize'",
     ]);
@@ -1407,7 +1407,7 @@ describe('a research stage approval covers only the internal actions it declared
     expect(raised).toEqual([
       {
         operations: [
-          'read on model:extractor (stage normalize)',
+          expect.stringMatching(/^read on model:extractor \(stage normalize; request [0-9a-f]{16}\)$/),
           "internal action 'model_call' performed by stage 'normalize'",
           "internal action 'web_fetch' performed by stage 'normalize'",
         ],
