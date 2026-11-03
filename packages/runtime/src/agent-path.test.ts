@@ -36,6 +36,7 @@ import { InMemoryEffectLedger } from './effects.js';
 import { InMemoryEventSink, RunExecutor } from './executor.js';
 import { InMemoryRunStore } from './run-store.js';
 import { NO_PROVENANCE } from './types.js';
+import type { StageContext } from './types.js';
 import type { Span } from '@buildasaas/observability';
 
 /** Runs nothing, records everything: the coder/test boundary without a container. */
@@ -409,7 +410,10 @@ describe('the revision loop', () => {
     const events = new InMemoryEventSink();
     const executor = new RunExecutor({
       tracer: new Tracer(),
-      policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec'] }),
+      // The boundary asks about the actions the handlers declare, so the fixture has to allow them: a
+      // stage whose declaration the policy refuses is now denied before its body, which is not what
+      // these cases are about.
+      policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'egress', 'model_call'] }),
       eventLog: events,
       handlers: path.handlers,
       effects: new InMemoryEffectLedger(),
@@ -1815,7 +1819,10 @@ describe('the QA specialist writes the tests first', () => {
     const events = new InMemoryEventSink();
     const executor = new RunExecutor({
       tracer: new Tracer(),
-      policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec'] }),
+      // The boundary asks about the actions the handlers declare, so the fixture has to allow them: a
+      // stage whose declaration the policy refuses is now denied before its body, which is not what
+      // these cases are about.
+      policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'egress', 'model_call'] }),
       eventLog: events,
       handlers: path.handlers,
       effects: new InMemoryEffectLedger(),
@@ -3026,5 +3033,159 @@ describe('the stage signal reaches the path’s model and sandbox calls', () => 
     for (const request of runner.requests) {
       expect(request.signal).toBeUndefined();
     }
+  });
+});
+
+/**
+ * The internal checks of the built-in path under a policy that holds every write-class action for a
+ * human, with the approval the executor puts on the attempt's own context. Fakes only: no model provider,
+ * no container, no inbox.
+ */
+describe('the internal effects a stage approval covers, and those it does not', () => {
+  /** Every action this path can perform, gated at `write` so each internal check asks for a human. */
+  const gated = (extra: { killSwitch?: boolean } = {}): PolicyEngine =>
+    new PolicyEngine({
+      allowedActions: ['read', 'write', 'sandbox_exec', 'egress', 'model_call'],
+      approvalThreshold: 'write',
+      ...(extra.killSwitch === true
+        ? {
+            killSwitches: [
+              { enabled: true, scope: 'global' as const, scopeRef: null, reason: 'fixture stop' },
+            ],
+          }
+        : {}),
+    });
+
+  const stage = (
+    stageKey: string,
+    approvedActions?: ReadonlySet<string>,
+  ): StageContext => ({
+    runId: 'run-path',
+    stageKey,
+    params: {},
+    span: span(),
+    ...(approvedActions === undefined ? {} : { approvedActions }),
+  });
+
+  const install = {
+    command: ['npm', 'install', '--ignore-scripts'],
+    egressAllowlist: ['registry.npmjs.org'],
+  };
+
+  it('runs the planner when the approval named the model call', async () => {
+    const planner = new FakeModel(() => '1. add the endpoint');
+    const { handlers } = buildAgentPath(
+      base({ policy: gated(), coder: { family: 'family-a', tier: 'L', model: planner } }),
+    );
+
+    const planned = await handlers.plan.run(
+      stage('plan', new Set(['model_call', 'write', 'sandbox_exec'])),
+    );
+
+    expect(planned.detail).toContain('add the endpoint');
+    expect(planner.prompts).toHaveLength(1);
+  });
+
+  it('refuses the model call when the approval did not name it, and calls no model', async () => {
+    const planner = new FakeModel(() => '1. add the endpoint');
+    const { handlers } = buildAgentPath(
+      base({ policy: gated(), coder: { family: 'family-a', tier: 'L', model: planner } }),
+    );
+
+    // The stage was approved for its write and its sandbox run; the model call is a different action, so
+    // it is still an unanswered gate and the stage fails before the port is reached.
+    await expect(
+      handlers.plan.run(stage('plan', new Set(['write', 'sandbox_exec']))),
+    ).rejects.toThrow(/policy require_approval for model_call/);
+    expect(planner.prompts).toEqual([]);
+  });
+
+  it('refuses it with no stage approval at all, as it did before this change', async () => {
+    const planner = new FakeModel(() => '1. add the endpoint');
+    const { handlers } = buildAgentPath(
+      base({ policy: gated(), coder: { family: 'family-a', tier: 'L', model: planner } }),
+    );
+
+    await expect(handlers.plan.run(stage('plan'))).rejects.toThrow(
+      /policy require_approval for model_call/,
+    );
+    expect(planner.prompts).toEqual([]);
+  });
+
+  it('keeps a refusal even when the approval named the action', async () => {
+    const planner = new FakeModel(() => '1. add the endpoint');
+    const { handlers } = buildAgentPath(
+      base({ policy: gated({ killSwitch: true }), coder: { family: 'family-a', tier: 'L', model: planner } }),
+    );
+
+    // A kill switch is decided before the approval is read, on every call: the approved set changes
+    // nothing, and the model is never reached.
+    await expect(
+      handlers.plan.run(stage('plan', new Set(['model_call', 'write', 'sandbox_exec']))),
+    ).rejects.toThrow(/policy deny for model_call/);
+    expect(planner.prompts).toEqual([]);
+  });
+
+  it('lets the install reach the registry only when the approval named egress', async () => {
+    const covered = new FakeWorkspace();
+    covered.seed({ 'package.json': '{}' });
+    const passed = new FakeRunner();
+    const { handlers } = buildAgentPath(
+      base({
+        workspace: covered,
+        runner: passed,
+        policy: gated(),
+        config: {
+          image: 'node:22',
+          checks: [{ name: 'build', command: ['node', '--test'] }],
+          maxRevisions: 2,
+          install,
+        },
+      }),
+    );
+    const approval = new Set(['model_call', 'write', 'sandbox_exec', 'egress']);
+    await handlers.plan.run(stage('plan', approval));
+    const coded = await handlers.code.run(stage('code', approval));
+
+    expect(passed.commands.map((command) => command[0])).toEqual(['npm', 'node']);
+    expect(coded.detail).toContain('install:');
+
+    // The same stage without `egress` in its approval: the install asks for its host, is held, and no
+    // command starts at all — the sandbox command alone is not permission to reach the registry.
+    const held = new FakeWorkspace();
+    held.seed({ 'package.json': '{}' });
+    const never = new FakeRunner();
+    const second = buildAgentPath(
+      base({
+        workspace: held,
+        runner: never,
+        policy: gated(),
+        config: {
+          image: 'node:22',
+          checks: [{ name: 'build', command: ['node', '--test'] }],
+          maxRevisions: 2,
+          install,
+        },
+      }),
+    );
+    const narrower = new Set(['model_call', 'write', 'sandbox_exec']);
+    await second.handlers.plan.run(stage('plan', narrower));
+    await expect(second.handlers.code.run(stage('code', narrower))).rejects.toThrow(
+      /policy require_approval for egress on egress:registry\.npmjs\.org/,
+    );
+    expect(never.commands).toEqual([]);
+  });
+
+  it('reports the actions each handler declares it can perform', () => {
+    const { handlers } = buildAgentPath(base());
+    expect(handlers.plan.internalActions).toEqual(['model_call', 'write', 'sandbox_exec']);
+    expect(handlers.code.internalActions).toEqual([
+      'model_call',
+      'write',
+      'sandbox_exec',
+      'egress',
+    ]);
+    expect(handlers.test.internalActions).toEqual(['sandbox_exec', 'egress']);
+    expect(handlers.review.internalActions).toEqual(['model_call']);
   });
 });

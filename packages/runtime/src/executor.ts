@@ -7,6 +7,7 @@ import type { TrustLabel } from '@buildasaas/shared-types';
 
 import type { EffectKey } from './effects.js';
 import { RunCancellationSource } from './cancellation.js';
+import { declaredInternalActions, internalActionOperations } from './internal-approval.js';
 import { StageOutcome } from './stage-outcome.js';
 import type {
   EventSink,
@@ -256,6 +257,11 @@ export class RunExecutor {
       // The request can ask for retries, but only trusted handler registration can assert safety.
       // An unannotated handler or mesh dispatch keeps its claim if the body outcome is uncertain.
       const retrySafe = spec.retrySafe === true && localHandler?.retrySafe === true;
+      // What the handler declares it does inside the stage. Only trusted registration can declare it, so
+      // the one approval the stage raises below can say what it covers — and nothing else is covered by
+      // it. A handler that declares nothing keeps the previous behaviour: its internal approvals are its
+      // own problem and fail the stage.
+      const internalActions = declaredInternalActions(localHandler);
       const requiredProject = localHandler?.requiredProjectParam;
       const suppliedProject =
         requiredProject === undefined ? undefined : readParam(spec.params, requiredProject);
@@ -294,16 +300,66 @@ export class RunExecutor {
               reason: refusal,
               at: new Date().toISOString(),
             };
+      // A stage the policy **allows** is not yet a decision about the effects its body performs: under
+      // `POLICY_APPROVAL_THRESHOLD=write` a `read` stage (`plan`, `review`, research `normalize`) is
+      // allowed outright while the `model_call` that handler declares is a write-class action the same
+      // policy holds for a human. So the boundary asks about each declared action once, with this
+      // stage's actor and context and this stage's resource, and the one question the stage raises
+      // below is then about everything the stage will do.
+      //
+      // Nothing else happens here: the probe claims no effect, runs no handler and sets no
+      // `approvedActions`, and its only trace is the policy decision it records — the same record the
+      // stage's own decision leaves. A `deny` decides the stage before the claim and the body; a hold
+      // becomes the stage's hold, answered once; `allow` changes nothing. When the stage is already
+      // held or denied, nothing is probed: one approval already covers the declaration.
+      //
+      // The bound this cannot cross: the probe asks about an **action** on the stage's resource, so a
+      // custom policy that gates by the resource of the individual call (a host, a workspace path) is
+      // outside it. Such a policy can still hold a call inside the body, where the real resource is
+      // checked and the stage fails — this covers the action, not every resource it may touch.
+      if (decision.result === 'allow' && internalActions.length > 0) {
+        for (const action of internalActions) {
+          const probe = this.deps.policy.authorize({
+            actor: request.actor,
+            action,
+            resource: spec.resource,
+            context,
+          });
+          if (probe.result === 'deny') {
+            decision = {
+              ...probe,
+              reason:
+                `stage '${spec.key}' is denied before its body ran: the internal action it declared, ` +
+                `'${action}', is denied — ${probe.reason}`,
+            };
+            break;
+          }
+          if (probe.result === 'require_approval') {
+            decision = {
+              ...probe,
+              reason:
+                `stage '${spec.key}' declares the internal action '${action}', which requires ` +
+                `approval: ${probe.reason}`,
+            };
+            break;
+          }
+        }
+      }
       let deniedBy: string | null = null;
       if (decision.result === 'require_approval' && this.deps.approvals !== undefined) {
         // The operation names exactly what approving does, so the inbox never asks a vaguer question
         // than the one it answers; the same wording on a redelivery resumes the same pending row. The
-        // run is the approval's own field, so it is not repeated here.
+        // run is the approval's own field, so it is not repeated here. The internal actions the handler
+        // declares are named in the same question — one decision for the stage and the effects it
+        // performs — and in a fixed order, so a redelivery asks the identical question.
         const raised = await this.deps.approvals.raise({
           runId: request.runId,
           stageId: spec.key,
           gateKey: 'policy',
-          operations: [`${spec.action} on ${spec.resource} (stage ${spec.key})`],
+          operations: [
+            `${spec.action} on ${spec.resource} (stage ${spec.key})`,
+            ...internalActionOperations(spec.key, internalActions),
+          ],
           evidence: [decision.reason],
         });
         if (raised.record.outcome === 'approved') {
@@ -313,6 +369,12 @@ export class RunExecutor {
             ...authorizeRequest,
             context: { ...context, approved: true },
           });
+          // The approval covers the declared internal actions of **this** attempt, and only once the
+          // stage was re-authorized: a switch engaged while it waited leaves the stage denied and the
+          // set unset. The body reads it from this context alone, so it cannot outlive the stage.
+          if (decision.result === 'allow' && internalActions.length > 0) {
+            stageContext.approvedActions = new Set(internalActions);
+          }
         } else if (raised.record.outcome === 'denied') {
           deniedBy = raised.record.actor ?? 'an operator';
         }

@@ -19,7 +19,7 @@ import type {
   WebFetchResult,
 } from '@buildasaas/research';
 import type { KnowledgeItem, Observation } from '@buildasaas/memory';
-import { AGENT_PATH_STAGE_SPECS, StageOutcome } from '@buildasaas/runtime';
+import { AGENT_PATH_STAGE_SPECS, StageOutcome, coveredByStageApproval } from '@buildasaas/runtime';
 import type {
   ApprovalHandoff,
   Authorizer,
@@ -253,11 +253,23 @@ export function createResearchHandlers(
     return requested;
   };
 
-  const authorize = (actor: string, action: string, resource: string, productId?: string): void => {
+  /**
+   * One internal effect's policy check, for the stage body that is running it. The decision is asked
+   * exactly as before; the only thing a stage approval can add is an internal `require_approval` for an
+   * action this handler declared and a human approved for this attempt (`coveredByStageApproval`). A
+   * `deny` — a kill switch, an unsubstantiated trust label, the allowlist — is returned untouched, and so
+   * is a hold for an action the handler did not declare, which fails the stage as it did before.
+   */
+  const authorize = (
+    context: StageContext,
+    action: string,
+    resource: string,
+    productId?: string,
+  ): void => {
     let decision: ReturnType<Authorizer['authorize']>;
     try {
       decision = ports.policy.authorize({
-        actor,
+        actor: `research:${context.runId}`,
         action,
         resource,
         context: { trustLabel: 'untrusted', ...(productId === undefined ? {} : { productId }) },
@@ -265,6 +277,11 @@ export function createResearchHandlers(
     } catch {
       throw new StageOutcome('failed', `research: policy check failed for ${action} on ${resource}`);
     }
+    decision = coveredByStageApproval(decision, {
+      action,
+      stageKey: context.stageKey,
+      approvedActions: context.approvedActions,
+    });
     if (decision.result !== 'allow') {
       throw new StageOutcome(
         'failed',
@@ -278,7 +295,7 @@ export function createResearchHandlers(
   const authorizedModel = (context: StageContext): ExtractionModel => ({
     complete: (request) => {
       const projectId = projectFor(context);
-      const check = (): void => authorize(`research:${context.runId}`, 'model_call', 'model:research', projectId);
+      const check = (): void => authorize(context, 'model_call', 'model:research', projectId);
       check();
       return ports.model.complete({
         ...request,
@@ -324,15 +341,18 @@ export function createResearchHandlers(
     const failed: string[] = [];
     let stopped: string | undefined;
     for (const opportunity of ranked.slice(0, RESEARCH_FINDINGS_RECORDED)) {
-      const decision = ports.policy.authorize({
-        actor: `research:${context.runId}`,
-        action: 'write',
-        resource: projectId === undefined ? 'knowledge:unattributed' : `knowledge:project:${projectId}`,
-        context: {
-          trustLabel: 'untrusted',
-          ...(projectId === undefined ? {} : { productId: projectId }),
-        },
-      });
+      const decision = coveredByStageApproval(
+        ports.policy.authorize({
+          actor: `research:${context.runId}`,
+          action: 'write',
+          resource: projectId === undefined ? 'knowledge:unattributed' : `knowledge:project:${projectId}`,
+          context: {
+            trustLabel: 'untrusted',
+            ...(projectId === undefined ? {} : { productId: projectId }),
+          },
+        }),
+        { action: 'write', stageKey: context.stageKey, approvedActions: context.approvedActions },
+      );
       if (decision.result !== 'allow') {
         stopped = `Recording stopped: policy ${decision.result} for knowledge write — ${decision.reason}`;
         break;
@@ -423,7 +443,6 @@ export function createResearchHandlers(
     if (session.docs !== null) {
       return session.docs;
     }
-    const actor = `research:${context.runId}`;
     const projectId = projectFor(context);
     // The pipeline keeps only *that* a source failed; the reason is the finding, so it is recorded here.
     const reasons = new Map<string, string>();
@@ -442,7 +461,7 @@ export function createResearchHandlers(
     const pipeline = new ResearchPipeline({
       fetcher: recording,
       retries: 1,
-      beforeFetch: (url) => authorize(actor, 'web_fetch', `web:${new URL(url).host}`, projectId),
+      beforeFetch: (url) => authorize(context, 'web_fetch', `web:${new URL(url).host}`, projectId),
       ...(ports.now === undefined ? {} : { now: ports.now }),
     });
     const { docs, failures, deduped } = await pipeline.collect(session.sources);
@@ -592,6 +611,8 @@ export function createResearchHandlers(
     },
     collect: {
       requiredAuthorization: RESEARCH_STAGE_AUTHORIZATIONS.collect,
+      // The only internal effect this body performs: one `web_fetch` per host, before each fetch.
+      internalActions: ['web_fetch'],
       requiredProjectParam: 'projectId',
       run: async (context) => {
         const session = sessionFor(context);
@@ -614,6 +635,9 @@ export function createResearchHandlers(
     },
     normalize: {
       requiredAuthorization: RESEARCH_STAGE_AUTHORIZATIONS.normalize,
+      // The extractor's completions, and the fetches `collect` performs when this stage is the first to
+      // need the pages (a redelivery that starts here).
+      internalActions: ['model_call', 'web_fetch'],
       requiredProjectParam: 'projectId',
       run: async (context) => {
         const session = sessionFor(context);
@@ -642,6 +666,8 @@ export function createResearchHandlers(
     },
     score: {
       requiredAuthorization: RESEARCH_STAGE_AUTHORIZATIONS.score,
+      // Ranking reaches the pages, the extractor and the knowledge plane, so all three are declared.
+      internalActions: ['model_call', 'web_fetch', 'write'],
       requiredProjectParam: 'projectId',
       run: async (context) => {
         const session = sessionFor(context);
@@ -685,6 +711,9 @@ export function createResearchHandlers(
       // The stage may call models and record a follow-up build; caller-supplied metadata must not
       // authorize it as a read. This matches the public researchStages request template.
       requiredAuthorization: { action: 'generate', resource: 'research:specification' },
+      // Ranking again, then the specification's own completions. No write: the scope is raised for a
+      // human, and the build it may start is a separate run with its own authority.
+      internalActions: ['model_call', 'web_fetch'],
       requiredProjectParam: 'projectId',
       run: async (context) => {
         const session = sessionFor(context);

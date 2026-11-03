@@ -212,7 +212,9 @@ describe('the research path', () => {
     let modelCalls = 0;
     const base = model();
     const tracked: ExtractionModel = { complete: (input) => { modelCalls++; return base.complete(input); } };
-    const policy = new PolicyEngine({ allowedActions: ['read', 'web_fetch', 'model_call'] });
+    // Every action the two stages declare, so the boundary's probe allows them and the refusal this case
+    // is about is the handler's own project check, not a declaration the policy never allowed.
+    const policy = new PolicyEngine({ allowedActions: ['read', 'web_fetch', 'model_call', 'write'] });
     const handlers = createResearchHandlers({ maxSources: 12 }, { fetcher: fetcher(), model: tracked, policy });
     const executor = new RunExecutor({ tracer: new Tracer(), policy, eventLog: new InMemoryEventSink(),
       effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
@@ -230,7 +232,11 @@ describe('the research path', () => {
     const seen: (string | undefined)[] = [];
     const allow = new PolicyEngine({ allowedActions: ['read', 'web_fetch', 'model_call'] });
     const policy = { authorize: (request: Parameters<PolicyEngine['authorize']>[0]) => {
-      if (request.action === 'model_call') seen.push(request.context?.productId);
+      // The path's own model check asks on the model resource; the executor's boundary probe of the
+      // declared action asks on the stage's (`model:extractor`), so it is not one of these.
+      if (request.action === 'model_call' && request.resource === 'model:research') {
+        seen.push(request.context?.productId);
+      }
       return allow.authorize(request);
     } };
     const handlers = createResearchHandlers({ maxSources: 12 }, { fetcher: fetcher(), model: model(), policy });
@@ -364,14 +370,17 @@ describe('the research path', () => {
     expect(observed[0]?.evidence?.every((item) => item.trustLabel === 'untrusted')).toBe(true);
   });
 
-  it('does not write research findings when the policy permits reads and web access but denies writes', async () => {
+  it('refuses the score stage before its body when the policy denies a write it declares', async () => {
     const observed: Observation[] = [];
     const policy = new PolicyEngine({ allowedActions: ['read', 'web_fetch', 'model_call'] });
+    const base = model();
+    let modelCalls = 0;
+    const tracked: ExtractionModel = { complete: (input) => { modelCalls++; return base.complete(input); } };
     const handlers = createResearchHandlers(
       { maxSources: 12 },
       {
         fetcher: fetcher(),
-        model: model(),
+        model: tracked,
         policy,
         knowledge: { observe: (input) => { observed.push(input); return Promise.resolve({} as KnowledgeItem); } },
       },
@@ -392,8 +401,15 @@ describe('the research path', () => {
       stages: [{ key: 'score', action: 'read', resource: 'research:score', params: { ...params, projectId: 'p-1' } }],
     });
 
+    // `score` declares the knowledge `write` it can perform, and the policy denies it: the boundary
+    // refuses the stage before the ranking runs, so no model is called and nothing is written.
     expect(observed).toEqual([]);
-    expect(result.stages[0]?.detail).toContain('policy deny');
+    expect(modelCalls).toBe(0);
+    expect(result.stages[0]?.status).toBe('denied');
+    expect(result.stages[0]?.detail).toBe(
+      "stage 'score' is denied before its body ran: the internal action it declared, 'write', is " +
+        "denied — deny-by-default: action 'write' is not allowed",
+    );
   });
 
   it('does not call the research model when model_call is not authorized', async () => {
@@ -406,8 +422,11 @@ describe('the research path', () => {
       effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
     const result = await executor.execute({ runId: 'deny-research-model', actor: 'operator', kind: 'research',
       stages: [{ key: 'normalize', action: 'read', resource: 'model:extractor', params }] });
-    expect({ modelCalls, status: result.stages[0]?.status }).toEqual({ modelCalls: 0, status: 'failed' });
-    expect(result.stages[0]?.detail).toMatch(/policy deny.*model_call/);
+    // The `read` stage is allowed; the `model_call` it declares is not, so the boundary denies the stage
+    // before its body and the model is never reached.
+    expect({ modelCalls, status: result.stages[0]?.status }).toEqual({ modelCalls: 0, status: 'denied' });
+    expect(result.stages[0]?.detail).toMatch(/internal action it declared, 'model_call', is denied/);
+    expect(result.stages[0]?.detail).toMatch(/action 'model_call' is not allowed/);
   });
 
   it('rechecks model policy between extraction calls', async () => {
@@ -456,7 +475,9 @@ describe('the research path', () => {
 
   it('fails the stage when the model policy check errors during grouping', async () => {
     let modelCalls = 0;
-    const basePolicy = new PolicyEngine({ allowedActions: ['read', 'web_fetch', 'model_call'] });
+    // `write` is allowed so the boundary's probe lets the stage run: the refusal this case is about is
+    // the one the body's own grouping check raises.
+    const basePolicy = new PolicyEngine({ allowedActions: ['read', 'web_fetch', 'model_call', 'write'] });
     const policy = { authorize: (request: Parameters<PolicyEngine['authorize']>[0]) => {
       if (request.action === 'model_call' && modelCalls >= 2) throw new Error('fixture policy unavailable');
       return basePolicy.authorize(request);
@@ -523,8 +544,10 @@ describe('the research path', () => {
       effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), handlers, resolveProvenance: NO_PROVENANCE });
     const result = await executor.execute({ runId: 'held-research-model', actor: 'operator', kind: 'research',
       stages: [{ key: 'normalize', action: 'read', resource: 'model:extractor', params }] });
-    expect({ modelCalls, status: result.stages[0]?.status }).toEqual({ modelCalls: 0, status: 'failed' });
-    expect(result.stages[0]?.detail).toMatch(/policy require_approval.*model_call/);
+    // The `read` stage is allowed and the action it declares is held: the boundary raises the stage's one
+    // question, and with no inbox wired nobody is asked, so the stage is `blocked` — not run, not failed.
+    expect({ modelCalls, status: result.stages[0]?.status }).toEqual({ modelCalls: 0, status: 'blocked' });
+    expect(result.stages[0]?.detail).toMatch(/declares the internal action 'model_call'.*fixture hold/);
   });
 
   it('does not write while a knowledge operation requires approval', async () => {
@@ -734,7 +757,9 @@ describe('a build scope drafted from the research (Phase 4)', () => {
     { key: 'specify', action: 'generate', resource: 'research:specification', allowedCalls: 3 },
   ])('does not bypass model policy during $key or substitute a fallback', async (stage) => {
     let modelCalls = 0;
-    const basePolicy = new PolicyEngine({ allowedActions: ['read', 'generate', 'web_fetch', 'model_call'] });
+    // Every action the stage declares is allowed, so the boundary's probe lets it run and the per-call
+    // model check below is what the stage meets.
+    const basePolicy = new PolicyEngine({ allowedActions: ['read', 'generate', 'web_fetch', 'model_call', 'write'] });
     const policy = { authorize: (request: Parameters<PolicyEngine['authorize']>[0]) =>
       request.action === 'model_call' && modelCalls >= stage.allowedCalls
         ? { result: 'deny' as const, reason: 'fixture switch', at: new Date().toISOString() }
@@ -1156,4 +1181,255 @@ describe('registered research stages are bound to their action and resource', ()
       expect(result.stages[0]?.status).toBe('succeeded');
     });
   }
+});
+
+/**
+ * The internal checks the research stages perform, under a policy that holds every write-class action for
+ * a human. The one stage approval is what satisfies them, and only for the actions the handler declares:
+ * an action outside the approval stays a gate, a refusal stays a refusal, and a later stage inherits
+ * nothing. Fakes only — no network, no provider, no knowledge store.
+ */
+describe('a research stage approval covers only the internal actions it declared', () => {
+  const gated = (extra: { killSwitch?: boolean } = {}): PolicyEngine =>
+    new PolicyEngine({
+      allowedActions: ['read', 'web_fetch', 'model_call', 'write'],
+      approvalThreshold: 'write',
+      ...(extra.killSwitch === true
+        ? {
+            killSwitches: [
+              { enabled: true, scope: 'global' as const, scopeRef: null, reason: 'fixture stop' },
+            ],
+          }
+        : {}),
+    });
+
+  /** What the executor hands a stage body: this attempt's stage, and the actions a human approved. */
+  const at = (stageKey: string, ...actions: string[]): StageContext => ({
+    ...context('run-internal', stageKey),
+    approvedActions: new Set(actions),
+  });
+
+  const observed = (): { writes: Observation[] } => {
+    const writes: Observation[] = [];
+    return { writes };
+  };
+
+  it('reads the sources when the approval named the fetch', async () => {
+    const sources = fetcher();
+    const handlers = createResearchHandlers(
+      { maxSources: 12 },
+      { fetcher: sources, model: model(), policy: gated() },
+    );
+
+    const detail = (await handlers.collect.run(at('collect', 'web_fetch'))).detail;
+
+    expect(detail).toContain('Read 2 of 2 source(s).');
+    expect(sources.asked).toHaveLength(2);
+  });
+
+  it('refuses the fetch when the approval did not name it, and reads nothing', async () => {
+    const sources = fetcher();
+    const handlers = createResearchHandlers(
+      { maxSources: 12 },
+      { fetcher: sources, model: model(), policy: gated() },
+    );
+
+    await expect(handlers.collect.run(at('collect', 'model_call'))).rejects.toThrow(
+      /research: policy require_approval for web_fetch/,
+    );
+    expect(sources.asked).toEqual([]);
+  });
+
+  it('keeps a refusal even when the approval named the fetch', async () => {
+    const sources = fetcher();
+    const handlers = createResearchHandlers(
+      { maxSources: 12 },
+      { fetcher: sources, model: model(), policy: gated({ killSwitch: true }) },
+    );
+
+    await expect(handlers.collect.run(at('collect', 'web_fetch'))).rejects.toThrow(
+      /research: policy deny for web_fetch.*fixture stop/,
+    );
+    expect(sources.asked).toEqual([]);
+  });
+
+  it('records the findings only when the approval named the knowledge write', async () => {
+    const covered = observed();
+    const handlers = createResearchHandlers(
+      { maxSources: 12 },
+      {
+        fetcher: fetcher(),
+        model: model(),
+        policy: gated(),
+        knowledge: {
+          observe: (input) => {
+            covered.writes.push(input);
+            return Promise.resolve({} as KnowledgeItem);
+          },
+        },
+      },
+    );
+
+    const recorded = (
+      await handlers.score.run(at('score', 'web_fetch', 'model_call', 'write'))
+    ).detail;
+    expect(recorded).toContain('Recorded 2 finding(s) in memory as unverified discoveries');
+    expect(covered.writes).toHaveLength(2);
+
+    // The same stage with an approval that named the fetch and the model but not the write: the ranking
+    // still succeeds, the optional write is skipped, and the detail says why.
+    const held = observed();
+    const narrower = createResearchHandlers(
+      { maxSources: 12 },
+      {
+        fetcher: fetcher(),
+        model: model(),
+        policy: gated(),
+        knowledge: {
+          observe: (input) => {
+            held.writes.push(input);
+            return Promise.resolve({} as KnowledgeItem);
+          },
+        },
+      },
+    );
+    const stopped = (await narrower.score.run(at('score', 'web_fetch', 'model_call'))).detail;
+    expect(held.writes).toEqual([]);
+    expect(stopped).toContain('Recording stopped: policy require_approval for knowledge write');
+  });
+
+  it('asks once per stage that declares a gated action, and carries nothing between them', async () => {
+    const sources = fetcher();
+    let modelCalls = 0;
+    const base = model();
+    const raised: { stageId: string; operations: string[]; gateKey: string }[] = [];
+    const answers = ['approved', 'denied'] as const;
+    const policy = gated();
+    const handlers = createResearchHandlers(
+      { maxSources: 12 },
+      {
+        fetcher: sources,
+        model: { complete: (input) => { modelCalls += 1; return base.complete(input); } },
+        policy,
+      },
+    );
+    const executor = new RunExecutor({
+      tracer: new Tracer(),
+      policy,
+      eventLog: new InMemoryEventSink(),
+      effects: new InMemoryEffectLedger(),
+      runs: new InMemoryRunStore(),
+      handlers,
+      resolveProvenance: NO_PROVENANCE,
+      approvals: {
+        raise: (input) => {
+          raised.push({ stageId: input.stageId, operations: input.operations, gateKey: input.gateKey });
+          const outcome = answers[raised.length - 1] ?? 'escalated';
+          return Promise.resolve({ record: { outcome, actor: 'ops' } });
+        },
+      },
+    });
+
+    const result = await executor.execute({
+      runId: 'run-internal-stages',
+      actor: 'operator',
+      kind: 'research',
+      stages: [
+        // Held for a human: approved once, and its internal fetch runs under that approval.
+        { key: 'collect', action: 'web_fetch', resource: 'research:sources', params },
+        // Allowed outright (a `read` stage under a `write` threshold), but it declares a `model_call` the
+        // threshold holds — so the boundary asks its **own** question, and the first stage's approval
+        // answers nothing about it. This operator declines it and no body runs.
+        { key: 'normalize', action: 'read', resource: 'model:extractor', params },
+      ],
+    });
+
+    expect(raised.map((question) => question.stageId)).toEqual(['collect', 'normalize']);
+    expect(raised[0]).toEqual({
+      stageId: 'collect',
+      gateKey: 'policy',
+      operations: [
+        'web_fetch on research:sources (stage collect)',
+        "internal action 'web_fetch' performed by stage 'collect'",
+      ],
+    });
+    expect(raised[1]?.operations).toEqual([
+      'read on model:extractor (stage normalize)',
+      "internal action 'model_call' performed by stage 'normalize'",
+      "internal action 'web_fetch' performed by stage 'normalize'",
+    ]);
+    expect(result.stages.map((stage) => stage.status)).toEqual(['succeeded', 'denied']);
+    // The denied stage reached neither its model nor its fetcher: only `collect`'s two reads happened.
+    expect(modelCalls).toBe(0);
+    expect(sources.asked).toHaveLength(2);
+  });
+
+  it('runs the read-only stage end to end under a threshold, once its one approval covers the model call', async () => {
+    const sources = fetcher();
+    let modelCalls = 0;
+    const base = model();
+    const raised: { operations: string[] }[] = [];
+    const policy = gated();
+    const handlers = createResearchHandlers(
+      { maxSources: 12 },
+      {
+        fetcher: sources,
+        model: { complete: (input) => { modelCalls += 1; return base.complete(input); } },
+        policy,
+      },
+    );
+    const executor = new RunExecutor({
+      tracer: new Tracer(),
+      policy,
+      eventLog: new InMemoryEventSink(),
+      effects: new InMemoryEffectLedger(),
+      runs: new InMemoryRunStore(),
+      handlers,
+      resolveProvenance: NO_PROVENANCE,
+      approvals: {
+        raise: (input) => {
+          raised.push({ operations: input.operations });
+          return Promise.resolve({ record: { outcome: 'approved', actor: 'ops' } });
+        },
+      },
+    });
+
+    const result = await executor.execute({
+      runId: 'run-read-stage',
+      actor: 'operator',
+      kind: 'research',
+      stages: [{ key: 'normalize', action: 'read', resource: 'model:extractor', params }],
+    });
+
+    // A `read` label is below the threshold, so nothing about the stage itself asks — but it declares the
+    // `model_call` and the fetch its body performs, and the boundary asks about those once. The approved
+    // answer is what the extraction and the two fetches run under.
+    expect(raised).toEqual([
+      {
+        operations: [
+          'read on model:extractor (stage normalize)',
+          "internal action 'model_call' performed by stage 'normalize'",
+          "internal action 'web_fetch' performed by stage 'normalize'",
+        ],
+      },
+    ]);
+    expect(modelCalls).toBe(2);
+    expect(sources.asked).toHaveLength(2);
+    expect(result.stages[0]?.status).toBe('succeeded');
+    expect(result.status).toBe('succeeded');
+  });
+
+  it('declares the internal actions each stage performs, and only those', () => {
+    const handlers = createResearchHandlers(
+      { maxSources: 12 },
+      { fetcher: fetcher(), model: model(), policy: gated() },
+    );
+    expect(handlers.collect.internalActions).toEqual(['web_fetch']);
+    expect(handlers.normalize.internalActions).toEqual(['model_call', 'web_fetch']);
+    expect(handlers.score.internalActions).toEqual(['model_call', 'web_fetch', 'write']);
+    expect(handlers.specify.internalActions).toEqual(['model_call', 'web_fetch']);
+    // `scope` computes a plan from the params and performs no internal effect, so it declares nothing and
+    // the boundary has nothing to probe for it.
+    expect(handlers.scope.internalActions).toBeUndefined();
+  });
 });

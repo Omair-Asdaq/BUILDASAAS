@@ -39,8 +39,14 @@ const ROUTE = routeKey(PROVIDER, MODEL);
  */
 const gate = integrationGate(['DATABASE_URL']);
 
-/** The policy every scenario runs under; the stage's own authorization is bound by its handler. */
-const allowed = new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'model_call'] });
+/**
+ * The policy every scenario runs under; the stage's own authorization is bound by its handler. `egress`
+ * is included because the agent path's `code`/`test` stages declare it: a scenario that omitted it would
+ * have the boundary deny the stage before the failure the row is about.
+ */
+const allowed = new PolicyEngine({
+  allowedActions: ['read', 'write', 'sandbox_exec', 'model_call', 'egress'],
+});
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {

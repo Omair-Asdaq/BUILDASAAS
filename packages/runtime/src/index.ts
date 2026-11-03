@@ -4,6 +4,7 @@ export * from './stage-outcome.js';
 export * from './run-store.js';
 export * from './cancellation.js';
 export * from './executor.js';
+export * from './internal-approval.js';
 export * from './agent-path.js';
 export * from './context-selection.js';
 export * from './verification.js';

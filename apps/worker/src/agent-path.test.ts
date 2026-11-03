@@ -8,7 +8,7 @@ import { PolicyEngine } from '@buildasaas/policy';
 import { Tracer } from '@buildasaas/observability';
 import type { Span } from '@buildasaas/observability';
 import { DefaultModelGateway, OpenAiAdapter, routeKey } from '@buildasaas/model-gateway';
-import { InMemoryEffectLedger, InMemoryEventSink, InMemoryRunStore, NO_PROVENANCE, RunExecutor } from '@buildasaas/runtime';
+import { AGENT_PATH_INTERNAL_ACTIONS, InMemoryEffectLedger, InMemoryEventSink, InMemoryRunStore, NO_PROVENANCE, RunExecutor } from '@buildasaas/runtime';
 import type { ProviderCostBudget, Transport } from '@buildasaas/model-gateway';
 import type {
   AcceptancePort,
@@ -394,8 +394,14 @@ describe('agent-path worker configuration', () => {
 });
 
 describe('the four stages are registered in the worker registry', () => {
+  /**
+   * Every action the four stages declare. The boundary asks about them, so a fixture that leaves one out
+   * would deny the stage before its body and test something other than what it says it tests.
+   */
+  const everyDeclaredAction = ['read', 'write', 'sandbox_exec', 'model_call', 'egress'];
+
   it('does not start code after a replayed plan if the in-memory plan was lost', async () => {
-    const policy = new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'model_call'] });
+    const policy = new PolicyEngine({ allowedActions: everyDeclaredAction });
     const coder = new FakeModel(() => patch('fixture'));
     const handlers = createAgentPathHandlers(config(), ports({ policy,
       coder: { family: 'family-a', tier: 'L', model: coder } }));
@@ -415,7 +421,7 @@ describe('the four stages are registered in the worker registry', () => {
   });
 
   it('continues after a replayed plan when the same worker still has its session', async () => {
-    const policy = new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'model_call'] });
+    const policy = new PolicyEngine({ allowedActions: everyDeclaredAction });
     let calls = 0;
     const coder = new FakeModel(() => calls++ === 0 ? 'fixture retained plan' : patch('fixture'));
     const handlers = createAgentPathHandlers(config(), ports({ policy,
@@ -436,7 +442,7 @@ describe('the four stages are registered in the worker registry', () => {
   });
 
   it('does not run tests after replayed code if the in-memory session was lost', async () => {
-    const policy = new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'model_call'] });
+    const policy = new PolicyEngine({ allowedActions: everyDeclaredAction });
     const runner = new FakeRunner();
     const handlers = createAgentPathHandlers(config(), ports({ policy, runner }));
     const effects = new InMemoryEffectLedger();
@@ -482,12 +488,15 @@ describe('the four stages are registered in the worker registry', () => {
     const result = await executor.execute({ runId: 'run-scope-agent-model', actor: 'operator', kind: 'build',
       productId: 'product-a', stages: [{ key: 'plan', action: 'read', resource: 'model:planner',
         params: { spec: 'make a change' } }] });
-    expect({ calls: coder.requests.length, status: result.stages[0]?.status }).toEqual({ calls: 0, status: 'failed' });
-    expect(result.stages[0]?.detail).toMatch(/policy deny.*fixture product denied/);
+    // The stage omits the project, so the only source of one is the run — and the boundary's probe of the
+    // declared `model_call` carries it, which is why the fixture's product rule refuses the stage before
+    // the handler. `denied`, not `failed`: the refusal happens at the boundary, naming the action.
+    expect({ calls: coder.requests.length, status: result.stages[0]?.status }).toEqual({ calls: 0, status: 'denied' });
+    expect(result.stages[0]?.detail).toMatch(/internal action it declared, 'model_call', is denied.*fixture product denied/);
   });
 
   it('rejects a project change between stages of the same unscoped run', async () => {
-    const policy = new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'model_call'] });
+    const policy = new PolicyEngine({ allowedActions: everyDeclaredAction });
     let calls = 0;
     const coder = new FakeModel(() => calls++ === 0 ? 'fixture plan' : patch('fixture'));
     const handlers = createAgentPathHandlers(config(), ports({ policy,
@@ -506,9 +515,13 @@ describe('the four stages are registered in the worker registry', () => {
 
   it('retains the established agent project when a later stage omits it', async () => {
     const seen: (string | undefined)[] = [];
-    const allow = new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'model_call'] });
+    const allow = new PolicyEngine({ allowedActions: everyDeclaredAction });
     const policy = { authorize: (request: Parameters<PolicyEngine['authorize']>[0]) => {
-      if (request.action === 'model_call') seen.push(request.context?.productId);
+      // The path's own model check asks on the model resource; the executor's boundary probe of the
+      // declared action asks on the stage's (`model:planner`, `workspace`), so it is not one of these.
+      if (request.action === 'model_call' && request.resource === 'model:coder') {
+        seen.push(request.context?.productId);
+      }
       return allow.authorize(request);
     } };
     let calls = 0;
@@ -590,7 +603,10 @@ describe('the four stages are registered in the worker registry', () => {
   });
 
   it('lets a correctly described and authorized plan reach the model', async () => {
-    const policy = new PolicyEngine({ allowedActions: ['read', 'model_call'] });
+    // Everything the `plan` stage declares is allowed, which is what "correctly authorized" now means:
+    // the boundary probes the declaration, and a policy that allows the stage but not the model call it
+    // declares would deny it.
+    const policy = new PolicyEngine({ allowedActions: everyDeclaredAction });
     const coder = new FakeModel(() => 'make a plan');
     const handlers = createAgentPathHandlers(config(), ports({ policy,
       coder: { family: 'family-a', tier: 'L', model: coder } }));
@@ -620,6 +636,16 @@ describe('the four stages are registered in the worker registry', () => {
     expect(Object.keys(handlers).sort()).toEqual([...AGENT_PATH_STAGES].sort());
     for (const stage of AGENT_PATH_STAGES) {
       expect(typeof handlers[stage].run).toBe('function');
+    }
+  });
+
+  it('declares the internal actions each stage performs, as the path itself does', () => {
+    // The wrapper is the worker's registration: if it dropped the declaration, its one stage approval
+    // would name nothing and the boundary would probe nothing, so under a threshold every internal check
+    // of these stages would hold — in the worker only, which is the kind of divergence this pins.
+    const handlers = createAgentPathHandlers(config(), ports());
+    for (const stage of AGENT_PATH_STAGES) {
+      expect(handlers[stage].internalActions).toEqual(AGENT_PATH_INTERNAL_ACTIONS[stage]);
     }
   });
 });

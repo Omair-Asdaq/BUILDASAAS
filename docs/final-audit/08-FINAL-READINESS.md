@@ -100,7 +100,9 @@ The at-most-once contract is recorded; the remaining items are why the verdict i
    the signal it is handed stops being waited for, not stopped. Docker-daemon startup failure and a
    genuine server outage remain unexercised; a skipped scenario is not a pass.
 6. **Policy binding is enforced for the built-in handlers, for module-loaded handlers and for mesh
-   dispatch; two gaps remain named, and isolation is not claimed.** Every effectful built-in handler
+   dispatch; one gap remains named, the internal-approval blocker is closed with a stated bound, the
+   stage boundary probes declared internal actions, and isolation is not claimed.** Every effectful
+   built-in handler
    declares the action/resource it performs — agent path, the four research stages, `specify`, `package`
    and the deployment stages — so a forged stage label is `denied` before the handler, its approval and
    its effect (`evidence/policy-binding-2026-11-01/`, `evidence/policy-registration-2026-11-01/`). The
@@ -116,10 +118,25 @@ The at-most-once contract is recorded; the remaining items are why the verdict i
    (`AgentSkill.authorization`), the executor reads it from the mesh and denies a stage whose label is
    missing or different *before* the effect claim, and `AgentMesh.dispatch` requires an authorizer
    (`AgentMeshOptions.authorize`) and authorizes the card's operation itself before the agent runs
-   (`evidence/mesh-abort-2026-11-01/`). The remaining gaps are named in FA-013 rather than guessed: a
+   (`evidence/mesh-abort-2026-11-01/`). The remaining gap is named in FA-013 rather than guessed: a
    **custom mesh port** that omits `requiredAuthorization` cannot authorize a mesh stage at all, so every
-   mesh stage through it is denied rather than dispatched on its label, and an **approval-held internal
-   call still fails the stage** instead of entering the inbox, with the exact blocker recorded there. The
+   mesh stage through it is denied rather than dispatched on its label. **An internal `require_approval` is
+   no longer an automatic stage failure**: a handler declares the actions its body performs
+   (`StageHandler.internalActions`), one stage approval names them, and an `approved` answer becomes the
+   attempt's `StageContext.approvedActions`, which satisfies an internal hold for exactly those actions and
+   nothing else — a `deny`, a kill switch and an undeclared action all still stop the stage
+   (`evidence/internal-approvals-2026-11-01/`). **The stage boundary asks about the declaration too**: when a
+   stage is allowed and its handler declares actions, each declared action is authorized once before the
+   effect claim and the body — a `deny` denies the stage there (no approval, no claim), a hold becomes that
+   same single question, and `allow` changes nothing — so a `read` stage under a `write` threshold asks once
+   about the `model_call` it performs instead of being allowed outright and failing inside. With that, the
+   built-in agent and research paths run end to end under a threshold **for their declared actions**. The
+   remaining bounds are in FA-013 rather than implied away: coverage is by action, not per resource or per
+   call; a custom policy that gates by the resource of the individual call is outside the probe and can still
+   hold a call inside the body; a declaration is a claim about the whole body, so an action it names is
+   probed even when this attempt's params mean the body would not use it (a policy without `egress` denies
+   `code`, install or not); and a custom handler, `WORKER_HANDLERS` module or mesh dispatch declares nothing,
+   so its internal holds still fail its stage. The
    built-in effect seams check policy where
    the effect happens, including the two that did not — the agent path's rejected-revision knowledge write
    and a release registry push (now `egress` on the registry host). Project ids
@@ -178,8 +195,10 @@ The at-most-once contract is recorded; the remaining items are why the verdict i
 
 A resolution path that can safely re-arm an effect after an operator *establishes* its outcome, an
 operator control for the cancellation path that now reaches an in-flight call (the route is API-only),
-the two policy-binding gaps that remain (a custom mesh port that omits `requiredAuthorization`, and
-approval-held internal calls) and authenticated project ownership (FA-013), a durable *hold* for the
+the policy-binding gap that remains (a custom mesh port that omits `requiredAuthorization`) and
+authenticated project ownership (FA-013), per-resource (and per-call) internal approvals — a
+per-operation inbox with a console vocabulary and a lease — since the boundary probe covers an action,
+not every resource it may touch (FA-013), a durable *hold* for the
 gateway reservations that are still process-local (the unknown attempts themselves are now recorded —
 FA-024), a fence strictly stronger than the epoch attestation (an old build cannot bypass that one; a
 deliberate writer still can), an approved live A/B/C comparison, a gate that runs in one command on a

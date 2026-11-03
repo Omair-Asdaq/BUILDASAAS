@@ -3,7 +3,7 @@ import { InMemoryKnowledgeStore, MemoryGovernor } from '@buildasaas/memory';
 import { PolicyEngine } from '@buildasaas/policy';
 import { Tracer } from '@buildasaas/observability';
 import type { Trace } from '@buildasaas/observability';
-import type { TrustLabel } from '@buildasaas/shared-types';
+import type { PolicyResult, TrustLabel } from '@buildasaas/shared-types';
 
 import {
   CANCEL_POLL_INTERVAL_MS,
@@ -12,10 +12,12 @@ import {
   InMemoryRunStore,
   NO_PROVENANCE,
   RunExecutor,
+  coveredByStageApproval,
 } from './index.js';
 import { StageOutcome } from './stage-outcome.js';
 import type {
   ApprovalHandoff,
+  Authorizer,
   EffectLedger,
   MeshOrchestrator,
   RunRequest,
@@ -69,6 +71,25 @@ function inbox(outcome: 'approved' | 'denied' | 'edited' | 'escalated', actor = 
         ...(input.evidence === undefined ? {} : { evidence: input.evidence }),
       });
       return Promise.resolve({ record: { outcome, actor } });
+    },
+  };
+  return { raised, approvals };
+}
+
+/** An inbox whose operator answers each question in turn; a question left over stays undecided. */
+function answered(...outcomes: ('approved' | 'denied')[]) {
+  const raised: { stageId: string; gateKey: string; operations: string[] }[] = [];
+  let index = 0;
+  const approvals: ApprovalHandoff = {
+    raise: (input) => {
+      raised.push({
+        stageId: input.stageId,
+        gateKey: input.gateKey,
+        operations: input.operations,
+      });
+      const outcome = outcomes[index] ?? 'escalated';
+      index += 1;
+      return Promise.resolve({ record: { outcome, actor: 'ops' } });
     },
   };
   return { raised, approvals };
@@ -1282,5 +1303,411 @@ describe('a cancellation aborts the call that is running, without touching its c
       'stage.succeeded',
       'run.finished',
     ]);
+  });
+});
+
+/**
+ * A handler whose body performs internal policy checks the way the built-in paths do — ask the engine,
+ * then apply the stage approval to the answer (`coveredByStageApproval`) — and records what the executor
+ * put on its context. Fakes only: no model, no sandbox, no inbox beyond `inbox()`.
+ */
+function internalSeams(
+  policy: PolicyEngine,
+  declared: readonly string[] | undefined,
+  actions: readonly string[],
+): {
+  handler: StageHandler;
+  approved: (ReadonlySet<string> | undefined)[];
+  decisions: { action: string; result: PolicyResult }[];
+} {
+  const approved: (ReadonlySet<string> | undefined)[] = [];
+  const decisions: { action: string; result: PolicyResult }[] = [];
+  return {
+    approved,
+    decisions,
+    handler: {
+      ...(declared === undefined ? {} : { internalActions: declared }),
+      run: (context) => {
+        approved.push(context.approvedActions);
+        for (const action of actions) {
+          const decision = coveredByStageApproval(
+            policy.authorize({ actor: 'agent:builder', action, resource: `fake:${action}` }),
+            {
+              action,
+              stageKey: context.stageKey,
+              approvedActions: context.approvedActions,
+            },
+          );
+          decisions.push({ action, result: decision.result });
+          if (decision.result !== 'allow') {
+            // What the built-in paths do with a refusal: stop the stage, naming the action.
+            return Promise.reject(
+              new StageOutcome('failed', `internal ${action}: policy ${decision.result}`),
+            );
+          }
+        }
+        return Promise.resolve({ detail: 'internal effects ran' });
+      },
+    },
+  };
+}
+
+/** The stage's own action is `write`, which the threshold below holds for a human. */
+const internalRequest: RunRequest = {
+  runId: 'run-internal',
+  actor: 'agent:builder',
+  kind: 'build',
+  stages: [{ key: 'code', action: 'write', resource: 'workspace' }],
+};
+
+describe('a stage approval covers the internal actions its handler declares', () => {
+  it('names them in the one approval and covers each of them for the attempt', async () => {
+    const policy = new PolicyEngine({
+      allowedActions: ['write', 'model_call', 'sandbox_exec'],
+      approvalThreshold: 'write',
+    });
+    const { raised, approvals } = inbox('approved');
+    const seams = internalSeams(policy, ['sandbox_exec', 'model_call', 'model_call'], [
+      'model_call',
+      'model_call',
+      'sandbox_exec',
+    ]);
+    const { executor: exec } = executor({
+      policy,
+      handlers: { code: seams.handler },
+      approvals,
+    });
+
+    const result = await exec.execute(internalRequest);
+
+    // One question, and it says what answering it covers: the stage's operation and its declared
+    // internal actions, de-duplicated and in a fixed order so a redelivery asks the identical question.
+    expect(raised).toHaveLength(1);
+    expect(raised[0]?.operations).toEqual([
+      'write on workspace (stage code)',
+      "internal action 'model_call' performed by stage 'code'",
+      "internal action 'sandbox_exec' performed by stage 'code'",
+    ]);
+    expect(raised[0]?.gateKey).toBe('policy');
+    // Three internal checks, one approval, and every check that was declared came back allowed.
+    expect(seams.decisions).toEqual([
+      { action: 'model_call', result: 'allow' },
+      { action: 'model_call', result: 'allow' },
+      { action: 'sandbox_exec', result: 'allow' },
+    ]);
+    expect([...(seams.approved[0] ?? [])].sort()).toEqual(['model_call', 'sandbox_exec']);
+    expect(result.status).toBe('succeeded');
+    expect(result.stages[0]?.detail).toBe('internal effects ran');
+  });
+
+  it('leaves an internal action the handler did not declare held', async () => {
+    const policy = new PolicyEngine({
+      allowedActions: ['write', 'model_call', 'egress'],
+      approvalThreshold: 'write',
+    });
+    const seams = internalSeams(policy, ['model_call'], ['model_call', 'egress']);
+    const { executor: exec } = executor({
+      policy,
+      handlers: { code: seams.handler },
+      approvals: inbox('approved').approvals,
+    });
+
+    const result = await exec.execute(internalRequest);
+
+    // The approval named only the declared action, so it covers only that one: the egress check is still
+    // a gate nobody answered and the stage fails, exactly as it did before this change.
+    expect(seams.decisions).toEqual([
+      { action: 'model_call', result: 'allow' },
+      { action: 'egress', result: 'require_approval' },
+    ]);
+    expect(result.status).toBe('failed');
+    expect(result.stages[0]?.detail).toBe('internal egress: policy require_approval');
+  });
+
+  it('makes no internal call when the operator denies the stage', async () => {
+    const policy = new PolicyEngine({
+      allowedActions: ['write', 'model_call'],
+      approvalThreshold: 'write',
+    });
+    const seams = internalSeams(policy, ['model_call'], ['model_call']);
+    const { executor: exec } = executor({
+      policy,
+      handlers: { code: seams.handler },
+      approvals: inbox('denied', 'alice').approvals,
+    });
+
+    const result = await exec.execute(internalRequest);
+
+    expect(seams.decisions).toEqual([]);
+    expect(seams.approved).toEqual([]);
+    expect(result.stages[0]?.status).toBe('denied');
+    expect(result.stages[0]?.detail).toMatch(/^alice denied the approval this stage needed/);
+  });
+
+  it('asks for each stage that declares a gated action, and carries nothing between them', async () => {
+    const policy = new PolicyEngine({
+      allowedActions: ['read', 'write', 'model_call'],
+      approvalThreshold: 'write',
+    });
+    const gated = internalSeams(policy, ['model_call'], ['model_call']);
+    const ungated = internalSeams(policy, ['model_call'], ['model_call']);
+    const { raised, approvals } = answered('approved', 'denied');
+    const { executor: exec } = executor({
+      policy,
+      handlers: { code: gated.handler, review: ungated.handler },
+      approvals,
+    });
+
+    const result = await exec.execute({
+      ...internalRequest,
+      stages: [
+        { key: 'code', action: 'write', resource: 'workspace' },
+        // `read` is below the threshold, so this stage is allowed outright — but it declares a
+        // `model_call` the threshold holds, so the boundary asks about it rather than letting an
+        // allowed stage spend on a model. It is a **second** question: nothing about the first stage's
+        // approval answers it, and this operator denies it.
+        { key: 'review', action: 'read', resource: 'model:reviewer' },
+      ],
+    });
+
+    expect(raised.map((question) => question.stageId)).toEqual(['code', 'review']);
+    expect(gated.decisions).toEqual([{ action: 'model_call', result: 'allow' }]);
+    expect([...(gated.approved[0] ?? [])]).toEqual(['model_call']);
+    // The denied stage never ran a body, so it saw no approved set at all.
+    expect(ungated.approved).toEqual([]);
+    expect(ungated.decisions).toEqual([]);
+    expect(result.stages.map((stage) => stage.status)).toEqual(['succeeded', 'denied']);
+    expect(result.status).toBe('failed');
+  });
+
+  it('still denies an internal action when a kill switch engages after the approval', async () => {
+    // Read once per decision: the stage's own, the one the approval causes, and then the internal check
+    // — so the switch is engaged for the first internal decision and not before it.
+    let decisions = 0;
+    const policy = new PolicyEngine({
+      allowedActions: ['write', 'model_call'],
+      approvalThreshold: 'write',
+      liveKillSwitches: () => {
+        decisions += 1;
+        return decisions > 2
+          ? [{ enabled: true, scope: 'global', scopeRef: null, reason: 'engaged while the stage ran' }]
+          : [];
+      },
+    });
+    const seams = internalSeams(policy, ['model_call'], ['model_call']);
+    const { executor: exec } = executor({
+      policy,
+      handlers: { code: seams.handler },
+      approvals: inbox('approved').approvals,
+    });
+
+    const result = await exec.execute(internalRequest);
+
+    // The approval is on the context and the action is declared, and it changes nothing: a refusal is a
+    // refusal, decided before the approval is ever read.
+    expect([...(seams.approved[0] ?? [])]).toEqual(['model_call']);
+    expect(seams.decisions).toEqual([{ action: 'model_call', result: 'deny' }]);
+    expect(result.status).toBe('failed');
+    expect(result.stages[0]?.detail).toBe('internal model_call: policy deny');
+  });
+
+  it('keeps the previous behaviour for a handler that declares nothing', async () => {
+    const policy = new PolicyEngine({
+      allowedActions: ['write', 'model_call'],
+      approvalThreshold: 'write',
+    });
+    const seams = internalSeams(policy, undefined, ['model_call']);
+    const { raised, approvals } = inbox('approved');
+    const { executor: exec } = executor({
+      policy,
+      handlers: { code: seams.handler },
+      approvals,
+    });
+
+    const result = await exec.execute(internalRequest);
+
+    // The approval is the stage's alone: the attempt carries no approved set, and the internal check is
+    // an unanswered gate, so the stage fails — the behaviour FA-013 recorded before this change.
+    expect(raised[0]?.operations).toEqual(['write on workspace (stage code)']);
+    expect(seams.approved).toEqual([undefined]);
+    expect(seams.decisions).toEqual([{ action: 'model_call', result: 'require_approval' }]);
+    expect(result.status).toBe('failed');
+  });
+});
+
+/**
+ * The boundary itself, for a stage whose **own** action the policy allows: a `read` stage under a
+ * `write` threshold is allowed outright, and before this change its declared `model_call` was then held
+ * inside the body and failed the stage. The boundary now asks about the actions the handler declared it
+ * will perform — one question, answered once, covering the stage and what it does. Fakes only.
+ */
+describe('a stage boundary asks about the declared internal actions it is about to perform', () => {
+  /** `read` is below a `write` threshold: this stage is allowed without a human being asked. */
+  const boundaryRequest: RunRequest = {
+    runId: 'run-boundary',
+    actor: 'agent:builder',
+    kind: 'build',
+    stages: [{ key: 'review', action: 'read', resource: 'model:reviewer' }],
+  };
+
+  /** The executor over a ledger this test can inspect, so "no claim" is a fact and not an inference. */
+  function wired(
+    handler: StageHandler,
+    policy: Authorizer,
+    approvals?: ApprovalHandoff,
+  ): { exec: RunExecutor; sink: InMemoryEventSink; unclaimed: () => Promise<boolean> } {
+    const sink = new InMemoryEventSink();
+    const effects = new InMemoryEffectLedger();
+    return {
+      sink,
+      exec: new RunExecutor({
+        tracer: new Tracer(),
+        policy,
+        eventLog: sink,
+        effects,
+        runs: new InMemoryRunStore(),
+        handlers: { review: handler },
+        resolveProvenance: NO_PROVENANCE,
+        ...(approvals === undefined ? {} : { approvals }),
+      }),
+      unclaimed: async () =>
+        (await effects.claim(
+          { runId: boundaryRequest.runId, stageKey: 'review', effectKey: 'review' },
+          'read',
+          'observer',
+        )) === 'claimed',
+    };
+  }
+
+  it('asks once, naming the declared action, and covers it once approved', async () => {
+    const policy = new PolicyEngine({
+      allowedActions: ['read', 'model_call'],
+      approvalThreshold: 'write',
+    });
+    const seams = internalSeams(policy, ['model_call'], ['model_call', 'model_call']);
+    const { raised, approvals } = inbox('approved');
+    const { exec } = wired(seams.handler, policy, approvals);
+
+    const result = await exec.execute(boundaryRequest);
+
+    // One question, and it says what answering it covers: the stage's own operation and the action the
+    // handler declared. The gate text the engine gave is the evidence, so the operator reads why.
+    expect(raised).toEqual([
+      {
+        stageId: 'review',
+        gateKey: 'policy',
+        operations: [
+          'read on model:reviewer (stage review)',
+          "internal action 'model_call' performed by stage 'review'",
+        ],
+        evidence: [
+          "stage 'review' declares the internal action 'model_call', which requires approval: " +
+            "write action 'model_call' is at or above the approval threshold (write)",
+        ],
+      },
+    ]);
+    // Two internal checks, one approval, and the set the body reads is that approval's.
+    expect(seams.decisions).toEqual([
+      { action: 'model_call', result: 'allow' },
+      { action: 'model_call', result: 'allow' },
+    ]);
+    expect([...(seams.approved[0] ?? [])]).toEqual(['model_call']);
+    expect(result.status).toBe('succeeded');
+    expect(result.stages[0]?.detail).toBe('internal effects ran');
+  });
+
+  it('runs no body and claims nothing when the operator denies the boundary question', async () => {
+    const policy = new PolicyEngine({
+      allowedActions: ['read', 'model_call'],
+      approvalThreshold: 'write',
+    });
+    const seams = internalSeams(policy, ['model_call'], ['model_call']);
+    const { exec, unclaimed } = wired(seams.handler, policy, inbox('denied', 'alice').approvals);
+
+    const result = await exec.execute(boundaryRequest);
+
+    expect(seams.approved).toEqual([]);
+    expect(seams.decisions).toEqual([]);
+    expect(await unclaimed()).toBe(true);
+    expect(result.stages[0]?.status).toBe('denied');
+    expect(result.stages[0]?.detail).toMatch(
+      /^alice denied the approval this stage needed: stage 'review' declares the internal action 'model_call'/,
+    );
+    expect(result.status).toBe('failed');
+  });
+
+  it('denies the stage before the claim and the body when the probe itself is refused', async () => {
+    // The stage's own action is allowed and `model_call` is not — the allowlist refusing it. Nothing is
+    // raised for a refusal: an approval cannot answer a deny.
+    const policy = new PolicyEngine({ allowedActions: ['read'] });
+    const seams = internalSeams(policy, ['model_call'], ['model_call']);
+    const { raised, approvals } = inbox('approved');
+    const { exec, unclaimed } = wired(seams.handler, policy, approvals);
+
+    const result = await exec.execute(boundaryRequest);
+
+    expect(raised).toEqual([]);
+    expect(seams.approved).toEqual([]);
+    expect(seams.decisions).toEqual([]);
+    expect(await unclaimed()).toBe(true);
+    expect(result.stages[0]?.status).toBe('denied');
+    expect(result.stages[0]?.detail).toBe(
+      "stage 'review' is denied before its body ran: the internal action it declared, 'model_call', " +
+        "is denied — deny-by-default: action 'model_call' is not allowed",
+    );
+    expect(result.status).toBe('failed');
+  });
+
+  it('changes nothing when the policy allows the declared action too', async () => {
+    // `live-system` is above both `read` and `model_call`, so neither the stage nor its declaration is
+    // held: no question, no approved set, and the body runs exactly as it did before.
+    const policy = new PolicyEngine({
+      allowedActions: ['read', 'model_call'],
+      approvalThreshold: 'live-system',
+    });
+    const seams = internalSeams(policy, ['model_call'], ['model_call']);
+    const { raised, approvals } = inbox('approved');
+    const { exec, sink } = wired(seams.handler, policy, approvals);
+
+    const result = await exec.execute(boundaryRequest);
+
+    expect(raised).toEqual([]);
+    expect(seams.approved).toEqual([undefined]);
+    expect(seams.decisions).toEqual([{ action: 'model_call', result: 'allow' }]);
+    expect(result.status).toBe('succeeded');
+    expect(sink.types()).toEqual(['run.started', 'stage.succeeded', 'run.finished']);
+  });
+
+  it('does not probe again when the stage itself is already held', async () => {
+    const engine = new PolicyEngine({
+      allowedActions: ['write', 'model_call'],
+      approvalThreshold: 'write',
+    });
+    const asked: string[] = [];
+    const policy: Authorizer = {
+      authorize: (input) => {
+        asked.push(input.action);
+        return engine.authorize(input);
+      },
+    };
+    const seams = internalSeams(engine, ['model_call'], ['model_call']);
+    const { raised, approvals } = inbox('approved');
+    const { exec } = wired(seams.handler, policy, approvals);
+
+    const result = await exec.execute({
+      ...boundaryRequest,
+      stages: [{ key: 'review', action: 'write', resource: 'workspace' }],
+    });
+
+    // The stage's own decision, then the re-authorization the approval causes — and no probe: the one
+    // question already named the declared action, so a second set of decisions would decide nothing.
+    expect(asked).toEqual(['write', 'write']);
+    expect(raised).toHaveLength(1);
+    expect(raised[0]?.operations).toEqual([
+      'write on workspace (stage review)',
+      "internal action 'model_call' performed by stage 'review'",
+    ]);
+    expect(seams.decisions).toEqual([{ action: 'model_call', result: 'allow' }]);
+    expect(result.status).toBe('succeeded');
   });
 });

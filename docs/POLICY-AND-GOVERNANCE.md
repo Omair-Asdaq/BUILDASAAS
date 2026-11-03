@@ -52,6 +52,31 @@ again with `approved` on its context — so a kill switch engaged while it waite
 denial makes the stage `denied` (the run fails); no decision in time leaves it `blocked` (the run is
 `unresolved`).
 
+**What that one approval covers.** A handler declares the internal actions its body performs
+(`StageHandler.internalActions`: `model_call`, `write`, `sandbox_exec`, `egress`, `web_fetch`), and the
+executor appends them to the **same** question — `internal action 'model_call' performed by stage 'code'`
+— in a fixed order, under the same gate key, so a redelivery resumes the same row. On `approved`, and only
+after the stage re-authorizes to `allow`, those actions become the attempt's
+`StageContext.approvedActions`, and an internal `require_approval` for one of them is satisfied
+(`coveredByStageApproval`, `packages/runtime/src/internal-approval.ts`) with a reason naming the stage
+approval. Everything else is unchanged: a `deny` is decided before the approval is read, an action the
+handler did not declare stays a gate that fails the stage, and the set is per attempt — not per resource, not
+a lease, not a grant that outlives the stage.
+
+**The declaration is also what the boundary asks about.** A stage the policy *allows* is not yet a decision
+about its body's effects: a `read` stage (`plan`, `review`, research `normalize`) is allowed outright under a
+`write` threshold while the `model_call` it declares is held. So when a stage is allowed and its handler
+declares actions, the executor authorizes each of them once at the boundary — same actor and context, the
+stage's own resource — and a `deny` denies the stage before the effect claim and the body, while a
+`require_approval` becomes that same single question. Nothing else happens there: no claim, no body, no
+`approvedActions`, and no second question when the stage is already held. Two bounds follow, both recorded in
+FA-013: coverage is by **action name**, not per resource (an approved `write` covers every path that stage
+writes), and a resource-specific custom policy is outside the probe — it asks about the stage's resource, so
+an engine keyed on a host or a workspace path can still hold a call inside the body, where the real resource
+is checked and the stage fails. A declaration is therefore a claim about the whole body: an action the
+handler *can* perform is probed even when this attempt's params mean it would not, so an over-broad
+declaration can deny a stage that would have run.
+
 Provenance is an *input* to the decision (`PolicyContext.trustLabel` / `provenanceId`) and is never
 looked up inside it: `authorize()` stays pure and testable without a database. The proof of one
 direction and the other lives in `packages/policy/src/trust.test.ts`.
@@ -110,9 +135,12 @@ A handler that performs an effect also checks policy *at that effect* — model 
 write, sandbox command, egress host, knowledge write — because the stage that surrounds it is not the
 same operation. A refusal raised by one of those internal checks ends the stage; an **advisory** one (the
 agent path's rejected-revision knowledge write) skips the effect and never changes the stage's verdict.
-An internal check that returns `require_approval` fails the stage rather than opening the inbox: the
-supported human gate is the stage boundary, which asks once, with the operation named, instead of
-interrupting a running stage per file or per provider attempt.
+An internal check that returns `require_approval` is satisfied only by the stage approval that named that
+action (§1 above), and fails the stage otherwise: the supported human gate is the stage boundary, which asks
+once — naming the operation **and** the declared internal actions, whether the stage's own label was held or
+allowed — instead of interrupting a running stage per file or per provider attempt. The built-in paths
+declare what they can perform (`evidence/internal-approvals-2026-11-01/00-inventory.md`); a custom handler
+that declares nothing keeps the older behaviour, so an internal hold inside it still fails its stage.
 
 **Mesh dispatch is bound to the card.** A stage carrying a `capability` selects no local handler, so its
 authority is the one the resolved agent's **skill declares** (`AgentSkill.authorization`). The executor

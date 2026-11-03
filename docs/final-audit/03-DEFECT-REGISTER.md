@@ -102,7 +102,8 @@ The package handler now supplies its own required action and resource (`apps/wor
 
 ## FA-013 — HIGH: other handler actions are caller-controlled
 
-**Confirmed; every built-in registration, module-loaded handler and mesh dispatch is now bound, and two gaps remain named.** `packages/runtime/src/types.ts`
+**Confirmed; every built-in registration, module-loaded handler and mesh dispatch is now bound, the
+internal-approval blocker is closed with a stated bound, and one gap remains named.** `packages/runtime/src/types.ts`
 keeps handler binding optional in the type and `apps/api/src/app.ts:54` accepts the caller's stage action, so the label
 a run request carries is the caller's words. The full inventory of registrations and internal effect seams
 is in `evidence/policy-binding-2026-11-01/00-inventory.md`; the registration residuals closed in this pass are in
@@ -166,8 +167,10 @@ workspace write `write`, sandbox command `sandbox_exec`, web/registry egress `eg
 changes the verdict) and the release registry push (`apps/worker/src/release.ts`, authorized as `egress`
 on the repository's registry host before the build). **A custom port can still ignore an optional guard**:
 the per-provider-attempt callback, the acceptance per-case callback and the research request guard are
-optional hooks that a substituted implementation may not consult. **An internal check that asks for
-approval still fails the stage rather than entering the inbox** — see the blocker recorded below.
+optional hooks that a substituted implementation may not consult. **An internal `require_approval` is now
+satisfied by the stage approval that named that action, and by nothing else** — and the stage boundary asks
+about the actions a handler declares before it runs, so an allowed `read` stage is no longer a silent grant
+for its body's effects. See the closed blocker below.
 
 **Project identity stays bounded.** A handler may declare the param that carries the run's project
 (`StageHandler.requiredProjectParam`, the built-in agent and research stages declare `projectId`), and the
@@ -176,22 +179,79 @@ supplies `runProductOf`, so a queued request whose `productId` disagrees with th
 row fails with `run.scope_mismatch` before any stage. Both compare two records of a **caller-supplied**
 claim: there is no authentication and no per-product authorization behind them.
 
-**Blocker recorded, not half-implemented — approval-held internal calls.** An internal `authorize` that
-returns `require_approval` fails the stage. Routing it to the inbox would raise one approval per internal
-operation (per file write, per model attempt, per egress host) from inside a running stage, each holding the
-queue lock for `APPROVAL_TIMEOUT_MS` (default 15 minutes) while the executor already holds the effect claim;
-and the operator console has no operation vocabulary for an internal call, only the stage-level `policy`
-gate. Under `POLICY_APPROVAL_THRESHOLD` or human-only mode the agent and research paths therefore cannot
-run: the stage boundary is approving the stage, and the internal checks still see an unapproved operation.
-The supported human gate is the stage boundary, which asks once with the operation named. **Next:** design
-per-operation internal approvals (a gate identity per internal call, a console that can answer it, and a
-lease that survives a long wait) or bound what a threshold means for internal effects.
+**The internal-approval blocker is closed, with its bound.** It was: an internal `authorize` returning
+`require_approval` failed the stage, so under `POLICY_APPROVAL_THRESHOLD` or human-only mode the stage was
+approved and its internal checks still saw an unapproved operation, and the agent and research paths could
+not run at all. Routing each internal hold to the inbox was rejected (one approval per file write, per model
+attempt and per egress host, each holding the queue lock for `APPROVAL_TIMEOUT_MS` while the executor already
+holds the effect claim, and a console with no operation vocabulary for an internal call). The bounded option
+was taken instead (`evidence/internal-approvals-2026-11-01/`):
+
+- `StageHandler.internalActions` is a **trusted registration declaration** of the policy actions the body
+  performs. The built-ins declare exactly what they can do — agent `plan` `model_call`/`write`/`sandbox_exec`,
+  `code` those plus `egress`, `test` `sandbox_exec`/`egress`, `review` `model_call`; research `collect`
+  `web_fetch`, `normalize` `model_call`/`web_fetch`, `score` those plus `write`, `specify`
+  `model_call`/`web_fetch`, `scope` none. A caller cannot widen it: it is read from the handler, never from
+  the run request.
+- The **one** stage approval now names those actions in the same question, under the same gate key and with
+  the same stage operation, de-duplicated and sorted so a redelivery resumes the same row. On `approved`, and
+  only after the stage re-authorizes to `allow`, the executor sets the attempt's
+  `StageContext.approvedActions`.
+- `coveredByStageApproval` turns an internal `require_approval` into `allow` **only** for an action in that
+  set, with a reason naming the stage approval. `deny` — kill switch, unsubstantiated trust, breaker,
+  allowlist, budget — is returned untouched; an action outside the set stays a gate; a handler that declares
+  nothing (every custom handler, module handler and mesh dispatch) behaves exactly as before.
+- **The stage boundary asks about the declaration too.** A stage the policy *allows* is not yet a decision
+  about its body's effects, so when a stage is allowed and its handler declares actions, the executor
+  authorizes each declared action once at the boundary (`RunExecutor`, the probe before the effect claim):
+  same actor and context, the stage's own resource. A `deny` decides the stage **before** the claim and the
+  body — no approval is raised for a refusal; a `require_approval` becomes that same single stage question,
+  so one answer covers the stage and the effects it performs; `allow` changes nothing. Nothing is probed when
+  the stage is already held or denied, and the probe claims no effect, runs no handler and sets no
+  `approvedActions`. The worker's registration forwards each stage's declaration from
+  `AGENT_PATH_INTERNAL_ACTIONS` for the same reason it derives the binding from `AGENT_PATH_STAGE_SPECS`: a
+  wrapper that dropped it would ask nothing and cover nothing, in the worker only.
+
+**Bound, stated plainly.** One stage **attempt's** approval covers the declared actions of that attempt, by
+**action name** — not per resource, not per call. It is not a per-operation approval, not a lease, and not a
+grant that survives the stage: the set lives on one context object and is built only from an approval. A
+stage that declares nothing still carries no set and its internal holds still fail the stage. With
+`POLICY_APPROVAL_THRESHOLD=write` the built-in paths now run end to end for their **declared** actions: agent
+`plan`/`review` and research `normalize`/`score`/`specify` are `read`/`generate` and are allowed outright,
+and the boundary raises the one question about the `model_call` (and, where declared, `web_fetch`/`write`)
+they perform; `code`/`test` and research `collect` are gated by their own labels and covered the same way.
+Three bounds remain, and they are the ones this design cannot cross:
+
+- It is **by action, not by resource or call**. An approval for `write` covers every workspace path and
+  knowledge scope that stage writes; a per-host or per-path engine is outside it.
+- A probe asks about a declared action on the **stage's** resource, so a **custom policy that gates by the
+  resource of the individual call** can still hold a call inside the body. The internal seam checks the real
+  resource, so that call fails the stage — after the claim, which is the class of failure this bounds rather
+  than removes.
+- A declaration is a claim about the whole body, so an action the handler *can* perform is probed even when
+  this attempt's params mean it would not: a policy that denies `egress` now denies the agent path's `code`
+  stage even with no install configured, where before the stage ran and never asked. That is fail-closed and
+  deliberate, and it is why `internalActions` has to be the actions the body can really perform.
+
+**Tests** (fakes only, no spend; `evidence/internal-approvals-2026-11-01/`): one approval naming the declared
+actions and covering three internal checks; an undeclared action still held; a denial making no internal
+call; a kill switch engaged after the approval still denying; a handler that declares nothing unchanged; and,
+for the boundary probe, a `read` stage that asks once and then runs its internal `model_call`, the same stage
+denied by the operator (no body, no claim), a probe `deny` (no approval, no claim), a probe `allow`
+(unchanged), an already-held stage probed once and not twice, and each stage of a run asking for itself.
+The agent path's model/install/egress seams and the research fetch/knowledge-write seams are covered in the
+same directions, plus the research `normalize` stage running end to end under a `write` threshold. Two
+mutations, each restored and re-run green: with the stage-approval wrapper neutralised 11 of them fail (7 in
+`packages/runtime`, 4 in the worker's research suite); with the boundary probe disabled 10 fail (4 in
+`packages/runtime`, 6 across the worker's research and agent-path suites). Logs:
+`evidence/internal-approvals-2026-11-01/`.
 
 **Next:** (1) close the custom-mesh-port gap by implementing `requiredAuthorization` in any deployment's own
-mesh (one lookup, one binding per card skill); (2) close the internal-approval blocker above by designing
-per-operation internal approvals, or by bounding what a threshold means for internal effects. The
-registration-time gaps this entry opened are closed; what a handler *does* with its authority, and
-authenticated project ownership, remain separate — see FA-014, FA-031 and the project-identity paragraph.
+mesh (one lookup, one binding per card skill); (2) decide the remaining internal-approval bound — a
+per-operation inbox with a console vocabulary and a lease is what per-resource, per-call coverage would need;
+(3) authenticated project ownership. The registration-time gaps this entry opened are closed; what a handler
+*does* with its authority, and authenticated project ownership, remain separate — see FA-014, FA-031 and the
+project-identity paragraph.
 
 ## FA-011 — HIGH: overlapping snapshot paths can delete the source tree
 

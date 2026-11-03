@@ -108,6 +108,19 @@ export interface StageContext {
    * `ModelGateway` can be aborted by it unless the handler passes it on.
    */
   signal?: AbortSignal;
+  /**
+   * The internal actions a human approved for **this** stage attempt, and nothing else: the actions
+   * `StageHandler.internalActions` declared, set only after the stage-level `policy` approval was
+   * `approved` and the stage re-authorized. A per-invocation read-only set, built by the executor for
+   * one attempt and gone with it.
+   *
+   * An internal `require_approval` for one of these actions is satisfied by that approval
+   * (`coveredByStageApproval`); every other internal decision is untouched — a `deny`, a kill switch and
+   * an undeclared action all still stop the work. It is **not** a lease, not a per-operation approval
+   * and not a grant that survives the stage, and it is only ever built from an approval: a stage whose
+   * declared actions the policy allows without asking carries none.
+   */
+  approvedActions?: ReadonlySet<string>;
 }
 
 /** The policy action and resource a handler registration binds itself to. */
@@ -157,6 +170,26 @@ export interface StageHandler {
    * inspected, so registering one is unchanged.
    */
   requiredProjectParam?: string;
+  /**
+   * The internal policy actions this handler's body performs — `model_call`, `write`, `sandbox_exec`,
+   * `egress`, `web_fetch`. Trusted registration names them so the **one** stage-level approval can say
+   * what it covers: the executor appends them to the approval it raises for the stage, and an `approved`
+   * answer is what puts them on the attempt's `StageContext.approvedActions`.
+   *
+   * They are also probed at the stage boundary. A stage the policy **allows** outright — a `read` stage
+   * under a `write` threshold — is not thereby permission for the effects its body performs, so each
+   * declared action is authorized once, with the stage's actor, context and resource: a `deny` denies the
+   * stage before its claim and body, and a hold becomes that one stage approval instead of a failure
+   * inside the body. An allowed stage whose declaration is allowed too is unchanged.
+   *
+   * Declare only what the body can do: a stage approval satisfies an internal `require_approval` for
+   * exactly these action names (not per resource, not per call), and a probe asks about them even when
+   * this attempt's params mean the body would never perform one — so an over-broad declaration is both a
+   * grant the human did not read and a way to have a stage denied it could have run. Absent or empty —
+   * every custom handler, `WORKER_HANDLERS` module and mesh dispatch, and each research stage that checks
+   * nothing internally — keeps the previous behaviour: an internal `require_approval` fails the stage.
+   */
+  internalActions?: readonly string[];
   /** Trusted registration asserts that repeating this handler cannot duplicate an external effect. */
   retrySafe?: boolean;
   run(context: StageContext): Promise<{ detail: string }>;
@@ -275,9 +308,12 @@ export interface RunExecutorDeps {
   resolveProvenance: ProvenanceResolver;
   /**
    * When present, a stage the policy holds for a human (`require_approval`) is raised in the durable
-   * inbox and waited on: approved, it is authorized again with the approval on its context; denied, the
+   * inbox and waited on: approved, it is authorized again with the approval on its context, and the
+   * internal actions its handler declared become the attempt's `StageContext.approvedActions`; denied, the
    * stage is `denied`; undecided, it stays `blocked`. Absent, a held stage is `blocked` and nobody is
-   * asked, so the run ends `unresolved` with nothing an operator could approve.
+   * asked, so the run ends `unresolved` with nothing an operator could approve. A stage the policy allows
+   * but whose declared internal action it holds is held the same way — one decision, naming the stage and
+   * the action.
    */
   approvals?: ApprovalHandoff;
   /**

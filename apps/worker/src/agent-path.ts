@@ -25,7 +25,7 @@ import type {
 } from '@buildasaas/model-gateway';
 import { isEgressAllowed } from '@buildasaas/sandbox';
 import type { DockerRunnerConfig, SandboxRunner } from '@buildasaas/sandbox';
-import { AGENT_PATH_STAGE_SPECS, FileWorkspace, MAX_WORK_STEPS, StageOutcome, buildAgentPath, checkFailureReason } from '@buildasaas/runtime';
+import { AGENT_PATH_INTERNAL_ACTIONS, AGENT_PATH_STAGE_SPECS, FileWorkspace, MAX_WORK_STEPS, StageOutcome, buildAgentPath, checkFailureReason } from '@buildasaas/runtime';
 import type {
   AcceptancePort,
   AgentPathCheck,
@@ -727,28 +727,37 @@ export function createAgentPathHandlers(
 
   // Each `run` is async so a synchronous failure inside `pathFor` (a missing spec, a bad run id)
   // becomes a rejected promise, which is what every caller's `.catch` expects.
+  //
+  // `internalActions` is forwarded from the path's own declaration, for the same reason the binding is
+  // derived from `AGENT_PATH_STAGE_SPECS` rather than copied: without it the worker's registration would
+  // declare nothing, so the executor's one stage approval would name nothing and its boundary would probe
+  // nothing — and under a threshold every internal check of these stages would hold, in the worker only.
   return {
     plan: {
       requiredAuthorization: authorizationFor('plan'),
       requiredProjectParam: 'projectId',
+      internalActions: AGENT_PATH_INTERNAL_ACTIONS.plan,
       run: async (context) =>
         inStage(context, () => pathFor(context).handlers.plan),
     },
     code: {
       requiredAuthorization: authorizationFor('code'),
       requiredProjectParam: 'projectId',
+      internalActions: AGENT_PATH_INTERNAL_ACTIONS.code,
       run: async (context) =>
         inStage(context, () => pathFor(context).handlers.code),
     },
     test: {
       requiredAuthorization: authorizationFor('test'),
       requiredProjectParam: 'projectId',
+      internalActions: AGENT_PATH_INTERNAL_ACTIONS.test,
       run: async (context) =>
         inStage(context, () => pathFor(context).handlers.test),
     },
     review: {
       requiredAuthorization: authorizationFor('review'),
       requiredProjectParam: 'projectId',
+      internalActions: AGENT_PATH_INTERNAL_ACTIONS.review,
       run: async (context) =>
         inStage(context, () => pathFor(context).handlers.review),
     },

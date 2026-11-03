@@ -1338,3 +1338,73 @@ Next: (1) capture verification completion and skipped suites; (2) reproduce and 
   supported human gate), and caller-supplied project identity. The compatibility break is deliberate: an
   operator module must now say what it does, and an old deployment resource label is denied.
 - No commit, push, deployment, publication or paid model call was made.
+
+## 2026-11-01 — internal approvals: one stage gate, bounded to declared actions
+
+- FA-013's internal-approval blocker is closed for the case it named — a stage the policy holds for a human
+  whose internal checks then hold too — without a per-operation inbox. A handler now declares the policy
+  actions its body performs (`StageHandler.internalActions`); the executor puts them in the **same** single
+  `policy` approval it already raised (`internal action 'model_call' performed by stage 'code'`, sorted so a
+  redelivery resumes the same row); and only an `approved` answer, after the stage re-authorizes to `allow`,
+  becomes the attempt's `StageContext.approvedActions`. `coveredByStageApproval`
+  (`packages/runtime/src/internal-approval.ts`) satisfies an internal `require_approval` for exactly those
+  actions — a `deny`, a kill switch and an undeclared action all still stop the stage.
+- The inventory the change was built from, every internal seam in the two path bodies and the actions each
+  handler declares (`evidence/internal-approvals-2026-11-01/00-inventory.md`):
+
+  | Handler | `internalActions` | Internal check → action |
+  |---|---|---|
+  | agent `plan` | `model_call`, `write`, `sandbox_exec` | planner/QA completion → `model_call`; QA test file → `write`; QA triage → `sandbox_exec` |
+  | agent `code` | `model_call`, `write`, `sandbox_exec`, `egress` | coder/reviewer completion → `model_call`; candidate files → `write`; checks, install, acceptance → `sandbox_exec`; install and check hosts → `egress`; knowledge write → `write` |
+  | agent `test` | `sandbox_exec`, `egress` | checks, install, acceptance, QA → `sandbox_exec`; the same hosts → `egress` |
+  | agent `review` | `model_call` | reviewer completion → `model_call` |
+  | research `scope` | *(none)* | it makes no internal check |
+  | research `collect` | `web_fetch` | every request → `web_fetch` on `web:<host>` |
+  | research `normalize` | `model_call`, `web_fetch` | extraction → `model_call`; the fetches it may trigger → `web_fetch` |
+  | research `score` | `model_call`, `web_fetch`, `write` | clustering → `model_call`; ranking's fetches → `web_fetch`; findings → `write` |
+  | research `specify` | `model_call`, `web_fetch` | ranking → `model_call`/`web_fetch`; drafting → `model_call` |
+
+- **The bound.** One stage attempt's approval covers that attempt's declared actions, **by action name** —
+  not per resource, not per call, not a lease, not something that survives the stage. A stage the policy
+  *allows* without asking a human carries no set, so with `POLICY_APPROVAL_THRESHOLD=write` the agent path's
+  `code` and `test` (and research `collect`) now run their declared internal effects while `plan`/`review`
+  (research `normalize`/`score`/`specify`) are `read`/`generate`, ungated, and their internal `model_call` is
+  still held. The paths therefore still do not run end to end under a threshold, and that is recorded in
+  FA-013 and gap 6 rather than implied away.
+- Verification: `packages/runtime` **252 passed / 3 skipped** (gated sandbox suite with `SANDBOX_DOCKER=1`:
+  **3 passed / 0 skipped**), `apps/worker` **269 passed / 0 skipped** with the isolated PostgreSQL and Redis
+  and `BUILDASAAS_INTEGRATION_TESTS=1`; `pnpm build` 27/27 and `pnpm typecheck` 49/49 exit 0; `git diff
+  --check`, `verify:docs` and repo-wide lint exit 0. 12 new tests in `packages/runtime` and 5 in `apps/worker`;
+  removing the coverage fails 8 of them (5 + 3), and the fail-before logs are filed in
+  `evidence/internal-approvals-2026-11-01/`.
+- Unchanged and still named: a custom mesh port without `requiredAuthorization` (fail-closed), approval
+  coverage by action rather than resource, a custom port that ignores an optional hook, and caller-supplied
+  project identity.
+- No commit, push, deployment, publication or paid model call was made.
+- **Superseded in part by the entry below**: the residual recorded here — that a stage the policy *allows*
+  carries no approved set, so the paths stop at their first ungated stage — is closed by the stage-boundary
+  probe. The rest of this entry stands.
+
+## 2026-11-01 — internal approvals: the stage boundary probes declared actions
+
+- The residual above is closed. When a stage's own policy decision is `allow` and its handler declares
+  `internalActions`, `RunExecutor` authorizes each declared action once at the boundary, with the stage's
+  actor/context and its own resource, before the effect claim and the body. A `deny` decides the stage
+  there, naming the action, with no approval and no claim; a `require_approval` becomes the same single
+  stage question (stage operation + declared actions) and sets `approvedActions` only after the human
+  approves and the stage re-authorizes to `allow`; an `allow` changes nothing. A stage already held or
+  denied is not probed. The probe claims no effect and runs no handler.
+- With `POLICY_APPROVAL_THRESHOLD=write`, the agent and research paths now run end to end for their
+  declared actions: `plan`/`review` and `normalize`/`score`/`specify` are allowed by their own labels but
+  ask once about the `model_call` (and declared `web_fetch`/`write`) they perform.
+- Verification: `packages/runtime` **257 passed / 3 skipped** (gated agent-path sandbox leg
+  `SANDBOX_DOCKER=1`: **3 passed / 0 skipped**), `apps/worker` **272 passed** with the isolated PostgreSQL
+  and Redis and `BUILDASAAS_INTEGRATION_TESTS=1`; runtime and worker typecheck exit 0; `git diff --check`,
+  `verify:docs` and repo-wide lint exit 0. The probe's four outcomes and the ungated-`read` cases are in
+  the runtime/worker tests; the fail-before logs are `08-fail-before-probe-runtime.log` and
+  `09-fail-before-probe-worker.log` in `evidence/internal-approvals-2026-11-01/`.
+- Bound, unchanged: coverage is by **action** for one attempt, with the probe on the stage's resource — a
+  custom policy that gates the individual call's resource is outside it and the seam still fails that
+  call; custom handlers, `WORKER_HANDLERS` modules and mesh dispatch declare nothing and cover nothing;
+  the set is not a lease and does not survive the stage.
+- No commit, push, deployment, publication or paid model call was made.

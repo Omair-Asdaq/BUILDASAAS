@@ -18,7 +18,8 @@ const redisUrl = process.env.REDIS_URL ?? '';
 /** Unique per run: a stale job on a reused queue name would make these assertions ambiguous. */
 const QUEUE = `buildasaas-agent-path-${Date.now()}`;
 
-const ALLOWED = 'read,write,sandbox_exec,model_call';
+/** Every action the four stages declare, so the boundary's probe of a declaration allows the stage. */
+const ALLOWED = 'read,write,sandbox_exec,model_call,egress';
 
 /** Deterministic and offline: the point of this leg is the durable path, not a provider. */
 class FakeModel implements PathModel {
@@ -100,7 +101,7 @@ describe.skipIf(!gate.enabled)('agent path <-> postgres + redis', () => {
         tier: 'L',
         model: new FakeModel(() => JSON.stringify({ accepted: true, findings: [] })),
       },
-      policy: policy ?? new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'model_call'] }),
+      policy: policy ?? new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'model_call', 'egress'] }),
       runner: runner ?? new FakeRunner(),
       acceptance: () => acceptance ?? (failAcceptance
         ? { results: () => Promise.resolve([{ name: 'acceptance:export', status: 'failed' as const, detail: 'fixture failure' }]) }
@@ -190,8 +191,11 @@ describe.skipIf(!gate.enabled)('agent path <-> postgres + redis', () => {
       expect(await withHandlers.runs.statusOf(runId)).toBe('failed');
       expect(calls).toBe(0);
       const events = await withHandlers.eventLog.readByRun(runId);
-      expect(events.map((event) => event.type)).toContain('stage.failed');
-      expect(JSON.stringify(events)).toMatch(/policy deny.*model_call/);
+      // The label is correct and the stage's own action is allowed; the `model_call` it **declares** is
+      // not, so the boundary refuses the stage before its body and records that as the denial it is.
+      expect(events.map((event) => event.type)).toContain('stage.denied');
+      expect(JSON.stringify(events)).toMatch(/internal action it declared, 'model_call', is denied/);
+      expect(JSON.stringify(events)).toMatch(/action 'model_call' is not allowed/);
     } finally {
       await runEngine.close();
       await withHandlers.close();

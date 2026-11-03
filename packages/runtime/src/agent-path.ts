@@ -21,6 +21,7 @@ import {
 } from './context-selection.js';
 import type { ContextCeilings, ContextMode } from './context-selection.js';
 import { outline } from './outline.js';
+import { coveredByStageApproval } from './internal-approval.js';
 import { StageOutcome } from './stage-outcome.js';
 import type { Authorizer, StageContext, StageHandler, StageSpec } from './types.js';
 import {
@@ -1489,6 +1490,25 @@ export function checkFailureReason(result: {
 }
 
 /**
+ * The internal policy actions each agent stage performs — the declaration `StageHandler.internalActions`
+ * carries, in one place.
+ *
+ * Exported for the same reason `AGENT_PATH_STAGE_SPECS` is: a second registration of these stages (the
+ * worker's, which wraps every handler) has to declare exactly what the path's own handler declares. A
+ * wrapper that dropped the declaration would register stages whose one approval names nothing and whose
+ * boundary probes nothing, so the internal checks would hold under a threshold exactly as they did before
+ * this was recorded — a silent difference between two registrations of the same body.
+ */
+export const AGENT_PATH_INTERNAL_ACTIONS: Readonly<
+  Record<'plan' | 'code' | 'test' | 'review', readonly string[]>
+> = {
+  plan: ['model_call', 'write', 'sandbox_exec'],
+  code: ['model_call', 'write', 'sandbox_exec', 'egress'],
+  test: ['sandbox_exec', 'egress'],
+  review: ['model_call'],
+};
+
+/**
  * The stage specs the agent path requests. Handler registration separately controls retry safety.
  *
  * Exported so a caller that must run the *same* stages — the worker's remediation loop — derives them
@@ -1528,6 +1548,20 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
    * flight when it reaches the provider, which is the attempt whose abort should stop it.
    */
   let stageSignal: AbortSignal | undefined;
+  /**
+   * The internal actions a human approved for the stage body that is running, and that stage's key. A
+   * path belongs to one run and the executor runs a run's stages one at a time, so one binding is the
+   * stage's own: it is taken from the invocation's own context at the top of every stage body and
+   * replaced there, so a later stage never inherits an earlier one's approval and a body that runs
+   * outside any stage (an event handler, say) reads none. `undefined` — the normal case — leaves every
+   * internal check exactly as it was.
+   */
+  let stageApprovedActions: ReadonlySet<string> | undefined;
+  let stageApprovedKey = '';
+  const enterStage = (context: StageContext): void => {
+    stageApprovedActions = context.approvedActions;
+    stageApprovedKey = context.stageKey;
+  };
   // One fence id for every planner and coder prompt of this path, so their shared prefix caches.
   const repositoryFence = randomUUID();
   const editFormat: EditFormat = deps.config.editFormat ?? 'whole';
@@ -1685,6 +1719,14 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     } catch {
       throw new AgentPolicyRefusal('failed', `agent path: policy check failed for ${action} on ${resource}`);
     }
+    // The one thing a stage approval adds here: an internal `require_approval` for an action this
+    // handler declared and a human approved for this attempt. A `deny` is returned unchanged, and so is a
+    // hold for an action outside the approved set, which still fails the stage as it did before.
+    decision = coveredByStageApproval(decision, {
+      action,
+      stageKey: stageApprovedKey,
+      approvedActions: stageApprovedActions,
+    });
     if (decision.result !== 'allow') {
       throw new AgentPolicyRefusal(
         'failed',
@@ -1702,7 +1744,16 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     const context: PolicyContext = { trustLabel: 'untrusted',
       ...(deps.projectId === undefined ? {} : { productId: deps.projectId }) };
     try {
-      return deps.policy.authorize({ actor: deps.actor, action, resource, context }).result === 'allow';
+      const decision = deps.policy.authorize({ actor: deps.actor, action, resource, context });
+      // Advisory, so a hold is still a skip unless the stage approval named this action — in which case
+      // the write the stage was approved for is the write that happens.
+      return (
+        coveredByStageApproval(decision, {
+          action,
+          stageKey: stageApprovedKey,
+          approvedActions: stageApprovedActions,
+        }).result === 'allow'
+      );
     } catch {
       return false;
     }
@@ -2374,9 +2425,14 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
    * a QA policy refusal must not be hidden, and no QA write may land after a failed plan ends.
    */
   const planHandler: StageHandler = {
+    // What this body can do: the planner's and the QA specialist's completions, the QA test file it
+    // writes, and the triage run of those tests. Nothing else — no egress, no install.
+    internalActions: AGENT_PATH_INTERNAL_ACTIONS.plan,
     async run(context) {
       // The stage's abort: every model and sandbox call this body makes forwards it.
       stageSignal = context.signal;
+      // The internal actions a human approved for this attempt, if any (see `stageApprovedActions`).
+      enterStage(context);
       const session = sessions.get(deps.runId) ?? {
         plan: '',
         baseline: null,
@@ -2405,11 +2461,17 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
   };
 
   const codeHandler: StageHandler = {
+    // Everything the revision loop reaches: the coder's and reviewer's completions, the workspace writes,
+    // the checks, the install and its registry egress, the acceptance runs and the rejected-revision
+    // knowledge write.
+    internalActions: AGENT_PATH_INTERNAL_ACTIONS.code,
     async run(context) {
       // The stage's abort: the revision loop's model and sandbox calls forward it. `beforeRevision` is
       // still the coarser boundary that stops the loop between revisions; this is what reaches a call
       // already in flight.
       stageSignal = context.signal;
+      // The internal actions a human approved for this attempt, if any (see `stageApprovedActions`).
+      enterStage(context);
       const session = sessions.get(deps.runId) ?? {
         plan: '',
         baseline: null,
@@ -2807,8 +2869,13 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
   };
 
   const testHandler: StageHandler = {
+    // The checks, the install and its registry egress, the acceptance runs and the QA run. No model call:
+    // the evidence it reports is the one the `code` stage recorded.
+    internalActions: AGENT_PATH_INTERNAL_ACTIONS.test,
     async run(context) {
       stageSignal = context.signal;
+      // The internal actions a human approved for this attempt, if any (see `stageApprovedActions`).
+      enterStage(context);
       const session = sessions.get(deps.runId);
       // Reuse the evidence the `code` stage already recorded for this candidate: the checks were run
       // there, and re-executing the sandbox for a fact already known only doubles the time and the
@@ -2826,7 +2893,11 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
   };
 
   const reviewHandler: StageHandler = {
-    run() {
+    // The reviewer's completion and nothing else. The verdict itself is the `code` stage's.
+    internalActions: AGENT_PATH_INTERNAL_ACTIONS.review,
+    run(context) {
+      // The internal actions a human approved for this attempt, if any (see `stageApprovedActions`).
+      enterStage(context);
       const session = sessions.get(deps.runId) ?? {
         plan: '',
         baseline: null,

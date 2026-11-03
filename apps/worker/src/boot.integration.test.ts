@@ -217,7 +217,7 @@ describe.skipIf(!gate.enabled)('worker bootstrap <-> postgres + redis', () => {
     expect(JSON.stringify(events)).toMatch(/product-b.*product-a/);
   }, 30_000);
 
-  it('records a failed research run when model calls are not allowed', async () => {
+  it('records a failed research run when the model call it declares is not allowed', async () => {
     const runId = `run-research-model-policy-${Date.now()}`;
     const request: RunRequest = { runId, actor: 'boot-test', kind: 'research',
       stages: [{ key: 'normalize', action: 'read', resource: 'model:extractor',
@@ -231,10 +231,13 @@ describe.skipIf(!gate.enabled)('worker bootstrap <-> postgres + redis', () => {
     await engine.start({ runId, request });
     await done;
     expect(await runtime.runs.statusOf(runId)).toBe('failed');
-    expect(sensitiveEffects).toEqual(['web']);
+    // The stage's own label is `read` and the allowlist grants it, but the `model_call` the handler
+    // declares is not granted — so the boundary refuses the stage before its body, and the source is
+    // never fetched either. Nothing sensitive ran at all.
+    expect(sensitiveEffects).toEqual([]);
     const events = await runtime.eventLog.readByRun(runId);
-    expect(events.map((event) => event.type)).toContain('stage.failed');
+    expect(events.map((event) => event.type)).toContain('stage.denied');
     expect(events.map((event) => event.type)).not.toContain('stage.succeeded');
-    expect(JSON.stringify(events)).toMatch(/policy deny.*model_call/);
+    expect(JSON.stringify(events)).toMatch(/internal action it declared, 'model_call', is denied/);
   }, 30_000);
 });
