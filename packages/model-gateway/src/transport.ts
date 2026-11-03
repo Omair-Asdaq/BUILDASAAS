@@ -3,6 +3,11 @@
  * DOM/undici globals. `defaultTransport` wraps `fetch` **and guards the outbound request** (scheme,
  * host, credentials) — the classic SSRF hole in AI-written code.
  */
+import { lookup } from 'node:dns';
+import type { LookupAddress, LookupOptions } from 'node:dns';
+import { isIP } from 'node:net';
+import type { LookupFunction } from 'node:net';
+
 import { Agent, fetch as undiciFetch } from 'undici';
 
 export interface HttpRequestInit {
@@ -40,6 +45,7 @@ const IPV4_PRIVATE = [
   /^10\./,
   /^192\.168\./,
   /^169\.254\./, // link-local, e.g. 169.254.169.254 metadata
+  /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./, // shared carrier-grade NAT
   /^0\./,
   /^172\.(1[6-9]|2\d|3[01])\./,
 ];
@@ -51,17 +57,24 @@ const IPV4_PRIVATE = [
  * IPv6 (`::ffff:…`) is blocked wholesale because legitimate public hosts are not addressed that way.
  */
 export function isPrivateHost(rawHostname: string): boolean {
-  const host = rawHostname.replace(/^\[|\]$/g, '').toLowerCase();
+  let host = rawHostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.$/, '');
+  if (isIP(host) === 6) {
+    try {
+      host = new URL(`http://[${host}]/`).hostname.slice(1, -1);
+    } catch {
+      return true;
+    }
+  }
   if (host === '') {
     return true;
   }
-  if (host === '::' || host === '::1') {
+  if (host === 'localhost' || host === '::' || host === '::1') {
     return true;
   }
   if (host.startsWith('::ffff:')) {
     return true;
   }
-  if (/^f[cd][0-9a-f]{2}:/.test(host) || /^fe80:/.test(host)) {
+  if (/^f[cd][0-9a-f]{2}:/.test(host) || /^fe[89ab][0-9a-f]:/.test(host)) {
     return true;
   }
   return IPV4_PRIVATE.some((pattern) => pattern.test(host));
@@ -130,7 +143,37 @@ export function requestSignal(
   return init.signal === undefined ? timeout : AbortSignal.any([init.signal, timeout]);
 }
 
-export function guardedTransport(guard: OutboundGuard = {}): Transport {
+type ResolveAll = (
+  hostname: string,
+  options: LookupOptions & { all: true },
+  callback: (error: NodeJS.ErrnoException | null, addresses: LookupAddress[]) => void,
+) => void;
+
+/** Validate the same DNS answers that are returned to the socket, avoiding a second DNS lookup. */
+export function guardedLookup(guard: OutboundGuard, resolve: ResolveAll = lookup): LookupFunction {
+  return (hostname, options, callback) => {
+    resolve(hostname, { ...options, all: true }, (error, addresses) => {
+      if (error !== null) { callback(error, '', 0); return; }
+      const localDev = guard.allowInsecureLocalhost === true && hostname.toLowerCase() === 'localhost';
+      const bad = addresses.find(({ address, family }) =>
+        isIP(address) !== family ||
+        (localDev ? address !== '127.0.0.1' && address !== '::1' : isPrivateHost(address)),
+      );
+      if (bad !== undefined || addresses.length === 0) {
+        callback(new Error('outbound request blocked: DNS resolved to an unsafe or empty address set'), '', 0);
+        return;
+      }
+      if (options.all === true) {
+        callback(null, addresses);
+      } else {
+        const first = addresses[0]!;
+        callback(null, first.address, first.family);
+      }
+    });
+  };
+}
+
+export function guardedTransport(guard: OutboundGuard = {}, resolve?: ResolveAll): Transport {
   const timeoutMs = guard.timeoutMs ?? 30_000;
   // A non-finite or non-positive timeout would make `AbortSignal.timeout` throw per request (or fire
   // immediately), so reject it once, up front, rather than failing on every call.
@@ -139,11 +182,14 @@ export function guardedTransport(guard: OutboundGuard = {}): Transport {
       `outbound guard: timeoutMs must be a positive finite number (got ${String(guard.timeoutMs)})`,
     );
   }
-  const dispatcher = new Agent(dispatcherTimeouts(timeoutMs));
+  const dispatcher = new Agent({ ...dispatcherTimeouts(timeoutMs), connect: { lookup: guardedLookup(guard, resolve) } });
   return async (url, init) => {
     const safe = assertSafeOutboundUrl(url, guard);
     const response = await undiciFetch(safe, {
       ...init,
+      // Do not follow even same-origin redirects: the destination has not passed this guard. Return
+      // the 3xx to the adapter as a non-success response instead of a retriable network exception.
+      redirect: 'manual',
       signal: requestSignal(init, timeoutMs),
       dispatcher,
     });

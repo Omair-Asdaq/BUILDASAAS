@@ -153,6 +153,13 @@ cannot call a provider; `gateway.ts` builds the gateway with all three caches be
 SSRF-guarded transport. `buildGateway(config, options)` takes configuration as a parameter — only
 `loadModelConfig` touches `process.env` — so it is callable from tests.
 
+The default model transport rejects URL credentials and disallowed schemes/hosts, checks DNS answers
+at the socket lookup and returns those same checked answers to the connector, and does not follow HTTP
+redirects. Configure the provider's final URL directly. `allowInsecureLocalhost` is an explicit
+development exception, not a production isolation mechanism. Custom transports can bypass these
+checks, the address classifier is not a complete network firewall, and the separate research fetcher
+still performs DNS validation before its own fetch rather than pinning the connection.
+
 Environment knobs (declared in `turbo.json` `globalEnv`, so Turbo cannot serve stale results when
 they change):
 

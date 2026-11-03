@@ -8,6 +8,8 @@ import {
   dispatcherTimeouts,
   estimateTokens,
   guardedTransport,
+  guardedLookup,
+  isPrivateHost,
   toFiniteInt,
 } from './index.js';
 
@@ -30,6 +32,10 @@ describe('outbound request guard (SSRF defense)', () => {
       'https://192.168.1.1/x',
       'https://172.16.0.1/x',
       'https://[::1]/x',
+      'https://[fe90::1]/x',
+      'https://[febf::1]/x',
+      'https://100.100.1.2/x',
+      'https://localhost./x',
     ]) {
       expect(() => assertSafeOutboundUrl(url), url).toThrow(/private or link-local/);
     }
@@ -49,6 +55,82 @@ describe('outbound request guard (SSRF defense)', () => {
       assertSafeOutboundUrl('https://evil.example.com', { allowedHosts: ['api.example.com'] }),
     ).toThrow(/not allowlisted/);
   });
+
+  it('rejects mixed public and private DNS answers before giving any to a socket', async () => {
+    const resolve = guardedLookup({}, (_host, _options, callback) => callback(null, [
+      { address: '93.184.216.34', family: 4 },
+      { address: '127.0.0.1', family: 4 },
+    ]));
+    const result = await new Promise<Error | null>((done) => resolve('public.example', { all: true }, (error) => done(error)));
+    expect(result?.message).toMatch(/unsafe/);
+  });
+
+  it('normalizes expanded IPv6 answers before checking private ranges', () => {
+    expect(isPrivateHost('0:0:0:0:0:0:0:1')).toBe(true);
+    expect(isPrivateHost('0:0:0:0:0:ffff:7f00:1')).toBe(true);
+    expect(isPrivateHost('fe90:0:0:0:0:0:0:1')).toBe(true);
+  });
+
+  it('returns the checked DNS answers to the socket and restricts local-dev resolution', async () => {
+    const publicLookup = guardedLookup({}, (_host, _options, callback) => callback(null, [
+      { address: '93.184.216.34', family: 4 },
+    ]));
+    const address = await new Promise<string | undefined>((done, reject) => publicLookup('public.example', {}, (error, result) => {
+      if (error !== null) reject(error); else done(typeof result === 'string' ? result : undefined);
+    }));
+    expect(address).toBe('93.184.216.34');
+    const localLookup = guardedLookup({ allowInsecureLocalhost: true }, (_host, _options, callback) => callback(null, [
+      { address: '10.0.0.1', family: 4 },
+    ]));
+    const error = await new Promise<Error | null>((done) => localLookup('localhost', {}, (problem) => done(problem)));
+    expect(error?.message).toMatch(/unsafe/);
+  });
+
+  it('blocks a public-looking hostname resolving to loopback before opening a socket', async () => {
+    let connections = 0;
+    let lookups = 0;
+    const server = createServer((_request, response) => response.end('fixture'));
+    server.on('connection', () => { connections++; });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      const transport = guardedTransport({ timeoutMs: 3000 }, (_host, _options, callback) => {
+        lookups++;
+        callback(null, [{ address: '127.0.0.1', family: 4 }]);
+      });
+      await expect(transport(`https://public.example:${String(port)}/`, { method: 'GET', headers: {} })).rejects.toThrow();
+      expect(lookups).toBe(1);
+      expect(connections).toBe(0);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }, 10_000);
+
+  it('does not follow an allowed loopback host redirect to a different host', async () => {
+    let destinationCalls = 0;
+    const destination = createServer((_request, response) => { destinationCalls++; response.end('fixture'); });
+    await new Promise<void>((resolve) => destination.listen(0, '127.0.0.1', resolve));
+    const port = (destination.address() as AddressInfo).port;
+    const source = createServer((_request, response) => {
+      response.writeHead(302, { location: `http://127.0.0.1:${String(port)}/redirected` });
+      response.end();
+    });
+    await new Promise<void>((resolve) => source.listen(0, 'localhost', resolve));
+    const sourcePort = (source.address() as AddressInfo).port;
+    try {
+      const transport = guardedTransport({ allowInsecureLocalhost: true, allowedHosts: ['localhost'], timeoutMs: 3000 });
+      const response = await transport(`http://localhost:${String(sourcePort)}/`, { method: 'GET', headers: {} });
+      expect(response.status).toBe(302);
+      expect(destinationCalls).toBe(0);
+    } finally {
+      source.closeAllConnections(); destination.closeAllConnections();
+      await Promise.all([
+        new Promise<void>((resolve) => source.close(() => resolve())),
+        new Promise<void>((resolve) => destination.close(() => resolve())),
+      ]);
+    }
+  }, 10_000);
 
   it('rejects a non-positive or non-finite guard timeout up front', () => {
     expect(() => guardedTransport({ timeoutMs: 0 })).toThrow(/timeoutMs/);
