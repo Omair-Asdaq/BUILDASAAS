@@ -8,9 +8,10 @@ guarantee an immediate stop. UI and HTTP-client tests use fakes; the new screen 
 against a running API. The recovery and reservation controls remain API-only. The verdict remains
 **NOT READY**; the evidence below predates this UI change unless explicitly stated otherwise.
 
-An actual provider-backed rehearsal was performed separately on 2026-11-01 at earlier, uncommitted
-code based on `f09d3a2`: DeepSeek and Beam completed a small seeded addition task. It does not verify
-the current commit or constitute a controlled benchmark. See `PROGRESS.md` for its run ID and limits.
+On 2026-11-03, a provider-backed rehearsal on code commit `c361162` completed a small manually seeded
+addition task using DeepSeek and Beam. The first attempt failed at a policy denial; a second succeeded
+after the demo policy was corrected. This is a single controlled fixture, not a clean-clone test or a
+controlled benchmark. See `PROGRESS.md` for both run IDs, cost estimates and limits.
 Many evidence directories cited below are local untracked files and are not reproducible from this
 commit alone.
 
