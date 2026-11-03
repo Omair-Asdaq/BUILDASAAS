@@ -282,6 +282,14 @@ re-opens FA-049.
 Stalled claims an old generation left behind are not resolved automatically — see the operator
 recovery path in `docs/DATA-MODEL.md` §2 and `docs/API.md`.
 
+Migration `0027_approval_latency_bigint` widens `approval.latency_ms` to avoid overflow after roughly
+24.8 days. Migrations run automatically on service boot. Plan a coordinated rollout: stop older API and
+worker processes that read approvals before any new process applies the migration, because older code
+expects the PostgreSQL driver to return an integer as a JavaScript number, while bigint is returned as a
+string. The DDL takes a table lock. Before rollback, check whether stored values exceed the 32-bit range;
+they cannot be safely narrowed to integer without an explicit data-handling plan. The full migration chain
+and mixed-version rollout have not been rehearsed for this change.
+
 ## 9. Tests
 
 ```bash

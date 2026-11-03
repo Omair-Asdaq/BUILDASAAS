@@ -12,6 +12,10 @@ amounts and unknown-usage estimates. PostgreSQL fixture tests cover the new scal
 older stored values; previously rounded digits cannot be recovered. This does not make the budget
 shared across workers or establish provider billing.
 
+Migration `0027_approval_latency_bigint` addresses overflow when an approval waits more than roughly
+24.8 days. Its SQL and API handling passed isolated temporary-table tests, but the full migration chain
+and mixed-version rollout have not been tested; older readers require coordinated replacement. See FA-063.
+
 The model gateway's default transport now checks DNS answers at socket connection and does not follow
 redirects; the previous guard checked only the initial URL. Loopback and injected-DNS tests cover these
 paths. The default research fetcher also checks the DNS answers used at connection; tests exercise a

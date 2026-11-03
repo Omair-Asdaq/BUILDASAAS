@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { createPool, PostgresApprovalStore, PostgresRunStore } from '@buildasaas/memory';
+import { createPool, MIGRATIONS, PostgresApprovalStore, PostgresRunStore } from '@buildasaas/memory';
 
 import { createApp } from './app.js';
 import { InMemoryControlPlane } from './fakes.js';
@@ -95,5 +95,44 @@ describeDb('project-scoped API with PostgreSQL run reader', () => {
     expect((await approvals.get('owned-approval'))?.outcome).toBe('approved');
     const audit = await client.query<{ type: string }>('SELECT type FROM event_log');
     expect(audit.rows.map((row) => row.type)).toEqual(['approval.decided']);
+  });
+
+  it('migrates old approval latencies and records waits longer than 25 days', async () => {
+    await client.query(`INSERT INTO approval (id, run_id, stage_id, gate_key, operations, required_roles, raised_at, latency_ms)
+      VALUES ('long-wait', 'owned-new', 'review', 'review', '[]'::jsonb, ARRAY[]::text[], '2026-01-01T00:00:00Z', NULL),
+             ('legacy-latency', 'owned-new', 'review', 'review', '[]'::jsonb, ARRAY[]::text[], '2026-01-01T00:00:00Z', 42)`);
+    const migration = MIGRATIONS.find((item) => item.id === '0027_approval_latency_bigint');
+    expect(migration).toBeDefined();
+    if (migration === undefined) throw new Error('approval latency migration missing');
+    await client.query(migration.sql);
+    const adapter = {
+      query: client.query.bind(client),
+      connect: () => Promise.resolve({ query: client.query.bind(client), release: () => {} }),
+    } as unknown as ConstructorParameters<typeof PostgresRunStore>[0];
+    const approvals = new PostgresApprovalStore(adapter);
+    expect((await approvals.get('legacy-latency'))?.latencyMs).toBe(42);
+    const decided = await approvals.decide('long-wait', {
+      outcome: 'approved', actor: 'fixture', role: null, rationale: '', decidedAt: Date.parse('2026-03-01T00:00:00Z'),
+    }, undefined, ['owned']);
+    expect(decided?.latencyMs).toBe(5_097_600_000);
+    expect((await approvals.get('long-wait'))?.latencyMs).toBe(5_097_600_000);
+    await client.query("UPDATE approval SET latency_ms = 9007199254740992 WHERE id = 'legacy-latency'");
+    await expect(approvals.get('legacy-latency')).rejects.toThrow(/safe integer range/);
+    await client.query(`INSERT INTO approval (id, run_id, stage_id, gate_key, operations, required_roles, raised_at)
+      VALUES ('old-api', 'owned-new', 'review', 'review', '[]'::jsonb, ARRAY[]::text[], now() - INTERVAL '40 days')`);
+    const deps = new InMemoryControlPlane().deps();
+    deps.runs = new PostgresRunStore(adapter);
+    deps.approvals = approvals;
+    const token = 'fixture-token-at-least-24-characters';
+    const app = createApp(deps, { token, operator: 'fixture', operatorRoles: [], projectIds: ['owned'],
+      accessScope: 'project', corsOrigin: null, streamPollMs: 100 });
+    const response = await app.request('/api/approvals/old-api/decision', {
+      method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: '{"outcome":"approved"}',
+    });
+    expect(response.status).toBe(200);
+    const record = await response.json() as { latencyMs: unknown };
+    expect(typeof record.latencyMs).toBe('number');
+    expect(record.latencyMs).toBeGreaterThan(2_147_483_647);
   });
 });

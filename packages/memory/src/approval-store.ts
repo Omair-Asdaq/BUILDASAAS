@@ -27,10 +27,15 @@ interface ApprovalRow {
   actor: string | null;
   role: string | null;
   rationale: string | null;
-  latency_ms: number | null;
+  latency_ms: string | number | null;
 }
 
 function toRecord(row: ApprovalRow): ApprovalRecord {
+  // node-postgres returns bigint as text; refuse precision loss rather than inventing a duration.
+  const latencyMs = row.latency_ms === null ? null : Number(row.latency_ms);
+  if (latencyMs !== null && !Number.isSafeInteger(latencyMs)) {
+    throw new RangeError('approval latency exceeds the safe integer range');
+  }
   return {
     id: row.id,
     runId: row.run_id,
@@ -44,7 +49,7 @@ function toRecord(row: ApprovalRow): ApprovalRecord {
     actor: row.actor,
     role: row.role,
     rationale: row.rationale,
-    latencyMs: row.latency_ms,
+    latencyMs,
   };
 }
 
@@ -133,7 +138,7 @@ export class PostgresApprovalStore {
       const result = await client.query<ApprovalRow>(
         `UPDATE approval
             SET decided_at = $2, outcome = $3, actor = $4, role = $5, rationale = $6,
-                latency_ms = GREATEST(0, (EXTRACT(EPOCH FROM ($2::timestamptz - raised_at)) * 1000)::integer)
+                latency_ms = GREATEST(0, EXTRACT(EPOCH FROM ($2::timestamptz - raised_at)) * 1000)::bigint
           WHERE id = $1 AND decided_at IS NULL
             AND ($7::text[] IS NULL OR EXISTS (
               SELECT 1 FROM run WHERE run.id = approval.run_id AND run.product_id = ANY($7::text[]) FOR SHARE

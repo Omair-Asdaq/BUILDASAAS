@@ -937,4 +937,11 @@ ALTER TABLE model_reservation_hold ALTER COLUMN actual_usd TYPE numeric;
 ALTER TABLE model_unknown_usage ALTER COLUMN estimated_usd TYPE numeric;
 `,
   },
+  {
+    id: '0027_approval_latency_bigint',
+    sql: `
+-- A signed 32-bit millisecond count overflows after about 24.8 days. Preserve existing values.
+ALTER TABLE approval ALTER COLUMN latency_ms TYPE bigint;
+`,
+  },
 ];

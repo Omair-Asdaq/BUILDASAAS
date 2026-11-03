@@ -405,7 +405,7 @@ this section that is implemented; the rest are still design.
 
 ## 8. Governance
 
-- `approval` — `id · run_id · stage_id · gate_key · artifacts_ref · decision(approved/denied/edited) · actor · rationale · at`
+- `approval` — `id · run_id · stage_id · gate_key · operations · required_roles · outcome · actor · rationale · raised_at · decided_at · latency_ms`. Migration `0027_approval_latency_bigint` widens `latency_ms` from integer to bigint; the store converts the driver's bigint string to a safe JavaScript integer and rejects unsafe values. Existing values are preserved.
 - `policy_decision` — `id · actor · action · resource · result(allow/deny/require_approval) · reason · context jsonb · at`
 - `budget` — `id · scope(run/product/portfolio) · scope_ref · limit_amount · currency · period · token_limit · step_limit · breaker_state`
 - `budget_entry` — `id · budget_id · amount · kind(model/infra/other) · phase · ref · at`
