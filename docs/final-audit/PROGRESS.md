@@ -1554,6 +1554,16 @@ Next: (1) capture verification completion and skipped suites; (2) reproduce and 
 - The verdict remains **NOT READY** for production for the externally blocked and design-scoped items in
   `08-FINAL-READINESS.md`. No deployment, publication, provider call or spend was made.
 
+## 2026-11-01 — final serial gate after the reservation-hold operator API
+
+- `node scripts/verify-serial.mjs` (`pnpm verify`) passed at `cb62d47`: **27 packages**, build/typecheck/
+  lint/docs/diff green, no gated suite skipped. Runtime **264**, worker **287**, model-gateway **167**,
+  memory **185**, API **51**, contracts **14**, benchmark acceptance image **8/8**, deployment compose
+  **3/3**. Logs: `evidence/verify-serial-2026-11-01/03-final-rerun-reservation-admin.md` and
+  `verify-final-after-reservation-admin.log`.
+- No deployment, publication, provider call or spend was made. The verdict stays **NOT READY** for the
+  remaining production/live and design-scoped items in `08-FINAL-READINESS.md`.
+
 ## 2026-11-01 — operator API for reservation holds: list, settle, release
 
 - Plan: the written plan in the user's plans directory (operator reservation-hold recovery, 2026-11-01).
