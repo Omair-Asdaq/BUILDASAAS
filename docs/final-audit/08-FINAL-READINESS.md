@@ -4,8 +4,9 @@
 
 The model gateway's default transport now checks DNS answers at socket connection and does not follow
 redirects; the previous guard checked only the initial URL. Loopback and injected-DNS tests cover these
-paths. This is not a complete outbound firewall: custom transports can bypass it, the address
-classification is not exhaustive, and the separate research fetcher retains a DNS-rebinding gap.
+paths. The default research fetcher also checks the DNS answers used at connection; tests exercise a
+changing DNS answer and a policy change during that lookup. This is not a complete outbound firewall:
+custom transports can bypass it and the address classification is not exhaustive.
 
 The model gateway no longer estimates a capped model's price from another model on the same
 provider, and its per-token estimate includes the configured cached-input rate. This is still not

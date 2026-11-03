@@ -1,8 +1,8 @@
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 
-import { assertSafeOutboundUrl, isPrivateHost } from '@buildasaas/model-gateway';
-import type { OutboundGuard } from '@buildasaas/model-gateway';
+import { assertSafeOutboundUrl, dispatcherFetch, guardedDispatcher, isPrivateHost } from '@buildasaas/model-gateway';
+import type { OutboundGuard, ResolveAll } from '@buildasaas/model-gateway';
 
 import type { WebFetcher, WebFetchOptions } from './ports.js';
 import type { WebFetchResult } from './types.js';
@@ -16,8 +16,8 @@ import type { WebFetchResult } from './types.js';
  *   Location: http://169.254.169.254/…` would reach the metadata service after the guard approved the
  *   first URL. Every hop is re-validated, and the chain is bounded.
  * - **A name is checked by what it resolves to.** A public-looking host can resolve to a private
- *   address; every resolved address must be public. (A resolver that answers differently a moment later
- *   is the residual — DNS rebinding — and is stated, not claimed solved.)
+ *   address; every resolved address must be public. The default fetch also uses a dispatcher that
+ *   validates the DNS answers returned to the socket, even if a later lookup changes.
  * - **The body is bounded and typed.** Only text-like content is read, and only up to `maxBytes`, so a
  *   page cannot exhaust memory or hand the extractor a binary.
  *
@@ -31,7 +31,7 @@ export interface HttpFetcherOptions {
   timeoutMs?: number;
   maxRedirects?: number;
   userAgent?: string;
-  /** Injected for tests; the global `fetch` otherwise. */
+  /** Injected for tests; the matching Undici fetch and guarded dispatcher otherwise. */
   fetchImpl?: typeof fetch;
   /** Injected for tests; `dns.lookup` (every address) otherwise. */
   resolve?: (host: string) => Promise<string[]>;
@@ -58,7 +58,7 @@ export class HttpSourceFetcher implements WebFetcher {
   private readonly timeoutMs: number;
   private readonly maxRedirects: number;
   private readonly userAgent: string;
-  private readonly fetchImpl: typeof fetch;
+  private readonly fetchImpl: typeof fetch | undefined;
   private readonly resolve: (host: string) => Promise<string[]>;
 
   constructor(private readonly options: HttpFetcherOptions = {}) {
@@ -66,7 +66,7 @@ export class HttpSourceFetcher implements WebFetcher {
     this.timeoutMs = options.timeoutMs ?? 20_000;
     this.maxRedirects = options.maxRedirects ?? 5;
     this.userAgent = options.userAgent ?? RESEARCH_USER_AGENT;
-    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.fetchImpl = options.fetchImpl;
     this.resolve = options.resolve ?? resolveAll;
   }
 
@@ -87,37 +87,66 @@ export class HttpSourceFetcher implements WebFetcher {
       }
       // DNS may be slow and policy can change while it runs.
       await options?.beforeRequest?.(safe.toString());
-      let response: Response;
+      let socketPolicyFailed = false;
+      let socketPolicyError: unknown;
+      const resolveForSocket: ResolveAll = (host, lookupOptions, callback) => {
+        void (async () => {
+          const addresses = await this.resolve(host);
+          try {
+            await options?.beforeRequest?.(safe.toString());
+          } catch (error) {
+            socketPolicyFailed = true;
+            socketPolicyError = error;
+            throw error;
+          }
+          const records = addresses.map((address) => ({ address, family: isIP(address) }));
+          if (records.some((record) => record.family === 0)) {
+            callback(new Error('outbound request blocked: DNS returned an invalid address'), []);
+            return;
+          }
+          const family = lookupOptions.family;
+          callback(null, records.filter((record) => family !== 4 && family !== 6 || record.family === family));
+        })().catch((error: unknown) => callback(error instanceof Error ? error : new Error('DNS lookup failed'), []));
+      };
+      const dispatcher = guardedDispatcher({ ...this.options.guard, timeoutMs: this.timeoutMs }, resolveForSocket);
       try {
-        response = await this.fetchImpl(safe, {
+        // Test fetch implementations can inspect the dispatcher; a custom implementation can ignore it.
+        const init = {
           redirect: 'manual',
           headers: { 'user-agent': this.userAgent, accept: 'text/html,text/plain;q=0.9,*/*;q=0.1' },
           signal: AbortSignal.timeout(this.timeoutMs),
-        });
-      } catch (error) {
-        return refused(`fetch failed: ${error instanceof Error ? error.message : String(error)}`);
-      }
-      if (response.status >= 300 && response.status < 400) {
-        const location = response.headers.get('location');
-        await response.body?.cancel().catch(() => undefined);
-        if (location === null) {
-          return refused(`redirect ${String(response.status)} without a location`, response.status);
+          dispatcher,
+        } as unknown as RequestInit;
+        const response = this.fetchImpl === undefined
+          ? await dispatcherFetch(safe, init, dispatcher, this.options.guard)
+          : await this.fetchImpl(safe, init);
+        if (response.status >= 300 && response.status < 400) {
+          const location = response.headers.get('location');
+          await response.body?.cancel().catch(() => undefined);
+          if (location === null) {
+            return refused(`redirect ${String(response.status)} without a location`, response.status);
+          }
+          // Resolved against the hop that sent it, then validated again at the top of the loop.
+          current = new URL(location, safe).toString();
+          continue;
         }
-        // Resolved against the hop that sent it, then validated again at the top of the loop.
-        current = new URL(location, safe).toString();
-        continue;
+        const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+        if (!TEXT_TYPES.some((type) => contentType.startsWith(type))) {
+          await response.body?.cancel().catch(() => undefined);
+          return refused(
+            `content type '${contentType || 'none'}' is not text`,
+            response.status,
+            contentType,
+          );
+        }
+        const body = await this.readBounded(response);
+        return { ok: response.ok, status: response.status, contentType, body };
+      } catch (error) {
+        if (socketPolicyFailed) throw socketPolicyError;
+        return refused(`fetch failed: ${error instanceof Error ? error.message : String(error)}`);
+      } finally {
+        await dispatcher.close().catch(() => undefined);
       }
-      const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
-      if (!TEXT_TYPES.some((type) => contentType.startsWith(type))) {
-        await response.body?.cancel().catch(() => undefined);
-        return refused(
-          `content type '${contentType || 'none'}' is not text`,
-          response.status,
-          contentType,
-        );
-      }
-      const body = await this.readBounded(response);
-      return { ok: response.ok, status: response.status, contentType, body };
     }
     return refused(`more than ${String(this.maxRedirects)} redirects`);
   }
@@ -131,7 +160,7 @@ export class HttpSourceFetcher implements WebFetcher {
     if (addresses.length === 0) {
       throw new Error(`outbound request blocked: '${host}' did not resolve`);
     }
-    const internal = addresses.find((address) => isPrivateHost(address));
+    const internal = addresses.find((address) => isIP(address) === 0 || isPrivateHost(address));
     if (internal !== undefined) {
       throw new Error(
         `outbound request blocked: '${host}' resolves to a private address (${internal})`,

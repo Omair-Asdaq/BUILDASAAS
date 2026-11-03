@@ -156,9 +156,10 @@ SSRF-guarded transport. `buildGateway(config, options)` takes configuration as a
 The default model transport rejects URL credentials and disallowed schemes/hosts, checks DNS answers
 at the socket lookup and returns those same checked answers to the connector, and does not follow HTTP
 redirects. Configure the provider's final URL directly. `allowInsecureLocalhost` is an explicit
-development exception, not a production isolation mechanism. Custom transports can bypass these
-checks, the address classifier is not a complete network firewall, and the separate research fetcher
-still performs DNS validation before its own fetch rather than pinning the connection.
+development exception, not a production isolation mechanism. The default research fetcher also
+checks the DNS answers supplied to its socket, and rechecks policy after that lookup. Custom transports
+or fetch implementations can bypass these checks, and the address classifier is not a complete
+network firewall.
 
 Environment knobs (declared in `turbo.json` `globalEnv`, so Turbo cannot serve stale results when
 they change):

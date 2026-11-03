@@ -143,7 +143,7 @@ export function requestSignal(
   return init.signal === undefined ? timeout : AbortSignal.any([init.signal, timeout]);
 }
 
-type ResolveAll = (
+export type ResolveAll = (
   hostname: string,
   options: LookupOptions & { all: true },
   callback: (error: NodeJS.ErrnoException | null, addresses: LookupAddress[]) => void,
@@ -173,16 +173,27 @@ export function guardedLookup(guard: OutboundGuard, resolve: ResolveAll = lookup
   };
 }
 
+/** Dispatcher for clients that need the checked lookup but manage HTTP redirects themselves. */
+export function guardedDispatcher(guard: OutboundGuard = {}, resolve?: ResolveAll): Agent {
+  const timeoutMs = guard.timeoutMs ?? 30_000;
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    throw new Error(`outbound guard: timeoutMs must be a positive finite number (got ${String(guard.timeoutMs)})`);
+  }
+  return new Agent({ ...dispatcherTimeouts(timeoutMs), connect: { lookup: guardedLookup(guard, resolve) } });
+}
+
+/** Use the same Undici version as the dispatcher; Node's bundled fetch may use an incompatible one. */
+export async function dispatcherFetch(
+  url: URL, init: RequestInit, dispatcher: Agent, guard: OutboundGuard = {},
+): Promise<Response> {
+  const request = init as unknown as NonNullable<Parameters<typeof undiciFetch>[1]>;
+  const safe = assertSafeOutboundUrl(url.toString(), guard);
+  return await undiciFetch(safe, { ...request, redirect: 'manual', dispatcher }) as unknown as Response;
+}
+
 export function guardedTransport(guard: OutboundGuard = {}, resolve?: ResolveAll): Transport {
   const timeoutMs = guard.timeoutMs ?? 30_000;
-  // A non-finite or non-positive timeout would make `AbortSignal.timeout` throw per request (or fire
-  // immediately), so reject it once, up front, rather than failing on every call.
-  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-    throw new Error(
-      `outbound guard: timeoutMs must be a positive finite number (got ${String(guard.timeoutMs)})`,
-    );
-  }
-  const dispatcher = new Agent({ ...dispatcherTimeouts(timeoutMs), connect: { lookup: guardedLookup(guard, resolve) } });
+  const dispatcher = guardedDispatcher(guard, resolve);
   return async (url, init) => {
     const safe = assertSafeOutboundUrl(url, guard);
     const response = await undiciFetch(safe, {
