@@ -1553,3 +1553,71 @@ Next: (1) capture verification completion and skipped suites; (2) reproduce and 
   successful gate followed.
 - The verdict remains **NOT READY** for production for the externally blocked and design-scoped items in
   `08-FINAL-READINESS.md`. No deployment, publication, provider call or spend was made.
+
+## 2026-11-01 — operator API for reservation holds: list, settle, release
+
+- Plan: the written plan in the user's plans directory (operator reservation-hold recovery, 2026-11-01).
+  Branch `final-audit`, tip `0bb6d40`, working tree as found. **Nothing committed, pushed, deployed or
+  published; no provider was called and nothing was spent** (`LIVE_MODEL` unset throughout). Every change
+  below is uncommitted, for the user to commit. Evidence:
+  `evidence/reservation-admin-2026-11-01/`.
+- **The gap this closes**, stated as it was: a durable hold left `open` by an unknown outcome keeps its
+  route's headroom reserved on purpose, and readiness gap 7 said the way to resolve one was to read and
+  edit the rows by hand. That is now three routes. `GET /api/model/reservations?status=&limit=&offset=`
+  lists the holds (one `open`/`settled`/`released` status, `limit` 1–1000 default 200, non-negative
+  `offset`, oldest first, read-only); `POST /api/model/reservations/:id/settle` closes one **open** hold
+  with `{actualTokens, actualUsd, evidence:{reference, detail?}}`; `POST /api/model/reservations/:id/release`
+  closes one whose attempt never reached the provider, with evidence and **no numbers**. Both act as the
+  configured operator and append `model.reservation_settled` / `model.reservation_released` naming the
+  hold's id, its route, the actuals (settle) and the evidence reference.
+- **The store.** `PostgresReservationStore.list({status?, limit?, offset?})` is the paged read; `listOpen`
+  stays unpaged and unchanged because it is the boot-recovery read that reduces headroom, where a page
+  would silently under-reserve. Both order by `(created_at, id)`. Status, limit and offset are refused with
+  a `RangeError` **before SQL is built** (proved with a pool that fails the test if it is queried).
+  `settle`, `release` and `get` are reused untouched, so a hold still leaves `open` at most once.
+- **The routes refuse rather than guess.** `404` unknown id (nothing is created), **`409` when the hold
+  already left `open`** (numbers untouched, no second audit record), `400` for a body that does not match
+  the strict schema (an `actor` in the body is not a settlement; a negative, fractional or non-finite
+  number is not an amount; an empty reference is not evidence), `503` on every one of the three routes
+  when `ApiDeps.reservations` is absent — "I cannot see the holds" is never "there are none". `503` is
+  proved by three assertions, not a doc sentence.
+- **One row, never more.** The transition is the store's own `UPDATE … WHERE status = 'open'`; no other
+  row is read for update, rewritten or deleted, and the API test asserts a bystander hold is byte-identical
+  afterwards. There is no bulk form, no sweep, no expiry, and nothing in the engine calls these routes.
+- **Command counts**, Windows 11 / Node 24.15.0 / pnpm 12.6.0, `NODE_ENV=test`,
+  `NODE_OPTIONS=--max-old-space-size=768`, one package at a time with `--maxWorkers=1 --minWorkers=1`, the
+  PostgreSQL/Redis gates open: `@buildasaas/contracts` **14 passed** (12 → 14); `packages/memory`
+  **185 passed / 0 skipped, 30 files** (the hold suite 8 → 10); `apps/api` **51 passed** (41 → 51,
+  `app.test.ts` 35 → 45); `apps/worker`'s three reservation suites **12 passed** (the store's existing
+  consumer, unchanged). `tsc --noEmit` exit 0 in contracts, memory, API and worker; `git diff --check`
+  clean; `node scripts/verify-docs.mjs` OK; `corepack pnpm lint` exit 0. Logs in the evidence directory.
+  `pnpm verify` and `verify:db` were **not** run and are not claimed; the affected packages were run
+  directly with their gates open.
+- **The new tests are not vacuous** — five mechanisms removed, run and restored, one at a time (logs
+  07a–07d2): the store's `status` filter (**1 failed / 9**), its `limit`/`offset` (**1 failed / 9**, "expected
+  4, received 114"), the settle route's audit append (**1 failed / 50**), the list route's `503` guard
+  (**1 failed / 44**, 503 → 500) and the settle/release `503` guards (**1 failed / 44**). Removing the
+  route's own `status !== 'open'` pre-check does **not** fail the `409` test, because the store's guard
+  refuses the same transition: the property is enforced twice on purpose, and no probe is claimed for it.
+- **A pre-existing flake found, named, not repaired.** One full `packages/memory` run failed one assertion
+  in the untouched `unknown-usage.integration.test.ts` ("pages newest-first"): that file's first test
+  timestamps its row from the **host** clock while the paging test's rows get the **database's** `now()`,
+  and in that run the host was ~200 ms ahead, so the earlier row sorted newer. Unrelated to this change;
+  the repair is a test with explicit timestamps, outside this plan's scope. The suite's rerun passed
+  185/185 and the failed log is kept (`08b-memory-suite-restored.log`).
+- Files changed, all uncommitted: `packages/memory/src/reservation-store.ts` and
+  `src/reservation-hold.integration.test.ts`; `packages/contracts/src/index.ts` and `src/index.test.ts`;
+  `apps/api/src/ports.ts`, `app.ts`, `fakes.ts`, `main.ts` and `app.test.ts`; `docs/API.md`,
+  `08-FINAL-READINESS.md` (gap 7), this entry, and the evidence directory.
+- What this does **not** establish (`evidence/reservation-admin-2026-11-01/12-what-it-does-not-do.md`):
+  a settle or a release is an **operator attestation, not reconciliation** — nothing reads a provider
+  statement, so a wrong release hands back headroom that may have been spent; the hold is still a
+  **reservation, not an invoice**; the audit entry is appended after the transition rather than in the
+  same transaction (the store's `settle` is one guarded statement), so a failure between them leaves a
+  closed hold with no record and a `500`; closing a hold is felt by the worker's **next** boot, not by a
+  running process's caps; there is no UI, no retention rule and no automatic sweep; and no HTTP request was
+  made against a booted `bootstrapApi`, so `main.ts`'s wiring is covered by typecheck and review.
+- Next three actions: (1) give the console the read and the two actions, with wording that cannot be
+  mistaken for a refund; (2) decide whether the transition and its audit record should be one transaction,
+  which means a store method that takes the audit builder the other ports already take; (3) page the read
+  with a cursor and let it filter by run, so an operator can start from the run they are investigating.

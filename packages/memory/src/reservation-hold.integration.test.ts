@@ -2,6 +2,7 @@ import type { Pool } from 'pg';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 
 import { PostgresReservationStore, createPool, runMigrations } from './index.js';
+import type { ReservationStatus } from './index.js';
 import { databaseUrl, describeDb } from './test-gate.js';
 
 /**
@@ -127,6 +128,98 @@ describeDb('model_reservation_hold <-> postgres integration', () => {
     // Rows for other routes (another suite's, or another run's) are not this run's concern, but every
     // row returned is open.
     expect(open.every((hold) => hold.status === 'open')).toBe(true);
+  });
+
+  it('lists every status, paged oldest first, with a bounded default', async () => {
+    const store = new PostgresReservationStore(pool);
+    // Four holds this test owns, written oldest first: two stay open, one is settled, one released.
+    const ids = new Map<string, string>();
+    for (const name of ['page-a', 'page-b', 'page-c', 'page-d']) {
+      const { route, model } = routeFor(name);
+      const { id } = await store.open({
+        route,
+        provider: 'openai',
+        model,
+        estimatedTokens: 10,
+        estimatedUsd: null,
+        runId: RUN_ID,
+      });
+      ids.set(name, id);
+    }
+    const openFirst = ids.get('page-a');
+    const settledOne = ids.get('page-b');
+    const releasedOne = ids.get('page-c');
+    const openLast = ids.get('page-d');
+    if (
+      openFirst === undefined ||
+      settledOne === undefined ||
+      releasedOne === undefined ||
+      openLast === undefined
+    ) {
+      throw new Error('the four holds this test opened must have ids');
+    }
+    expect(await store.settle(settledOne, { actualTokens: 7, actualUsd: 0.07 })).toBe(true);
+    expect(await store.release(releasedOne)).toBe(true);
+
+    const open = await store.list({ status: 'open', limit: 1000 });
+    expect(open.every((hold) => hold.status === 'open')).toBe(true);
+    expect(open.map((hold) => hold.id)).toEqual(expect.arrayContaining([openFirst, openLast]));
+    expect(open.map((hold) => hold.id)).not.toContain(settledOne);
+
+    const settled = await store.list({ status: 'settled' });
+    expect(settled.every((hold) => hold.status === 'settled')).toBe(true);
+    expect(settled.map((hold) => hold.id)).toContain(settledOne);
+    expect(settled.map((hold) => hold.id)).not.toContain(openFirst);
+
+    const released = await store.list({ status: 'released' });
+    expect(released.every((hold) => hold.status === 'released')).toBe(true);
+    expect(released.map((hold) => hold.id)).toContain(releasedOne);
+    expect(released.map((hold) => hold.id)).not.toContain(openLast);
+
+    // Paging composes: two pages of two are the first four rows of the same order, row for row.
+    const four = await store.list({ limit: 4 });
+    expect(four).toHaveLength(4);
+    const firstTwo = await store.list({ limit: 2 });
+    const nextTwo = await store.list({ limit: 2, offset: 2 });
+    expect([...firstTwo, ...nextTwo]).toEqual(four);
+
+    // A page taken from the *end* of the table is this test's four rows, in the order they were
+    // written — the `(created_at, id)` order, read with an offset rather than by guessing.
+    const counted = await pool.query<{ count: string }>(
+      'SELECT count(*)::text AS count FROM model_reservation_hold',
+    );
+    const total = Number(counted.rows[0]?.count ?? '0');
+    expect(total).toBeGreaterThanOrEqual(4);
+    const tail = await store.list({ limit: 4, offset: total - 4 });
+    expect(tail.map((hold) => hold.id)).toEqual([openFirst, settledOne, releasedOne, openLast]);
+
+    // No bounds at all is the documented page of 200, not the whole table.
+    expect((await store.list()).map((hold) => hold.id)).toEqual(
+      (await store.list({ limit: 200 })).map((hold) => hold.id),
+    );
+  });
+
+  it('refuses an unknown status or a bad bound before it reaches SQL', async () => {
+    // A pool that fails the test if it is asked anything: these refusals live in front of the query.
+    const untouched = {
+      query: () => Promise.reject(new Error('the store must not reach SQL here')),
+    } as unknown as Pool;
+    const store = new PostgresReservationStore(untouched);
+
+    await expect(store.list({ status: 'forgotten' as ReservationStatus })).rejects.toThrow(
+      /status is not a known reservation status/,
+    );
+    await expect(store.list({ limit: 0 })).rejects.toThrow(/limit must be an integer between 1 and 1000/);
+    await expect(store.list({ limit: 1001 })).rejects.toThrow(
+      /limit must be an integer between 1 and 1000/,
+    );
+    await expect(store.list({ limit: 2.5 })).rejects.toThrow(
+      /limit must be an integer between 1 and 1000/,
+    );
+    await expect(store.list({ offset: -1 })).rejects.toThrow(/offset must be a non-negative integer/);
+    await expect(store.list({ offset: 1.5 })).rejects.toThrow(
+      /offset must be a non-negative integer/,
+    );
   });
 
   it('settles once, records what the provider reported, and does not settle a second time', async () => {

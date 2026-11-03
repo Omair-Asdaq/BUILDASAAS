@@ -10,6 +10,7 @@ import {
   PostgresEffectLedger,
   PostgresEventLog,
   PostgresKillSwitchStore,
+  PostgresReservationStore,
   PostgresRunStore,
   createPool,
   loadDatabaseUrl,
@@ -76,6 +77,11 @@ export async function bootstrapApi(env: NodeJS.ProcessEnv = process.env): Promis
         cancel: {
           requestCancel: (runId, input, audit) => runs.requestCancel(runId, input, audit),
         },
+        // The durable reservation holds the worker's gateways write before a provider attempt: an
+        // operator lists them and closes one with their own evidence (readiness gap 7 residual,
+        // FA-024). The store is the same table the worker recovers its headroom from, so a hold an
+        // operator settles here stops being re-applied at the next boot.
+        reservations: new PostgresReservationStore(pool),
         ready: async () => {
           await pool.query('SELECT 1');
           return true;

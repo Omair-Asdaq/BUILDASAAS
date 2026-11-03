@@ -18,8 +18,27 @@ export type ReservationProvider = (typeof RESERVATION_PROVIDERS)[number];
 /** `provider|model`: the identity a per-route cost cap is kept under. */
 export type ReservationRoute = `${ReservationProvider}|${string}`;
 
-/** A hold's life: opened before the attempt, then settled or released once the outcome is known. */
-export type ReservationStatus = 'open' | 'settled' | 'released';
+/**
+ * A hold's life: opened before the attempt, then settled or released once the outcome is known. The
+ * same three values are asserted by the table's `model_reservation_hold_status_check` constraint.
+ */
+export const RESERVATION_STATUSES = ['open', 'settled', 'released'] as const;
+
+export type ReservationStatus = (typeof RESERVATION_STATUSES)[number];
+
+/** What an operator's read of the holds narrows to. Both bounds are validated before any SQL runs. */
+export interface ReservationHoldFilter {
+  /** One status, or every status when absent. */
+  status?: ReservationStatus;
+  /** 1–1000; 200 when absent. */
+  limit?: number;
+  /** Non-negative; 0 when absent. */
+  offset?: number;
+}
+
+/** The most rows one read may return, and the page size a caller that names none gets. */
+export const RESERVATION_LIST_MAX_LIMIT = 1_000;
+export const RESERVATION_LIST_DEFAULT_LIMIT = 200;
 
 /** What the gateway knows before a provider attempt — never a prompt and never a credential. */
 export interface ReservationHoldInput {
@@ -102,6 +121,41 @@ function isProvider(value: string): value is ReservationProvider {
   return (RESERVATION_PROVIDERS as readonly string[]).includes(value);
 }
 
+function isStatus(value: string): value is ReservationStatus {
+  return (RESERVATION_STATUSES as readonly string[]).includes(value);
+}
+
+/**
+ * The read's bounds, refused before a statement is built. A limit outside 1–1000 or a negative offset
+ * is a caller bug, and answering it with a silently clamped page would hide the bug behind a short
+ * list an operator reads as "that is everything".
+ */
+function assertFilter(filter: ReservationHoldFilter): {
+  status: ReservationStatus | undefined;
+  limit: number;
+  offset: number;
+} {
+  const { status, limit, offset } = filter;
+  if (status !== undefined && !isStatus(status)) {
+    throw new RangeError(`status is not a known reservation status: '${String(status)}'`);
+  }
+  const boundedLimit = limit ?? RESERVATION_LIST_DEFAULT_LIMIT;
+  if (
+    !Number.isInteger(boundedLimit) ||
+    boundedLimit < 1 ||
+    boundedLimit > RESERVATION_LIST_MAX_LIMIT
+  ) {
+    throw new RangeError(
+      `limit must be an integer between 1 and ${String(RESERVATION_LIST_MAX_LIMIT)} (got ${String(limit)})`,
+    );
+  }
+  const boundedOffset = offset ?? 0;
+  if (!Number.isInteger(boundedOffset) || boundedOffset < 0) {
+    throw new RangeError(`offset must be a non-negative integer (got ${String(offset)})`);
+  }
+  return { status, limit: boundedLimit, offset: boundedOffset };
+}
+
 /**
  * The stored row as the gateway's shapes. Both directions are validated: a column the schema cannot
  * hold is refused here rather than converted, because a hold is used for arithmetic on headroom.
@@ -119,7 +173,7 @@ function toEntry(row: ReservationRow): ReservationHoldEntry {
       `model_reservation_hold.route '${row.route}' does not agree with provider/model '${route}'`,
     );
   }
-  if (row.status !== 'open' && row.status !== 'settled' && row.status !== 'released') {
+  if (!isStatus(row.status)) {
     throw new RangeError(`model_reservation_hold.status is not a known status: '${row.status}'`);
   }
   const estimatedUsd = row.estimated_usd === null ? null : Number(row.estimated_usd);
@@ -245,6 +299,34 @@ export class PostgresReservationStore {
     const result = await this.pool.query<ReservationRow>(
       `SELECT ${COLUMNS} FROM model_reservation_hold
         WHERE status = 'open' ORDER BY created_at ASC, id ASC`,
+    );
+    return result.rows.map((row) => toEntry(row));
+  }
+
+  /**
+   * The operator's read: the holds themselves, oldest first, optionally one status and one page.
+   *
+   * This is the paged counterpart of `listOpen`, and the difference is the caller. `listOpen` is a
+   * recovery read that must not miss a row, so it stays unpaged; this one is a worklist a human walks,
+   * so it takes a bounded page and says so in its arguments rather than truncating silently. The order
+   * is `(created_at, id)`, the same one `listOpen` uses, so the two agree about which hold is oldest
+   * even when two rows share a timestamp.
+   *
+   * It reads; it changes nothing. A stale hold stays stale until an operator settles or releases it.
+   */
+  async list(filter: ReservationHoldFilter = {}): Promise<ReservationHoldEntry[]> {
+    const bounds = assertFilter(filter);
+    const params: unknown[] = [];
+    const where = bounds.status === undefined ? '' : 'WHERE status = $1';
+    if (bounds.status !== undefined) {
+      params.push(bounds.status);
+    }
+    params.push(bounds.limit, bounds.offset);
+    const result = await this.pool.query<ReservationRow>(
+      `SELECT ${COLUMNS} FROM model_reservation_hold ${where}
+        ORDER BY created_at ASC, id ASC
+        LIMIT $${String(params.length - 1)} OFFSET $${String(params.length)}`,
+      params,
     );
     return result.rows.map((row) => toEntry(row));
   }

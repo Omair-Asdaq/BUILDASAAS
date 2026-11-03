@@ -1,9 +1,10 @@
 # Control-plane API
 
 `apps/api` is the operator's HTTP surface over the engine: submit runs, read their status and timeline,
-decide approvals, flip the kill switch, acknowledge alerts, and follow the event log live. Before it
-existed, none of these had a channel: approvals and kill switches were written only by tests, and run
-status could be read only from the database.
+decide approvals, flip the kill switch, acknowledge alerts, follow the event log live, and close the
+reservation holds a provider attempt left behind. Before it existed, none of these had a channel:
+approvals and kill switches were written only by tests, run status could be read only from the
+database, and a stale hold could be found only by editing Postgres by hand.
 
 It is a [Hono](https://hono.dev) app (`apps/api/src/app.ts`, `createApp(deps, config)`) over ports the
 API declares (`apps/api/src/ports.ts`), satisfied structurally by the Postgres stores in
@@ -87,6 +88,9 @@ audit record, and a failed audit append rolls the mutation back.
 | `POST /api/runs/:id/claim-escalation` | Records one stalled claim for follow-up: `{stageKey, effectKey, reason, evidence:{workStopped:true, reference}}`. `200 {outcome:'escalated', ownerToken}`, `404` unknown claim, **`409` when the claim is already applied**. `ownerToken` is `null` for a pre-`0019` claim |
 | `POST /api/runs/:id/claim-resolution` | Resolves one stalled claim from the operator's attestation: `{stageKey, effectKey, outcome:'applied'\|'not-applied', evidence:{reference, detail?}}`. `200` with the recorded resolution — `result` is `applied`, `already-applied` or `rearmed` — `404` unknown claim, **`409` when `not-applied` is attested for a claim that is already applied** (nothing is deleted), `400` for a body that does not match `ClaimResolutionBodySchema`. **`not-applied` re-arms the effect** and is an explicit override of at-most-once (below) |
 | `POST /api/runs/:id/cancel` | Records a durable cancellation **intent** for a run that is still open: `{reason?}`. `202 {runId, status:'cancel_requested', cancelRequestedAt}` for a new intent, **`200` with the same** for one already recorded (idempotent), `404` unknown run, **`409` when the run is already terminal**, `400` for a body that does not match `CancelRunBodySchema`. A running stage's model or sandbox call is aborted (within the poll interval, below) and the stage then stays `unresolved`; no claim is released, completed or re-owned and no effect is changed |
+| `GET /api/model/reservations?status=&limit=&offset=` | The durable reservation holds, oldest first. `status` is one of `open`/`settled`/`released` (absent: all of them), `limit` 1–1000 (default 200), `offset` a non-negative integer. **Read-only**: it settles nothing and resolves nothing |
+| `POST /api/model/reservations/:id/settle` | Settles one **open** hold with `{actualTokens, actualUsd, evidence:{reference, detail?}}`. `200` with the updated hold, `404` unknown id, **`409` when the hold already left `open`**, `400` for a body that does not match `SettleReservationBodySchema`, `503` when no reservation store is configured. Appends `model.reservation_settled` as the configured operator |
+| `POST /api/model/reservations/:id/release` | Releases one **open** hold whose attempt never reached the provider: `{evidence:{reference, detail?}}` and **no numbers**. Same `200`/`404`/`409`/`400`/`503` shape, appending `model.reservation_released`. Nothing is recorded as spent |
 | `GET /api/stream` | Server-sent events (below) |
 
 A decision is atomic: `PostgresApprovalStore.decide` updates only while `decided_at IS NULL`, so of two
@@ -196,6 +200,46 @@ worker that makes a model or tool call can forward it exactly as a local handler
 `StageContext.signal`. The bound is the abort itself, not the call: the poll interval to notice the
 intent (250 ms), then one event-loop turn. A worker that ignores the optional signal stops being waited
 for; it is not stopped.
+
+## Reservation holds
+
+The worker's gateways write a `model_reservation_hold` **before** each provider attempt and settle or
+release it once the outcome is known. An attempt whose outcome is **unknown** — the provider reported
+nothing, the caller aborted mid-call, a stream ended without its final event — keeps its hold `open` on
+purpose: the provider may have processed it, so the reservation is not handed back. That is the honest
+default, and it is also a cost: the route's headroom stays reserved until a human says what happened, and
+a route can end up refusing calls it could afford. `GET /api/model/reservations` is that human's read, and
+the two `POST` routes are the two things they can say.
+
+| what the operator states | route | what the hold becomes |
+|---|---|---|
+| the attempt used these tokens and this much money | `POST …/:id/settle` | `settled`, with `actual_tokens` and `actual_usd` recorded and `settled_at` set |
+| the attempt never reached the provider | `POST …/:id/release` | `released`, with `settled_at` set and **no actuals** — nothing was spent |
+
+What these routes are, and what they are not:
+
+- **One open row at a time.** The store's `UPDATE` is guarded by `status = 'open'`, so a hold that already
+  left `open` answers `409`, keeps whatever numbers it has, and produces no second audit record. An
+  unknown id is `404`; the row is never created by a settle or a release. No other row is read for
+  update, rewritten or deleted, and there is no bulk form: no settle-all, no sweep, no retention policy,
+  and nothing in the engine calls these routes.
+- **The audit record names the configured operator**, never a caller-supplied actor: `model.reservation_settled`
+  carries the hold's id, its route, the actuals and the evidence reference; `model.reservation_released`
+  carries the id, the route and the evidence. The body has no `actor` field and a body that names one is
+  refused with `400`.
+- **The record is appended after the row moved, not in the same transaction.** The store's settle is a
+  single guarded statement, so the transition and its audit entry are two writes: a failure between them
+  answers `500` with the hold settled and **no audit record**. That is the one ordering this route can
+  offer; the transactional mutations above are the ones written with their event.
+- **Settling is not a refund, and releasing is not a cancel.** A hold is what the gateway reserved; what
+  the provider actually bills is the provider's statement. A settled row says what the operator read
+  there, a released row says the request never left the host, and neither is checked against anything.
+  Closing a hold now does not give a **running** worker its headroom back either — the caps are
+  re-applied from the open holds at the worker's next boot (`ProviderCostCaps.recover`), so the effect of
+  closing a hold is felt when that process restarts.
+- **`503` when there is no store.** A deployment that constructs the API without a reservation store
+  answers `503` on all three routes rather than an empty list or a fabricated hold: "I cannot see the
+  holds" is not "there are none".
 
 ## The live stream
 

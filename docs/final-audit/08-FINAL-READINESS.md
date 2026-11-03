@@ -202,9 +202,24 @@ The at-most-once contract is recorded; the remaining items are why the verdict i
    behaviour and configured prices are not a billing bound. It is the **per-route cost** hold, keyed by
    `MODEL_COST_CAP_USD`: the **token** budget is still process-local where the worker configures none, and
    embeddings remain outside every reservation. The store is optional and only as good as the gateway
-   implementation that consults it. Reading the rows is manual: no automatic retention, no reconciliation
-   against a provider statement, and a path that does not name its run leaves `run_id` NULL. Recovery of an
-   unfinished pass intent is manual. The preflight ceiling is an estimate, not a provider-billing limit.
+   implementation that consults it.
+   **Reading and closing a hold is now an operator API, not manual SQL.** `GET /api/model/reservations`
+   lists the holds (one `open`/`settled`/`released` status, paged 1–1000, oldest first),
+   `POST /api/model/reservations/:id/settle` records the actual tokens and cost the operator attests to
+   with an evidence reference, and `POST /api/model/reservations/:id/release` says the attempt never
+   reached the provider. Both act as the configured operator and append `model.reservation_settled` /
+   `model.reservation_released`; both move only a row that is still `open` (a terminal hold is `409`, an
+   unknown id `404`), so no other hold changes, and a deployment with no reservation store answers `503`
+   rather than an empty list. What that does **not** establish: closing a hold is an **operator
+   attestation, not reconciliation** — nothing reads a provider's statement, so a settled row is what a
+   human said the attempt used and a released row hands back headroom on their word. The audit entry is
+   appended after the transition (the store's settle is one guarded statement, so the two are not one
+   transaction) and a failure between them leaves a settled hold with no record. There is still no
+   automatic retention, no automatic sweep and no expiry: a hold nobody looks at stays reserved, and
+   closing one is felt by the worker's **next** boot, when the remaining open holds are re-applied.
+   Evidence: `evidence/reservation-admin-2026-11-01/`. A path that does not name its run leaves `run_id`
+   NULL. Recovery of an unfinished pass intent is manual. The preflight ceiling is an estimate, not a
+   provider-billing limit.
 8. **The single-command full-tree gate now passes on this host.** `pnpm verify` runs
    `scripts/verify-serial.mjs`: build, typecheck, lint, the docs and diff checks, then every workspace
    package's tests one after another with one Vitest worker and the PostgreSQL/Redis/Docker gates open.

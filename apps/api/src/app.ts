@@ -13,12 +13,15 @@ import {
   CreateRunBodySchema,
   DecisionBodySchema,
   EscalateStalledClaimBodySchema,
+  ReleaseReservationBodySchema,
   ResolveStalledRunBodySchema,
   RunStatusSchema,
   SetKillSwitchBodySchema,
+  SettleReservationBodySchema,
 } from '@buildasaas/contracts';
 import type { StageSpecSchema } from '@buildasaas/contracts';
-import type { ChainedEvent } from '@buildasaas/memory';
+import { RESERVATION_STATUSES } from '@buildasaas/memory';
+import type { ChainedEvent, ReservationStatus } from '@buildasaas/memory';
 import { describeError } from '@buildasaas/observability';
 import { RunAlreadyExistsError } from '@buildasaas/orchestrator';
 import type { RunRequest, StageSpec } from '@buildasaas/runtime';
@@ -122,6 +125,19 @@ function positiveInt(raw: string | undefined, fallback: number): number | null {
     return fallback;
   }
   return /^\d+$/.test(raw) ? Number(raw) : null;
+}
+
+/**
+ * zod's optional is `T | undefined`, and an audit payload should not carry a key it has no value for:
+ * `detail` is in the record exactly when the operator wrote one.
+ */
+function namedEvidence(evidence: {
+  reference: string;
+  detail?: string | undefined;
+}): { reference: string; detail?: string } {
+  return evidence.detail === undefined
+    ? { reference: evidence.reference }
+    : { reference: evidence.reference, detail: evidence.detail };
 }
 
 /**
@@ -507,6 +523,137 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
       { runId, status: 'cancel_requested', cancelRequestedAt: result.intent.requestedAt },
       result.outcome === 'requested' ? 202 : 200,
     );
+  });
+
+  // The durable reservation holds a provider attempt leaves behind (readiness gap 7 residual, FA-024).
+  // A hold is opened before the call and settled or released once the outcome is known; an attempt
+  // whose outcome is **unknown** keeps it open on purpose, and its route's headroom stays reserved
+  // until a human says what happened. These three routes are that human. Reading changes nothing;
+  // settling and releasing close one **open** row, name the operator in the audit chain, and touch no
+  // other row. This is recovery of a reservation: not an invoice, not reconciliation against a
+  // provider statement, and never an automatic sweep.
+  app.get('/api/model/reservations', async (c) => {
+    const reservations = deps.reservations;
+    if (reservations === undefined) {
+      return c.json({ error: 'reservation store is not configured' }, 503);
+    }
+    const statusRaw = c.req.query('status');
+    if (statusRaw !== undefined && !(RESERVATION_STATUSES as readonly string[]).includes(statusRaw)) {
+      return c.json({ error: `unknown status '${statusRaw}'` }, 400);
+    }
+    // Bounded here as well as in the store, so a bad page is a 400 rather than an error from below.
+    const limit = positiveInt(c.req.query('limit'), 200);
+    if (limit === null || limit < 1 || limit > 1_000) {
+      return c.json({ error: 'limit must be an integer between 1 and 1000' }, 400);
+    }
+    const offsetRaw = c.req.query('offset');
+    const offset = offsetRaw === undefined ? 0 : Number(offsetRaw);
+    if (!Number.isInteger(offset) || offset < 0) {
+      return c.json({ error: 'offset must be a non-negative integer' }, 400);
+    }
+    const holds = await reservations.list({
+      ...(statusRaw === undefined ? {} : { status: statusRaw as ReservationStatus }),
+      limit,
+      offset,
+    });
+    return c.json({ holds });
+  });
+
+  // Settling states what the attempt used. The numbers are the operator's attestation — the system has
+  // no provider statement to check them against — and only the hold's own row moves: the store's UPDATE
+  // is guarded by `status = 'open'`, so a terminal row is refused rather than rewritten.
+  app.post('/api/model/reservations/:id/settle', async (c) => {
+    const reservations = deps.reservations;
+    if (reservations === undefined) {
+      return c.json({ error: 'reservation store is not configured' }, 503);
+    }
+    const id = c.req.param('id');
+    const body = await parseBody(c, SettleReservationBodySchema);
+    if (!body.ok) {
+      return body.response;
+    }
+    const existing = await reservations.get(id);
+    if (existing === null) {
+      return c.json({ error: 'reservation hold not found' }, 404);
+    }
+    if (existing.status !== 'open') {
+      return c.json({ error: 'reservation hold is not open', status: existing.status }, 409);
+    }
+    const applied = await reservations.settle(id, {
+      actualTokens: body.value.actualTokens,
+      actualUsd: body.value.actualUsd,
+    });
+    if (!applied) {
+      // A concurrent settle or release got there first: the stored row stands and nothing is rewritten.
+      const current = await reservations.get(id);
+      if (current === null) {
+        return c.json({ error: 'reservation hold not found' }, 404);
+      }
+      return c.json({ error: 'reservation hold is not open', status: current.status }, 409);
+    }
+    const settled = await reservations.get(id);
+    if (settled === null) {
+      return c.json({ error: 'reservation hold not found' }, 404);
+    }
+    // Appended after the row moved, so the record can only describe a transition that happened. It is
+    // not one transaction with it: a settle is a single statement in the store, so a failure here
+    // answers 500 with the hold settled and no audit record (docs/API.md).
+    await deps.audit.append({
+      actor: config.operator,
+      type: 'model.reservation_settled',
+      payload: {
+        id,
+        route: settled.route,
+        actualTokens: settled.actualTokens,
+        actualUsd: settled.actualUsd,
+        evidence: namedEvidence(body.value.evidence),
+      },
+    });
+    return c.json(settled);
+  });
+
+  // Releasing states that the attempt never reached the provider, so nothing is recorded as spent. A
+  // hold that already left `open` is refused rather than handed back: an unknown outcome must not turn
+  // into free headroom on a guess.
+  app.post('/api/model/reservations/:id/release', async (c) => {
+    const reservations = deps.reservations;
+    if (reservations === undefined) {
+      return c.json({ error: 'reservation store is not configured' }, 503);
+    }
+    const id = c.req.param('id');
+    const body = await parseBody(c, ReleaseReservationBodySchema);
+    if (!body.ok) {
+      return body.response;
+    }
+    const existing = await reservations.get(id);
+    if (existing === null) {
+      return c.json({ error: 'reservation hold not found' }, 404);
+    }
+    if (existing.status !== 'open') {
+      return c.json({ error: 'reservation hold is not open', status: existing.status }, 409);
+    }
+    const applied = await reservations.release(id);
+    if (!applied) {
+      const current = await reservations.get(id);
+      if (current === null) {
+        return c.json({ error: 'reservation hold not found' }, 404);
+      }
+      return c.json({ error: 'reservation hold is not open', status: current.status }, 409);
+    }
+    const released = await reservations.get(id);
+    if (released === null) {
+      return c.json({ error: 'reservation hold not found' }, 404);
+    }
+    await deps.audit.append({
+      actor: config.operator,
+      type: 'model.reservation_released',
+      payload: {
+        id,
+        route: released.route,
+        evidence: namedEvidence(body.value.evidence),
+      },
+    });
+    return c.json(released);
   });
 
   app.get('/api/stream', async (c) => {

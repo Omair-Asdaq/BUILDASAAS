@@ -14,6 +14,9 @@ import type {
   ListAlertsFilter,
   ListRunsFilter,
   RequestCancelInput,
+  ReservationHoldEntry,
+  ReservationHoldFilter,
+  ReservationSettlementInput,
   ResolveStalledRunInput,
   RunRecord,
   SetKillSwitchInput,
@@ -402,6 +405,78 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink, 
     return { outcome: 'requested', intent };
   }
 
+  // ReservationAdmin
+  /** Seeded by a test; the real store reads them from `model_reservation_hold`. */
+  readonly reservationHolds = new Map<string, ReservationHoldEntry>();
+
+  /** One open hold a test can settle or release, and can attribute to whatever it needs. */
+  seedReservation(overrides: Partial<ReservationHoldEntry> = {}): ReservationHoldEntry {
+    const id = overrides.id ?? `hold-${String(this.reservationHolds.size + 1)}`;
+    const hold: ReservationHoldEntry = {
+      id,
+      route: 'openai|fixture/model',
+      provider: 'openai',
+      model: 'fixture/model',
+      estimatedTokens: 100,
+      estimatedUsd: 1,
+      runId: null,
+      stage: null,
+      status: 'open',
+      actualTokens: null,
+      actualUsd: null,
+      // Dated in the past and still increasing, so oldest-first reads match the seeding order.
+      createdAt: new Date(Date.now() - 60_000 + this.reservationHolds.size).toISOString(),
+      settledAt: null,
+      ...overrides,
+    };
+    this.reservationHolds.set(id, hold);
+    return hold;
+  }
+
+  listReservations(filter: ReservationHoldFilter = {}): Promise<ReservationHoldEntry[]> {
+    const rows = [...this.reservationHolds.values()]
+      .filter((hold) => filter.status === undefined || hold.status === filter.status)
+      .sort(
+        (left, right) =>
+          left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id),
+      );
+    const offset = filter.offset ?? 0;
+    return Promise.resolve(rows.slice(offset, offset + (filter.limit ?? 200)));
+  }
+
+  getReservation(id: string): Promise<ReservationHoldEntry | null> {
+    return Promise.resolve(this.reservationHolds.get(id) ?? null);
+  }
+
+  settleReservation(id: string, actual: ReservationSettlementInput): Promise<boolean> {
+    const hold = this.reservationHolds.get(id);
+    if (hold === undefined || hold.status !== 'open') {
+      return Promise.resolve(false);
+    }
+    this.reservationHolds.set(id, {
+      ...hold,
+      status: 'settled',
+      actualTokens: actual.actualTokens,
+      actualUsd: actual.actualUsd,
+      settledAt: new Date().toISOString(),
+    });
+    return Promise.resolve(true);
+  }
+
+  releaseReservation(id: string): Promise<boolean> {
+    const hold = this.reservationHolds.get(id);
+    if (hold === undefined || hold.status !== 'open') {
+      return Promise.resolve(false);
+    }
+    // A release states nothing about usage, so the actuals stay null.
+    this.reservationHolds.set(id, {
+      ...hold,
+      status: 'released',
+      settledAt: new Date().toISOString(),
+    });
+    return Promise.resolve(true);
+  }
+
   /** The `ApiDeps` view of this fake. Methods whose names collide across ports are adapted here. */
   deps(): ApiDeps {
     return {
@@ -442,6 +517,12 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink, 
       },
       cancel: {
         requestCancel: (runId, input, audit) => this.requestCancel(runId, input, audit),
+      },
+      reservations: {
+        list: (filter) => this.listReservations(filter),
+        get: (id) => this.getReservation(id),
+        settle: (id, actual) => this.settleReservation(id, actual),
+        release: (id) => this.releaseReservation(id),
       },
     };
   }

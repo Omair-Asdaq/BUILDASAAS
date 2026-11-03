@@ -674,6 +674,301 @@ describe('cancellation', () => {
   });
 });
 
+describe('reservation holds', () => {
+  const evidence = { reference: 'PROVIDER-7781' };
+  const settle = (id: string, body: unknown): Promise<Response> =>
+    Promise.resolve(
+      app.request(`/api/model/reservations/${id}/settle`, {
+        method: 'POST',
+        headers: json,
+        body: JSON.stringify(body),
+      }),
+    );
+  const release = (id: string, body: unknown): Promise<Response> =>
+    Promise.resolve(
+      app.request(`/api/model/reservations/${id}/release`, {
+        method: 'POST',
+        headers: json,
+        body: JSON.stringify(body),
+      }),
+    );
+  const auditTypes = (): string[] =>
+    plane.eventRows.map((event) => event.type).filter((type) => type.startsWith('model.reservation_'));
+
+  it('requires the operator token on every reservation route', async () => {
+    const hold = plane.seedReservation({ id: 'hold-auth' });
+    expect((await app.request('/api/model/reservations')).status).toBe(401);
+    expect(
+      (
+        await app.request(`/api/model/reservations/${hold.id}/settle`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ actualTokens: 1, actualUsd: 0.1, evidence }),
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await app.request(`/api/model/reservations/${hold.id}/release`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ evidence }),
+        })
+      ).status,
+    ).toBe(401);
+    expect(plane.reservationHolds.get(hold.id)?.status).toBe('open');
+    expect(auditTypes()).toEqual([]);
+  });
+
+  it('lists the holds, filtered and paged, and changes nothing', async () => {
+    const open = plane.seedReservation({
+      id: 'hold-open',
+      route: 'anthropic|claude-x',
+      provider: 'anthropic',
+      model: 'claude-x',
+      runId: 'run-9',
+      stage: 'code',
+    });
+    plane.seedReservation({
+      id: 'hold-settled',
+      status: 'settled',
+      actualTokens: 5,
+      actualUsd: 0.05,
+      settledAt: new Date().toISOString(),
+    });
+    plane.seedReservation({
+      id: 'hold-released',
+      status: 'released',
+      settledAt: new Date().toISOString(),
+    });
+
+    const response = await app.request('/api/model/reservations', { headers: auth });
+    expect(response.status).toBe(200);
+    const listed = (await response.json()) as {
+      holds: { id: string; status: string; route: string; runId: string | null }[];
+    };
+    // Oldest first, and every status is visible: this is the worklist, not just the open holds.
+    expect(listed.holds.map((hold) => [hold.id, hold.status])).toEqual([
+      ['hold-open', 'open'],
+      ['hold-settled', 'settled'],
+      ['hold-released', 'released'],
+    ]);
+    expect(listed.holds[0]).toMatchObject({ route: 'anthropic|claude-x', runId: 'run-9' });
+
+    const settledOnly = (await (
+      await app.request('/api/model/reservations?status=settled', { headers: auth })
+    ).json()) as { holds: { id: string }[] };
+    expect(settledOnly.holds.map((hold) => hold.id)).toEqual(['hold-settled']);
+
+    const page = (await (
+      await app.request('/api/model/reservations?limit=1&offset=1', { headers: auth })
+    ).json()) as { holds: { id: string }[] };
+    expect(page.holds.map((hold) => hold.id)).toEqual(['hold-settled']);
+
+    // Reading is a read: no row moved and nothing was appended.
+    expect(plane.reservationHolds.get('hold-open')).toEqual(open);
+    expect(auditTypes()).toEqual([]);
+  });
+
+  it('refuses a malformed list query', async () => {
+    const list = (query: string): Promise<Response> =>
+      Promise.resolve(app.request(`/api/model/reservations${query}`, { headers: auth }));
+
+    expect((await list('?status=forgotten')).status).toBe(400);
+    expect((await list('?limit=0')).status).toBe(400);
+    expect((await list('?limit=1001')).status).toBe(400);
+    expect((await list('?limit=abc')).status).toBe(400);
+    expect((await list('?offset=-1')).status).toBe(400);
+    expect((await list('?offset=1.5')).status).toBe(400);
+    // The bounds a caller may ask for are still answered.
+    expect((await list('?status=open&limit=1&offset=0')).status).toBe(200);
+  });
+
+  it('settles an open hold with its actuals and evidence, as the operator, touching no other row', async () => {
+    plane.seedReservation({
+      id: 'hold-target',
+      route: 'anthropic|claude-x',
+      provider: 'anthropic',
+      model: 'claude-x',
+      runId: 'run-9',
+      stage: 'code',
+    });
+    const bystander = plane.seedReservation({
+      id: 'hold-bystander',
+      route: 'openai|fixture/bystander',
+      model: 'fixture/bystander',
+    });
+
+    const response = await settle('hold-target', {
+      actualTokens: 432,
+      actualUsd: 0.1875,
+      evidence: { ...evidence, detail: 'the provider console shows the charge' },
+    });
+    expect(response.status).toBe(200);
+    // The updated hold, with what happened to it: the estimate is still the estimate.
+    expect(await response.json()).toMatchObject({
+      id: 'hold-target',
+      status: 'settled',
+      route: 'anthropic|claude-x',
+      estimatedTokens: 100,
+      actualTokens: 432,
+      actualUsd: 0.1875,
+      runId: 'run-9',
+      stage: 'code',
+    });
+    expect(plane.reservationHolds.get('hold-target')?.settledAt).not.toBeNull();
+
+    // The audit record names the configured operator, the hold, its route, the actuals and the evidence.
+    expect(plane.eventRows.at(-1)).toMatchObject({
+      type: 'model.reservation_settled',
+      actor: 'operator',
+      payload: {
+        id: 'hold-target',
+        route: 'anthropic|claude-x',
+        actualTokens: 432,
+        actualUsd: 0.1875,
+        evidence: { reference: 'PROVIDER-7781', detail: 'the provider console shows the charge' },
+      },
+    });
+    expect(auditTypes()).toEqual(['model.reservation_settled']);
+
+    // Exactly one row moved. The other hold is byte-identical to how it was seeded.
+    expect(plane.reservationHolds.get('hold-bystander')).toEqual(bystander);
+  });
+
+  it('releases an open hold for an attempt that never reached the provider, and records no numbers', async () => {
+    plane.seedReservation({
+      id: 'hold-release',
+      route: 'openai|fixture/release',
+      model: 'fixture/release',
+    });
+    const bystander = plane.seedReservation({
+      id: 'hold-bystander',
+      route: 'openai|fixture/bystander',
+      model: 'fixture/bystander',
+    });
+
+    const response = await release('hold-release', {
+      evidence: { reference: 'OPS-4821', detail: 'the request never left the host' },
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      id: 'hold-release',
+      status: 'released',
+      actualTokens: null,
+      actualUsd: null,
+    });
+    expect(plane.reservationHolds.get('hold-release')?.settledAt).not.toBeNull();
+
+    expect(plane.eventRows.at(-1)).toMatchObject({
+      type: 'model.reservation_released',
+      actor: 'operator',
+      payload: {
+        id: 'hold-release',
+        route: 'openai|fixture/release',
+        evidence: { reference: 'OPS-4821', detail: 'the request never left the host' },
+      },
+    });
+    // A release states nothing was spent, so the record carries no amount at all.
+    expect(plane.eventRows.at(-1)?.payload).not.toHaveProperty('actualTokens');
+    expect(plane.eventRows.at(-1)?.payload).not.toHaveProperty('actualUsd');
+    expect(plane.reservationHolds.get('hold-bystander')).toEqual(bystander);
+  });
+
+  it('refuses a hold that already left open with 409, and writes no second audit record', async () => {
+    const settled = plane.seedReservation({
+      id: 'hold-settled',
+      status: 'settled',
+      actualTokens: 5,
+      actualUsd: 0.05,
+      settledAt: new Date().toISOString(),
+    });
+    const released = plane.seedReservation({
+      id: 'hold-released',
+      status: 'released',
+      settledAt: new Date().toISOString(),
+    });
+
+    for (const id of ['hold-settled', 'hold-released']) {
+      const settledAgain = await settle(id, { actualTokens: 999, actualUsd: 9.99, evidence });
+      expect(settledAgain.status, id).toBe(409);
+      expect(await settledAgain.json()).toMatchObject({ error: 'reservation hold is not open' });
+      expect((await release(id, { evidence })).status, id).toBe(409);
+    }
+
+    // Neither row was rewritten: a terminal hold is refused, never re-settled or handed back.
+    expect(plane.reservationHolds.get('hold-settled')).toEqual(settled);
+    expect(plane.reservationHolds.get('hold-released')).toEqual(released);
+    expect(auditTypes()).toEqual([]);
+  });
+
+  it('answers 404 for an unknown hold and writes nothing', async () => {
+    const before = plane.eventRows.length;
+    expect((await settle('no-such-hold', { actualTokens: 1, actualUsd: 0.1, evidence })).status).toBe(
+      404,
+    );
+    expect((await release('no-such-hold', { evidence })).status).toBe(404);
+    expect(plane.eventRows).toHaveLength(before);
+    expect(plane.reservationHolds.size).toBe(0);
+  });
+
+  it('refuses a body that is not a settlement or a release, and changes nothing', async () => {
+    const open = plane.seedReservation({ id: 'hold-open' });
+
+    // No actuals at all, a negative or fractional count, a negative amount, no named evidence.
+    expect((await settle('hold-open', { actualUsd: 0.1, evidence })).status).toBe(400);
+    expect((await settle('hold-open', { actualTokens: 10, evidence })).status).toBe(400);
+    expect((await settle('hold-open', { actualTokens: -1, actualUsd: 0.1, evidence })).status).toBe(
+      400,
+    );
+    expect((await settle('hold-open', { actualTokens: 1.5, actualUsd: 0.1, evidence })).status).toBe(
+      400,
+    );
+    expect((await settle('hold-open', { actualTokens: 10, actualUsd: -0.01, evidence })).status).toBe(
+      400,
+    );
+    expect(
+      (await settle('hold-open', { actualTokens: 10, actualUsd: 0.1, evidence: { reference: ' ' } }))
+        .status,
+    ).toBe(400);
+    // The actor is the configured operator, so a body that names one is not a settlement.
+    expect(
+      (await settle('hold-open', { actualTokens: 10, actualUsd: 0.1, evidence, actor: 'admin' }))
+        .status,
+    ).toBe(400);
+
+    // A release carries no numbers: it says nothing was spent.
+    expect((await release('hold-open', { evidence, actualTokens: 0 })).status).toBe(400);
+    expect((await release('hold-open', {})).status).toBe(400);
+    expect((await release('hold-open', { evidence: { detail: 'checked' } })).status).toBe(400);
+
+    expect(plane.reservationHolds.get('hold-open')).toEqual(open);
+    expect(auditTypes()).toEqual([]);
+  });
+
+  it('answers 503 on every reservation route when no store is configured', async () => {
+    const deps = plane.deps();
+    delete deps.reservations;
+    app = createApp(deps, {
+      token: TOKEN,
+      operator: 'operator',
+      operatorRoles: [],
+      corsOrigin: null,
+      streamPollMs: 100,
+    });
+    plane.seedReservation({ id: 'hold-unwired' });
+
+    expect((await app.request('/api/model/reservations', { headers: auth })).status).toBe(503);
+    expect((await settle('hold-unwired', { actualTokens: 1, actualUsd: 0.1, evidence })).status).toBe(
+      503,
+    );
+    expect((await release('hold-unwired', { evidence })).status).toBe(503);
+    // Not a fake pass: nothing was settled and nothing was audited.
+    expect(plane.reservationHolds.get('hold-unwired')?.status).toBe('open');
+    expect(auditTypes()).toEqual([]);
+  });
+});
+
 describe('stream', () => {
   it('delivers events after the resume point, each with its sequence as the SSE id', async () => {
     await plane.append({ actor: 'system', type: 'a', payload: {} });

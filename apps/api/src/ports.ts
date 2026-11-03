@@ -16,6 +16,9 @@ import type {
   ListAlertsFilter,
   ListRunsFilter,
   RequestCancelInput,
+  ReservationHoldEntry,
+  ReservationHoldFilter,
+  ReservationSettlementInput,
   ResolveStalledRunInput,
   RunRecord,
   SetKillSwitchInput,
@@ -159,6 +162,27 @@ export interface CancelDesk {
   ): Promise<CancelRequestResult>;
 }
 
+/**
+ * The operator's recovery of a durable reservation hold. A provider attempt that died with an unknown
+ * outcome leaves its hold `open` on purpose, so its route's headroom stays reserved until a human says
+ * what happened.
+ *
+ * `settle` and `release` are the store's own transitions: only a row that is still `open` moves, and a
+ * row that already left `open` reports `false` rather than being rewritten. So this desk can close a
+ * hold but can never re-open one, change a settled row's numbers, or touch any other row.
+ *
+ * It is a **reservation, not an invoice**: the actuals are the operator's attestation, not a provider
+ * statement, and calling this is not reconciliation.
+ */
+export interface ReservationAdmin {
+  list(filter?: ReservationHoldFilter): Promise<ReservationHoldEntry[]>;
+  get(id: string): Promise<ReservationHoldEntry | null>;
+  /** `false` when the row was not `open` any more (already settled or released, or never there). */
+  settle(id: string, actual: ReservationSettlementInput): Promise<boolean>;
+  /** `false` when the row was not `open` any more. */
+  release(id: string): Promise<boolean>;
+}
+
 export interface ApiDeps {
   runs: RunReader;
   startRun: RunStarter;
@@ -169,6 +193,8 @@ export interface ApiDeps {
   alerts: AlertInbox;
   recovery: RecoveryDesk;
   cancel: CancelDesk;
+  /** The reservation holds; absent leaves their routes answering `503` rather than a fake pass. */
+  reservations?: ReservationAdmin;
   /** Liveness of what the API depends on; `false` turns `/api/health` into a 503. */
   ready?: () => Promise<boolean>;
 }

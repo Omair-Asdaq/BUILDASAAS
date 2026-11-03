@@ -11,7 +11,9 @@ import {
   DecisionBodySchema,
   RUN_KINDS,
   RUN_STATUSES,
+  ReleaseReservationBodySchema,
   RunStatusSchema,
+  SettleReservationBodySchema,
   SetKillSwitchBodySchema,
 } from './index.js';
 
@@ -204,5 +206,54 @@ describe('contracts', () => {
         at: '2026-11-01T10:00:00.000Z',
       }).success,
     ).toBe(false);
+  });
+
+  it('accepts a settlement with actuals and named evidence, and nothing else', () => {
+    const settle = (body: unknown): boolean => SettleReservationBodySchema.safeParse(body).success;
+    const evidence = { reference: 'PROVIDER-7781' };
+
+    expect(settle({ actualTokens: 0, actualUsd: 0, evidence })).toBe(true);
+    expect(
+      settle({
+        actualTokens: 1_234,
+        actualUsd: 0.1875,
+        evidence: { ...evidence, detail: 'the provider console shows the charge' },
+      }),
+    ).toBe(true);
+
+    // Neither number is optional, and neither may be negative, fractional or non-finite.
+    expect(settle({ actualUsd: 0.1, evidence })).toBe(false);
+    expect(settle({ actualTokens: 10, evidence })).toBe(false);
+    expect(settle({ actualTokens: 10, actualUsd: -0.01, evidence })).toBe(false);
+    expect(settle({ actualTokens: -1, actualUsd: 0.1, evidence })).toBe(false);
+    expect(settle({ actualTokens: 1.5, actualUsd: 0.1, evidence })).toBe(false);
+    expect(settle({ actualTokens: 10, actualUsd: Number.POSITIVE_INFINITY, evidence })).toBe(false);
+
+    // Evidence is a named reference, and the body is strict: an actor is the token's, not the caller's.
+    expect(settle({ actualTokens: 10, actualUsd: 0.1 })).toBe(false);
+    expect(settle({ actualTokens: 10, actualUsd: 0.1, evidence: {} })).toBe(false);
+    expect(settle({ actualTokens: 10, actualUsd: 0.1, evidence: { reference: '  ' } })).toBe(false);
+    expect(
+      settle({ actualTokens: 10, actualUsd: 0.1, evidence, actor: 'someone-else' }),
+    ).toBe(false);
+    expect(
+      settle({ actualTokens: 10, actualUsd: 0.1, evidence: { reference: 'x', workStopped: true } }),
+    ).toBe(false);
+  });
+
+  it('accepts a release with evidence and no numbers at all', () => {
+    const release = (body: unknown): boolean => ReleaseReservationBodySchema.safeParse(body).success;
+
+    expect(release({ evidence: { reference: 'OPS-4821' } })).toBe(true);
+    expect(release({ evidence: { reference: 'OPS-4821', detail: 'the request never left the host' } })).toBe(
+      true,
+    );
+
+    // A release says nothing was spent, so it cannot carry an amount.
+    expect(release({ evidence: { reference: 'OPS-4821' }, actualTokens: 0 })).toBe(false);
+    expect(release({ evidence: { reference: 'OPS-4821' }, actualUsd: 0 })).toBe(false);
+    expect(release({})).toBe(false);
+    expect(release({ evidence: { reference: '' } })).toBe(false);
+    expect(release({ evidence: { detail: 'checked' } })).toBe(false);
   });
 });

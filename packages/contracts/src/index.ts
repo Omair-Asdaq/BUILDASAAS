@@ -309,6 +309,41 @@ export const CancelRunResultSchema = z.object({
 });
 export type CancelRunResult = z.infer<typeof CancelRunResultSchema>;
 
+/**
+ * The operator's evidence for closing a durable reservation hold: where the conclusion came from. The
+ * system cannot verify it — nobody here reads a provider's statement — so the reference is what a later
+ * reader has to go on.
+ */
+export const ReservationEvidenceSchema = z.strictObject({
+  reference: z.string().trim().min(1).max(500),
+  detail: z.string().trim().min(1).max(2_000).optional(),
+});
+export type ReservationEvidence = z.infer<typeof ReservationEvidenceSchema>;
+
+/**
+ * Settling an open reservation hold with what the attempt actually used. Both numbers are required: a
+ * settled hold states what happened. They are the operator's finding, not a provider invoice and not a
+ * reconciliation, and `actor` is never in the body because it is the authenticated principal.
+ *
+ * A non-finite or negative number is refused here. zod's `number` rejects `NaN` and `Infinity` on its
+ * own, so `actualUsd` is a finite, non-negative amount without a separate refinement.
+ */
+export const SettleReservationBodySchema = z.strictObject({
+  actualTokens: z.number().int().nonnegative(),
+  actualUsd: z.number().nonnegative(),
+  evidence: ReservationEvidenceSchema,
+});
+export type SettleReservationBody = z.infer<typeof SettleReservationBodySchema>;
+
+/**
+ * Releasing an open hold whose attempt never reached the provider: the evidence, and **no numbers** —
+ * a release states that nothing was spent, so there is nothing to record as spent.
+ */
+export const ReleaseReservationBodySchema = z.strictObject({
+  evidence: ReservationEvidenceSchema,
+});
+export type ReleaseReservationBody = z.infer<typeof ReleaseReservationBodySchema>;
+
 export const ApprovalSchema = z.object({
   id: z.string(),
   runId: z.string(),
