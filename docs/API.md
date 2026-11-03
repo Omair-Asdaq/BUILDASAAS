@@ -56,8 +56,10 @@ cancellation in that mode.
 For a **limited project-scoped API instance**, set `API_ACCESS_SCOPE=project` and a nonempty
 `API_PROJECT_IDS`. The server refuses startup without that list. Its bearer credential then permits
 submission for listed projects, a run list filtered in PostgreSQL before pagination, owned run details,
-owned run events and approvals, and owned-run cancellation. Foreign, missing and legacy unscoped runs
-return `404`. Global streaming, approval decisions, governance, kill switches, alerts, recovery,
+owned run events and approvals, owned-run cancellation, and an owned-approval inbox and decision path.
+The approval inbox filters before its SQL limit, and the decision transaction checks the stored run's
+project again while taking a row lock; configured role checks still apply. Foreign, missing and legacy
+unscoped runs and approvals return `404`. Global streaming, governance, kill switches, alerts, recovery,
 reservations and all unlisted routes return `403`; the full control UI therefore does not work in this
 mode. New routes are denied until explicitly scoped. `GET /api/health` remains unauthenticated.
 
@@ -66,7 +68,8 @@ complete tenant-isolation system. Keep any operator-mode instance and its token 
 users, configure matching worker policies and isolation independently, and secure the transport and
 database. Store implementations and run ownership data must be trusted. The scoped API and SQL filter
 have fixture tests, not a production reverse-proxy, hostile-tenant, full lifecycle or clean-environment
-security review. Do not claim general multi-tenant isolation (FA-052).
+security review. Ownership data and the database remain trusted, and concurrent ownership-change behavior
+has not been tested against separate database sessions. Do not claim general multi-tenant isolation (FA-052).
 
 **Where pending approvals come from.** The worker raises them through `DurableApprovalHandoff`
 (`apps/worker/src/approval-handoff.ts`): a deployment stage blocked on an approval, or an agent-path

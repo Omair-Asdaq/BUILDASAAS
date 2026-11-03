@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { ApprovalRecord } from '@buildasaas/approvals';
 
 import { createApp } from './app.js';
 import { loadApiConfig } from './config.js';
@@ -6,6 +7,11 @@ import { InMemoryControlPlane } from './fakes.js';
 
 const token = 'fixture-token-at-least-24-characters';
 const auth = { Authorization: `Bearer ${token}` };
+
+function approval(id: string, runId: string, requiredRoles: string[] = []): ApprovalRecord {
+  return { id, runId, stageId: 'review', gateKey: 'review', operations: ['review fixture'], requiredRoles,
+    raisedAt: 1, decidedAt: null, outcome: null, actor: null, role: null, rationale: null, latencyMs: null };
+}
 
 describe('explicit project-scoped API', () => {
   it('requires a nonempty server-configured allowlist and rejects unknown modes', () => {
@@ -58,16 +64,67 @@ describe('explicit project-scoped API', () => {
       token, operator: 'scoped', operatorRoles: [], projectIds: ['owned'], accessScope: 'project',
       corsOrigin: null, streamPollMs: 100,
     });
-    for (const path of ['/api/stream', '/api/approvals', '/api/governance/patterns', '/api/kill-switch',
+    for (const path of ['/api/stream', '/api/governance/patterns', '/api/kill-switch',
       '/api/alerts', '/api/recovery/stalled', '/api/model/reservations']) {
       expect((await app.request(path, { headers: auth })).status, path).toBe(403);
     }
-    for (const path of ['/api/approvals/id/decision', '/api/alerts/1/ack', '/api/model/reservations/id/settle',
+    for (const path of ['/api/alerts/1/ack', '/api/model/reservations/id/settle',
       '/api/runs/owned/resolution', '/api/runs/owned/claim-resolution', '/api/runs/owned/claim-escalation']) {
       expect((await app.request(path, { method: 'POST', headers: auth })).status, path).toBe(403);
     }
     expect((await app.request('/api/kill-switch', { method: 'PUT', headers: auth })).status).toBe(403);
     expect((await app.request('/api/runs/owned/future-control', { headers: auth })).status).toBe(403);
     expect((await app.request('/api/runs')).status).toBe(401);
+  });
+
+  it('lists and decides only owned approvals while preserving role checks', async () => {
+    const plane = new InMemoryControlPlane();
+    await plane.startRun({ runId: 'owned', actor: 'fixture', kind: 'build', productId: 'owned', stages: [] });
+    await plane.startRun({ runId: 'foreign', actor: 'fixture', kind: 'build', productId: 'foreign', stages: [] });
+    for (let i = 0; i < 205; i++) plane.approvalRecords.set(`foreign-${i}`, approval(`foreign-${i}`, 'foreign'));
+    plane.approvalRecords.set('owned-approval', approval('owned-approval', 'owned'));
+    plane.approvalRecords.set('restricted', approval('restricted', 'owned', ['admin']));
+    const app = createApp(plane.deps(), {
+      token, operator: 'scoped', operatorRoles: [], projectIds: ['owned'], accessScope: 'project',
+      corsOrigin: null, streamPollMs: 100,
+    });
+    const listed = await app.request('/api/approvals', { headers: auth });
+    expect(listed.status).toBe(200);
+    expect((await listed.json() as { approvals: { id: string }[] }).approvals.map((entry) => entry.id))
+      .toEqual(['owned-approval', 'restricted']);
+    const decide = (id: string) => app.request(`/api/approvals/${id}/decision`, {
+      method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ outcome: 'approved' }),
+    });
+    expect((await decide('foreign-0')).status).toBe(404);
+    expect(plane.getApproval('foreign-0')?.decidedAt).toBeNull();
+    expect((await decide('restricted')).status).toBe(403);
+    expect(plane.getApproval('restricted')?.decidedAt).toBeNull();
+    expect((await decide('owned-approval')).status).toBe(200);
+    expect(plane.getApproval('owned-approval')?.outcome).toBe('approved');
+    expect(plane.eventRows.at(-1)?.type).toBe('approval.decided');
+  });
+
+  it('does not decide or disclose an approval if its run becomes foreign before mutation', async () => {
+    const plane = new InMemoryControlPlane();
+    await plane.startRun({ runId: 'moving', actor: 'fixture', kind: 'build', productId: 'owned', stages: [] });
+    plane.approvalRecords.set('moving-approval', approval('moving-approval', 'moving'));
+    const deps = plane.deps();
+    const decide = deps.approvals.decide.bind(deps.approvals);
+    deps.approvals.decide = (id, input, audit, projectIds) => {
+      const run = plane.runRecords.get('moving');
+      if (run === undefined) throw new Error('fixture run missing');
+      plane.runRecords.set('moving', { ...run, productId: 'foreign' });
+      return decide(id, input, audit, projectIds);
+    };
+    const app = createApp(deps, {
+      token, operator: 'scoped', operatorRoles: [], projectIds: ['owned'], accessScope: 'project',
+      corsOrigin: null, streamPollMs: 100,
+    });
+    const response = await app.request('/api/approvals/moving-approval/decision', {
+      method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: '{"outcome":"approved"}',
+    });
+    expect(response.status).toBe(404);
+    expect(plane.getApproval('moving-approval')?.decidedAt).toBeNull();
+    expect(plane.eventRows).toHaveLength(0);
   });
 });

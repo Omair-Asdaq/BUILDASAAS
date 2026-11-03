@@ -62,7 +62,7 @@ export interface AuditEntry {
 }
 
 export interface ApprovalInbox {
-  listPending(limit?: number): Promise<ApprovalRecord[]>;
+  listPending(limit?: number, projectIds?: readonly string[]): Promise<ApprovalRecord[]>;
   listByRun(runId: string): Promise<ApprovalRecord[]>;
   /** Decided approvals, most recent first. */
   listDecided(limit?: number): Promise<ApprovalRecord[]>;
@@ -72,6 +72,7 @@ export interface ApprovalInbox {
     id: string,
     input: DecideApprovalInput,
     audit: (decided: ApprovalRecord) => AuditEntry,
+    projectIds?: readonly string[],
   ): Promise<ApprovalRecord | null>;
 }
 

@@ -195,7 +195,11 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
       const runCollection = path === '/api/runs' && (method === 'GET' || method === 'POST');
       const runRead = method === 'GET' && /^\/api\/runs\/[^/]+(?:\/(?:events|approvals))?$/.test(path);
       const cancel = method === 'POST' && /^\/api\/runs\/[^/]+\/cancel$/.test(path);
-      if (!runCollection && !runRead && !cancel) return c.json({ error: 'not available in project scope' }, 403);
+      const approvalList = method === 'GET' && path === '/api/approvals';
+      const approvalDecision = method === 'POST' && /^\/api\/approvals\/[^/]+\/decision$/.test(path);
+      if (!runCollection && !runRead && !cancel && !approvalList && !approvalDecision) {
+        return c.json({ error: 'not available in project scope' }, 403);
+      }
     }
     await next();
     return undefined;
@@ -303,7 +307,7 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
         400,
       );
     }
-    return c.json({ approvals: await deps.approvals.listPending() });
+    return c.json({ approvals: await deps.approvals.listPending(undefined, projectScope ? allowedProjects : undefined) });
   });
 
   app.post('/api/approvals/:id/decision', async (c) => {
@@ -314,6 +318,9 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
     }
     const existing = await deps.approvals.get(id);
     if (existing === null) {
+      return c.json({ error: 'approval not found' }, 404);
+    }
+    if (projectScope && (await visibleRun(existing.runId)) === null) {
       return c.json({ error: 'approval not found' }, 404);
     }
     if (existing.decidedAt !== null) {
@@ -339,13 +346,15 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
         type: 'approval.decided',
         payload: { runId: record.runId, approvalId: id, outcome: record.outcome, role },
       }),
+      projectScope ? allowedProjects : undefined,
     );
     if (decided === null) {
       // Lost the race to a concurrent decision: the stored one stands.
-      return c.json(
-        { error: 'approval already decided', approval: await deps.approvals.get(id) },
-        409,
-      );
+      const current = await deps.approvals.get(id);
+      if (projectScope && (current === null || (await visibleRun(current.runId)) === null)) {
+        return c.json({ error: 'approval not found' }, 404);
+      }
+      return c.json({ error: 'approval already decided', approval: current }, 409);
     }
     return c.json(decided);
   });

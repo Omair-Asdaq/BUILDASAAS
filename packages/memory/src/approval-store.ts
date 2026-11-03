@@ -92,10 +92,13 @@ export class PostgresApprovalStore {
   }
 
   /** Every undecided approval, oldest first — the operator's inbox (index `approval_pending`). */
-  async listPending(limit = 200): Promise<ApprovalRecord[]> {
+  async listPending(limit = 200, projectIds?: readonly string[]): Promise<ApprovalRecord[]> {
     const result = await this.pool.query<ApprovalRow>(
-      `SELECT ${COLUMNS} FROM approval WHERE decided_at IS NULL ORDER BY raised_at ASC LIMIT $1`,
-      [Math.min(Math.max(1, Math.trunc(limit)), 1000)],
+      `SELECT ${COLUMNS} FROM approval WHERE decided_at IS NULL
+        AND ($2::text[] IS NULL OR EXISTS (
+          SELECT 1 FROM run WHERE run.id = approval.run_id AND run.product_id = ANY($2::text[])
+        )) ORDER BY raised_at ASC LIMIT $1`,
+      [Math.min(Math.max(1, Math.trunc(limit)), 1000), projectIds ?? null],
     );
     return result.rows.map((row) => toRecord(row));
   }
@@ -119,6 +122,7 @@ export class PostgresApprovalStore {
     id: string,
     input: DecideApprovalInput,
     audit?: (decided: ApprovalRecord) => AppendEventInput,
+    projectIds?: readonly string[],
   ): Promise<ApprovalRecord | null> {
     const decidedAt = new Date(input.decidedAt ?? Date.now());
     // One transaction for the decision and its audit record (`audit`), so a decision can never stand
@@ -131,8 +135,11 @@ export class PostgresApprovalStore {
             SET decided_at = $2, outcome = $3, actor = $4, role = $5, rationale = $6,
                 latency_ms = GREATEST(0, (EXTRACT(EPOCH FROM ($2::timestamptz - raised_at)) * 1000)::integer)
           WHERE id = $1 AND decided_at IS NULL
+            AND ($7::text[] IS NULL OR EXISTS (
+              SELECT 1 FROM run WHERE run.id = approval.run_id AND run.product_id = ANY($7::text[]) FOR SHARE
+            ))
           RETURNING ${COLUMNS}`,
-        [id, decidedAt.toISOString(), input.outcome, input.actor, input.role, input.rationale],
+        [id, decidedAt.toISOString(), input.outcome, input.actor, input.role, input.rationale, projectIds ?? null],
       );
       const row = result.rows[0];
       const decided = row === undefined ? null : toRecord(row);

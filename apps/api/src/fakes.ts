@@ -141,9 +141,17 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink, 
   }
 
   // ApprovalInbox
-  listPending(): Promise<ApprovalRecord[]> {
+  listPending(limit = 200, projectIds?: readonly string[]): Promise<ApprovalRecord[]> {
     return Promise.resolve(
-      [...this.approvalRecords.values()].filter((record) => record.decidedAt === null),
+      [...this.approvalRecords.values()]
+        .filter((record) => record.decidedAt === null)
+        .filter((record) => {
+          if (projectIds === undefined) return true;
+          const project = this.runRecords.get(record.runId)?.productId;
+          return project !== undefined && project !== null && projectIds.includes(project);
+        })
+        .sort((a, b) => a.raisedAt - b.raisedAt)
+        .slice(0, limit),
     );
   }
 
@@ -167,11 +175,14 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink, 
     id: string,
     input: DecideApprovalInput,
     audit?: (decided: ApprovalRecord) => AuditEntry,
+    projectIds?: readonly string[],
   ): Promise<ApprovalRecord | null> {
     const record = this.approvalRecords.get(id);
     if (record === undefined || record.decidedAt !== null) {
       return Promise.resolve(null);
     }
+    const project = this.runRecords.get(record.runId)?.productId;
+    if (projectIds !== undefined && (project === undefined || project === null || !projectIds.includes(project))) return null;
     const decidedAt = input.decidedAt ?? Date.now();
     const decided: ApprovalRecord = {
       ...record,
@@ -490,11 +501,11 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink, 
       events: this,
       audit: this,
       approvals: {
-        listPending: () => this.listPending(),
+        listPending: (limit, projectIds) => this.listPending(limit, projectIds),
         listByRun: (runId) => this.listByRun(runId),
         listDecided: () => this.listDecided(),
         get: (id) => Promise.resolve(this.getApproval(id)),
-        decide: (id, input, audit) => this.decide(id, input, audit),
+        decide: (id, input, audit, projectIds) => this.decide(id, input, audit, projectIds),
       },
       killSwitch: {
         list: () => Promise.resolve([...this.switches]),

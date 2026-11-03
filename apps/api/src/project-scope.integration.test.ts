@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { createPool, PostgresRunStore } from '@buildasaas/memory';
+import { createPool, PostgresApprovalStore, PostgresRunStore } from '@buildasaas/memory';
 
 import { createApp } from './app.js';
 import { InMemoryControlPlane } from './fakes.js';
@@ -26,11 +26,28 @@ describeDb('project-scoped API with PostgreSQL run reader', () => {
       ('owned-new', 'build', 'fixture', 'owned', 'pending', '2026-01-02T00:00:00Z'),
       ('foreign', 'build', 'fixture', 'foreign', 'pending', '2026-01-03T00:00:00Z'),
       ('legacy', 'build', 'fixture', NULL, 'pending', '2026-01-04T00:00:00Z')`);
+    await client.query(`CREATE TEMP TABLE approval (
+      id text PRIMARY KEY, run_id text NOT NULL, stage_id text NOT NULL, gate_key text NOT NULL,
+      operations jsonb NOT NULL, required_roles text[] NOT NULL, raised_at timestamptz NOT NULL,
+      decided_at timestamptz, outcome text, actor text, role text, rationale text, latency_ms integer
+    )`);
+    await client.query(`INSERT INTO approval (id, run_id, stage_id, gate_key, operations, required_roles, raised_at)
+      SELECT 'foreign-' || n, 'foreign', 'review', 'review', '[]'::jsonb, ARRAY[]::text[],
+        now() - (206 - n) * INTERVAL '1 second' FROM generate_series(1, 205) n`);
+    await client.query(`INSERT INTO approval (id, run_id, stage_id, gate_key, operations, required_roles, raised_at)
+      VALUES ('owned-approval', 'owned-new', 'review', 'review', '[]'::jsonb, ARRAY[]::text[], now())`);
+    await client.query(`CREATE TEMP TABLE event_log (
+      seq bigserial PRIMARY KEY, actor text, type text, payload jsonb, prev_hash text, hash text, at timestamptz
+    )`);
+    await client.query('CREATE TEMP TABLE event_log_tip (id int PRIMARY KEY, seq bigint, hash text)');
   });
   afterAll(async () => { client?.release(); await pool.end(); });
 
   it('filters real SQL rows before pagination and denies foreign and legacy lookups', async () => {
-    const adapter = { query: client.query.bind(client) } as unknown as ConstructorParameters<typeof PostgresRunStore>[0];
+    const adapter = {
+      query: client.query.bind(client),
+      connect: () => Promise.resolve({ query: client.query.bind(client), release: () => {} }),
+    } as unknown as ConstructorParameters<typeof PostgresRunStore>[0];
     const runs = new PostgresRunStore(adapter);
     const deps = new InMemoryControlPlane().deps();
     deps.runs = runs;
@@ -49,5 +66,34 @@ describeDb('project-scoped API with PostgreSQL run reader', () => {
       expect((await app.request(`/api/runs/${id}`, { headers })).status).toBe(404);
       expect((await app.request(`/api/runs/${id}/cancel`, { method: 'POST', headers })).status).toBe(404);
     }
+  });
+
+  it('scopes the approval inbox before the SQL limit and repeats the check during the transaction', async () => {
+    const adapter = {
+      query: client.query.bind(client),
+      connect: () => Promise.resolve({ query: client.query.bind(client), release: () => {} }),
+    } as unknown as ConstructorParameters<typeof PostgresRunStore>[0];
+    const approvals = new PostgresApprovalStore(adapter);
+    const deps = new InMemoryControlPlane().deps();
+    deps.runs = new PostgresRunStore(adapter);
+    deps.approvals = approvals;
+    const token = 'fixture-token-at-least-24-characters';
+    const app = createApp(deps, {
+      token, operator: 'fixture', operatorRoles: [], projectIds: ['owned'], accessScope: 'project',
+      corsOrigin: null, streamPollMs: 100,
+    });
+    const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    const listed = await app.request('/api/approvals', { headers });
+    expect((await listed.json() as { approvals: { id: string }[] }).approvals.map((row) => row.id)).toEqual(['owned-approval']);
+    const denied = await approvals.decide('foreign-1', { outcome: 'approved', actor: 'fixture', role: null, rationale: '' }, undefined, ['owned']);
+    expect(denied).toBeNull();
+    expect((await approvals.get('foreign-1'))?.decidedAt).toBeNull();
+    const foreign = await app.request('/api/approvals/foreign-1/decision', { method: 'POST', headers, body: '{"outcome":"approved"}' });
+    expect(foreign.status).toBe(404);
+    const owned = await app.request('/api/approvals/owned-approval/decision', { method: 'POST', headers, body: '{"outcome":"approved"}' });
+    expect(owned.status).toBe(200);
+    expect((await approvals.get('owned-approval'))?.outcome).toBe('approved');
+    const audit = await client.query<{ type: string }>('SELECT type FROM event_log');
+    expect(audit.rows.map((row) => row.type)).toEqual(['approval.decided']);
   });
 });
