@@ -14,6 +14,11 @@ the current commit or constitute a controlled benchmark. See `PROGRESS.md` for i
 Many evidence directories cited below are local untracked files and are not reproducible from this
 commit alone.
 
+Operator reservation settlement and release now append their audit event in the same PostgreSQL
+transaction as the hold transition. Isolated database tests cover audit failure, concurrent decisions,
+and an API request using the PostgreSQL store; a connection failure during commit can still leave the
+caller uncertain of the outcome. This does not reconcile operator attestations with provider invoices.
+
 ## Verdict: **NOT READY** for deployment
 
 Every claim below is tied to a command run on the current `final-audit` tree (through the ownership,
@@ -228,8 +233,7 @@ The at-most-once contract is recorded; the remaining items are why the verdict i
    rather than an empty list. What that does **not** establish: closing a hold is an **operator
    attestation, not reconciliation** — nothing reads a provider's statement, so a settled row is what a
    human said the attempt used and a released row hands back headroom on their word. The audit entry is
-   appended after the transition (the store's settle is one guarded statement, so the two are not one
-   transaction) and a failure between them leaves a settled hold with no record. There is still no
+   appended in the same transaction as the transition (updated 2026-11-03). There is still no
    automatic retention, no automatic sweep and no expiry: a hold nobody looks at stays reserved, and
    closing one is felt by the worker's **next** boot, when the remaining open holds are re-applied.
    Evidence: `evidence/reservation-admin-2026-11-01/`. A path that does not name its run leaves `run_id`

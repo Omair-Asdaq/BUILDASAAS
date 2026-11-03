@@ -227,10 +227,9 @@ What these routes are, and what they are not:
   carries the hold's id, its route, the actuals and the evidence reference; `model.reservation_released`
   carries the id, the route and the evidence. The body has no `actor` field and a body that names one is
   refused with `400`.
-- **The record is appended after the row moved, not in the same transaction.** The store's settle is a
-  single guarded statement, so the transition and its audit entry are two writes: a failure between them
-  answers `500` with the hold settled and **no audit record**. That is the one ordering this route can
-  offer; the transactional mutations above are the ones written with their event.
+- **The transition and audit record commit together.** An audit failure rolls back the operator's
+  settlement or release. A database connection failure during commit can still leave the caller unsure
+  of the outcome; check the hold and audit log before retrying.
 - **Settling is not a refund, and releasing is not a cancel.** A hold is what the gateway reserved; what
   the provider actually bills is the provider's statement. A settled row says what the operator read
   there, a released row says the request never left the host, and neither is checked against anything.

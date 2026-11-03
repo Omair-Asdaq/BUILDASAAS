@@ -177,10 +177,9 @@ export interface CancelDesk {
 export interface ReservationAdmin {
   list(filter?: ReservationHoldFilter): Promise<ReservationHoldEntry[]>;
   get(id: string): Promise<ReservationHoldEntry | null>;
-  /** `false` when the row was not `open` any more (already settled or released, or never there). */
-  settle(id: string, actual: ReservationSettlementInput): Promise<boolean>;
-  /** `false` when the row was not `open` any more. */
-  release(id: string): Promise<boolean>;
+  /** The hold transition and audit append commit together; null means no open hold matched. */
+  settleWithAudit(id: string, actual: ReservationSettlementInput, audit: (hold: ReservationHoldEntry) => AuditEntry): Promise<ReservationHoldEntry | null>;
+  releaseWithAudit(id: string, audit: (hold: ReservationHoldEntry) => AuditEntry): Promise<ReservationHoldEntry | null>;
 }
 
 export interface ApiDeps {

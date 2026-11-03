@@ -2,6 +2,9 @@ import { randomUUID } from 'node:crypto';
 
 import type { Pool } from 'pg';
 
+import { appendChained } from './event-log.js';
+import type { AppendEventInput } from './event-log.js';
+
 /**
  * The providers the gateway can route to, mirrored here so a stored route can be narrowed back to a
  * `provider|model` key without importing the gateway. This store has no dependency on
@@ -286,6 +289,57 @@ export class PostgresReservationStore {
       [id],
     );
     return result.rowCount === 1;
+  }
+
+  /** Operator transitions and their audit record commit or roll back together. */
+  async settleWithAudit(
+    id: string,
+    actual: ReservationSettlementInput,
+    audit: (hold: ReservationHoldEntry) => AppendEventInput,
+  ): Promise<ReservationHoldEntry | null> {
+    assertCount(actual.actualTokens, 'actualTokens');
+    assertUsd(actual.actualUsd, 'actualUsd');
+    return this.transitionWithAudit(id, actual, audit);
+  }
+
+  async releaseWithAudit(
+    id: string,
+    audit: (hold: ReservationHoldEntry) => AppendEventInput,
+  ): Promise<ReservationHoldEntry | null> {
+    return this.transitionWithAudit(id, null, audit);
+  }
+
+  private async transitionWithAudit(
+    id: string,
+    actual: ReservationSettlementInput | null,
+    audit: (hold: ReservationHoldEntry) => AppendEventInput,
+  ): Promise<ReservationHoldEntry | null> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await client.query<ReservationRow>(
+        actual === null
+          ? `UPDATE model_reservation_hold SET status = 'released', settled_at = now()
+              WHERE id = $1 AND status = 'open' RETURNING ${COLUMNS}`
+          : `UPDATE model_reservation_hold SET status = 'settled', actual_tokens = $2, actual_usd = $3, settled_at = now()
+              WHERE id = $1 AND status = 'open' RETURNING ${COLUMNS}`,
+        actual === null ? [id] : [id, actual.actualTokens, actual.actualUsd],
+      );
+      const row = result.rows[0];
+      if (row === undefined) {
+        await client.query('COMMIT');
+        return null;
+      }
+      const hold = toEntry(row);
+      await appendChained(client, audit(hold));
+      await client.query('COMMIT');
+      return hold;
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   /**

@@ -579,11 +579,16 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
     if (existing.status !== 'open') {
       return c.json({ error: 'reservation hold is not open', status: existing.status }, 409);
     }
-    const applied = await reservations.settle(id, {
+    const settled = await reservations.settleWithAudit(id, {
       actualTokens: body.value.actualTokens,
       actualUsd: body.value.actualUsd,
-    });
-    if (!applied) {
+    }, (hold) => ({
+      actor: config.operator,
+      type: 'model.reservation_settled',
+      payload: { id, route: hold.route, actualTokens: hold.actualTokens, actualUsd: hold.actualUsd,
+        evidence: namedEvidence(body.value.evidence) },
+    }));
+    if (settled === null) {
       // A concurrent settle or release got there first: the stored row stands and nothing is rewritten.
       const current = await reservations.get(id);
       if (current === null) {
@@ -591,24 +596,6 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
       }
       return c.json({ error: 'reservation hold is not open', status: current.status }, 409);
     }
-    const settled = await reservations.get(id);
-    if (settled === null) {
-      return c.json({ error: 'reservation hold not found' }, 404);
-    }
-    // Appended after the row moved, so the record can only describe a transition that happened. It is
-    // not one transaction with it: a settle is a single statement in the store, so a failure here
-    // answers 500 with the hold settled and no audit record (docs/API.md).
-    await deps.audit.append({
-      actor: config.operator,
-      type: 'model.reservation_settled',
-      payload: {
-        id,
-        route: settled.route,
-        actualTokens: settled.actualTokens,
-        actualUsd: settled.actualUsd,
-        evidence: namedEvidence(body.value.evidence),
-      },
-    });
     return c.json(settled);
   });
 
@@ -632,27 +619,18 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
     if (existing.status !== 'open') {
       return c.json({ error: 'reservation hold is not open', status: existing.status }, 409);
     }
-    const applied = await reservations.release(id);
-    if (!applied) {
+    const released = await reservations.releaseWithAudit(id, (hold) => ({
+      actor: config.operator,
+      type: 'model.reservation_released',
+      payload: { id, route: hold.route, evidence: namedEvidence(body.value.evidence) },
+    }));
+    if (released === null) {
       const current = await reservations.get(id);
       if (current === null) {
         return c.json({ error: 'reservation hold not found' }, 404);
       }
       return c.json({ error: 'reservation hold is not open', status: current.status }, 409);
     }
-    const released = await reservations.get(id);
-    if (released === null) {
-      return c.json({ error: 'reservation hold not found' }, 404);
-    }
-    await deps.audit.append({
-      actor: config.operator,
-      type: 'model.reservation_released',
-      payload: {
-        id,
-        route: released.route,
-        evidence: namedEvidence(body.value.evidence),
-      },
-    });
     return c.json(released);
   });
 

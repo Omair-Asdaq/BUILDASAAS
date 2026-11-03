@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ApprovalRecord } from '@buildasaas/approvals';
 import { ApprovalSchema, CancelRunResultSchema, RunListSchema, RunSchema } from '@buildasaas/contracts';
@@ -694,6 +694,20 @@ describe('reservation holds', () => {
     );
   const auditTypes = (): string[] =>
     plane.eventRows.map((event) => event.type).filter((type) => type.startsWith('model.reservation_'));
+
+  it('does not close a hold when writing its audit event fails', async () => {
+    for (const action of ['settle', 'release'] as const) {
+      const id = `audit-failure-${action}`;
+      plane.seedReservation({ id });
+      const append = vi.spyOn(plane, 'append').mockRejectedValueOnce(new Error('audit unavailable'));
+      const response = action === 'settle'
+        ? await settle(id, { actualTokens: 1, actualUsd: 0.01, evidence })
+        : await release(id, { evidence });
+      expect(response.status).toBe(500);
+      expect(plane.reservationHolds.get(id)?.status).toBe('open');
+      append.mockRestore();
+    }
+  });
 
   it('requires the operator token on every reservation route', async () => {
     const hold = plane.seedReservation({ id: 'hold-auth' });

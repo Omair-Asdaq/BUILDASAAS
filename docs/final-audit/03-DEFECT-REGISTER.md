@@ -740,3 +740,11 @@ still enforcing, `runMigrations` reports nothing new). The suite was also run wi
   `EFFECT_WRITE_EPOCH`, not a re-use of this one.
 - This is still not external fencing and still not exactly-once. It fences *ledger mutations* between
   builds; an effect body that already ran in the world is unaffected (`docs/final-audit/09-FENCING-TRADEOFFS.md`).
+
+## FA-050 — HIGH: operator reservation transition could lose its audit event
+
+**Confirmed by the pre-fix control flow** in `apps/api/src/app.ts`: settlement/release changed the hold first and appended its event in a separate call. An audit failure or process interruption between them could leave a closed hold with no operator evidence. The previous readiness report and API documentation explicitly disclosed this failure window; it was not reproduced by interrupting a production process.
+
+**Fix:** operator-only `settleWithAudit` / `releaseWithAudit` in `packages/memory/src/reservation-store.ts` update an open row and append its event with `appendChained` in one PostgreSQL transaction; the gateway's separate automatic settlement/release methods are unchanged. An unsuccessful audit rolls back the hold. Concurrent operator decisions permit one transition and one event. API routes supply the audit payload as a builder. The original regression initially failed because the transactional methods did not exist; it did not run the old implementation through the failure window.
+
+**Verification:** isolated PostgreSQL reservation suite 13 passed; API suite with PostgreSQL route integration 53 passed; memory and API typechecks, targeted lint and docs check passed. `PROGRESS.md` records commands and environment. **Residual:** a lost database connection at commit may leave the caller unsure whether the transaction committed; check both hold and event before retrying. Operator attestations are not verified against provider statements. Full-tree verification and a production deployment were not run. Commit reference: see Git history.

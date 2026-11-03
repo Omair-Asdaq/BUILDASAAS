@@ -521,8 +521,22 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink, 
       reservations: {
         list: (filter) => this.listReservations(filter),
         get: (id) => this.getReservation(id),
-        settle: (id, actual) => this.settleReservation(id, actual),
-        release: (id) => this.releaseReservation(id),
+        settleWithAudit: async (id, actual, audit) => {
+          const hold = this.reservationHolds.get(id);
+          if (hold === undefined || hold.status !== 'open') return null;
+          const updated: ReservationHoldEntry = { ...hold, status: 'settled', ...actual, settledAt: new Date().toISOString() };
+          await this.append(audit(updated));
+          this.reservationHolds.set(id, updated);
+          return updated;
+        },
+        releaseWithAudit: async (id, audit) => {
+          const hold = this.reservationHolds.get(id);
+          if (hold === undefined || hold.status !== 'open') return null;
+          const updated: ReservationHoldEntry = { ...hold, status: 'released', settledAt: new Date().toISOString() };
+          await this.append(audit(updated));
+          this.reservationHolds.set(id, updated);
+          return updated;
+        },
       },
     };
   }

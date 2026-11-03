@@ -1,7 +1,7 @@
 import type { Pool } from 'pg';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 
-import { PostgresReservationStore, createPool, runMigrations } from './index.js';
+import { PostgresEventLog, PostgresReservationStore, createPool, runMigrations } from './index.js';
 import type { ReservationStatus } from './index.js';
 import { databaseUrl, describeDb } from './test-gate.js';
 
@@ -36,6 +36,49 @@ describeDb('model_reservation_hold <-> postgres integration', () => {
 
   afterAll(async () => {
     await pool.end();
+  });
+
+  it('rolls back an operator settlement or release if its audit cannot be built', async () => {
+    const store = new PostgresReservationStore(pool);
+    for (const action of ['settle', 'release'] as const) {
+      const { route, model } = routeFor(`audit-failure-${action}`);
+      const { id } = await store.open({ route, provider: 'openai', model, estimatedTokens: 1, estimatedUsd: 0.01 });
+      const fail = (): never => { throw new Error('audit unavailable'); };
+      const attempt = action === 'settle'
+        ? store.settleWithAudit(id, { actualTokens: 1, actualUsd: 0.01 }, fail)
+        : store.releaseWithAudit(id, fail);
+      await expect(attempt).rejects.toThrow('audit unavailable');
+      expect((await store.get(id))?.status).toBe('open');
+    }
+  });
+
+  it('commits one transition and its event together, and rolls back an invalid event', async () => {
+    const store = new PostgresReservationStore(pool);
+    const { route, model } = routeFor('audit-commit');
+    const { id } = await store.open({ route, provider: 'openai', model, estimatedTokens: 1, estimatedUsd: null });
+    await expect(store.releaseWithAudit(id, () => ({ actor: 'operator', type: 'fixture', payload: { id }, at: 'invalid' }))).rejects.toThrow();
+    expect((await store.get(id))?.status).toBe('open');
+    const hold = await store.releaseWithAudit(id, () => ({ actor: 'operator', type: 'fixture.reservation_released', payload: { id } }));
+    expect(hold?.status).toBe('released');
+    expect(await store.releaseWithAudit(id, () => { throw new Error('must not audit twice'); })).toBeNull();
+    const log = new PostgresEventLog(pool);
+    expect((await log.read()).filter((event) => event.type === 'fixture.reservation_released' && (event.payload as { id?: string }).id === id)).toHaveLength(1);
+    expect((await log.verify()).valid).toBe(true);
+  });
+
+  it('allows only one concurrent operator transition and one event', async () => {
+    const store = new PostgresReservationStore(pool);
+    const { route, model } = routeFor('audit-race');
+    const { id } = await store.open({ route, provider: 'openai', model, estimatedTokens: 1, estimatedUsd: null });
+    const audit = () => ({ actor: 'operator', type: 'fixture.reservation_race', payload: { id } });
+    const results = await Promise.all([
+      store.settleWithAudit(id, { actualTokens: 3, actualUsd: 0.01 }, audit),
+      store.releaseWithAudit(id, audit),
+    ]);
+    expect(results.filter((result) => result !== null)).toHaveLength(1);
+    const log = new PostgresEventLog(pool);
+    expect((await log.read()).filter((event) => event.type === 'fixture.reservation_race' && (event.payload as { id?: string }).id === id)).toHaveLength(1);
+    expect((await log.verify()).valid).toBe(true);
   });
 
   it('stores an open hold and reads it back with every field intact', async () => {
