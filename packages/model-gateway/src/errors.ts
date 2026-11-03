@@ -45,6 +45,20 @@ export class ProviderError extends GatewayError {
   }
 }
 
+/**
+ * Raised when the durable reservation hold could not be written, so the provider was **not** called.
+ *
+ * It ends the whole call rather than falling through to the next provider: a fallback would reach a
+ * provider with the same broken store and no durable hold at all, which is the failure the hold
+ * exists to prevent. The local reservations taken before the open are released before this is raised.
+ */
+export class ReservationHoldError extends GatewayError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ReservationHoldError';
+  }
+}
+
 /** Raised by the budget breaker before a call that would exceed the ceiling. */
 export class BudgetExceededError extends GatewayError {
   constructor(message: string) {

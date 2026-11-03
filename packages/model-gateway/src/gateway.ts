@@ -1,6 +1,11 @@
 import type { ModelTier } from '@buildasaas/shared-types';
 
-import { AllProvidersFailedError, GatewayError, ProviderError } from './errors.js';
+import {
+  AllProvidersFailedError,
+  GatewayError,
+  ProviderError,
+  ReservationHoldError,
+} from './errors.js';
 import type { ProviderUsage } from './errors.js';
 import { InMemoryCompletionCache, completionCacheKey } from './cache.js';
 import type { CompletionCache } from './cache.js';
@@ -11,6 +16,8 @@ import type { CostLedger } from './ledger.js';
 import { DEFAULT_PRICING, boundingPrice, computeCost, upperBoundCost } from './pricing.js';
 import type { ModelPrice } from './pricing.js';
 import type { BudgetCheck, ProviderCostBudget } from './budget.js';
+import { describeReservationStoreFailure } from './reservations.js';
+import type { ReservationStore } from './reservations.js';
 import type { SemanticCache } from './semantic-cache.js';
 import { describeUnknownUsageSinkFailure } from './unknown-usage.js';
 import type { UnknownUsageReason, UnknownUsageSink } from './unknown-usage.js';
@@ -80,6 +87,14 @@ export interface ModelGatewayConfig {
    * unpriced.
    */
   providerCaps?: ProviderCostBudget;
+  /**
+   * A durable store for the reservation taken before each provider attempt, **off unless provided**.
+   * Absent — every existing construction — leaves behaviour exactly as it was: the token and per-route
+   * cost holds live in this process and a restart forgets them. With a store, a hold is written before
+   * the adapter is called and settled or released when the outcome is known; an unknown outcome leaves
+   * it open. It is a reservation, not an invoice: nothing here establishes what a provider bills.
+   */
+  reservations?: ReservationStore;
   pricing?: readonly ModelPrice[];
   /**
    * The `max_tokens` a request gets when it names none. The default of 1024 is too small for a
@@ -243,6 +258,7 @@ export class DefaultModelGateway implements ModelGateway {
   private readonly unknownUsageSink: UnknownUsageSink | undefined;
   private readonly budget: BudgetCheck | undefined;
   private readonly providerCaps: ProviderCostBudget | undefined;
+  private readonly reservations: ReservationStore | undefined;
   private readonly pricing: readonly ModelPrice[];
   private readonly defaultMaxTokens: number;
   private readonly embedOrder: ProviderId[];
@@ -256,6 +272,8 @@ export class DefaultModelGateway implements ModelGateway {
   private bookkeepingFailures = 0;
   /** Unknown-usage sink writes that failed without changing the provider outcome. */
   private unknownUsageSinkFailures = 0;
+  /** Durable hold writes (settle/release) that failed without changing the provider outcome. */
+  private reservationStoreFailures = 0;
   private embeddingMisses = 0;
 
   constructor(config: ModelGatewayConfig) {
@@ -268,6 +286,7 @@ export class DefaultModelGateway implements ModelGateway {
     this.unknownUsageSink = config.unknownUsageSink;
     this.budget = config.budget;
     this.providerCaps = config.providerCaps;
+    this.reservations = config.reservations;
     this.pricing = config.pricing ?? DEFAULT_PRICING;
     const defaultMaxTokens = config.defaultMaxTokens ?? 1024;
     if (!Number.isInteger(defaultMaxTokens) || defaultMaxTokens < 1) {
@@ -397,6 +416,10 @@ export class DefaultModelGateway implements ModelGateway {
    * reports usage is charged for those tokens, and a failure before invoking the adapter returns its
    * reservation. When usage is unknown after invocation, the reservation remains held in this process.
    * A malformed body is never retried — it is a failed step, not a flake.
+   *
+   * With a durable store, each attempt also opens a hold **before** the adapter is called and settles
+   * it once the outcome is known. An unknown outcome leaves that attempt's hold open by design, so a
+   * retried attempt that reported no usage keeps its own open hold.
    */
   private async callTarget(
     request: CompletionRequest,
@@ -421,6 +444,9 @@ export class DefaultModelGateway implements ModelGateway {
       this.budget?.reserve(estimate);
       let reservation: number | undefined;
       let providerInvoked = false;
+      let holdId: string | undefined;
+      // True only when the durable hold could not be written: not a provider outcome at all.
+      let holdFailure = false;
       let response: ProviderCompletionResponse;
       let latencyMs: number;
       try {
@@ -428,11 +454,28 @@ export class DefaultModelGateway implements ModelGateway {
         // than a guarantee of the provider's final usage or bill. An unpriced provider is refused.
         const effective = this.withDefaultMaxTokens(request);
         reservation = this.reserveProviderCost(effective, target);
+        // The hold is durable *before* the attempt: after this a restart knows what this process was
+        // about to spend, instead of restoring headroom that may already have been used.
+        try {
+          holdId = await this.openHold(effective, target, estimate, reservation);
+        } catch (error) {
+          holdFailure = true;
+          throw error;
+        }
         providerInvoked = true;
         response = await adapter.complete(this.toProviderRequest(effective, target.model));
         latencyMs = this.now() - started;
       } catch (error) {
         const failedLatencyMs = this.now() - started;
+        if (holdFailure) {
+          // The provider was never called, so the local reservations go back and the whole call ends
+          // here: a fallback would reach a provider with the same broken store and no durable hold.
+          this.budget?.release(estimate);
+          if (reservation !== undefined) {
+            this.providerCaps?.release(route, reservation);
+          }
+          throw error;
+        }
         const reported = error instanceof ProviderError ? error.usage : null;
         if (reported !== null) {
           // The provider answered, so it charged for those tokens even though the call failed.
@@ -463,15 +506,22 @@ export class DefaultModelGateway implements ModelGateway {
             costUsd,
             promptVersion: request.promptVersion ?? null,
           });
+          // The outcome is known — the provider answered — so the hold is settled at what it reported.
+          await this.settleHold(holdId, reported.tokensIn + reported.tokensOut, costUsd);
         } else if (!providerInvoked) {
           // A pre-call refusal cannot have reached the provider.
           this.budget?.release(estimate);
           if (reservation !== undefined) {
             this.providerCaps?.release(route, reservation);
           }
+          // Defensive: the hold is opened immediately before `providerInvoked` is set, so nothing
+          // between the two can fail today. It is kept so "a hold never outlives an attempt that could
+          // not run" holds by construction rather than by the current ordering.
+          await this.releaseHold(holdId);
         } else {
           // No usage is not proof of no spend: the provider may have processed a request whose
-          // response was lost. Keep the reservation without presenting it as an actual charge.
+          // response was lost. Keep the reservation without presenting it as an actual charge — and
+          // leave the durable hold open for the same reason.
           await this.recordUnknownUsage(
             request,
             target,
@@ -498,7 +548,7 @@ export class DefaultModelGateway implements ModelGateway {
       // Settlement runs outside the `try`: the tokens are already spent, so a failing ledger or
       // cache write must not be handled as a failed provider call (which would release the budget
       // a second time, discard the result, or pay again on a fallback).
-      return this.settleSuccess(
+      const settled = this.settleSuccess(
         request,
         target,
         estimate,
@@ -507,6 +557,10 @@ export class DefaultModelGateway implements ModelGateway {
         response,
         latencyMs,
       );
+      // The local reconciliation is done; the durable hold records the same known outcome. A failure
+      // here is counted and warned and leaves the hold open — it cannot cost the caller the result.
+      await this.settleHold(holdId, response.tokensIn + response.tokensOut, settled.result.costUsd);
+      return settled;
     }
     return { ok: false, reason };
   }
@@ -598,11 +652,11 @@ export class DefaultModelGateway implements ModelGateway {
   }
 
   /**
-   * Embeddings are **not** covered by the token budget or the per-route cost caps, which gate
-   * completion calls only: a provider that answers `embed` reports no token usage, so there is no
-   * actual to reconcile a reservation against and no price to reserve with. Embedding traffic is
-   * metered separately (see {@link embeddingCacheStats}); routing it through those controls is a
-   * follow-up.
+   * Embeddings are **not** covered by the token budget, the per-route cost caps or a durable
+   * reservation hold, which gate completion calls only: a provider that answers `embed` reports no
+   * token usage, so there is no actual to reconcile a reservation against and no price to reserve
+   * with. Embedding traffic is metered separately (see {@link embeddingCacheStats}); routing it
+   * through those controls is a follow-up.
    */
   async embed(text: string): Promise<number[]> {
     return this.embedText(text, true);
@@ -724,6 +778,11 @@ export class DefaultModelGateway implements ModelGateway {
             // unknown-and-held; retrying or failing over would spend for text nobody is hearing.
             throw error;
           }
+          if (error instanceof ReservationHoldError) {
+            // No durable hold, so no provider attempt: a retry or a fallback would reach a provider
+            // with the same broken store. The inner generator has already returned the reservations.
+            throw error;
+          }
           if (emitted) {
             throw error;
           }
@@ -750,6 +809,10 @@ export class DefaultModelGateway implements ModelGateway {
    *   - an invoked attempt without reported usage keeps its reservation, whether or not it emitted
    *     text; this holds headroom without recording an estimate as actual provider usage;
    *   - a refusal before the adapter is invoked returns its reservation.
+   *
+   * With a durable store the hold is opened before the stream starts and settled or released by the
+   * same exits: a stream that ended without its usage keeps its hold open, exactly as the local
+   * reservation is kept.
    */
   private async *streamTarget(
     request: CompletionRequest,
@@ -761,6 +824,7 @@ export class DefaultModelGateway implements ModelGateway {
     const started = this.now();
     this.budget?.reserve(estimate);
     let reservation: number | undefined;
+    let holdId: string | undefined;
     let settled = false;
     let providerInvoked = false;
     let text = '';
@@ -780,7 +844,10 @@ export class DefaultModelGateway implements ModelGateway {
           if (reservation !== undefined) {
             this.providerCaps?.release(routeKey(target.provider, target.model), reservation);
           }
+          await this.releaseHold(holdId);
         } else {
+          // Unknown, not free: the stream was cut short and the provider may have charged for it, so
+          // the durable hold stays open with the local reservation.
           await this.recordUnknownUsage(request, target, reason, estimate, reservation, latencyMs);
         }
         return;
@@ -810,9 +877,11 @@ export class DefaultModelGateway implements ModelGateway {
           promptVersion: request.promptVersion ?? null,
         });
       });
+      await this.settleHold(holdId, tokensIn + tokensOut, costUsd);
     };
     try {
       reservation = this.reserveProviderCost(effective, target);
+      holdId = await this.openHold(effective, target, estimate, reservation);
       providerInvoked = true;
       for await (const event of adapter.stream(this.toProviderRequest(effective, target.model))) {
         if (event.type === 'text') {
@@ -821,7 +890,7 @@ export class DefaultModelGateway implements ModelGateway {
           continue;
         }
         settled = true;
-        this.settleSuccess(
+        const done = this.settleSuccess(
           request,
           target,
           estimate,
@@ -837,6 +906,7 @@ export class DefaultModelGateway implements ModelGateway {
           },
           this.now() - started,
         );
+        await this.settleHold(holdId, event.tokensIn + event.tokensOut, done.result.costUsd);
         return;
       }
       // The provider closed the stream without its final event: an incomplete answer.
@@ -867,6 +937,14 @@ export class DefaultModelGateway implements ModelGateway {
    */
   unknownUsageSinkFailureCount(): number {
     return this.unknownUsageSinkFailures;
+  }
+
+  /**
+   * How many durable hold writes (settle or release) failed. Non-zero is a warning to read, never a
+   * change to a call's outcome: the hold stays open, so the route keeps the headroom reserved.
+   */
+  reservationStoreFailureCount(): number {
+    return this.reservationStoreFailures;
   }
 
   /**
@@ -1012,6 +1090,85 @@ export class DefaultModelGateway implements ModelGateway {
     );
     this.providerCaps?.release(route, reservation);
     this.providerCaps?.reconcile(route, priced ? costUsd : reservation);
+  }
+
+  /**
+   * Writes the durable hold for one attempt, or `undefined` when no store is configured. The caller
+   * has already taken the local reservations, so a store that refuses the write must undo them — this
+   * raises {@link ReservationHoldError} and the caller releases; the provider is never called.
+   */
+  private async openHold(
+    request: CompletionRequest,
+    target: RouteTarget,
+    estimatedTokens: number,
+    estimatedUsd: number | undefined,
+  ): Promise<string | undefined> {
+    const store = this.reservations;
+    if (store === undefined) {
+      return undefined;
+    }
+    const route = routeKey(target.provider, target.model);
+    try {
+      const opened = await store.open({
+        route,
+        provider: target.provider,
+        model: target.model,
+        estimatedTokens,
+        // `null`, not `0`: with no configured cost cap nothing was reserved in USD, and a zero would
+        // read as "this route's hold costs nothing".
+        estimatedUsd: estimatedUsd ?? null,
+        ...(request.runId === undefined ? {} : { runId: request.runId }),
+        ...(request.stage === undefined ? {} : { stage: request.stage }),
+      });
+      return opened.id;
+    } catch (error) {
+      throw new ReservationHoldError(
+        `the durable reservation hold for '${route}' could not be written, so the provider was not ` +
+          `called: ${describeReservationStoreFailure(error)}`,
+      );
+    }
+  }
+
+  /**
+   * Records a known outcome on the hold. Runs after the in-memory reconciliation, so the local books
+   * are settled whether or not the store answers; a failure is counted and warned and leaves the hold
+   * open, which holds the route's headroom for longer. It never changes the call's outcome.
+   */
+  private async settleHold(
+    holdId: string | undefined,
+    actualTokens: number,
+    actualUsd: number,
+  ): Promise<void> {
+    const store = this.reservations;
+    if (store === undefined || holdId === undefined) {
+      return;
+    }
+    try {
+      await store.settle(holdId, { actualTokens, actualUsd });
+    } catch (error) {
+      this.reservationStoreFailures += 1;
+      console.warn(
+        `model-gateway: reservation hold '${holdId}' could not be settled ` +
+          `(${describeReservationStoreFailure(error)}) — it stays open and keeps its route's headroom reserved`,
+      );
+    }
+  }
+
+  /** Returns a hold for an attempt that will not spend. A failure is a warning: the hold stays open. */
+  private async releaseHold(holdId: string | undefined): Promise<void> {
+    const store = this.reservations;
+    if (store === undefined || holdId === undefined) {
+      return;
+    }
+    try {
+      await store.release(holdId);
+    } catch (error) {
+      this.reservationStoreFailures += 1;
+      console.warn(
+        `model-gateway: reservation hold '${holdId}' could not be released ` +
+          `(${describeReservationStoreFailure(error)}) — it stays open and keeps its route's headroom reserved`,
+      );
+    }
   }
 
   /**

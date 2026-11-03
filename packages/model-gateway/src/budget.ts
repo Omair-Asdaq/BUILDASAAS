@@ -72,6 +72,12 @@ export interface ProviderCostBudget {
   release(route: RouteKey, estimatedUsd: number): void;
   /** Record an estimated cost based on reported usage and configured prices. */
   reconcile(route: RouteKey, actualUsd: number): void;
+  /**
+   * Re-establish a hold a previous process took and did not settle (`ProviderCostCaps` only). No cap
+   * check: the attempt already happened, so refusing the hold would restore headroom that may have
+   * been spent. A hold larger than the cap leaves zero headroom, not free headroom.
+   */
+  recover?(route: RouteKey, estimatedUsd: number): void;
   /** What the route may still spend, in USD, after what it spent and holds; `null` when it has no cap. */
   remainingUsd?(route: RouteKey): number | null;
 }
@@ -125,6 +131,22 @@ export class ProviderCostCaps implements ProviderCostBudget {
       throw new BudgetExceededError(`invalid cost: ${String(actualUsd)}`);
     }
     this.spent.set(route, (this.spent.get(route) ?? 0) + actualUsd);
+  }
+
+  /**
+   * Re-applies a hold that a previous process opened and did not settle, without the cap check: the
+   * attempt already happened, so a hold that would cross the cap must still be taken — the alternative
+   * is a restart that hands back headroom it may already have spent. A route with no configured cap is
+   * unbounded, so there is nothing to hold and this is a no-op for it, exactly as `reserve` is.
+   */
+  recover(route: RouteKey, estimatedUsd: number): void {
+    if (!Number.isFinite(estimatedUsd) || estimatedUsd < 0) {
+      throw new BudgetExceededError(`invalid cost hold: ${String(estimatedUsd)}`);
+    }
+    if (this.capsUsd[route] === undefined) {
+      return;
+    }
+    this.reserved.set(route, (this.reserved.get(route) ?? 0) + estimatedUsd);
   }
 
   spentUsd(route: RouteKey): number {

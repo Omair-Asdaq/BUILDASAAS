@@ -8,7 +8,7 @@ The gateway now retains any configured reservations after an invoked attempt wit
 
 **Residual and tradeoffs:** the holds and unknown-attempt records are in memory and reset on restart. Custom ledgers may not implement the optional unknown-attempt hook; successful fallback exposes the warning in process logs, not a durable run event. The benchmark now preserves attempts in new task records and withholds incomplete aggregates (FA-028), but its pass ledger still ignores unknown attempts. A hold can reduce availability even when a provider charged nothing. Token estimates, provider behavior and configured prices are not hard billing bounds; do not claim the cap guarantees a provider bill. Missing or partial usage in the two adapters is addressed separately (FA-025), with provider-specific accounting still unverified.
 
-**Then (2026-11-01, uncommitted): the unknown attempt is recorded durably; the reservation is still process-local.**
+**Then (2026-11-01, committed in the `final-audit` history): the unknown attempt is recorded durably; at this point the reservation is still process-local.**
 `DefaultModelGateway` now takes an optional `unknownUsageSink`, and every invoked attempt with unknown
 usage is still written to the in-memory ledger **and then** handed to the sink once, with its provider,
 model, route, tier, reason (`usage-not-reported`, `attempt-failed`, `caller-aborted`,
@@ -21,14 +21,55 @@ orchestrator's gateway — the two production constructions that own a pool. The
 keeps its own durable pass ledger. Evidence: `evidence/durable-accounting-2026-11-01/`, including four
 non-vacuity probes.
 
-**What is still not durable, and what this does not establish:** the **reservation** — the token hold and
-the per-route cost hold — remains in the gateway's process and is forgotten by a restart; nothing
+**What is still not durable at this point, and what this does not establish:** the **reservation** — the
+token hold and the per-route cost hold — remains in the gateway's process and is forgotten by a restart;
+**superseded for the per-route cost hold by the next paragraph; the token budget is still process-local
+where the worker configures none.** Nothing
 re-establishes it, and no code treats a row as headroom. The sink is optional, so a gateway built without
 one behaves exactly as before and a custom `ModelGateway` can ignore the port. The record is not a
 provider invoice: the cost column is a reservation upper bound, and a provider that charged nothing still
 leaves a row. There is no automatic retention and no reconciliation against a provider statement; a
 `model_unknown_usage` row has to be settled by a human reading it. Markers are only as good as the
 caller's attribution: a path that does not name its run leaves `run_id` NULL.
+
+**Then (2026-11-01, committed in the `final-audit` history): the per-route cost reservation is held
+durably, opt-in; the worker re-applies open holds at boot.**
+`DefaultModelGateway` now takes an optional `reservations` store. After the local token and per-route
+cost reservations succeed and **before** the adapter is called, the gateway opens a hold carrying the
+route, provider, model, the token and USD estimates and — when the caller supplied them — the run and
+stage; never the prompt. A known outcome settles it with what the provider reported (a success, or a
+failure that reported usage); an attempt that never reached the provider releases it; an **unknown**
+outcome (no reported usage, a caller abort mid-attempt, a stream without its final event) leaves it
+**open**, and a retried attempt that reported nothing keeps its own open hold. A store that cannot be
+written fails the call **closed**: the local reservations are returned, no provider is called and no
+fallback is tried, because a fallback would reach a provider with the same broken store. A failing
+settle is counted and warned about and cannot change the result — the hold simply stays open. With no
+store configured the behaviour is byte-identical to before; the streamed path holds the same
+reservation as the buffered one.
+
+The Postgres store (`packages/memory/src/reservation-store.ts`, migration
+`0025_model_reservation_hold`) writes the hold before the attempt, settles or releases only a row that
+is still `open` (so a duplicate write is a no-op, not a rewrite), records the actual tokens and cost,
+and lists open holds oldest first. It is wired into the worker's coder and reviewer gateways over the
+worker's own pool. `ProviderCostCaps.recover(route, usd)` re-applies a hold **without** the cap check,
+and `bootstrapWorker` re-applies every open hold before it consumes — so a restart starts with less
+headroom, a hold larger than the cap leaves zero headroom rather than free headroom, and settled or
+released rows do not come back. The orchestrator's gateway has no per-route cost cap and therefore no
+recovery, which is stated in `apps/orchestrator/src/main.ts` rather than invented.
+Evidence: `evidence/durable-holds-2026-11-01/`, including five non-vacuity probes.
+
+**What this does not establish, and the residual risk:** a hold is a **reservation, not an invoice**. It
+does not settle itself, it is not reconciled against a provider's own statement, and it is not
+exactly-once accounting — a process that dies between the provider answering and `settle` leaves an open
+row. A **stale open hold conservatively keeps its route's headroom reserved** until an operator settles
+or releases it; the same holds for an attempt a provider charged nothing for. Availability can be lost
+that way; a bill cannot be inferred from it. Recovering holds reduces headroom, it does not enforce a
+spending limit: estimates, provider behaviour and configured prices are not a billing bound, and the
+**token** budget is still process-local where the worker configures none (this pass makes the per-route
+cost holds durable, keyed by `MODEL_COST_CAP_USD`, not a durable token budget). The store is optional and
+the port is only as good as the gateway implementation that consults it; embeddings remain outside every
+reservation. Recovery fails the boot closed if the store cannot be read, which means a database fault at
+start-up is now a start-up failure.
 
 ## FA-023 — HIGH: null provider usage details abort a real model response
 

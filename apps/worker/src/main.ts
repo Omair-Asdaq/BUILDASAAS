@@ -20,6 +20,7 @@ import {
   PostgresKillSwitchStore,
   PostgresKnowledgeStore,
   PostgresProvenanceStore,
+  PostgresReservationStore,
   PostgresRunStore,
   PostgresUnknownUsageStore,
   createPool,
@@ -68,6 +69,7 @@ import {
   scheduleRemediation,
 } from './remediation-job.js';
 import type { RepairQueue, RemediationJobDeps } from './remediation-job.js';
+import { recoverOpenHolds } from './reservations.js';
 
 type WorkerHandle = ReturnType<typeof createWorker<RunRequest>>;
 
@@ -207,15 +209,29 @@ export async function bootstrapWorker(
     // registry the worker loads through WORKER_HANDLERS, so the path is reachable from a running worker.
     // A duplicate key is a coin toss about which handler ran, so it is refused the same way.
     // One set of model gateways for every subsystem that calls a model, so MODEL_COST_CAP_USD is one
-    // ceiling per route for the whole worker rather than one per subsystem. The unknown-usage sink is
+    // ceiling per route for the whole worker rather than one per subsystem. Two opt-in stores are
     // attached here because this process owns a pool: an attempt whose usage was never reported is
-    // recorded durably instead of only warned about (FA-024). The reservation stays process-local.
+    // recorded durably (FA-024), and the reservation taken before each attempt is held durably too, so
+    // a restart does not hand back headroom that may already have been spent.
+    const reservationStore = new PostgresReservationStore(pool);
     const gateways =
       agentPathConfig !== undefined || researchConfig !== undefined
         ? createWorkerModelGateways(env, agentPathConfig?.maxTokens, {
             unknownUsageSink: new PostgresUnknownUsageStore(pool),
+            reservations: reservationStore,
           })
         : undefined;
+    if (gateways !== undefined) {
+      // Before anything consumes: the holds a previous process left open are re-applied to this
+      // process's cost caps, so a route starts with less headroom instead of restored headroom. A
+      // store that cannot be read throws and fails the boot rather than starting in the dark.
+      const recovered = await recoverOpenHolds(reservationStore, gateways.providerCaps);
+      console.log(
+        `worker: ${recovered.recovered} of ${recovered.holds} open provider-cost hold(s) re-applied — ` +
+          `${recovered.recoveredUsd.toFixed(6)} USD still reserved` +
+          (recovered.skipped === 0 ? '' : `, ${recovered.skipped} with no cost cap`),
+      );
+    }
     const agentPath = buildAgentPathWiring(
       agentPathConfig,
       env,

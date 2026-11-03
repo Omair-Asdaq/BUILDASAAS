@@ -8,7 +8,7 @@ append-only and hash-chained. All identifiers are UUIDv7 unless noted. Timestamp
 
 | Group | Entities |
 |---|---|
-| Execution | `run`, `workflow`, `stage`, `task`, `agent_invocation`, `model_call` |
+| Execution | `run`, `workflow`, `stage`, `task`, `agent_invocation`, `model_call`, `model_unknown_usage`, `model_reservation_hold` |
 | Knowledge | `source`, `raw_doc`, `record`, `problem`, `signal`, `opportunity`, `concept`, `score`, `dissent` |
 | Product | `product`, `spec_section`, `persona`, `job`, `journey`, `workflow_def`, `requirement`, `component`, `api_contract`, `data_table` |
 | Verification | `test_case`, `test_run`, `defect`, `fix_candidate`, `audit_finding`, `review` |
@@ -277,6 +277,42 @@ reservation upper bound, and no row is added to the priced ledger or reconciled 
 Reads are paged (`list`, newest first, `limit` capped) and indexed by `at` and by `(run_id, at)`.
 There is no automatic retention: how long an unaccounted attempt is kept is an operator's decision.
 
+### model_reservation_hold
+
+Migration `0025_model_reservation_hold`. One row per **reservation hold taken before a provider
+attempt**, written through the gateway's optional `reservations` store; the Postgres implementation is
+`packages/memory/src/reservation-store.ts`.
+
+| column | type | notes |
+|---|---|---|
+| id | text pk | the store's own id, returned to the gateway by `open` |
+| route | text | route key (`provider\|model`), the identity the per-route cost cap is kept under |
+| provider | text | anthropic/openai/google/local, asserted in the schema |
+| model | text | |
+| estimated_tokens | integer | the token reservation taken before the call — an estimate |
+| estimated_usd | numeric(12,6) nullable | the cost reservation; NULL when no per-route cost cap was configured |
+| run_id | text | nullable: the run the caller attributed the call to |
+| stage | text | nullable |
+| status | text | `open` / `settled` / `released`, asserted in the schema |
+| actual_tokens | integer nullable | what the provider reported; NULL while the outcome is unknown |
+| actual_usd | numeric(12,6) nullable | the cost those tokens price at; NULL while the outcome is unknown |
+| created_at | timestamptz | when the hold was opened |
+| settled_at | timestamptz nullable | the settle or release; NULL while the hold is open |
+
+A hold **is** a hold, and it is the difference between this table and `model_unknown_usage`: the worker
+reads every `open` row at boot and re-applies its `estimated_usd` to the per-route cost caps
+(`ProviderCostCaps.recover`, indexed by `(status, created_at)`), so a restart starts with less headroom
+instead of restored headroom. A settled row records the reported usage; a released row records nothing,
+because the attempt never reached the provider. A row leaves `open` at most once — the store's UPDATE
+is guarded by `status = 'open'`, and a settled row must carry its actuals (a schema constraint). There
+is no append-only trigger here for that reason, unlike `stage_effect_resolution`.
+
+It is a **reservation, not an invoice** (FA-024, readiness gap 7). Neither number is established
+against a provider's statement, a stale open row conservatively keeps its route's headroom reserved
+until an operator resolves it, and nothing here is exactly-once accounting: a process that dies after
+the provider answered and before `settle` leaves an open row. The token budget is still process-local
+where a worker does not configure one.
+
 ## 3. Knowledge
 
 ### source
@@ -411,6 +447,10 @@ instance still running pre-0017 code during a rolling deploy do not raise a fals
 
 - pgvector: HNSW index on `embedding.vector`; cosine distance.
 - `audit_event`, `metric_point`, `model_call`: time-partitioned; retention per policy.
+- `model_unknown_usage` and `model_reservation_hold`: not partitioned, indexed for the reads they
+  actually serve (newest-first paged reads; open holds oldest first for the boot recovery read).
+  Neither is pruned automatically: an unaccounted attempt and an unresolved hold are an operator's
+  decision, and an open hold keeps headroom reserved until it is settled or released.
 - `raw_doc` content in object storage; DB stores ref + hash.
 - PII-tagged columns are redacted at write per policy; access is audited.
 

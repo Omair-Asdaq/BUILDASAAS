@@ -2,18 +2,19 @@
 
 ## Verdict: **NOT READY** for deployment
 
-Every claim below is tied to a command run on the current `final-audit` tree (through `d4c7403` plus the
-serial-gate change committed with this document), and every remaining limitation is named as a gap. The
+Every claim below is tied to a command run on the current `final-audit` tree (through the ownership and
+durable-holds changes committed with this document), and every remaining limitation is named as a gap. The
 verdict is not a statement that the code is wrong: the recovery path (FA-048), the mixed-version drain
 guard (FA-049), the FA-045 concurrency fix, the `0021` rollback interlock, cancellation and in-flight
 abort, mesh authority, claim re-arm, durable unknown-usage accounting, the policy-binding/registration
 work and the internal-approval boundary are implemented and shown failing before their fix.
 
 It is a statement that the system does not yet meet the deployment bar — an approved live-model
-comparison, a production deployment and soak, per-resource (per-call) internal approvals, authenticated
-project ownership, a fence stronger than the epoch attestation, a durable *hold* for gateway
-reservations, a custom mesh port that implements `requiredAuthorization`, and operator UI/paging for the
-recovery and cancellation paths remain outstanding. The at-most-once contract for external effects is
+comparison, a production deployment and soak, per-resource (per-call) internal approvals, **multi-tenant**
+authenticated project ownership (the single-operator allowlist is enforced), a fence stronger than the
+epoch attestation, a durable **token** budget (the per-route cost hold is now durable), a custom mesh port
+that implements `requiredAuthorization`, and operator UI/paging for the recovery and cancellation paths
+remain outstanding. The at-most-once contract for external effects is
 recorded (item 1), not a defect.
 
 The FA-049 rollback residual is closed at the database by migration `0021_stage_effect_epoch_guard`
@@ -152,7 +153,8 @@ The at-most-once contract is recorded; the remaining items are why the verdict i
    per-attempt model callback, the acceptance per-case callback and the research request guard are optional
    hooks, so a deployment that injects its own implementation gets the decisions only at the seams that
    implementation consults. General policy isolation must not be claimed.
-7. **An unknown provider attempt is now recorded durably; the reservation is still process-local.** All four
+7. **The unknown provider attempt is recorded durably, and the reservation is now held durably too —
+   opt-in, and still a reservation rather than an invoice.** All four
    live benchmark entry points (`run`, `calibrate`, `capstone`, `learn`) record a durable attempt intent in
    the pass ledger *before* a model can be called and finalize it as complete, incomplete or unknown after,
    with serialized atomic writes; an intent left by a crash refuses the next live preflight, and a corrupt
@@ -166,13 +168,33 @@ The at-most-once contract is recorded; the remaining items are why the verdict i
    (migration `0024_model_unknown_usage`, paged reads indexed by `at` and `(run_id, at)`) and is wired into
    the two production constructions that own a pool — the worker's coder/reviewer gateways, which serve the
    agent **and** research paths, and the orchestrator's gateway; the benchmark has no pool and keeps its own
-   pass ledger (`evidence/durable-accounting-2026-11-01/`, FA-024). **What is still not durable: the
-   reservation itself.** The token hold and the per-route cost hold live in the process, are forgotten by a
-   restart, and nothing re-establishes them — the row says "this attempt happened and its cost is unknown",
-   never "this much money is reserved", and it is not a provider invoice. Reading the rows is manual: no
-   automatic retention, no reconciliation against a provider statement, and a path that does not name its run
-   leaves `run_id` NULL. Recovery of an unfinished pass intent is manual. The preflight ceiling is an
-   estimate, not a provider-billing limit.
+   pass ledger (`evidence/durable-accounting-2026-11-01/`, FA-024).
+   **The reservation is now durable as well, through a second opt-in port.** `DefaultModelGateway` takes an
+   optional `reservations` store; after the local token and per-route cost reservations and **before** the
+   adapter is called it writes a hold (route, provider, model, token and USD estimates, and the run and
+   stage when the caller named them — never the prompt). The hold is settled with what the provider
+   reported on a known outcome, released when the attempt never reached the provider, and **left open** on
+   an unknown one (no reported usage, a caller abort mid-attempt, a stream without its final event). A
+   store that cannot be written fails the call closed with no provider attempt and no fallback; a failing
+   settle is warned and cannot change the result; with no store the behaviour is unchanged, and the
+   streamed path holds the same reservation. The Postgres store is
+   `packages/memory/src/reservation-store.ts` (migration `0025_model_reservation_hold`; a row leaves
+   `open` at most once, and a settled row must carry its actuals) and is wired into the worker's
+   coder/reviewer gateways. `ProviderCostCaps.recover` re-applies a hold **without** the cap check, and
+   `bootstrapWorker` re-applies every open hold **before it consumes** — so a restart starts with less
+   headroom, a hold larger than the cap leaves zero headroom rather than free headroom, and settled or
+   released rows do not come back (`evidence/durable-holds-2026-11-01/`, FA-024).
+   **What this still does not establish:** the hold is a reservation, not an invoice. It does not settle
+   itself, it is not reconciled against a provider's own statement, and it is not exactly-once accounting —
+   a process that dies between the provider answering and the settle leaves an open row, and a **stale open
+   hold conservatively keeps its route's headroom reserved** (which can cost availability, never establish a
+   bill). Recovering holds reduces headroom; it is not a spending limit, because token estimates, provider
+   behaviour and configured prices are not a billing bound. It is the **per-route cost** hold, keyed by
+   `MODEL_COST_CAP_USD`: the **token** budget is still process-local where the worker configures none, and
+   embeddings remain outside every reservation. The store is optional and only as good as the gateway
+   implementation that consults it. Reading the rows is manual: no automatic retention, no reconciliation
+   against a provider statement, and a path that does not name its run leaves `run_id` NULL. Recovery of an
+   unfinished pass intent is manual. The preflight ceiling is an estimate, not a provider-billing limit.
 8. **The single-command full-tree gate now passes on this host.** `pnpm verify` runs
    `scripts/verify-serial.mjs`: build, typecheck, lint, the docs and diff checks, then every workspace
    package's tests one after another with one Vitest worker and the PostgreSQL/Redis/Docker gates open.

@@ -24,6 +24,7 @@ export * from './kill-switch-store.js';
 export * from './approval-store.js';
 export * from './alert-store.js';
 export * from './unknown-usage-store.js';
+export * from './reservation-store.js';
 export * from './evaluation-store.js';
 export * from './research-store.js';
 export * from './concept-store.js';

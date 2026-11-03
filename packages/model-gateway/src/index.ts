@@ -7,6 +7,7 @@ export * from './semantic-cache.js';
 export * from './embedding-cache.js';
 export * from './ledger.js';
 export * from './unknown-usage.js';
+export * from './reservations.js';
 export * from './budget.js';
 export * from './adapters/anthropic.js';
 export * from './adapters/openai.js';

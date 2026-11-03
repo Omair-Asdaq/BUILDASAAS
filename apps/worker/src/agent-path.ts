@@ -19,6 +19,7 @@ import type {
   ProviderAdapter,
   ProviderCostBudget,
   ProviderId,
+  ReservationStore,
   RouteKey,
   Transport,
   UnknownUsageSink,
@@ -966,6 +967,7 @@ function gatewayFor(
   transport: Transport,
   maxTokens: number,
   unknownUsageSink: UnknownUsageSink | undefined,
+  reservations: ReservationStore | undefined,
 ): ModelGateway {
   return new DefaultModelGateway({
     providers: { [model.provider]: adapterFor(model.provider, model, transport) },
@@ -983,6 +985,7 @@ function gatewayFor(
     ...(providerCaps === undefined ? {} : { providerCaps }),
     // Attached only when the caller has a store. Absent keeps the in-memory behaviour exactly.
     ...(unknownUsageSink === undefined ? {} : { unknownUsageSink }),
+    ...(reservations === undefined ? {} : { reservations }),
   });
 }
 
@@ -993,7 +996,8 @@ function gatewayFor(
  * gateways share one `providerCaps` so a run's ceilings hold across roles, not per role.
  *
  * `unknownUsageSink`, when supplied, is the durable record of every attempt whose usage was never
- * reported (FA-024). The reservation itself stays process-local either way.
+ * reported (FA-024); `reservations`, when supplied, is the durable hold taken before every attempt
+ * and settled or released afterwards. Either absent leaves the in-memory behaviour exactly as it was.
  */
 export function createPathGateways(input: {
   coder: ModelEnv;
@@ -1003,6 +1007,7 @@ export function createPathGateways(input: {
   transport?: Transport;
   maxTokens?: number;
   unknownUsageSink?: UnknownUsageSink;
+  reservations?: ReservationStore;
 }): { coder: ModelGateway; reviewer: ModelGateway } {
   const transport = input.transport ?? defaultTransport;
   const maxTokens = input.maxTokens ?? DEFAULT_AGENT_PATH_MAX_TOKENS;
@@ -1014,6 +1019,7 @@ export function createPathGateways(input: {
       transport,
       maxTokens,
       input.unknownUsageSink,
+      input.reservations,
     ),
     reviewer: gatewayFor(
       input.reviewer,
@@ -1022,6 +1028,7 @@ export function createPathGateways(input: {
       transport,
       maxTokens,
       input.unknownUsageSink,
+      input.reservations,
     ),
   };
 }
@@ -1067,6 +1074,22 @@ export interface WorkerModelGateways {
   /** False when `REVIEW_MODEL_*` is absent and the reviewer gateway is the coder's model. */
   reviewerConfigured: boolean;
   tier: ModelTier;
+  /**
+   * The one per-route USD ceiling both gateways share, when `MODEL_COST_CAP_USD` configured one. The
+   * concrete instance — not just `ProviderCostBudget` — because boot recovery re-applies a previous
+   * process's open holds to it (`recover`), which only this implementation has.
+   */
+  providerCaps?: ProviderCostCaps;
+}
+
+/** The options that opt a store in. Absent, the worker's gateways behave exactly as before. */
+export interface WorkerModelGatewayOptions {
+  /** Durable record of an invoked attempt whose usage nobody reported (FA-024). */
+  unknownUsageSink?: UnknownUsageSink;
+  /** Durable hold taken before each provider attempt and settled/released afterwards. */
+  reservations?: ReservationStore;
+  /** Injectable transport for tests; defaults to the SSRF-guarded transport with the request timeout. */
+  transport?: Transport;
 }
 
 /**
@@ -1086,7 +1109,7 @@ export const DEFAULT_MODEL_REQUEST_TIMEOUT_MS = 180_000;
 export function createWorkerModelGateways(
   env: NodeJS.ProcessEnv,
   maxTokens?: number,
-  options: { unknownUsageSink?: UnknownUsageSink } = {},
+  options: WorkerModelGatewayOptions = {},
 ): WorkerModelGateways {
   const tier: ModelTier = 'L';
   const timeoutMs = readInt(env, 'MODEL_REQUEST_TIMEOUT_MS', DEFAULT_MODEL_REQUEST_TIMEOUT_MS, 1);
@@ -1102,18 +1125,27 @@ export function createWorkerModelGateways(
     routeKey(coder.provider, coder.model),
     routeKey(reviewer.provider, reviewer.model),
   ]);
+  // Built here, not inside `createPathGateways`, so this process can keep the concrete instance: boot
+  // recovery re-applies a previous process's open holds to exactly this ceiling.
+  const providerCaps = caps === undefined ? undefined : new ProviderCostCaps(caps);
   const gateways = createPathGateways({
     coder,
     reviewer,
     tier,
-    ...(caps === undefined ? {} : { providerCaps: new ProviderCostCaps(caps) }),
+    ...(providerCaps === undefined ? {} : { providerCaps }),
     ...(maxTokens === undefined ? {} : { maxTokens }),
     ...(options.unknownUsageSink === undefined
       ? {}
       : { unknownUsageSink: options.unknownUsageSink }),
-    transport: guardedTransport({ timeoutMs }),
+    ...(options.reservations === undefined ? {} : { reservations: options.reservations }),
+    transport: options.transport ?? guardedTransport({ timeoutMs }),
   });
-  return { ...gateways, reviewerConfigured: reviewerModel !== undefined, tier };
+  return {
+    ...gateways,
+    reviewerConfigured: reviewerModel !== undefined,
+    tier,
+    ...(providerCaps === undefined ? {} : { providerCaps }),
+  };
 }
 
 export function defaultAgentPathPorts(

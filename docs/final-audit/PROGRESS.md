@@ -1438,3 +1438,59 @@ Next: (1) capture verification completion and skipped suites; (2) reproduce and 
   for runtime, API and worker exit 0. The empty allowlist keeps the prior local/dev behavior; the bound
   is documented: this is one authenticated principal's ownership, not multi-tenant per-user authorization.
 - No deployment, publication or paid model call was made.
+
+## 2026-11-01 — durable provider-cost reservation holds (opt-in)
+
+- Readiness gap 7's residual — "the reservation itself is process-local" — is closed for the **per-route
+  cost hold**, opt-in. `DefaultModelGateway` takes an optional `reservations` store
+  (`packages/model-gateway/src/reservations.ts`). After the local token and provider-cap reservations and
+  **before** the adapter is called, the gateway writes a hold with the route, provider, model, the token
+  and USD estimates and (when the caller names them) the run and stage — never the prompt. A success, or a
+  failure that reported usage, settles it with what the provider reported; an attempt that never reached
+  the provider releases it; an **unknown** outcome (no reported usage, a caller abort mid-attempt, a
+  stream without its final event) leaves it **open**. A store that cannot be written fails the call closed
+  with `ReservationHoldError`: the local reservations are released, no provider is called and no fallback
+  is tried. A failing settle is counted (`reservationStoreFailureCount`) and warned and cannot change the
+  result. No store configured is byte-identical to before. The streamed path holds the same reservation as
+  the buffered one.
+- `PostgresReservationStore` (`packages/memory/src/reservation-store.ts`, migration
+  `0025_model_reservation_hold`) writes the hold, settles or releases only a row still `open` (a duplicate
+  write is a no-op, not a rewrite — `settle`/`release` report whether they applied), records the actual
+  tokens and cost, and lists open holds oldest first. The schema asserts the provider union and the
+  `open|settled|released` union, and refuses a `settled` row without its actuals; there is no append-only
+  trigger because settle and release are updates of the row that was opened.
+- Recovery: `ProviderCostCaps.recover(route, usd)` re-applies a hold **without** the cap check, and
+  `createWorkerModelGateways` now passes the store, takes an injectable transport and returns the concrete
+  caps instance on `WorkerModelGateways.providerCaps`. `bootstrapWorker` lists the open holds and
+  re-applies them **before it consumes** (`apps/worker/src/reservations.ts`), logging the count and the USD
+  still reserved; a store that cannot be read fails the boot rather than starting with headroom it cannot
+  account for. A hold larger than the cap leaves zero headroom, not free headroom. The orchestrator's
+  gateway has no per-route cost cap and therefore no hold and no recovery, which is stated in
+  `apps/orchestrator/src/main.ts` instead of invented.
+- Tests: **37 new**, all offline or against the isolated PostgreSQL — model-gateway
+  `src/reservation-holds.test.ts` **17** (order of `open`/provider/`settle`, settle once, reported-failure
+  settle, unknown/abort left open, open failure means no provider call and the local reservations returned
+  with no fallback, `settle` failure warns and returns the result, no-store unchanged, the streamed path,
+  and `recover`'s cap-check-free arithmetic); memory `src/reservation-hold.integration.test.ts` **8**
+  (open/list/settle/release, idempotence, unknown id, invalid values refused, schema constraints);
+  worker `src/reservations.test.ts` **6** + `src/reservation-holds-wiring.test.ts` **3** +
+  `src/reservations.integration.test.ts` **3** (a real restart: a fresh `ProviderCostCaps` recovers open
+  holds and reduces `remainingUsd`, while settled and released rows do not, and a hold larger than the cap
+  leaves zero).
+- Verification: `packages/model-gateway` **165 passed / 9 files**, `packages/memory` **182 passed / 30
+  files**, `apps/worker` **287 passed / 35 files**, `apps/orchestrator` **43 passed / 12 files** — every one
+  with `--maxWorkers=1 --minWorkers=1`, `NODE_ENV=test`, `NODE_OPTIONS=--max-old-space-size=768`,
+  `LIVE_MODEL` unset, and the PostgreSQL/Redis gates open (`BUILDASAAS_INTEGRATION_TESTS=1`), 0 skipped.
+  `git diff --check`, `node scripts/verify-docs.mjs`, `corepack pnpm lint` and the whole-tree typecheck and
+  build exit 0 (`evidence/durable-holds-2026-11-01/01-commands-and-counts.md`). Five non-vacuity probes
+  (hold opened after the provider; unknown outcomes settled; `recover` replaced by the cap-checking
+  `reserve`; `settle` without the `status = 'open'` guard; an open failure swallowed) each fail the tests
+  that claim the property — logs 10-14 in the same directory.
+- Bound: a hold is a **reservation, not an invoice**. It does not settle itself, is not reconciled against
+  a provider statement, and is not exactly-once accounting — a process that dies between the provider
+  answering and the settle leaves an open row. A **stale open hold conservatively keeps its route's
+  headroom reserved** (availability can be lost that way; a bill cannot be inferred from it). This makes the
+  per-route **cost** hold durable; the **token** budget is still process-local where the worker configures
+  none, embeddings remain outside every reservation, and the store is optional, so a custom gateway can
+  ignore the port.
+- No commit, push, deployment, publication or paid model call was made.

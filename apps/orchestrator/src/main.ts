@@ -85,6 +85,9 @@ export async function bootstrapOrchestrator(
   // therefore intentional; a producer-only deployment still supplies it.)
   // The unknown-usage sink is attached because this process owns a pool: an attempt whose usage was
   // never reported is recorded durably rather than only warned about (FA-024).
+  // No durable reservation hold and no boot recovery here, deliberately: this gateway configures no
+  // per-route cost cap, so a hold would carry no USD reservation and there would be no ceiling to
+  // re-apply one to. The worker's gateways, which do carry `MODEL_COST_CAP_USD`, hold and recover.
   const gateway = buildGateway(modelConfig, {
     unknownUsageSink: new PostgresUnknownUsageStore(pool),
   });

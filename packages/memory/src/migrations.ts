@@ -876,4 +876,54 @@ CREATE INDEX IF NOT EXISTS model_unknown_usage_run
 -- list, nothing else), and how long an unaccounted attempt must be kept is an operator's decision.
 `,
   },
+  {
+    id: '0025_model_reservation_hold',
+    sql: `
+-- One reservation hold taken before a provider attempt (readiness gap 7 residual, FA-024).
+--
+-- The gateway's token and per-route USD reservations used to live only in its process: a restart
+-- forgot an open hold and restored headroom that may already have been spent. This table is the
+-- opt-in durable hold — opened before the provider attempt, settled or released once the outcome is
+-- known, left open when it is not — and the worker re-applies every open row to its per-route cost
+-- caps at boot, so a restart keeps the headroom reserved instead of handing it back.
+--
+-- It is a reservation, NOT an invoice. estimated_* is what was reserved before the call; actual_* is
+-- what the provider reported afterwards; neither is established against a provider's statement. A
+-- stale open row conservatively keeps its route's headroom reserved until someone resolves it.
+--
+-- There is deliberately NO append-only trigger here: settle and release are UPDATEs of the row that
+-- was opened. The store's WHERE clause is what makes a row leave 'open' at most once.
+CREATE TABLE IF NOT EXISTS model_reservation_hold (
+  id               text PRIMARY KEY,
+  -- provider|model: the identity the per-route cost cap is kept under.
+  route            text NOT NULL,
+  -- Asserted in the schema as well as narrowed by the store: a provider outside this union cannot be
+  -- stored, so it cannot be read back as a route a cost cap knows.
+  provider         text NOT NULL CHECK (provider IN ('anthropic','openai','google','local')),
+  model            text NOT NULL,
+  estimated_tokens integer NOT NULL CHECK (estimated_tokens >= 0),
+  -- NULL, not 0, when no per-route cost cap was configured: no USD was reserved at all.
+  estimated_usd    numeric(12,6) CHECK (estimated_usd IS NULL OR estimated_usd >= 0),
+  run_id           text,
+  stage            text,
+  status           text NOT NULL DEFAULT 'open' CHECK (status IN ('open','settled','released')),
+  actual_tokens    integer CHECK (actual_tokens IS NULL OR actual_tokens >= 0),
+  actual_usd       numeric(12,6) CHECK (actual_usd IS NULL OR actual_usd >= 0),
+  created_at       timestamptz NOT NULL DEFAULT now(),
+  settled_at       timestamptz,
+  -- A 'settled' row states what the provider reported. A barer one would be a hold presented as a
+  -- known charge, which is the distinction this table exists to keep.
+  CONSTRAINT model_reservation_hold_settled_actuals
+    CHECK (status <> 'settled' OR (actual_tokens IS NOT NULL AND actual_usd IS NOT NULL))
+);
+
+-- The boot recovery read: every open hold, oldest first.
+CREATE INDEX IF NOT EXISTS model_reservation_hold_status
+  ON model_reservation_hold (status, created_at);
+
+-- A route's hold history, for reading what a route reserved and when.
+CREATE INDEX IF NOT EXISTS model_reservation_hold_route
+  ON model_reservation_hold (route, created_at);
+`,
+  },
 ];
