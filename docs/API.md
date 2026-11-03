@@ -46,11 +46,13 @@ handler as a cheaper action is `denied` rather than authorized — `stage.denied
 handler and its effects never run. `productId` has two layers: a stage's `params.projectId` must match the
 run's product when both are given, and the request's product must match the product recorded on its own run
 row, or the run fails with `run.scope_mismatch` before any stage. On top of that consistency check is the
-single operator's **project allowlist**: with `API_PROJECT_IDS` set, `POST /api/runs` requires a listed
+single operator's **submission allowlist**: with `API_PROJECT_IDS` set, `POST /api/runs` requires a listed
 `productId` (`400` when absent, `403` when unowned) before the run is written, and the worker re-checks the
 same list through `WORKER_PROJECT_IDS` before any stage is authorized or claimed, recording
-`run.scope_forbidden`. This is ownership for the one authenticated principal; multi-tenant per-user
-authorization is not claimed.
+`run.scope_forbidden`. This is not a project access boundary: run reads and other control-plane
+operations are not scoped by that list. An isolated fake-store probe showed that a run for a different
+project is returned both by its direct URL and by the run list. Multi-tenant per-user authorization
+is not implemented; do not use this allowlist to separate untrusted users or project data (FA-052).
 
 **Where pending approvals come from.** The worker raises them through `DurableApprovalHandoff`
 (`apps/worker/src/approval-handoff.ts`): a deployment stage blocked on an approval, or an agent-path

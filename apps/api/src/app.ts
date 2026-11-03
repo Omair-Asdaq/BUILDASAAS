@@ -204,8 +204,8 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
     if (!body.ok) {
       return body.response;
     }
-    // The API token authenticates one operator; the project allowlist is that operator's ownership.
-    // Enforced before the run is written, and again by the worker before any stage is claimed.
+    // This allowlist restricts submission, not access to existing project data (FA-052).
+    // The worker separately rechecks its own list before any stage is claimed.
     const ownedProjects = config.projectIds ?? [];
     if (ownedProjects.length > 0) {
       if (body.value.productId === undefined) {

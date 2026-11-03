@@ -9,6 +9,10 @@ reconnection; a real browser and reverse-proxy deployment have not been tested. 
 operator credential and browser storage still do not provide multi-user authentication or protect
 against XSS.
 
+`API_PROJECT_IDS` restricts run submission, but it is not an ownership boundary for existing data:
+an isolated API probe returned a different project's run through both list and direct-read routes.
+Other control-plane endpoints require a comprehensive authorization audit. See FA-052.
+
 The control UI now lets an operator request cancellation for a pending or running run. It reports the
 request separately from the final run status and warns that cancellation does not undo effects or
 guarantee an immediate stop. UI and HTTP-client tests use fakes; the new screen has not been exercised
@@ -42,7 +46,7 @@ fix.
 
 It is a statement that the system does not yet meet the deployment bar — an approved live-model
 comparison, a production deployment and soak, per-resource (per-call) internal approvals, **multi-tenant**
-authenticated project ownership (the single-operator allowlist is enforced), a fence stronger than the
+authenticated project ownership (the single-operator allowlist only restricts submission), a fence stronger than the
 epoch attestation, a durable **token** budget (the per-route cost hold is durable), a custom mesh port that
 implements `requiredAuthorization`, a provider-side fence for Anthropic (the OpenAI-compatible path has
 one), and operator UI for the recovery and cancellation paths (paging is implemented) remain outstanding.
@@ -183,7 +187,7 @@ The at-most-once contract is recorded; the remaining items are why the verdict i
    built-in effect seams check policy where
    the effect happens, including the two that did not — the agent path's rejected-revision knowledge write
    and a release registry push (now `egress` on the registry host). Project ids are still supplied by the
-   caller, but the single authenticated operator now has a real ownership boundary: `API_PROJECT_IDS`
+   caller. The single authenticated operator has a submission restriction, not a full ownership boundary: `API_PROJECT_IDS`
    rejects a missing `productId` (`400`) or an unowned one (`403`) before the run is written, and the
    worker re-checks `WORKER_PROJECT_IDS` before any stage, recording `run.scope_forbidden`. Multi-tenant
    per-user ownership and authentication are **not** claimed; the API still has one principal. A
@@ -279,7 +283,7 @@ The at-most-once contract is recorded; the remaining items are why the verdict i
 
 An operator control for the cancellation path that now reaches an in-flight call (the route is API-only
 and paging is implemented), a custom mesh port that implements `requiredAuthorization`, **multi-tenant**
-authenticated project ownership (the single-operator allowlist is enforced), per-resource (and per-call)
+authenticated project ownership (the single-operator allowlist only restricts submission), per-resource (and per-call)
 internal approvals — a per-operation inbox with a console vocabulary and a lease — since the boundary
 probe covers an action, not every resource it may touch (FA-013), a durable **token** budget (the
 per-route cost hold and the unknown-attempt record are durable; the worker configures no token budget), a
