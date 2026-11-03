@@ -49,11 +49,24 @@ row, or the run fails with `run.scope_mismatch` before any stage. On top of that
 single operator's **submission allowlist**: with `API_PROJECT_IDS` set, `POST /api/runs` requires a listed
 `productId` (`400` when absent, `403` when unowned) before the run is written, and the worker re-checks the
 same list through `WORKER_PROJECT_IDS` before any stage is authorized or claimed, recording
-`run.scope_forbidden`. This is not a project access boundary: run reads and other control-plane
-operations are not scoped by that list. An isolated fake-store probe showed that a run for a different
-project is returned both by its direct URL and by the run list; a cancellation intent for that run was
-also accepted. Multi-tenant per-user authorization
-is not implemented; do not use this allowlist to separate untrusted users or project data (FA-052).
+`run.scope_forbidden`. In the default `API_ACCESS_SCOPE=operator` mode, this list restricts submission
+only: it does not scope existing run reads or controls. A probe demonstrated cross-project reads and
+cancellation in that mode.
+
+For a **limited project-scoped API instance**, set `API_ACCESS_SCOPE=project` and a nonempty
+`API_PROJECT_IDS`. The server refuses startup without that list. Its bearer credential then permits
+submission for listed projects, a run list filtered in PostgreSQL before pagination, owned run details,
+owned run events and approvals, and owned-run cancellation. Foreign, missing and legacy unscoped runs
+return `404`. Global streaming, approval decisions, governance, kill switches, alerts, recovery,
+reservations and all unlisted routes return `403`; the full control UI therefore does not work in this
+mode. New routes are denied until explicitly scoped. `GET /api/health` remains unauthenticated.
+
+This is one credential and one configured project set per API instance, not multi-user identity or a
+complete tenant-isolation system. Keep any operator-mode instance and its token inaccessible to project
+users, configure matching worker policies and isolation independently, and secure the transport and
+database. Store implementations and run ownership data must be trusted. The scoped API and SQL filter
+have fixture tests, not a production reverse-proxy, hostile-tenant, full lifecycle or clean-environment
+security review. Do not claim general multi-tenant isolation (FA-052).
 
 **Where pending approvals come from.** The worker raises them through `DurableApprovalHandoff`
 (`apps/worker/src/approval-handoff.ts`): a deployment stage blocked on an approval, or an agent-path

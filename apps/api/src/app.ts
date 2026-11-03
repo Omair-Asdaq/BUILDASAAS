@@ -39,6 +39,8 @@ type AppConfig = Pick<
    * prior behaviour; a non-empty list is enforced here before any run is written.
    */
   projectIds?: readonly string[];
+  /** Default is the existing unrestricted operator surface. */
+  accessScope?: 'operator' | 'project';
 };
 
 /** How many events one SSE poll delivers; a backlog drains over successive polls. */
@@ -147,6 +149,19 @@ function namedEvidence(evidence: {
  */
 export function createApp(deps: ApiDeps, config: AppConfig): Hono {
   const app = new Hono();
+  const projectScope = config.accessScope === 'project';
+  const allowedProjects = [...(config.projectIds ?? [])];
+  if (config.accessScope !== undefined && config.accessScope !== 'operator' && config.accessScope !== 'project') {
+    throw new Error('invalid API access scope');
+  }
+  if (projectScope && (allowedProjects.length === 0 || allowedProjects.some((id) => id.trim() === '' || id !== id.trim()))) {
+    throw new Error('project access scope requires a nonempty project allowlist');
+  }
+  const visibleRun = async (runId: string) => {
+    const run = await deps.runs.get(runId);
+    return run !== null && (!projectScope || (run.productId !== null && allowedProjects.includes(run.productId)))
+      ? run : null;
+  };
   const resolveRoles = (actor: string): string[] =>
     actor === config.operator ? config.operatorRoles : [];
 
@@ -166,6 +181,21 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
     const presented = bearerToken(c.req.header('Authorization'));
     if (!tokenMatches(presented, config.token)) {
       return c.json({ error: 'unauthorized' }, 401);
+    }
+    await next();
+    return undefined;
+  });
+
+  // Project scope exposes only run submission, scoped reads and cancellation. Global controls and
+  // every newly added route are denied until they have an authoritative project-scoped design.
+  app.use('/api/*', async (c, next) => {
+    if (projectScope) {
+      const path = c.req.path;
+      const method = c.req.method;
+      const runCollection = path === '/api/runs' && (method === 'GET' || method === 'POST');
+      const runRead = method === 'GET' && /^\/api\/runs\/[^/]+(?:\/(?:events|approvals))?$/.test(path);
+      const cancel = method === 'POST' && /^\/api\/runs\/[^/]+\/cancel$/.test(path);
+      if (!runCollection && !runRead && !cancel) return c.json({ error: 'not available in project scope' }, 403);
     }
     await next();
     return undefined;
@@ -193,6 +223,7 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
     }
     const runs = await deps.runs.list({
       limit,
+      ...(projectScope ? { projectIds: allowedProjects } : {}),
       ...(status === undefined ? {} : { status: status.data }),
       ...(before === undefined ? {} : { before }),
     });
@@ -235,14 +266,14 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
   });
 
   app.get('/api/runs/:id', async (c) => {
-    const run = await deps.runs.get(c.req.param('id'));
+    const run = await visibleRun(c.req.param('id'));
     // Absent is 404, never a synthesized `pending`: no record means the system knows nothing.
     return run === null ? c.json({ error: 'run not found' }, 404) : c.json(run);
   });
 
   app.get('/api/runs/:id/events', async (c) => {
     const runId = c.req.param('id');
-    if ((await deps.runs.get(runId)) === null) {
+    if ((await visibleRun(runId)) === null) {
       return c.json({ error: 'run not found' }, 404);
     }
     const events = await deps.events.readByRun(runId);
@@ -250,6 +281,9 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
   });
 
   app.get('/api/runs/:id/approvals', async (c) => {
+    if (projectScope && (await visibleRun(c.req.param('id'))) === null) {
+      return c.json({ error: 'run not found' }, 404);
+    }
     const approvals = await deps.approvals.listByRun(c.req.param('id'));
     return c.json({ approvals });
   });
@@ -500,6 +534,9 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
   // a run whose verdict is already written.
   app.post('/api/runs/:id/cancel', async (c) => {
     const runId = c.req.param('id');
+    if (projectScope && (await visibleRun(runId)) === null) {
+      return c.json({ error: 'run not found' }, 404);
+    }
     const body = await parseOptionalBody(c, CancelRunBodySchema);
     if (!body.ok) {
       return body.response;

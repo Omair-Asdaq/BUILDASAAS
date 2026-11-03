@@ -73,6 +73,8 @@ export interface PendingDispatch {
 
 export interface ListRunsFilter {
   status?: PersistedRunStatus;
+  /** When supplied, restrict before pagination; an empty list matches no runs. */
+  projectIds?: readonly string[];
   /** ISO-8601; returns runs requested strictly before it. */
   before?: string;
   /** 1–500, default 50. */
@@ -387,9 +389,10 @@ export class PostgresRunStore {
       `SELECT ${COLUMNS} FROM run
         WHERE ($1::text IS NULL OR status = $1)
           AND ($2::timestamptz IS NULL OR requested_at < $2)
+          AND ($4::text[] IS NULL OR product_id = ANY($4::text[]))
         ORDER BY requested_at DESC, id DESC
         LIMIT $3`,
-      [filter.status ?? null, filter.before ?? null, limit],
+      [filter.status ?? null, filter.before ?? null, limit, filter.projectIds ?? null],
     );
     return rows.rows.map((row) => toRecord(row));
   }

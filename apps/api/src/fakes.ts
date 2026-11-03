@@ -56,6 +56,7 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink, 
   list(filter: ListRunsFilter = {}): Promise<RunRecord[]> {
     const rows = [...this.runRecords.values()]
       .filter((run) => filter.status === undefined || run.status === filter.status)
+      .filter((run) => filter.projectIds === undefined || (run.productId !== null && filter.projectIds.includes(run.productId)))
       .filter((run) => filter.before === undefined || run.requestedAt < filter.before)
       .sort((a, b) => (a.requestedAt < b.requestedAt ? 1 : a.requestedAt > b.requestedAt ? -1 : 0));
     return Promise.resolve(rows.slice(0, filter.limit ?? 50));

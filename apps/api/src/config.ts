@@ -15,9 +15,11 @@ export interface ApiConfig {
   /**
    * Projects this single operator may submit runs for. Empty means the allowlist is not configured and
    * the caller-supplied `productId` remains the weaker documented case; a non-empty list is enforced at
-   * submission and again in the worker. Production should set `API_PROJECT_IDS`.
+   * submission and again in the worker. It scopes reads only in explicit project access mode.
    */
   projectIds: string[];
+  /** Project mode restricts this API instance to its configured projects and a limited run surface. */
+  accessScope: 'operator' | 'project';
   /** Absent means no CORS header at all (the UI is served same-origin through its proxy). */
   corsOrigin: string | null;
   streamPollMs: number;
@@ -63,6 +65,13 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
         .filter((project) => project !== ''),
     ),
   ];
+  const accessScope = (env.API_ACCESS_SCOPE ?? 'operator').trim();
+  if (accessScope !== 'operator' && accessScope !== 'project') {
+    throw new Error('API_ACCESS_SCOPE must be operator or project');
+  }
+  if (accessScope === 'project' && projectIds.length === 0) {
+    throw new Error('API_PROJECT_IDS must be nonempty when API_ACCESS_SCOPE is project');
+  }
   return {
     token,
     port: integer(env, 'API_PORT', 8787, 1, 65535),
@@ -73,6 +82,7 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
       .map((role) => role.trim())
       .filter((role) => role !== ''),
     projectIds,
+    accessScope,
     corsOrigin: corsOrigin === '' ? null : corsOrigin,
     streamPollMs: integer(env, 'API_STREAM_POLL_MS', 1000, 100, 60_000),
   };

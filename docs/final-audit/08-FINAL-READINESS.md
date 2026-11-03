@@ -36,10 +36,11 @@ reconnection; a real browser and reverse-proxy deployment have not been tested. 
 operator credential and browser storage still do not provide multi-user authentication or protect
 against XSS.
 
-`API_PROJECT_IDS` restricts run submission, but it is not an ownership boundary for existing data:
-an isolated API probe returned a different project's run through both list and direct-read routes and
-accepted a cancellation request for that run.
-Other control-plane endpoints require a comprehensive authorization audit. See FA-052.
+The default operator mode still exposes existing runs and controls across projects. An explicit limited
+`API_ACCESS_SCOPE=project` mode now filters run lists before SQL pagination, scopes run reads and
+cancellation, and denies global controls and streaming. Its tests include a PostgreSQL temporary-table
+fixture; it does not provide per-user identity, the full UI, or end-to-end tenant isolation. Other
+surfaces and the worker/sandbox boundaries require further work. See FA-052.
 
 The control UI now lets an operator request cancellation for a pending or running run. It reports the
 request separately from the final run status and warns that cancellation does not undo effects or

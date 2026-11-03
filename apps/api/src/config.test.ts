@@ -22,6 +22,7 @@ describe('loadApiConfig', () => {
     expect(config).toMatchObject({ host: '127.0.0.1', port: 8787, corsOrigin: null, operator: 'operator' });
     expect(config.operatorRoles).toEqual([]);
     expect(config.projectIds).toEqual([]);
+    expect(config.accessScope).toBe('operator');
   });
 
   it('parses the operator project allowlist, trimming and de-duplicating', () => {
