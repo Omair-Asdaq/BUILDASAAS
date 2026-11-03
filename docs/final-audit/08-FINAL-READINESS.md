@@ -2,6 +2,13 @@
 
 ## Update 2026-11-03
 
+The control UI's live event stream now uses a bearer header instead of placing the operator token in
+the URL. The API no longer accepts query-string tokens, so older stream clients must migrate to a
+header-capable client. A loopback HTTP test covers the API stream, and isolated UI tests cover
+reconnection; a real browser and reverse-proxy deployment have not been tested. The single shared
+operator credential and browser storage still do not provide multi-user authentication or protect
+against XSS.
+
 The control UI now lets an operator request cancellation for a pending or running run. It reports the
 request separately from the final run status and warns that cancellation does not undo effects or
 guarantee an immediate stop. UI and HTTP-client tests use fakes; the new screen has not been exercised

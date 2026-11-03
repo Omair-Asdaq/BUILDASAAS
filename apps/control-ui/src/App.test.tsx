@@ -142,8 +142,8 @@ class FakeClient implements ControlPlaneClient {
   ackAlert(): Promise<void> {
     return Promise.resolve();
   }
-  streamUrl(): string {
-    return '/api/stream';
+  openEventStream(): Promise<Response> {
+    return Promise.resolve(new Response(null, { status: 204 }));
   }
 }
 

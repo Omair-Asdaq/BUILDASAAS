@@ -153,7 +153,7 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
   if (config.corsOrigin !== null) {
     app.use(
       '/api/*',
-      cors({ origin: config.corsOrigin, allowHeaders: ['Authorization', 'Content-Type'] }),
+      cors({ origin: config.corsOrigin, allowHeaders: ['Authorization', 'Content-Type', 'Last-Event-ID'] }),
     );
   }
 
@@ -163,11 +163,7 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
   });
 
   app.use('/api/*', async (c, next) => {
-    // EventSource cannot set headers, so the stream alone also accepts `?token=`. That puts the token
-    // in a URL, which is acceptable only because the API is local and single-operator (docs/API.md).
-    const presented =
-      bearerToken(c.req.header('Authorization')) ??
-      (c.req.path === '/api/stream' ? (c.req.query('token') ?? null) : null);
+    const presented = bearerToken(c.req.header('Authorization'));
     if (!tokenMatches(presented, config.token)) {
       return c.json({ error: 'unauthorized' }, 401);
     }

@@ -2,50 +2,32 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 
 import type { ControlPlaneClient } from './client';
+import { followEventStream } from './followEventStream';
 
-/** `down` is a closed source the browser will not retry (e.g. the API refused the token). */
 export type StreamState = 'connecting' | 'live' | 'down' | 'unsupported';
-
-/** One refetch per burst: a stage transition appends several events within milliseconds. */
 const DEBOUNCE_MS = 250;
 
-/**
- * Follows `/api/stream` and refreshes what is on screen when the chain grows. The browser's
- * `EventSource` reconnects on its own and resends `Last-Event-ID`, so nothing is replayed or skipped
- * across a drop; this hook only reports the state so the operator can see when the view is stale.
- */
+/** Refresh on event bursts and reconnect with the last fully received sequence. */
 export function useEventStream(client: ControlPlaneClient): StreamState {
   const queryClient = useQueryClient();
-  const [state, setState] = useState<StreamState>(() =>
-    typeof EventSource === 'undefined' ? 'unsupported' : 'connecting',
-  );
-
+  const supported = typeof ReadableStream !== 'undefined' && typeof TextDecoder !== 'undefined';
+  const [state, setState] = useState<StreamState>(supported ? 'connecting' : 'unsupported');
   useEffect(() => {
-    if (typeof EventSource === 'undefined') {
-      return undefined;
-    }
-    const source = new EventSource(client.streamUrl());
+    if (!supported) return undefined;
+    const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const refresh = (): void => {
-      if (timer !== undefined) {
-        return;
-      }
+      if (timer !== undefined) return;
       timer = setTimeout(() => {
         timer = undefined;
         void queryClient.invalidateQueries();
       }, DEBOUNCE_MS);
     };
-    source.addEventListener('ready', () => setState('live'));
-    source.addEventListener('event', refresh);
-    source.onerror = () => setState(source.readyState === EventSource.CLOSED ? 'down' : 'connecting');
-    source.onopen = () => setState('live');
+    void followEventStream(client, { state: setState, refresh }, controller.signal);
     return () => {
-      if (timer !== undefined) {
-        clearTimeout(timer);
-      }
-      source.close();
+      controller.abort();
+      if (timer !== undefined) clearTimeout(timer);
     };
-  }, [client, queryClient]);
-
+  }, [client, queryClient, supported]);
   return state;
 }

@@ -65,8 +65,22 @@ describe('authentication', () => {
     }
   });
 
-  it('accepts a query token only on the stream', async () => {
+  it('refuses credentials in query strings, including on the stream', async () => {
     expect((await app.request(`/api/runs?token=${TOKEN}`)).status).toBe(401);
+    expect((await app.request(`/api/stream?token=${TOKEN}&since=invalid`)).status).toBe(401);
+  });
+
+  it('allows the stream resume header in an explicitly configured CORS preflight', async () => {
+    app = createApp(plane.deps(), {
+      token: TOKEN, operator: 'operator', operatorRoles: [], corsOrigin: 'https://operator.example', streamPollMs: 100,
+    });
+    const response = await app.request('/api/stream', {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://operator.example', 'Access-Control-Request-Method': 'GET',
+        'Access-Control-Request-Headers': 'authorization,last-event-id' },
+    });
+    expect(response.status).toBe(204);
+    expect(response.headers.get('access-control-allow-headers')?.toLowerCase()).toContain('last-event-id');
   });
 
   it('reports not-ready as 503 rather than ok', async () => {
@@ -988,7 +1002,7 @@ describe('stream', () => {
     await plane.append({ actor: 'system', type: 'a', payload: {} });
     await plane.append({ actor: 'system', type: 'b', payload: {} });
     const controller = new AbortController();
-    const response = await app.request(`/api/stream?token=${TOKEN}&since=1`, { signal: controller.signal });
+    const response = await app.request('/api/stream?since=1', { headers: auth, signal: controller.signal });
     expect(response.status).toBe(200);
     expect(response.headers.get('content-type')).toMatch(/text\/event-stream/);
 
@@ -1014,6 +1028,6 @@ describe('stream', () => {
   });
 
   it('refuses a malformed resume point', async () => {
-    expect((await app.request(`/api/stream?token=${TOKEN}&since=abc`)).status).toBe(400);
+    expect((await app.request('/api/stream?since=abc', { headers: auth })).status).toBe(400);
   });
 });

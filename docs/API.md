@@ -29,8 +29,9 @@ unless `API_HOST` says otherwise.
 ## Authentication and identity
 
 Every route except `GET /api/health` needs `Authorization: Bearer <API_TOKEN>`, compared in constant
-time. The stream alone also accepts `?token=`, because `EventSource` cannot set headers; that puts the
-token in a URL, which is acceptable only because this API is local and single-operator.
+time. Credentials in query strings are refused, including on the event stream. The control UI uses
+header-authenticated fetch streaming. Clients that previously used `/api/stream?token=...` must switch
+to the bearer header; native browser `EventSource` cannot supply that header directly.
 
 There is one principal, `API_OPERATOR` (default `operator`). The actor is **never** taken from a
 request body — `POST /api/runs` refuses a body that names one — so a caller cannot attribute work to
@@ -244,8 +245,10 @@ What these routes are, and what they are not:
 
 `GET /api/stream` tails `event_log` by sequence. It first sends `event: ready` with the starting
 sequence, then one `event: event` per row with `id: <seq>` and the event as JSON. A client resumes with
-`Last-Event-ID` (browsers send it automatically) or `?since=<seq>`, so a reconnect neither replays nor
-skips. A new client starts at the chain's tip, not at genesis. It polls every `API_STREAM_POLL_MS`.
+`Last-Event-ID` or `?since=<seq>`. The control UI sends the last complete frame's id when reconnecting;
+an incomplete frame does not advance the cursor. A new client starts at the chain's tip, not at genesis.
+It polls every `API_STREAM_POLL_MS`. The stream uses the same single-operator bearer credential as the
+other routes; this is not multi-user authentication or an XSS defense.
 
 ## Not yet served
 

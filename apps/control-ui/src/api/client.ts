@@ -59,8 +59,8 @@ export interface ControlPlaneClient {
   setKillSwitch(body: SetKillSwitchBody): Promise<KillSwitch>;
   alerts(filter?: { unacked?: boolean }): Promise<Alert[]>;
   ackAlert(seq: number): Promise<void>;
-  /** The URL an `EventSource` connects to; it carries the token because EventSource sends no headers. */
-  streamUrl(): string;
+  /** Open an authenticated event stream; the resume cursor is not a credential. */
+  openEventStream(signal: AbortSignal, lastEventId?: string): Promise<Response>;
 }
 
 export class HttpClient implements ControlPlaneClient {
@@ -129,8 +129,16 @@ export class HttpClient implements ControlPlaneClient {
     await this.request('POST', `/alerts/${seq}/ack`);
   }
 
-  streamUrl(): string {
-    return `${this.base}/stream?token=${encodeURIComponent(this.token)}`;
+  openEventStream(signal: AbortSignal, lastEventId?: string): Promise<Response> {
+    return fetch(`${this.base}/stream`, {
+      headers: {
+        Authorization: `Bearer ${this.token}`,
+        Accept: 'text/event-stream',
+        ...(lastEventId === undefined ? {} : { 'Last-Event-ID': lastEventId }),
+      },
+      cache: 'no-store',
+      signal,
+    });
   }
 
   private async get<S extends z.ZodType>(path: string, schema: S): Promise<z.infer<S>> {

@@ -26,3 +26,16 @@ describe('cancellation client', () => {
     });
   });
 });
+
+describe('stream authentication', () => {
+  it('sends the token in a header and the last sequence in a separate header', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const signal = new AbortController().signal;
+    await new HttpClient('fixture-token').openEventStream(signal, '42');
+    expect(fetchMock).toHaveBeenCalledWith('/api/stream', {
+      headers: { Authorization: 'Bearer fixture-token', Accept: 'text/event-stream', 'Last-Event-ID': '42' },
+      cache: 'no-store', signal,
+    });
+  });
+});
