@@ -227,6 +227,10 @@ export function NewRunPage(): ReactElement {
         ) : mode === 'research' ? (
           <>
             <label>
+              Product id (optional)
+              <input value={productId} onChange={(event) => setProductId(event.target.value)} />
+            </label>
+            <label>
               Goal
               <input
                 value={goal}

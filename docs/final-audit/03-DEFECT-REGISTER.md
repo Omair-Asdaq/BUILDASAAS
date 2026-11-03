@@ -852,3 +852,9 @@ The API still has a single configured bearer principal per instance, not per-use
 **Confirmed at `dd82dbb` with a simulated interleaving.** A fake store changed a run's project from owned to foreign after the API's ownership read and before the cancellation mutation. The API returned 202 and recorded the foreign run's cancellation intent. No ordinary application path that changes an existing run's project was demonstrated; this scenario represents a concurrent privileged database change or a custom store with mutable ownership.
 
 **Fix:** project-scoped cancellation passes the configured project set to the run store. PostgreSQL selects the row with the project predicate under `FOR UPDATE` before recording the intent and its audit event; an out-of-scope row appears missing. Fake race tests and a real PostgreSQL temporary-table test cover refusal, successful owned cancellation and one audit event. Other ownership races, separate-session concurrency, database privilege boundaries and the full worker path remain unverified. See `PROGRESS.md` and Git history.
+
+## FA-065 — MEDIUM: research form could not supply a required project
+
+**Confirmed at `8d6d9ed` in an isolated UI test.** The research form had no product ID field, although the request builder can include one and a configured project allowlist rejects submissions without it. A fake UI regression failed because the field was absent; no live API or research run was invoked.
+
+**Fix:** the research form now exposes the existing product ID input and sends it with the research request. The UI regression checks the submitted payload. End-to-end research execution, scoped UI refresh and worker policy enforcement were not tested by this fix. See `PROGRESS.md` and Git history.

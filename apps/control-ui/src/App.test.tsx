@@ -336,6 +336,19 @@ describe('control UI', () => {
     ]);
   });
 
+  it('submits research with its product id when project scope is required', async () => {
+    const fake = new FakeClient(TOKEN);
+    mount(fake, { path: '/runs/new' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Research' }));
+    fireEvent.change(screen.getByLabelText('Product id (optional)'), { target: { value: 'product-a' } });
+    fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'Find invoicing pains' } });
+    fireEvent.change(screen.getByLabelText('Market'), { target: { value: 'invoicing' } });
+    fireEvent.change(screen.getByLabelText('Sources (one per line)'), { target: { value: 'https://site.example/a' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Start run' }));
+    await waitFor(() => expect(fake.created).toHaveLength(1));
+    expect(fake.created[0]).toMatchObject({ kind: 'research', productId: 'product-a' });
+  });
+
   it('adds the specify stage only when a build specification is asked for', async () => {
     const fake = new FakeClient(TOKEN);
     mount(fake, { path: '/runs/new' });
