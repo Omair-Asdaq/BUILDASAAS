@@ -244,4 +244,21 @@ describeDb('operator recovery <-> postgres integration', () => {
     );
     expect(claim.rows[0]).toMatchObject({ owner_token: null, applied_at: null });
   });
+
+  it('pages stalled effects oldest first with a stable order', async () => {
+    const runId = `${TAG}-paged`;
+    for (const stageKey of ['a', 'b', 'c']) {
+      expect(await ledger.claim({ runId, stageKey, effectKey: 'write' }, 'write', 'owner-a')).toBe(
+        'claimed',
+      );
+    }
+
+    const first = await runs.listStalledEffects(2, runId, 0);
+    const second = await runs.listStalledEffects(2, runId, 2);
+    const beyond = await runs.listStalledEffects(2, runId, 99);
+
+    expect(first.map((effect) => effect.stageKey)).toEqual(['a', 'b']);
+    expect(second.map((effect) => effect.stageKey)).toEqual(['c']);
+    expect(beyond).toEqual([]);
+  });
 });

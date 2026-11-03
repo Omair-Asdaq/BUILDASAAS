@@ -1494,3 +1494,14 @@ Next: (1) capture verification completion and skipped suites; (2) reproduce and 
   none, embeddings remain outside every reservation, and the store is optional, so a custom gateway can
   ignore the port.
 - No commit, push, deployment, publication or paid model call was made.
+
+## 2026-11-01 — stalled-claim worklist paging
+
+- `PostgresRunStore.listStalledEffects(limit, runId?, offset?)` now pages the oldest-first worklist with a
+  stable `(claimed_at, run_id, stage_key, effect_key)` order and SQL `OFFSET`. `GET
+  /api/recovery/stalled` accepts a non-negative `offset` and returns `nextOffset` (`null` when the page is
+  short), so an operator can walk a backlog larger than the 1000-row cap without changing the default
+  limit. The `runId` filter and the read-only behavior are unchanged.
+- Tests: memory recovery integration **9 passed** (including three claims paged 2 + 1 and an
+  out-of-range page), API app **36 passed** (pages, `nextOffset`, invalid offset), typecheck for memory
+  and API exit 0 after rebuilding memory's `dist`. No deployment, publication or paid call was made.

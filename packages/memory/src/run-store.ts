@@ -502,8 +502,9 @@ export class PostgresRunStore {
    * worklist: each row is a claim whose effect may or may not have happened, so it is read and never
    * acted on automatically.
    */
-  async listStalledEffects(limit = 200, runId?: string): Promise<StalledEffect[]> {
+  async listStalledEffects(limit = 200, runId?: string, offset = 0): Promise<StalledEffect[]> {
     const bounded = Math.min(Math.max(1, Math.trunc(limit)), 1000);
+    const skip = Math.max(0, Math.trunc(offset));
     const rows = await this.pool.query<{
       run_id: string;
       stage_key: string;
@@ -515,8 +516,9 @@ export class PostgresRunStore {
       `SELECT run_id, stage_key, effect_key, detail, claimed_at, owner_token
          FROM stage_effect
         WHERE applied_at IS NULL AND ($2::text IS NULL OR run_id = $2)
-        ORDER BY claimed_at ASC LIMIT $1`,
-      [bounded, runId ?? null],
+        ORDER BY claimed_at ASC, run_id ASC, stage_key ASC, effect_key ASC
+        LIMIT $1 OFFSET $3`,
+      [bounded, runId ?? null, skip],
     );
     return rows.rows.map((row) => ({
       runId: row.run_id,

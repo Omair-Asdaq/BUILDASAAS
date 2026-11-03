@@ -308,9 +308,37 @@ describe('recovery desk', () => {
     expect(plane.eventRows).toHaveLength(before);
   });
 
+  it('pages the stalled-claim worklist and reports the next offset', async () => {
+    plane.stalledEffects.push(
+      stalled,
+      { ...stalled, effectKey: 'write:src/second.mjs' },
+      { ...stalled, effectKey: 'write:src/third.mjs' },
+    );
+
+    const first = (await (
+      await app.request('/api/recovery/stalled?limit=1&offset=0', { headers: auth })
+    ).json()) as { effects: { effectKey: string }[]; nextOffset: number | null };
+    expect(first.effects.map((effect) => effect.effectKey)).toEqual(['write:src/add.mjs']);
+    expect(first.nextOffset).toBe(1);
+
+    const second = (await (
+      await app.request('/api/recovery/stalled?limit=1&offset=1', { headers: auth })
+    ).json()) as { effects: { effectKey: string }[]; nextOffset: number | null };
+    expect(second.effects.map((effect) => effect.effectKey)).toEqual(['write:src/second.mjs']);
+    expect(second.nextOffset).toBe(2);
+
+    const last = (await (
+      await app.request('/api/recovery/stalled?limit=2&offset=2', { headers: auth })
+    ).json()) as { effects: { effectKey: string }[]; nextOffset: number | null };
+    expect(last.effects).toHaveLength(1);
+    expect(last.nextOffset).toBeNull();
+  });
+
   it('refuses a malformed worklist query', async () => {
     expect((await app.request('/api/recovery/stalled?limit=0', { headers: auth })).status).toBe(400);
     expect((await app.request('/api/recovery/stalled?olderThanMs=-5', { headers: auth })).status).toBe(400);
+    expect((await app.request('/api/recovery/stalled?offset=-1', { headers: auth })).status).toBe(400);
+    expect((await app.request('/api/recovery/stalled?offset=1.5', { headers: auth })).status).toBe(400);
   });
 
   it('refuses a hand-set verdict with no attestation that the work stopped', async () => {

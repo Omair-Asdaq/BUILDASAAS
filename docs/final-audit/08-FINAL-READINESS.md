@@ -68,8 +68,8 @@ The at-most-once contract is recorded; the remaining items are why the verdict i
    named evidence reference, cannot remove an applied row, and leaves a stale owner unable to complete
    or release the replacement. A run's verdict is still closed separately by
    `POST /api/runs/:id/resolution`, and no re-arm reopens it. What remains: an operator UI for the
-   route, project scoping and paging on `/api/recovery/stalled`, and the fact that neither attestation
-   is verifiable by the system (FA-048 residual).
+   route, project scoping on the worklist (offset paging is implemented), and the fact that neither
+   attestation is verifiable by the system (FA-048 residual).
 3. **Mixed old/new workers are refused, not made compatible.** The boot-time check depends on what the
    queue can report: a Redis without `CLIENT SETNAME` yields no worker count, and a dead worker's locked
    job makes the check refuse until the lock expires. The rollback half of this gap is closed at the

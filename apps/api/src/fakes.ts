@@ -429,11 +429,11 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink, 
         ack: (seq, actor, audit) => this.ack(seq, actor, audit),
       },
       recovery: {
-        listStalledEffects: (limit, runId) =>
+        listStalledEffects: (limit, runId, offset) =>
           Promise.resolve(
             this.stalledEffects
               .filter((effect) => runId === undefined || effect.runId === runId)
-              .slice(0, limit ?? 200),
+              .slice(offset ?? 0, (offset ?? 0) + (limit ?? 200)),
           ),
         resolveStalled: (runId, input, audit) => this.resolveStalled(runId, input, audit),
         escalateStalledClaim: (key, input, audit) => this.escalateStalledClaim(key, input, audit),

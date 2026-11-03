@@ -360,10 +360,23 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
     if (olderThanMs === null) {
       return c.json({ error: 'olderThanMs must be a non-negative integer' }, 400);
     }
+    const offsetRaw = c.req.query('offset');
+    const offset = offsetRaw === undefined ? 0 : Number(offsetRaw);
+    if (!Number.isInteger(offset) || offset < 0) {
+      return c.json({ error: 'offset must be a non-negative integer' }, 400);
+    }
     const runId = c.req.query('runId');
+    const effects = await deps.recovery.listStalledEffects(
+      limit,
+      runId === '' ? undefined : runId,
+      offset,
+    );
     return c.json({
       runs: await deps.runs.listUnfinished(olderThanMs),
-      effects: await deps.recovery.listStalledEffects(limit, runId === '' ? undefined : runId),
+      effects,
+      // A full page may be the last; the next request is still safe (an empty page) and keeps the
+      // operator's position explicit.
+      nextOffset: effects.length === limit ? offset + limit : null,
     });
   });
 
