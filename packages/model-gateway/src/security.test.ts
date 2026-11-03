@@ -71,6 +71,31 @@ describe('outbound request guard (SSRF defense)', () => {
     expect(isPrivateHost('fe90:0:0:0:0:0:0:1')).toBe(true);
   });
 
+  it('blocks non-global and translated private IP addresses in URLs', () => {
+    for (const host of [
+      '198.18.0.1', '198.19.255.255', '192.0.0.9', '192.0.2.1', '203.0.113.1',
+      '224.0.0.1', '255.255.255.255', '[64:ff9b::a00:1]', '[64:ff9b::7f00:1]',
+      '[2002:a00:1::1]', '[2002:c0a8:101::1]', '[64:ff9b:1::1]',
+      '[100::1]', '[100:0:0:1::1]', '[2001:db8::1]', '[2001:2::1]',
+      '[3fff::1]', '[5f00::1]', '[ff02::1]',
+    ]) {
+      expect(() => assertSafeOutboundUrl(`https://${host}/`), host).toThrow(/private or link-local/);
+    }
+    expect(isPrivateHost('64:ff9b::5db8:d822')).toBe(false);
+    expect(isPrivateHost('2002:5db8:d822::1')).toBe(false);
+    expect(isPrivateHost('93.184.216.34')).toBe(false);
+    expect(isPrivateHost('198.20.0.1')).toBe(false);
+    expect(isPrivateHost('2001:4860:4860::8888')).toBe(false);
+  });
+
+  it('rejects a DNS answer containing a translated private IP address', async () => {
+    const resolve = guardedLookup({}, (_host, _options, callback) => callback(null, [
+      { address: '64:ff9b::a00:1', family: 6 },
+    ]));
+    const result = await new Promise<Error | null>((done) => resolve('public.example', { all: true }, (error) => done(error)));
+    expect(result?.message).toMatch(/unsafe/);
+  });
+
   it('returns the checked DNS answers to the socket and restricts local-dev resolution', async () => {
     const publicLookup = guardedLookup({}, (_host, _options, callback) => callback(null, [
       { address: '93.184.216.34', family: 4 },

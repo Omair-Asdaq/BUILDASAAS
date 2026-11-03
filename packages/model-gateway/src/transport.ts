@@ -39,7 +39,7 @@ export interface OutboundGuard {
 
 const LOCALHOST = new Set(['localhost', '127.0.0.1', '::1']);
 
-/** IPv4 loopback, private and link-local ranges — including the cloud metadata address. */
+/** Conservative non-global IPv4 ranges, including cloud metadata and documentation ranges. */
 const IPV4_PRIVATE = [
   /^127\./,
   /^10\./,
@@ -48,13 +48,41 @@ const IPV4_PRIVATE = [
   /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./, // shared carrier-grade NAT
   /^0\./,
   /^172\.(1[6-9]|2\d|3[01])\./,
+  /^192\.0\.(0|2)\./, // all of 192.0.0.0/24, including its public anycast exceptions
+  /^192\.88\.99\./,
+  /^198\.(18|19)\./,
+  /^198\.51\.100\./,
+  /^203\.0\.113\./,
+  /^(22[4-9]|23\d|24\d|25[0-5])\./, // multicast and reserved
 ];
 
+/** Convert a validated, URL-normalized IPv6 address to its numeric representation. */
+function ipv6Number(host: string): bigint {
+  const [before = '', after = ''] = host.split('::');
+  const left = before === '' ? [] : before.split(':');
+  const right = after === '' ? [] : after.split(':');
+  const groups = host.includes('::')
+    ? [...left, ...Array<string>(8 - left.length - right.length).fill('0'), ...right]
+    : left;
+  return groups.reduce((value, group) => (value << 16n) | BigInt(`0x${group}`), 0n);
+}
+
+function withinIpv6(value: bigint, prefix: bigint, length: number): boolean {
+  const shift = BigInt(128 - length);
+  return value >> shift === prefix >> shift;
+}
+
+function privateEmbeddedIpv4(value: bigint): boolean {
+  const address = [24n, 16n, 8n, 0n].map((shift) => Number((value >> shift) & 255n)).join('.');
+  return IPV4_PRIVATE.some((pattern) => pattern.test(address));
+}
+
 /**
- * True for loopback, private, link-local and unspecified hosts, including the IPv6 forms the
+ * True for selected non-global hosts and translated private IPv4 destinations, including the IPv6 forms the
  * WHATWG URL parser actually emits. `new URL` normalises `[::ffff:127.0.0.1]` to `[::ffff:7f00:1]`
  * and `::` stays `::`, so bracket-stripped string matching alone misses the SSRF holes; IPv4-mapped
  * IPv6 (`::ffff:…`) is blocked wholesale because legitimate public hosts are not addressed that way.
+ * This conservative static list is not a complete egress firewall.
  */
 export function isPrivateHost(rawHostname: string): boolean {
   let host = rawHostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.$/, '');
@@ -74,10 +102,32 @@ export function isPrivateHost(rawHostname: string): boolean {
   if (host.startsWith('::ffff:')) {
     return true;
   }
-  if (/^f[cd][0-9a-f]{2}:/.test(host) || /^fe[89ab][0-9a-f]:/.test(host)) {
-    return true;
+  if (isIP(host) === 6) {
+    const address = ipv6Number(host);
+    const nonGlobal: [bigint, number][] = [
+      [0n, 96], // deprecated IPv4-compatible form and unspecified / loopback
+      [0x0064ff9b000100000000000000000000n, 48], // local-use translation
+      [0x01000000000000000000000000000000n, 63], // discard-only and dummy
+      [0x20010000000000000000000000000000n, 32], // Teredo
+      [0x20010002000000000000000000000000n, 48], // benchmarking
+      [0x20010db8000000000000000000000000n, 32], // documentation
+      [0x3fff0000000000000000000000000000n, 20], // documentation
+      [0x5f000000000000000000000000000000n, 16], // segment-routing SIDs
+      [0xfc000000000000000000000000000000n, 7], // unique local
+      [0xfe800000000000000000000000000000n, 10], // link local
+      [0xff000000000000000000000000000000n, 8], // multicast
+    ];
+    if (nonGlobal.some(([prefix, length]) => withinIpv6(address, prefix, length))) return true;
+    // These translation/tunnel forms carry an IPv4 destination. Apply the same IPv4 policy.
+    if (withinIpv6(address, 0x0064ff9b000000000000000000000000n, 96)) {
+      return privateEmbeddedIpv4(address);
+    }
+    if (withinIpv6(address, 0x20020000000000000000000000000000n, 16)) {
+      return privateEmbeddedIpv4(address >> 80n);
+    }
+    return false;
   }
-  return IPV4_PRIVATE.some((pattern) => pattern.test(host));
+  return isIP(host) === 4 && IPV4_PRIVATE.some((pattern) => pattern.test(host));
 }
 
 /** Reject an outbound URL that could be used to reach internal services or leak credentials. */

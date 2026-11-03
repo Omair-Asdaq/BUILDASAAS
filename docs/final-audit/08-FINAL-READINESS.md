@@ -1,6 +1,11 @@
 # Final readiness — verdict 2026-11-01
 
-## Update 2026-11-03
+## Updates 2026-11-03–04
+
+The outbound classifier now rejects private IPv4 destinations encoded in the well-known NAT64 and
+6to4 forms and several additional non-global ranges. Offline URL and fake-DNS regressions cover the
+change; no translated network was tested. It conservatively denies all of `192.0.0.0/24`, including
+its public anycast exceptions. It remains a static check, not an egress firewall. See FA-058.
 
 Migration `0026_model_reservation_precision` removes six-decimal rounding from durable reservation
 amounts and unknown-usage estimates. PostgreSQL fixture tests cover the new scale and preservation of
