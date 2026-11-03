@@ -251,7 +251,7 @@ may still be attached to the queue:
 
 ### model_unknown_usage
 
-Migration `0024_model_unknown_usage`. One row per **invoked provider attempt whose usage nobody
+Migrations `0024_model_unknown_usage` and `0026_model_reservation_precision`. One row per **invoked provider attempt whose usage nobody
 reported**, written through the gateway's optional `unknownUsageSink`; the Postgres implementation is
 `packages/memory/src/unknown-usage-store.ts`.
 
@@ -264,7 +264,7 @@ reported**, written through the gateway's optional `unknownUsageSink`; the Postg
 | tier | text | L/M/S, asserted in the schema |
 | reason | text | `usage-not-reported` / `attempt-failed` / `caller-aborted` / `stream-terminated`, asserted in the schema |
 | estimated_tokens | integer | the token reservation taken before the call — an estimate |
-| estimated_usd | numeric(12,6) nullable | the cost reservation; NULL when no per-route cost cap was configured |
+| estimated_usd | numeric nullable | the cost reservation; NULL when no per-route cost cap was configured |
 | latency_ms | integer | |
 | prompt_version | text | |
 | run_id | text | nullable: the run the caller attributed the call to |
@@ -279,7 +279,7 @@ There is no automatic retention: how long an unaccounted attempt is kept is an o
 
 ### model_reservation_hold
 
-Migration `0025_model_reservation_hold`. One row per **reservation hold taken before a provider
+Migrations `0025_model_reservation_hold` and `0026_model_reservation_precision`. One row per **reservation hold taken before a provider
 attempt**, written through the gateway's optional `reservations` store; the Postgres implementation is
 `packages/memory/src/reservation-store.ts`.
 
@@ -290,12 +290,12 @@ attempt**, written through the gateway's optional `reservations` store; the Post
 | provider | text | anthropic/openai/google/local, asserted in the schema |
 | model | text | |
 | estimated_tokens | integer | the token reservation taken before the call — an estimate |
-| estimated_usd | numeric(12,6) nullable | the cost reservation; NULL when no per-route cost cap was configured |
+| estimated_usd | numeric nullable | the cost reservation; NULL when no per-route cost cap was configured |
 | run_id | text | nullable: the run the caller attributed the call to |
 | stage | text | nullable |
 | status | text | `open` / `settled` / `released`, asserted in the schema |
 | actual_tokens | integer nullable | what the provider reported; NULL while the outcome is unknown |
-| actual_usd | numeric(12,6) nullable | the cost those tokens price at; NULL while the outcome is unknown |
+| actual_usd | numeric nullable | the cost those tokens price at; NULL while the outcome is unknown |
 | created_at | timestamptz | when the hold was opened |
 | settled_at | timestamptz nullable | the settle or release; NULL while the hold is open |
 
@@ -306,6 +306,10 @@ instead of restored headroom. A settled row records the reported usage; a releas
 because the attempt never reached the provider. A row leaves `open` at most once — the store's UPDATE
 is guarded by `status = 'open'`, and a settled row must carry its actuals (a schema constraint). There
 is no append-only trigger here for that reason, unlike `stage_effect_resolution`.
+
+Migration `0026` removes the six-decimal scale limit from these USD columns and the unknown-usage
+estimate. It preserves stored values but cannot recover digits that earlier writes already rounded.
+The DDL needs table locks; assess and schedule the migration for the target environment.
 
 It is a **reservation, not an invoice** (FA-024, readiness gap 7). Neither number is established
 against a provider's statement, a stale open row conservatively keeps its route's headroom reserved

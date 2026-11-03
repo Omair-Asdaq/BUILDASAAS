@@ -38,6 +38,18 @@ describeDb('model_reservation_hold <-> postgres integration', () => {
     await pool.end();
   });
 
+  it('preserves sub-micro-dollar reservations and settlements across database reads', async () => {
+    const store = new PostgresReservationStore(pool);
+    const { route, model } = routeFor('fractional-cent');
+    const { id } = await store.open({
+      route, provider: 'openai', model, estimatedTokens: 1, estimatedUsd: 0.0000004,
+    });
+    expect((await store.get(id))?.estimatedUsd).toBe(0.0000004);
+    expect((await store.listOpen()).find((hold) => hold.id === id)?.estimatedUsd).toBe(0.0000004);
+    await store.settle(id, { actualTokens: 1, actualUsd: 0.0000003 });
+    expect((await store.get(id))?.actualUsd).toBe(0.0000003);
+  });
+
   it('rolls back an operator settlement or release if its audit cannot be built', async () => {
     const store = new PostgresReservationStore(pool);
     for (const action of ['settle', 'release'] as const) {

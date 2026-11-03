@@ -31,6 +31,18 @@ describeDb('model_unknown_usage <-> postgres integration', () => {
     await pool.end();
   });
 
+  it('preserves a sub-micro-dollar unknown-usage estimate', async () => {
+    const store = new PostgresUnknownUsageStore(pool);
+    const runId = `${RUN_ID}-precision`;
+    const stored = await store.record({
+      provider: 'openai', model: 'fixture/precision', route: 'openai|fixture/precision',
+      tier: 'L', reason: 'attempt-failed', estimatedTokens: 1, estimatedUsd: 0.0000004,
+      latencyMs: 1, promptVersion: null, runId,
+    });
+    expect(stored.estimatedUsd).toBe(0.0000004);
+    expect((await store.list({ runId }))[0]?.estimatedUsd).toBe(0.0000004);
+  });
+
   it('stores an unknown attempt and reads it back with every field intact', async () => {
     const store = new PostgresUnknownUsageStore(pool);
     const at = new Date().toISOString();

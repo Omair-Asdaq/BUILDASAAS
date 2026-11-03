@@ -2,6 +2,11 @@
 
 ## Update 2026-11-03
 
+Migration `0026_model_reservation_precision` removes six-decimal rounding from durable reservation
+amounts and unknown-usage estimates. PostgreSQL fixture tests cover the new scale and preservation of
+older stored values; previously rounded digits cannot be recovered. This does not make the budget
+shared across workers or establish provider billing.
+
 The model gateway's default transport now checks DNS answers at socket connection and does not follow
 redirects; the previous guard checked only the initial URL. Loopback and injected-DNS tests cover these
 paths. The default research fetcher also checks the DNS answers used at connection; tests exercise a

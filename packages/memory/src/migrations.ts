@@ -926,4 +926,15 @@ CREATE INDEX IF NOT EXISTS model_reservation_hold_route
   ON model_reservation_hold (route, created_at);
 `,
   },
+  {
+    id: '0026_model_reservation_precision',
+    sql: `
+-- Do not round provider estimates or actuals to millionths of a dollar. Small holds rounded to
+-- zero would restore headroom after restart. Existing values remain as stored; lost digits cannot
+-- be recovered by this migration.
+ALTER TABLE model_reservation_hold ALTER COLUMN estimated_usd TYPE numeric;
+ALTER TABLE model_reservation_hold ALTER COLUMN actual_usd TYPE numeric;
+ALTER TABLE model_unknown_usage ALTER COLUMN estimated_usd TYPE numeric;
+`,
+  },
 ];
