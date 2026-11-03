@@ -32,7 +32,9 @@ export class TokenBudget implements BudgetCheck {
   private reserved = 0;
   private spent = 0;
 
-  constructor(private readonly limitTokens: number) {}
+  constructor(private readonly limitTokens: number) {
+    assertTokens(limitTokens, 'invalid token limit');
+  }
 
   reserve(estimatedTokens: number): void {
     assertTokens(estimatedTokens, 'invalid token estimate');
@@ -122,6 +124,9 @@ export class ProviderCostCaps implements ProviderCostBudget {
   }
 
   release(route: RouteKey, estimatedUsd: number): void {
+    if (!Number.isFinite(estimatedUsd) || estimatedUsd < 0) {
+      throw new BudgetExceededError(`invalid cost estimate: ${String(estimatedUsd)}`);
+    }
     const held = this.reserved.get(route) ?? 0;
     this.reserved.set(route, Math.max(0, held - estimatedUsd));
   }

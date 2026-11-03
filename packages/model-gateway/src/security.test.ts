@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
 import {
   TokenBudget,
+  ProviderCostCaps,
   assertSafeOutboundUrl,
   dispatcherTimeouts,
   estimateTokens,
@@ -223,6 +224,12 @@ describe('untrusted provider numbers', () => {
 });
 
 describe('token budget validation', () => {
+  it('rejects a non-finite or negative token ceiling', () => {
+    for (const limit of [Number.NaN, Number.POSITIVE_INFINITY, -1]) {
+      expect(() => new TokenBudget(limit)).toThrow(/invalid token limit/);
+    }
+  });
+
   it('rejects non-finite or negative reservations', () => {
     const budget = new TokenBudget(1000);
     expect(() => budget.reserve(Number.NaN)).toThrow(/invalid token estimate/);
@@ -247,5 +254,19 @@ describe('token budget validation', () => {
     expect(budget.spentTokens).toBe(50);
     budget.reserve(50);
     expect(budget.reservedTokens).toBe(50);
+  });
+});
+
+describe('route budget validation', () => {
+  it('does not let an invalid release corrupt the reserved amount and bypass the cap', () => {
+    const route = 'openai|fixture' as const;
+    const budget = new ProviderCostCaps({ [route]: 1 });
+    budget.reserve(route, 0.75);
+    for (const amount of [Number.NaN, Number.POSITIVE_INFINITY, -1]) {
+      expect(() => budget.release(route, amount)).toThrow(/invalid cost estimate/);
+    }
+    expect(() => budget.reserve(route, 0.5)).toThrow(/cost cap exceeded/);
+    budget.release(route, 0.75);
+    expect(() => budget.reserve(route, 1)).not.toThrow();
   });
 });
