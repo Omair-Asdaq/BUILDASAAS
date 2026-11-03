@@ -1529,3 +1529,14 @@ Next: (1) capture verification completion and skipped suites; (2) reproduce and 
   (claim owner reaches the body); typecheck for model-gateway and runtime exit 0. This is a
   per-integration fence for providers that support idempotency, **not** general external fencing and not
   exactly-once; the at-most-once contract and the Anthropic gap are unchanged.
+
+## 2026-11-01 — request-bound stage policy approvals
+
+- The one stage policy approval's operation line now carries a 16-hex fingerprint of the stage key,
+  action, resource and a canonicalised params object. `DurableApprovalHandoff.raise` only resumes a
+  pending row whose operation list matches exactly, so an approval raised for params A cannot be
+  resumed by a redelivery carrying params B; identical params still resume the same question. The
+  fingerprint is a non-secret hash, and the human still sees the named action/resource/stage.
+- Tests: runtime executor **56 passed** (operation line shape, different params → different question,
+  same params → same line; all existing internal-approval and approval tests updated). The full runtime
+  and worker suites are re-run in the final gate. No deployment, publication or paid call was made.

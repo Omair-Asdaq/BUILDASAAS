@@ -211,13 +211,39 @@ describe('run executor', () => {
       {
         stageId: 'scaffold',
         gateKey: 'policy',
-        operations: ['sandbox_exec on repo:x (stage scaffold)'],
+        operations: [
+          expect.stringMatching(/^sandbox_exec on repo:x \(stage scaffold; request [0-9a-f]{16}\)$/),
+        ],
         evidence: ["write action 'sandbox_exec' is at or above the approval threshold (write)"],
       },
     ]);
     expect(result.status).toBe('succeeded');
     expect(result.stages[0]?.decision.reason).toMatch(/a recorded approval covers it/);
     expect(sink.types()).toEqual(['run.started', 'stage.succeeded', 'run.finished']);
+  });
+
+  it('binds a stage policy approval to the request params that raised it', async () => {
+    const { raised, approvals } = inbox('approved');
+    const { executor: exec } = executor({
+      policy: new PolicyEngine({ allowedActions: ['sandbox_exec'], approvalThreshold: 'write' }),
+      handlers: { scaffold: handler('ok') },
+      approvals,
+    });
+    const run = (runId: string, file: string) =>
+      exec.execute({
+        runId,
+        actor: 'operator',
+        kind: 'build',
+        stages: [{ key: 'scaffold', action: 'sandbox_exec', resource: 'repo:x', params: { file } }],
+      });
+
+    await run('run-a', 'a.ts');
+    await run('run-b', 'b.ts');
+    await run('run-c', 'a.ts');
+
+    expect(raised).toHaveLength(3);
+    expect(raised[0]?.operations[0]).not.toBe(raised[1]?.operations[0]);
+    expect(raised[2]?.operations[0]).toBe(raised[0]?.operations[0]);
   });
 
   it('denies the stage when an operator denies it, and leaves it blocked when nobody decides', async () => {
@@ -1470,7 +1496,7 @@ describe('a stage approval covers the internal actions its handler declares', ()
     // internal actions, de-duplicated and in a fixed order so a redelivery asks the identical question.
     expect(raised).toHaveLength(1);
     expect(raised[0]?.operations).toEqual([
-      'write on workspace (stage code)',
+      expect.stringMatching(/^write on workspace \(stage code; request [0-9a-f]{16}\)$/),
       "internal action 'model_call' performed by stage 'code'",
       "internal action 'sandbox_exec' performed by stage 'code'",
     ]);
@@ -1614,7 +1640,9 @@ describe('a stage approval covers the internal actions its handler declares', ()
 
     // The approval is the stage's alone: the attempt carries no approved set, and the internal check is
     // an unanswered gate, so the stage fails — the behaviour FA-013 recorded before this change.
-    expect(raised[0]?.operations).toEqual(['write on workspace (stage code)']);
+    expect(raised[0]?.operations).toEqual([
+      expect.stringMatching(/^write on workspace \(stage code; request [0-9a-f]{16}\)$/),
+    ]);
     expect(seams.approved).toEqual([undefined]);
     expect(seams.decisions).toEqual([{ action: 'model_call', result: 'require_approval' }]);
     expect(result.status).toBe('failed');
@@ -1683,7 +1711,7 @@ describe('a stage boundary asks about the declared internal actions it is about 
         stageId: 'review',
         gateKey: 'policy',
         operations: [
-          'read on model:reviewer (stage review)',
+          expect.stringMatching(/^read on model:reviewer \(stage review; request [0-9a-f]{16}\)$/),
           "internal action 'model_call' performed by stage 'review'",
         ],
         evidence: [
@@ -1790,7 +1818,7 @@ describe('a stage boundary asks about the declared internal actions it is about 
     expect(asked).toEqual(['write', 'write']);
     expect(raised).toHaveLength(1);
     expect(raised[0]?.operations).toEqual([
-      'write on workspace (stage review)',
+      expect.stringMatching(/^write on workspace \(stage review; request [0-9a-f]{16}\)$/),
       "internal action 'model_call' performed by stage 'review'",
     ]);
     expect(seams.decisions).toEqual([{ action: 'model_call', result: 'allow' }]);

@@ -138,7 +138,10 @@ The at-most-once contract is recorded; the remaining items are why the verdict i
    stage is allowed and its handler declares actions, each declared action is authorized once before the
    effect claim and the body — a `deny` denies the stage there (no approval, no claim), a hold becomes that
    same single question, and `allow` changes nothing — so a `read` stage under a `write` threshold asks once
-   about the `model_call` it performs instead of being allowed outright and failing inside. With that, the
+   about the `model_call` it performs instead of being allowed outright and failing inside. **The policy
+   approval is request-bound**: its operation line carries a 16-hex fingerprint of the stage key, action,
+   resource and canonical params, so a pending approval raised for params A is not resumed for params B;
+   a redelivery with identical params still resumes the same row. With that, the
    built-in agent and research paths run end to end under a threshold **for their declared actions**. The
    remaining bounds are in FA-013 rather than implied away: coverage is by action, not per resource or per
    call; a custom policy that gates by the resource of the individual call is outside the probe and can still

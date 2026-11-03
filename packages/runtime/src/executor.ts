@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 import { checkAlerts, errorSpanRule } from '@buildasaas/observability';
 import type { Span, Tracer } from '@buildasaas/observability';
@@ -23,6 +23,41 @@ import type {
 
 /** The trace type `Tracer.startTrace` hands back, without widening it to `unknown`. */
 type RunTrace = ReturnType<Tracer['startTrace']>;
+
+/** Deterministic JSON for a stage request, so its approval line does not depend on key order. */
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map((entry) => canonicalJson(entry)).join(',')}]`;
+  }
+  if (value !== null && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+/**
+ * A short, non-secret fingerprint of everything the stage body will act on. It is part of the one
+ * policy approval's operation line, so a pending question raised for params A cannot be answered by a
+ * redelivery carrying params B: the wording differs, and `DurableApprovalHandoff.raise` only resumes a
+ * pending row whose operation list matches exactly.
+ */
+function stageRequestFingerprint(spec: StageSpec): string {
+  return createHash('sha256')
+    .update(
+      canonicalJson({
+        stage: spec.key,
+        action: spec.action,
+        resource: spec.resource,
+        params: spec.params ?? {},
+      }),
+    )
+    .digest('hex')
+    .slice(0, 16);
+}
 
 /** A stage param read as a non-empty trimmed string, or `undefined` — never coerced or guessed. */
 function readParam(params: Record<string, unknown> | undefined, name: string): string | undefined {
@@ -358,7 +393,7 @@ export class RunExecutor {
           stageId: spec.key,
           gateKey: 'policy',
           operations: [
-            `${spec.action} on ${spec.resource} (stage ${spec.key})`,
+            `${spec.action} on ${spec.resource} (stage ${spec.key}; request ${stageRequestFingerprint(spec)})`,
             ...internalActionOperations(spec.key, internalActions),
           ],
           evidence: [decision.reason],
