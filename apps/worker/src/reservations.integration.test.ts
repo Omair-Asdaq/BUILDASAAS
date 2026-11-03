@@ -107,8 +107,10 @@ describe.skipIf(!gate.enabled)('reservation hold recovery <-> postgres', () => {
 
     const recovered = await recoverOpenHolds(store, caps);
 
-    // Every open row in the database was read; the sum applied is the sum of their USD reservations.
-    const expectedUsd = openBefore.reduce((total, hold) => total + (hold.estimatedUsd ?? 0), 0);
+    // Every row was read, but only reservations for configured routes are reapplied.
+    const cappedRoutes = new Set([openRoute.route, settledRoute.route, releasedRoute.route, bigRoute.route]);
+    const expectedUsd = openBefore.reduce((total, hold) =>
+      total + (cappedRoutes.has(hold.route) ? hold.estimatedUsd ?? 0 : 0), 0);
     expect(recovered.holds).toBe(openBefore.length);
     expect(recovered.recoveredUsd).toBeCloseTo(expectedUsd, 6);
 
@@ -122,6 +124,22 @@ describe.skipIf(!gate.enabled)('reservation hold recovery <-> postgres', () => {
     expect(caps.remainingUsd(bigRoute.route)).toBe(0);
     // Nothing was recorded as spend: a hold is a reservation.
     expect(caps.spentUsd(openRoute.route)).toBe(0);
+  });
+
+  it('refuses a newly capped route with an unquantified open hold until it is resolved', async () => {
+    const target = path('new-cap-unknown');
+    const { id } = await store.open({
+      route: target.route, provider: 'openai', model: target.model,
+      estimatedTokens: 10, estimatedUsd: null, runId: RUN,
+    });
+    const caps = new ProviderCostCaps({ [target.route]: 1 });
+    await expect(recoverOpenHolds(store, caps)).rejects.toThrow(/unknown.*capped route/);
+    expect(caps.remainingUsd(target.route)).toBe(1);
+    // A human-facing resolution requires evidence; this direct store call is an isolated fixture only.
+    await store.settle(id, { actualTokens: 10, actualUsd: 0.1 });
+    await expect(recoverOpenHolds(store, caps)).resolves.toMatchObject({ recovered: 0 });
+    // Settled spend is not recovered by the existing process-local cap (FA-054).
+    expect(caps.spentUsd(target.route)).toBe(0);
   });
 
   it('stops reserving once the open hold is settled, and the next restart sees the full cap', async () => {

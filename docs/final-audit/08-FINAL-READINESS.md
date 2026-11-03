@@ -23,6 +23,9 @@ provider, and its per-token estimate includes the configured cached-input rate. 
 a hard spending limit: token estimates and configured prices may differ from provider billing,
 accounting is process-local across workers. Unpriced uncapped calls now report unknown cost and keep
 their durable hold open for operator reconciliation; see FA-053 and FA-060.
+If a route is later capped, worker recovery now refuses an open hold for that route without a USD
+estimate instead of treating it as zero. This does not recover settled spend or share a cap between
+workers; see FA-062 and FA-054.
 The UI labels unknown and partial costs explicitly and does not round tiny positive estimates to
 zero, but its events may omit failed attempts and failed event writes. See FA-061.
 

@@ -229,7 +229,7 @@ export async function bootstrapWorker(
       console.log(
         `worker: ${recovered.recovered} of ${recovered.holds} open provider-cost hold(s) re-applied — ` +
           `${recovered.recoveredUsd.toFixed(6)} USD still reserved` +
-          (recovered.skipped === 0 ? '' : `, ${recovered.skipped} with no cost cap`),
+          (recovered.skipped === 0 ? '' : `, ${recovered.skipped} on uncapped routes`),
       );
     }
     const agentPath = buildAgentPathWiring(

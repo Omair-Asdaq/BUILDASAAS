@@ -58,18 +58,36 @@ describe('recoverOpenHolds: a restart re-applies what the last process left rese
     expect(caps.spentUsd(ROUTE)).toBe(0);
   });
 
-  it('skips a hold that reserved no money, and leaves the other route alone', async () => {
+  it('skips a hold on an uncapped route, and recovers the capped route', async () => {
     const { store } = storeWith([
       hold({ id: 'no-cap', estimatedUsd: null }),
       hold({ id: 'other', route: OTHER_ROUTE, provider: 'anthropic', estimatedUsd: 0.5 }),
     ]);
-    const caps = new ProviderCostCaps({ [ROUTE]: 1, [OTHER_ROUTE]: 2 });
+    const caps = new ProviderCostCaps({ [OTHER_ROUTE]: 2 });
 
     const recovered = await recoverOpenHolds(store, caps);
 
     expect(recovered).toEqual({ holds: 2, recovered: 1, skipped: 1, recoveredUsd: 0.5 });
-    expect(caps.remainingUsd(ROUTE)).toBe(1);
+    expect(caps.remainingUsd(ROUTE)).toBeNull();
     expect(caps.remainingUsd(OTHER_ROUTE)).toBeCloseTo(1.5, 6);
+  });
+
+  it('refuses to boot with an unquantified open hold on a newly capped route', async () => {
+    const { store } = storeWith([
+      hold({ id: 'known', estimatedUsd: 0.2 }),
+      hold({ id: 'unknown', estimatedUsd: null }),
+    ]);
+    const caps = new ProviderCostCaps({ [ROUTE]: 1 });
+    await expect(recoverOpenHolds(store, caps)).rejects.toThrow(/unknown.*unknown.*cap/i);
+    expect(caps.remainingUsd(ROUTE)).toBe(1); // recovery fails before applying partial state
+  });
+
+  it('does not report an uncapped route as a recovered dollar reservation', async () => {
+    const { store } = storeWith([hold({ id: 'other', estimatedUsd: 0.25 })]);
+    const caps = new ProviderCostCaps({ [OTHER_ROUTE]: 2 });
+    await expect(recoverOpenHolds(store, caps)).resolves.toEqual({
+      holds: 1, recovered: 0, skipped: 1, recoveredUsd: 0,
+    });
   });
 
   it('leaves zero headroom rather than free headroom when a hold is larger than the cap', async () => {

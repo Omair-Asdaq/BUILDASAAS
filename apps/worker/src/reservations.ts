@@ -4,8 +4,8 @@ import type { ProviderCostCaps, ReservationStore } from '@buildasaas/model-gatew
  * What a boot recovery read and what it did with it.
  *
  * `holds` is how many rows the store reported open; `recovered` is how many of them carried a USD
- * reservation and were re-applied to the caps; `skipped` is the rest — holds opened with no configured
- * cost cap, which reserved no money and therefore have nothing to restore.
+ * reservation and were re-applied to configured route caps; `skipped` is the rest — holds whose
+ * routes are not capped in this process.
  */
 export interface OpenHoldRecovery {
   holds: number;
@@ -29,7 +29,8 @@ export interface OpenHoldRecovery {
  * reserved until a human resolves it, which is the conservative direction.
  *
  * A store that cannot be read throws: the boot fails rather than start consuming with headroom this
- * process cannot account for.
+ * process cannot account for. An open hold with no USD estimate on a newly capped route also refuses
+ * boot: there is no safe amount to recover, so an operator must investigate and resolve it first.
  */
 export async function recoverOpenHolds(
   reservations: ReservationStore,
@@ -41,11 +42,21 @@ export async function recoverOpenHolds(
     // no ceiling to re-apply them to.
     return { holds: holds.length, recovered: 0, skipped: holds.length, recoveredUsd: 0 };
   }
+  // Validate the entire snapshot before mutating any cap, so a refused boot leaves no partial recovery.
+  const unknown = holds.find((hold) =>
+    hold.estimatedUsd === null && providerCaps.remainingUsd(hold.route) !== null,
+  );
+  if (unknown !== undefined) {
+    throw new Error(
+      `worker: open hold '${unknown.id}' has an unknown USD amount for capped route '${unknown.route}'; ` +
+      'investigate and resolve the hold before enabling the cap',
+    );
+  }
   let recovered = 0;
   let skipped = 0;
   let recoveredUsd = 0;
   for (const hold of holds) {
-    if (hold.estimatedUsd === null) {
+    if (hold.estimatedUsd === null || providerCaps.remainingUsd(hold.route) === null) {
       skipped += 1;
       continue;
     }
