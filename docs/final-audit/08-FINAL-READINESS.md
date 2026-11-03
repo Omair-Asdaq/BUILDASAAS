@@ -35,7 +35,7 @@ deployment.
 | Claim | Evidence |
 |---|---|
 | The commit builds and typechecks | `turbo run build typecheck --force --concurrency=1` → **54/54 tasks, 0 cached**, exit 0 — in the working tree and again in a `git archive` copy of `8daf142` |
-| Every package's suite passes | 27/27 packages exit 0 — **1,573 passed / 26 skipped**, one package at a time, `NODE_ENV=test`, `--maxWorkers=1 --minWorkers=1`, isolated PostgreSQL/Redis. The 26 skips sit behind four gates; every gated suite was then run with its gate open and passed (workflow + Redis 22/22, sandbox 5, agent-path sandbox 3, deployment compose 3, acceptance image 8/8) |
+| Every package's suite passes | Final `pnpm verify` serial rerun at `6771de2` → **27/27 packages exit 0**, no gated suite skipped: runtime **261**, worker **287**, model-gateway **165**, memory **182**, API **41**, acceptance image **8/8**, deployment compose **3/3**. The earlier `8daf142` matrix (1,573 passed / 26 skipped) is historical |
 | Service-gated suites actually run | `node scripts/verify-db.mjs` → **27 gated suites / 7 packages, 24 RAN, 3 named GATED OFF**, exit 0; the 3 were run manually (`SANDBOX_DOCKER=1` ×2, `DEPLOYMENT_DOCKER=1`) → 5 + 1 marker skipped, 3, 3 |
 | The acceptance image scores against the real runner | `LIVE_ACCEPTANCE_DOCKER=1` benchmark suite → **8/8**, exit 0 |
 | The agent path's live wiring works without a provider | `corepack pnpm verify:live` → **9 checks**, exit 0, deterministic fake model, no network |
@@ -198,8 +198,9 @@ The at-most-once contract is recorded; the remaining items are why the verdict i
 8. **The single-command full-tree gate now passes on this host.** `pnpm verify` runs
    `scripts/verify-serial.mjs`: build, typecheck, lint, the docs and diff checks, then every workspace
    package's tests one after another with one Vitest worker and the PostgreSQL/Redis/Docker gates open.
-   It passed here — **27 packages**, build/typecheck/lint/docs/diff green, no gated suite skipped
-   (`evidence/verify-serial-2026-11-01/`). `turbo run test --force --concurrency=1` still OOMs on this
+   It passed here — **27 packages**, build/typecheck/lint/docs/diff green, no gated suite skipped; the
+   final rerun after ownership, durable holds and paging at `6771de2` is logged in
+   `evidence/verify-serial-2026-11-01/01-final-rerun.md`. `turbo run test --force --concurrency=1` still OOMs on this
    host; `pnpm test` remains the parallel path for hosts with headroom. The single-command gate no longer
    depends on memory for more than one worker.
 9. **Nothing is live.** No push, deployment to a real environment, publication or provider call was made.

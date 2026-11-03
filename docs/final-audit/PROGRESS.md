@@ -1505,3 +1505,13 @@ Next: (1) capture verification completion and skipped suites; (2) reproduce and 
 - Tests: memory recovery integration **9 passed** (including three claims paged 2 + 1 and an
   out-of-range page), API app **36 passed** (pages, `nextOffset`, invalid offset), typecheck for memory
   and API exit 0 after rebuilding memory's `dist`. No deployment, publication or paid call was made.
+
+## 2026-11-01 — final serial gate after ownership, durable holds and paging
+
+- `node scripts/verify-serial.mjs` (`pnpm verify`) passed at `6771de2`: **27 packages**, build/typecheck/
+  lint/docs/diff green, no gated suite skipped. Key counts: runtime **261**, worker **287**,
+  model-gateway **165**, memory **182**, API **41**, benchmark acceptance image **8/8**, deployment
+  compose **3/3**. Logs and counts: `evidence/verify-serial-2026-11-01/01-final-rerun.md` and
+  `verify-final-after-ownership-holds-paging.log`.
+- No deployment, publication, provider call or spend was made. The verdict remains **NOT READY** for
+  production for the externally blocked and design-scoped items in `08-FINAL-READINESS.md`.
