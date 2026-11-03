@@ -2,28 +2,32 @@
 
 ## Verdict: **NOT READY** for deployment
 
-Every claim below is tied to a command that was run on code commit `8daf142` plus the `0021` interlock
-committed alongside this document, or is named as a gap. The verdict is not a statement that the new
-code is wrong: the recovery path (FA-048), the mixed-version drain guard (FA-049), the FA-045
-concurrency fix and the `0021` rollback interlock are implemented and shown failing before their fix.
-It is a statement that the system does not yet meet the deployment bar — a live-model comparison, the
-cancellation row, policy binding/identity, durable gateway accounting and a fully green single-command gate
-remain outstanding. The at-most-once contract for external effects is recorded (item 1), not a defect.
+Every claim below is tied to a command run on the current `final-audit` tree (through `d4c7403` plus the
+serial-gate change committed with this document), and every remaining limitation is named as a gap. The
+verdict is not a statement that the code is wrong: the recovery path (FA-048), the mixed-version drain
+guard (FA-049), the FA-045 concurrency fix, the `0021` rollback interlock, cancellation and in-flight
+abort, mesh authority, claim re-arm, durable unknown-usage accounting, the policy-binding/registration
+work and the internal-approval boundary are implemented and shown failing before their fix.
+
+It is a statement that the system does not yet meet the deployment bar — an approved live-model
+comparison, a production deployment and soak, per-resource (per-call) internal approvals, authenticated
+project ownership, a fence stronger than the epoch attestation, a durable *hold* for gateway
+reservations, a custom mesh port that implements `requiredAuthorization`, and operator UI/paging for the
+recovery and cancellation paths remain outstanding. The at-most-once contract for external effects is
+recorded (item 1), not a defect.
 
 The FA-049 rollback residual is closed at the database by migration `0021_stage_effect_epoch_guard`
-(gap 3, `evidence/rollback-interlock-2026-11-01/`); the gate and matrix measurements were taken on
-`8daf142`, and the affected suites were re-run on the interlock. The policy-binding pass (gap 6) is
-**uncommitted work on top of `2990e7c`**: its commands, counts and the inventory it is based on are in
-`evidence/policy-binding-2026-11-01/`, and no commit, push, deployment or publication was made.
+(gap 3, `evidence/rollback-interlock-2026-11-01/`). The policy-binding, recovery, cancellation, mesh,
+re-arm and accounting passes are committed in the `final-audit` history; their commands, counts and
+inventories are in the matching evidence directories.
 
-The deployment/rollback rehearsal behind gap 9 is **uncommitted work on top of `b1e7ab0`**: deploy,
-verify, rollback and three non-success directions were executed against the real `docker compose`
-provider with real Docker, the real Postgres store and the real event chain —
+The deployment/rollback rehearsal behind gap 9 was executed against the real `docker compose` provider
+with real Docker, the real Postgres store and the real event chain —
 `evidence/deployment-rehearsal-2026-11-01/` (55 assertions, 0 failed). It is a **local compose
-rehearsal**: no production, no provider, no registry and no traffic switch. No commit, push, deployment
-to a real environment or publication was made.
+rehearsal**: no production, no provider, no registry and no traffic switch.
 
-Nothing was pushed, deployed or published. No model provider was called and nothing was spent.
+No deployment, publication or paid provider call was made. The branch push is source control, not a
+deployment.
 
 ## What is proven, and by what
 
@@ -166,11 +170,13 @@ The at-most-once contract is recorded; the remaining items are why the verdict i
    automatic retention, no reconciliation against a provider statement, and a path that does not name its run
    leaves `run_id` NULL. Recovery of an unfinished pass intent is manual. The preflight ceiling is an
    estimate, not a provider-billing limit.
-8. **The single-command full-tree gate cannot run on this host.** 7.7 GB RAM with ~0.6 GB free: a
-   `turbo run test --force --concurrency=1` OOMs a Vitest worker after the benchmark. The matrix above is
-   per package plus the benchmark package, and it was run that way deliberately. One Docker-gated suite
-   also timed out once under that pressure (`sandbox timed out and Docker cleanup did not finish`) and
-   passed on retry after a stray compose container was removed — recorded as host load, not repaired code.
+8. **The single-command full-tree gate now passes on this host.** `pnpm verify` runs
+   `scripts/verify-serial.mjs`: build, typecheck, lint, the docs and diff checks, then every workspace
+   package's tests one after another with one Vitest worker and the PostgreSQL/Redis/Docker gates open.
+   It passed here — **27 packages**, build/typecheck/lint/docs/diff green, no gated suite skipped
+   (`evidence/verify-serial-2026-11-01/`). `turbo run test --force --concurrency=1` still OOMs on this
+   host; `pnpm test` remains the parallel path for hosts with headroom. The single-command gate no longer
+   depends on memory for more than one worker.
 9. **Nothing is live.** No push, deployment to a real environment, publication or provider call was made.
    A deployment and rollback **have** been rehearsed against the local `docker compose` provider with real
    Docker, the real Postgres store and the real event chain (`evidence/deployment-rehearsal-2026-11-01/`):
@@ -201,7 +207,6 @@ per-operation inbox with a console vocabulary and a lease — since the boundary
 not every resource it may touch (FA-013), a durable *hold* for the
 gateway reservations that are still process-local (the unknown attempts themselves are now recorded —
 FA-024), a fence strictly stronger than the epoch attestation (an old build cannot bypass that one; a
-deliberate writer still can), an approved live A/B/C comparison, a gate that runs in one command on a
-host with enough memory, and a **production** deployment path: the local compose rehearsal is done, but
+deliberate writer still can), an approved live A/B/C comparison, and a **production** deployment path: the local compose rehearsal is done, but
 a soak, a rollout against a real queue and a deployment to a provider or registry are not, and the
 rollback it rehearsed is a redeploy rather than a traffic switch.

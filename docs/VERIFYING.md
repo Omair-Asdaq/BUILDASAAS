@@ -16,12 +16,18 @@ rather than by memory:
 |---|---|---|---|
 | 0 | `pnpm --filter <pkg> typecheck && pnpm --filter <pkg> test` | the package compiles and its unit tests pass | nothing |
 | 1 | `pnpm test:pkg <pkg>` | the same, with dependencies freshly built (M17) | nothing |
-| 2 | `pnpm verify` | build + typecheck + lint + **all** offline tests + the docs claims | nothing |
-| 3 | service-backed (below) | the DB-gated and Redis-gated suites **actually ran** | Docker (or a reachable Postgres/Redis) |
+| 2 | `pnpm verify` (serial) | build + typecheck + lint + docs/diff + **every package's tests**, one worker at a time, with the service/Docker gates open | Docker and the isolated PostgreSQL/Redis |
+| 3 | service-backed (below) | the DB-gated and Redis-gated suites **actually ran**, and any skip is named | Docker (or a reachable Postgres/Redis) |
 | 4 | live model smoke | the real provider path works end to end | the key in `.env` + network |
 | 5 | CI | the same on a clean machine | a push |
 
 Cheapest first. Stop at the tier the change needs — but never claim tier 3 from a tier-2 run.
+
+`pnpm verify` is `scripts/verify-serial.mjs`: it runs the packages one after another with one Vitest
+worker (and `NODE_OPTIONS=--max-old-space-size=768` only for tests), so the full matrix fits a host where
+parallel `turbo run test` OOMs. It opens `BUILDASAAS_INTEGRATION_TESTS`, `REDIS_INTEGRATION`,
+`SANDBOX_DOCKER`, `DEPLOYMENT_DOCKER` and `LIVE_ACCEPTANCE_DOCKER`; a missing service fails the gate
+rather than being reported as a pass. `pnpm test` is still the faster parallel path when memory allows.
 
 ## The docs gate (`pnpm verify:docs`)
 

@@ -1408,3 +1408,19 @@ Next: (1) capture verification completion and skipped suites; (2) reproduce and 
   call; custom handlers, `WORKER_HANDLERS` modules and mesh dispatch declare nothing and cover nothing;
   the set is not a lease and does not survive the stage.
 - No commit, push, deployment, publication or paid model call was made.
+
+## 2026-11-01 — one-command full-tree gate (serial)
+
+- `pnpm verify` is now `scripts/verify-serial.mjs`: build, typecheck, lint, `verify:docs` and
+  `git diff --check`, then every workspace package's tests one after another with one Vitest worker.
+  The 768 MB heap cap is scoped to the test children only; ESLint and the compiler keep their default
+  heap, which is what made the first attempts fail.
+- It passed on this host: **27 packages**, build/typecheck/lint/docs/diff green, with
+  `BUILDASAAS_INTEGRATION_TESTS`, `REDIS_INTEGRATION`, `SANDBOX_DOCKER`, `DEPLOYMENT_DOCKER` and
+  `LIVE_ACCEPTANCE_DOCKER` open. No gated suite was skipped. `packages/runtime` **260**, `apps/worker`
+  **272**, the benchmark acceptance-image **8/8**, and the Docker-gated sandbox/deployment legs ran
+  inline. Log: `evidence/verify-serial-2026-11-01/verify-serial.log`.
+- `turbo run test --force --concurrency=1` still OOMs on this host; `pnpm test` remains the faster
+  parallel path where memory allows. `pnpm verify` no longer depends on more than one worker's memory.
+- No deployment, publication or paid model call was made. The branch push is source control, not a
+  deployment.
