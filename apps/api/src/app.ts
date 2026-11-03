@@ -554,6 +554,7 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
       runId,
       { actor: config.operator, ...(body.value.reason === undefined ? {} : { reason: body.value.reason }) },
       (intent) => ({ actor: config.operator, type: 'run.cancel_requested', payload: intent }),
+      projectScope ? allowedProjects : undefined,
     );
     if (result.outcome === 'missing') {
       return c.json({ error: 'run not found' }, 404);

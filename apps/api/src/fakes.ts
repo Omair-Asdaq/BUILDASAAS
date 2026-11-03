@@ -388,12 +388,13 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink, 
     runId: string,
     input: RequestCancelInput,
     audit?: (intent: CancelIntent) => AuditEntry,
+    projectIds?: readonly string[],
   ): Promise<CancelRequestResult> {
     if (input.actor.trim() === '') {
       throw new Error('cancel: an actor is required');
     }
     const record = this.runRecords.get(runId);
-    if (record === undefined) {
+    if (record === undefined || (projectIds !== undefined && (record.productId === null || !projectIds.includes(record.productId)))) {
       return { outcome: 'missing' };
     }
     if (record.status !== 'pending' && record.status !== 'running') {
@@ -528,7 +529,7 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink, 
           this.resolveStalledClaim(key, input, actor, audit),
       },
       cancel: {
-        requestCancel: (runId, input, audit) => this.requestCancel(runId, input, audit),
+        requestCancel: (runId, input, audit, projectIds) => this.requestCancel(runId, input, audit, projectIds),
       },
       reservations: {
         list: (filter) => this.listReservations(filter),

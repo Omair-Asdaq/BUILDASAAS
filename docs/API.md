@@ -58,8 +58,9 @@ For a **limited project-scoped API instance**, set `API_ACCESS_SCOPE=project` an
 submission for listed projects, a run list filtered in PostgreSQL before pagination, owned run details,
 owned run events and approvals, owned-run cancellation, and an owned-approval inbox and decision path.
 The approval inbox filters before its SQL limit, and the decision transaction checks the stored run's
-project again while taking a row lock; configured role checks still apply. Foreign, missing and legacy
-unscoped runs and approvals return `404`. Global streaming, governance, kill switches, alerts, recovery,
+project again while taking a row lock; configured role checks still apply. Cancellation also checks
+the project in its row-locking transaction. Foreign, missing and legacy unscoped runs and approvals
+return `404`. Global streaming, governance, kill switches, alerts, recovery,
 reservations and all unlisted routes return `403`; the full control UI therefore does not work in this
 mode. New routes are denied until explicitly scoped. `GET /api/health` remains unauthenticated.
 

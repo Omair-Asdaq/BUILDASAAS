@@ -75,7 +75,7 @@ export async function bootstrapApi(env: NodeJS.ProcessEnv = process.env): Promis
         // A cancellation is the run record's own intent, written with its audit event in one
         // transaction. Nothing here touches a claim or a stage that is already running.
         cancel: {
-          requestCancel: (runId, input, audit) => runs.requestCancel(runId, input, audit),
+          requestCancel: (runId, input, audit, projectIds) => runs.requestCancel(runId, input, audit, projectIds),
         },
         // The durable reservation holds the worker's gateways write before a provider attempt: an
         // operator lists them and closes one with their own evidence (readiness gap 7 residual,

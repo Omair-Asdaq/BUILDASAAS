@@ -127,4 +127,25 @@ describe('explicit project-scoped API', () => {
     expect(plane.getApproval('moving-approval')?.decidedAt).toBeNull();
     expect(plane.eventRows).toHaveLength(0);
   });
+
+  it('does not cancel a run that becomes foreign after the API read', async () => {
+    const plane = new InMemoryControlPlane();
+    await plane.startRun({ runId: 'moving', actor: 'fixture', kind: 'build', productId: 'owned', stages: [] });
+    const deps = plane.deps();
+    const cancel = deps.cancel.requestCancel.bind(deps.cancel);
+    deps.cancel.requestCancel = (runId, input, audit, projectIds) => {
+      const run = plane.runRecords.get(runId);
+      if (run === undefined) throw new Error('fixture run missing');
+      plane.runRecords.set(runId, { ...run, productId: 'foreign' });
+      return cancel(runId, input, audit, projectIds);
+    };
+    const app = createApp(deps, {
+      token, operator: 'scoped', operatorRoles: [], projectIds: ['owned'], accessScope: 'project',
+      corsOrigin: null, streamPollMs: 100,
+    });
+    const response = await app.request('/api/runs/moving/cancel', { method: 'POST', headers: auth });
+    expect(response.status).toBe(404);
+    expect(plane.cancelIntents.has('moving')).toBe(false);
+    expect(plane.eventRows).toHaveLength(0);
+  });
 });

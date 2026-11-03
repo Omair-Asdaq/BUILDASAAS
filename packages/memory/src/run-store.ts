@@ -292,6 +292,7 @@ export class PostgresRunStore {
     runId: string,
     input: RequestCancelInput,
     audit?: (intent: CancelIntent) => AppendEventInput,
+    projectIds?: readonly string[],
   ): Promise<CancelRequestResult> {
     if (typeof input.actor !== 'string' || input.actor.trim() === '') {
       throw new Error('cancel: an actor is required');
@@ -308,8 +309,8 @@ export class PostgresRunStore {
         cancel_reason: string | null;
       }>(
         `SELECT status, cancel_requested_at, cancel_requested_by, cancel_reason FROM run
-          WHERE id = $1 FOR UPDATE`,
-        [runId],
+          WHERE id = $1 AND ($2::text[] IS NULL OR product_id = ANY($2::text[])) FOR UPDATE`,
+        [runId, projectIds ?? null],
       );
       const recorded = current.rows[0];
       if (recorded === undefined) {

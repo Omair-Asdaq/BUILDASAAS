@@ -160,6 +160,7 @@ export interface CancelDesk {
     runId: string,
     input: RequestCancelInput,
     audit: (intent: CancelIntent) => AuditEntry,
+    projectIds?: readonly string[],
   ): Promise<CancelRequestResult>;
 }
 

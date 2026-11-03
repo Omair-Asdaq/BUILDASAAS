@@ -19,7 +19,7 @@ describeDb('project-scoped API with PostgreSQL run reader', () => {
     await client.query(`CREATE TEMP TABLE run (
       id text PRIMARY KEY, kind text NOT NULL, actor text NOT NULL, product_id text, status text NOT NULL,
       attempt int, reason text, requested_at timestamptz NOT NULL, started_at timestamptz,
-      finished_at timestamptz, cancel_requested_at timestamptz
+      finished_at timestamptz, cancel_requested_at timestamptz, cancel_requested_by text, cancel_reason text
     )`);
     await client.query(`INSERT INTO run (id, kind, actor, product_id, status, requested_at) VALUES
       ('owned-old', 'build', 'fixture', 'owned', 'pending', '2026-01-01T00:00:00Z'),
@@ -95,6 +95,22 @@ describeDb('project-scoped API with PostgreSQL run reader', () => {
     expect((await approvals.get('owned-approval'))?.outcome).toBe('approved');
     const audit = await client.query<{ type: string }>('SELECT type FROM event_log');
     expect(audit.rows.map((row) => row.type)).toEqual(['approval.decided']);
+  });
+
+  it('enforces project scope under the row lock when recording cancellation', async () => {
+    const adapter = {
+      query: client.query.bind(client),
+      connect: () => Promise.resolve({ query: client.query.bind(client), release: () => {} }),
+    } as unknown as ConstructorParameters<typeof PostgresRunStore>[0];
+    const runs = new PostgresRunStore(adapter);
+    const audit = (intent: { runId: string }) => ({ actor: 'fixture', type: 'run.cancel_requested', payload: intent });
+    expect(await runs.requestCancel('foreign', { actor: 'fixture' }, audit, ['owned'])).toEqual({ outcome: 'missing' });
+    expect((await runs.get('foreign'))?.cancelRequestedAt).toBeNull();
+    const requested = await runs.requestCancel('owned-old', { actor: 'fixture' }, audit, ['owned']);
+    expect(requested.outcome).toBe('requested');
+    expect((await runs.get('owned-old'))?.cancelRequestedAt).not.toBeNull();
+    const events = await client.query<{ type: string }>("SELECT type FROM event_log WHERE type = 'run.cancel_requested'");
+    expect(events.rows).toHaveLength(1);
   });
 
   it('migrates old approval latencies and records waits longer than 25 days', async () => {
