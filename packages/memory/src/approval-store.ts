@@ -56,32 +56,71 @@ function toRecord(row: ApprovalRow): ApprovalRecord {
 const COLUMNS =
   'id, run_id, stage_id, gate_key, operations, required_roles, raised_at, decided_at, outcome, actor, role, rationale, latency_ms';
 
+const INSERT_APPROVAL = `INSERT INTO approval (${COLUMNS})
+  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+  ON CONFLICT (id) DO NOTHING RETURNING ${COLUMNS}`;
+
+function approvalValues(record: ApprovalRecord): unknown[] {
+  return [
+    record.id, record.runId, record.stageId, record.gateKey, JSON.stringify(record.operations),
+    record.requiredRoles, new Date(record.raisedAt).toISOString(),
+    record.decidedAt === null ? null : new Date(record.decidedAt).toISOString(),
+    record.outcome, record.actor, record.role, record.rationale, record.latencyMs,
+  ];
+}
+
 export class PostgresApprovalStore {
   constructor(private readonly pool: Pool) {}
 
   /** Create one record. Existing approvals are never reopened or rewritten through this method. */
   async record(record: ApprovalRecord): Promise<void> {
-    const result = await this.pool.query(
-      `INSERT INTO approval (${COLUMNS})
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-       ON CONFLICT (id) DO NOTHING`,
-      [
-        record.id,
-        record.runId,
-        record.stageId,
-        record.gateKey,
-        JSON.stringify(record.operations),
-        record.requiredRoles,
-        new Date(record.raisedAt).toISOString(),
-        record.decidedAt === null ? null : new Date(record.decidedAt).toISOString(),
-        record.outcome,
-        record.actor,
-        record.role,
-        record.rationale,
-        record.latencyMs,
-      ],
-    );
+    const result = await this.pool.query(INSERT_APPROVAL, approvalValues(record));
     if (result.rowCount !== 1) throw new Error(`approval '${record.id}' already exists`);
+  }
+
+  /** Atomically reuse or create the same pending approval across cooperating workers. */
+  async getOrCreatePending(proposal: ApprovalRecord): Promise<{ record: ApprovalRecord; created: boolean }> {
+    if (proposal.decidedAt !== null || proposal.outcome !== null || proposal.operations.length === 0) {
+      throw new Error('approval proposal must be pending and name at least one operation');
+    }
+    const identity = JSON.stringify([
+      proposal.runId, proposal.stageId, proposal.gateKey, proposal.operations,
+    ]);
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      // Transaction-scoped lock serializes this exact question across cooperating processes.
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [identity]);
+      const found = await client.query<ApprovalRow>(
+        `SELECT ${COLUMNS} FROM approval
+          WHERE run_id = $1 AND stage_id = $2 AND gate_key = $3 AND operations = $4::jsonb
+            AND decided_at IS NULL
+          ORDER BY raised_at ASC, id ASC LIMIT 1`,
+        [proposal.runId, proposal.stageId, proposal.gateKey, JSON.stringify(proposal.operations)],
+      );
+      const existing = found.rows[0];
+      if (existing !== undefined) {
+        const record = toRecord(existing);
+        // A decision needs any one listed role; an empty list permits every actor.
+        if (proposal.requiredRoles.length > 0 && (record.requiredRoles.length === 0 ||
+            !record.requiredRoles.every((role) => proposal.requiredRoles.includes(role)))) {
+          throw new Error('existing pending approval has weaker role requirements');
+        }
+        await client.query('COMMIT');
+        return { record, created: false };
+      }
+      const inserted = await client.query<ApprovalRow>(INSERT_APPROVAL, approvalValues(proposal));
+      const row = inserted.rows[0];
+      if (row === undefined) throw new Error(`approval '${proposal.id}' already exists`);
+      const record = toRecord(row);
+      await client.query('COMMIT');
+      return { record, created: true };
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   async listByRun(runId: string): Promise<ApprovalRecord[]> {

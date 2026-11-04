@@ -290,6 +290,11 @@ string. The DDL takes a table lock. Before rollback, check whether stored values
 they cannot be safely narrowed to integer without an explicit data-handling plan. The full migration chain
 and mixed-version rollout have not been rehearsed for this change.
 
+The pending-approval creation fix also requires a coordinated worker rollout: drain all older worker
+processes before starting the new version. Older and custom writers that do not take the advisory lock
+can still create duplicate pending approvals. Existing duplicates are not automatically reconciled.
+The approval row and its raised event are separate writes; see FA-068 for the remaining limitations.
+
 ## 9. Tests
 
 ```bash

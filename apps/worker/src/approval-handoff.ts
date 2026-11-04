@@ -9,9 +9,8 @@ export const APPROVAL_POLL_MS = 2_000;
 
 /** The slice of `PostgresApprovalStore` the handoff writes and reads. */
 export interface ApprovalRecords {
-  record(record: ApprovalRecord): Promise<void>;
+  getOrCreatePending(record: ApprovalRecord): Promise<{ record: ApprovalRecord; created: boolean }>;
   get(id: string): Promise<ApprovalRecord | null>;
-  listByRun(runId: string): Promise<ApprovalRecord[]>;
   decide(
     id: string,
     input: {
@@ -94,15 +93,7 @@ export class DurableApprovalHandoff {
     const timeoutMs = input.timeoutMs ?? this.timeoutMs;
     // A redelivered job (a crash, a lost lock, a shutdown) asks the same question again: it resumes
     // the pending row already in the inbox instead of adding a duplicate that nothing would close.
-    const existing = (await this.options.records.listByRun(input.runId)).find(
-      (record) =>
-        record.decidedAt === null &&
-        record.stageId === input.stageId &&
-        record.gateKey === input.gateKey &&
-        record.operations.length === input.operations.length &&
-        record.operations.every((operation, index) => operation === input.operations[index]),
-    );
-    const pending: ApprovalRecord = existing ?? {
+    const proposal: ApprovalRecord = {
       id: randomUUID(),
       runId: input.runId,
       stageId: input.stageId,
@@ -117,8 +108,8 @@ export class DurableApprovalHandoff {
       rationale: null,
       latencyMs: null,
     };
-    if (existing === undefined) {
-      await this.options.records.record(pending);
+    const { record: pending, created } = await this.options.records.getOrCreatePending(proposal);
+    if (created) {
       await this.options.announce?.append({
         actor: 'system:approvals',
         type: 'approval.raised',

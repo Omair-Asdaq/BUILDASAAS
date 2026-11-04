@@ -16,7 +16,9 @@ Migration `0027_approval_latency_bigint` addresses overflow when an approval wai
 24.8 days. Its SQL and API handling passed isolated temporary-table tests, but the full migration chain
 and mixed-version rollout have not been tested; older readers require coordinated replacement. See FA-063.
 The approval store now refuses duplicate creation IDs instead of allowing a stale record to overwrite a
-decision. Direct privileged writes and concurrent distinct approvals remain outside this safeguard; see FA-067.
+decision. Cooperating current workers serialize creation of the same pending question; a PostgreSQL test
+exercised two concurrently waiting connections. Older or custom writers can bypass this lock, and shared
+approval shutdown and non-atomic announcement remain limitations. See FA-067 and FA-068.
 
 The model gateway's default transport now checks DNS answers at socket connection and does not follow
 redirects; the previous guard checked only the initial URL. Loopback and injected-DNS tests cover these

@@ -14,6 +14,22 @@ class MemoryRecords implements ApprovalRecords {
     return Promise.resolve();
   }
 
+  getOrCreatePending(record: ApprovalRecord): Promise<{ record: ApprovalRecord; created: boolean }> {
+    const existing = [...this.rows.values()].find((row) =>
+      row.decidedAt === null && row.runId === record.runId && row.stageId === record.stageId &&
+      row.gateKey === record.gateKey && JSON.stringify(row.operations) === JSON.stringify(record.operations),
+    );
+    if (existing !== undefined) {
+      if (record.requiredRoles.length > 0 && (existing.requiredRoles.length === 0 ||
+          !existing.requiredRoles.every((role) => record.requiredRoles.includes(role)))) {
+        return Promise.reject(new Error('existing pending approval has weaker role requirements'));
+      }
+      return Promise.resolve({ record: existing, created: false });
+    }
+    this.rows.set(record.id, record);
+    return Promise.resolve({ record, created: true });
+  }
+
   get(id: string): Promise<ApprovalRecord | null> {
     return Promise.resolve(this.rows.get(id) ?? null);
   }
@@ -168,6 +184,25 @@ describe('DurableApprovalHandoff', () => {
     expect(raised.record.id).toBe('left-behind');
     expect(raised.record.outcome).toBe('approved');
     expect(records.rows.size).toBe(1);
+  });
+
+  it('shares one pending approval when identical attempts arrive concurrently', async () => {
+    const records = new MemoryRecords();
+    const announced: string[] = [];
+    const handoff = new DurableApprovalHandoff({
+      records,
+      announce: { append: (event) => { announced.push(event.type); return Promise.resolve(); } },
+      sleep: async () => {
+        for (const row of records.rows.values()) {
+          await records.decide(row.id, { outcome: 'approved', actor: 'ops', role: null, rationale: 'ok' });
+        }
+      },
+    });
+    const request = { runId: 'r', stageId: 's', gateKey: 'policy', operations: ['write fixture'] };
+    const [first, second] = await Promise.all([handoff.raise(request), handoff.raise(request)]);
+    expect(first.record.id).toBe(second.record.id);
+    expect(records.rows.size).toBe(1);
+    expect(announced).toEqual(['approval.raised']);
   });
 
   it('refuses to raise an approval that names no operation', async () => {
