@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -1600,6 +1600,62 @@ describe('the coder can never write a package or the repository metadata', () =>
 });
 
 describe('the file workspace', () => {
+  it('refuses a workspace directory replaced by a link after its first use', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'buildasaas-rootlink-'));
+    const dir = join(root, 'workspace');
+    const saved = join(root, 'saved-workspace');
+    const outside = join(root, 'outside');
+    try {
+      mkdirSync(dir);
+      mkdirSync(outside);
+      writeFileSync(join(dir, 'initial.txt'), 'initial');
+      writeFileSync(join(outside, 'fixture.txt'), 'outside fixture');
+      const workspace = new FileWorkspace(dir, join(root, 'snapshot'), { root });
+      expect(await workspace.read('initial.txt')).toBe('initial');
+      renameSync(dir, saved);
+      symlinkSync(outside, dir, 'junction');
+      let observed: string | null | undefined;
+      let failure: unknown;
+      try { observed = await workspace.read('fixture.txt'); } catch (error) { failure = error; }
+      expect(observed).toBeUndefined();
+      expect(failure).toBeInstanceOf(Error);
+      expect(() => workspace.list()).toThrow(/symlink/);
+    } finally {
+      if (existsSync(saved) && existsSync(dir)) rmSync(dir);
+      if (!existsSync(saved) && existsSync(join(dir, 'initial.txt'))) unlinkSync(join(dir, 'initial.txt'));
+      if (!existsSync(saved) && existsSync(dir)) rmdirSync(dir);
+      if (existsSync(join(saved, 'initial.txt'))) unlinkSync(join(saved, 'initial.txt'));
+      if (existsSync(saved)) rmdirSync(saved);
+      if (existsSync(join(outside, 'fixture.txt'))) unlinkSync(join(outside, 'fixture.txt'));
+      if (existsSync(outside)) rmdirSync(outside);
+      rmdirSync(root);
+    }
+  });
+
+  it('does not write or read a hard link to a file outside the workspace', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'buildasaas-hardlink-'));
+    const dir = join(root, 'workspace');
+    const outside = join(root, 'outside-fixture.txt');
+    const link = join(dir, 'linked.txt');
+    try {
+      mkdirSync(dir);
+      writeFileSync(outside, 'fixture original');
+      linkSync(outside, link);
+      const workspace = new FileWorkspace(dir, join(root, 'snapshot'), { root });
+      let failure: unknown;
+      try { await workspace.write('linked.txt', 'fixture overwritten'); } catch (error) { failure = error; }
+      expect(readFileSync(outside, 'utf8')).toBe('fixture original');
+      expect(failure).toBeInstanceOf(Error);
+      expect((failure as Error).message).toMatch(/hard link/);
+      expect(() => workspace.read('linked.txt')).toThrow(/hard link/);
+    } finally {
+      if (existsSync(link)) unlinkSync(link);
+      if (existsSync(outside)) unlinkSync(outside);
+      if (existsSync(dir)) rmdirSync(dir);
+      rmdirSync(root);
+    }
+  });
+
   it('lists the candidate’s files and never the installed packages', async () => {
     const root = mkdtempSync(join(tmpdir(), 'buildasaas-ws-'));
     try {

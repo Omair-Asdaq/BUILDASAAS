@@ -1408,14 +1408,21 @@ export class FileWorkspace implements WorkspacePort {
     private readonly guard: WorkspaceGuard,
   ) {}
 
-  private workspaceChecked = false;
+  /** A hard link can name an inode also reachable outside this workspace, despite a safe realpath. */
+  private assertNotHardLinked(target: string): void {
+    try {
+      const info = statSync(target);
+      if (info.isFile() && info.nlink > 1) {
+        throw new Error(`file must not be a hard link: ${target}`);
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
 
   private pathOf(path: string): string {
-    // The workspace never changes, so its own containment in the guard root is checked once.
-    if (!this.workspaceChecked) {
-      assertInsideRoot(this.workspace, this.guard.root, 'workspace');
-      this.workspaceChecked = true;
-    }
+    // The path can be replaced after an earlier call; check its current identity on every operation.
+    assertInsideRoot(this.workspace, this.guard.root, 'workspace');
     // Checked against the run's own workspace, not just the guard root: a model-supplied
     // `../other-run/x` would otherwise land in a sibling directory that is still inside the root. The
     // nearest-existing-ancestor realpath check also catches a symlinked intermediate directory.
@@ -1442,6 +1449,7 @@ export class FileWorkspace implements WorkspacePort {
   }
 
   list(): Promise<string[]> {
+    assertInsideRoot(this.workspace, this.guard.root, 'workspace');
     if (!existsSync(this.workspace) || !statSync(this.workspace).isDirectory()) {
       return Promise.resolve([]);
     }
@@ -1452,6 +1460,7 @@ export class FileWorkspace implements WorkspacePort {
 
   read(path: string): Promise<string | null> {
     const target = this.pathOf(path);
+    this.assertNotHardLinked(target);
     // `existsSync` is true for a directory too, and `readFileSync` on one throws `EISDIR`. A path that
     // is not a regular file has no content to read, so it reads as absent rather than throwing — the
     // same shape a missing file already has.
@@ -1462,6 +1471,7 @@ export class FileWorkspace implements WorkspacePort {
 
   write(path: string, content: string): Promise<void> {
     const target = this.pathOf(path);
+    this.assertNotHardLinked(target);
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, content, 'utf8');
     return Promise.resolve();

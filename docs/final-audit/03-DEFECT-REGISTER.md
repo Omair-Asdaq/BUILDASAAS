@@ -906,3 +906,19 @@ The API still has a single configured bearer principal per instance, not per-use
 **Fix:** reserve the call-wide token budget outside the streaming fallback catch, matching the non-streaming path. A refusal now stops the request and retains the budget error. Tests also cover a prior invoked attempt with unknown usage retaining its reservation while the next attempt is refused. Existing per-route USD caps retain their intentionally tested behavior: another independently configured route may be tried after a route-specific cap refusal. See `PROGRESS.md` for tests and Git history for the commit.
 
 **Residual:** the token budget is still process-local and optional, estimates are not provider billing guarantees, and FA-054's cross-worker and restart-safe cost accounting remains open. No real model, provider bill, or production process was involved in these tests.
+
+## FA-072 — HIGH: workspace hard links could reach files outside the run
+
+**Confirmed at `da5a0cd` on Windows with disposable same-volume files.** In `packages/runtime/src/agent-path.ts`, `FileWorkspace.write` checked the path and symlinks but followed a hard link within the workspace to an inode also named by a sibling fixture. Writing `linked.txt` changed the sibling's content from `fixture original` to `fixture overwritten`. The focused regression exited 1 before the correction. The caller must be able to arrange such a link; an untrusted container creating one to an inaccessible host file was not demonstrated.
+
+**Fix:** `FileWorkspace.read` and `write` reject existing regular files whose reported link count is greater than one. The Windows fixture verifies rejection of both operations and preservation of the sibling; normal workspace operations and the agent-path suite pass. This deliberately rejects even benign in-workspace hard links. See `PROGRESS.md` and Git history.
+
+**Residual:** link-count reporting depends on the filesystem, and the check and subsequent I/O are not atomic. A concurrent actor able to replace or relink paths can still race the guard; other workspace ports, snapshot/copy operations, mount boundaries and actual container behavior were not assessed by this test. This is not proof of hostile-tenant isolation.
+
+## FA-073 — HIGH: a replaced workspace root escaped the cached validation
+
+**Confirmed at `da5a0cd` with disposable Windows junctions.** `FileWorkspace.pathOf` validated the workspace under its guard root once and cached the result; `list` did not validate it. After a first legitimate read, the fixture renamed the workspace and replaced it with a junction to a sibling directory. The next `read` returned `outside fixture` from that sibling. The focused regression failed before the correction; no real private data was used.
+
+**Fix:** validate the current workspace path on every read and write and before listing. A regression checks that the replaced junction is refused, and the adjacent workspace and context-selection tests pass. See `PROGRESS.md` and Git history.
+
+**Residual:** this is a non-atomic path check and cannot stop replacement between validation and the actual filesystem operation. A changed ancestor that still resolves within the broader guard root, other workspace implementations, snapshot/copy paths and container isolation need separate analysis. Do not treat it as a complete cross-project security boundary (FA-052).

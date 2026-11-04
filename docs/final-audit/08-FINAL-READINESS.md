@@ -24,6 +24,11 @@ and FA-070.
 Timeouts now persist an escalation so shared waiters, the stored decision and its event agree; historic
 timeout rows remain denials. See FA-069.
 
+The file workspace now rejects multiply linked regular files and rechecks its root on reads, writes and
+listings. Controlled Windows fixtures demonstrated a hard-link write outside the workspace and a
+replaced-root read before the fixes. Filesystem checks remain vulnerable to concurrent path changes and
+do not establish complete project isolation; see FA-072 and FA-073.
+
 The model gateway's default transport now checks DNS answers at socket connection and does not follow
 redirects; the previous guard checked only the initial URL. Loopback and injected-DNS tests cover these
 paths. The default research fetcher also checks the DNS answers used at connection; tests exercise a
