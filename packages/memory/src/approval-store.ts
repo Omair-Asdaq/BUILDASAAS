@@ -6,7 +6,8 @@ import type { AppendEventInput } from './event-log.js';
 import type { ApprovalOutcome, ApprovalRecord } from '@buildasaas/approvals';
 
 export interface DecideApprovalInput {
-  outcome: Exclude<ApprovalOutcome, 'escalated'>;
+  /** Human API validation remains narrower; the worker may persist a timeout escalation. */
+  outcome: ApprovalOutcome;
   actor: string;
   role: string | null;
   rationale: string;

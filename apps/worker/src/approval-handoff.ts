@@ -14,7 +14,7 @@ export interface ApprovalRecords {
   decide(
     id: string,
     input: {
-      outcome: Exclude<ApprovalOutcome, 'escalated'>;
+      outcome: ApprovalOutcome;
       actor: string;
       role: string | null;
       rationale: string;
@@ -56,8 +56,8 @@ export interface RaisedApproval {
  *
  * Before this, every gate that needed a human was an in-memory gate nobody could see, so the inbox was
  * always empty and a blocked deployment could never be unblocked. A wait that outlives its timeout is
- * closed by the system as `denied` (never `approved`) and reported to the caller as `escalated`, so
- * silence is not consent and the stale row leaves the inbox.
+ * closed by the system as `escalated` (never `approved`), so silence is not consent and the stale row
+ * leaves the inbox. The durable row and every waiter observe the same outcome.
  */
 export class DurableApprovalHandoff {
   private readonly timeoutMs: number;
@@ -128,41 +128,50 @@ export class DurableApprovalHandoff {
       if (this.closed) {
         await this.closeAs(
           pending.id,
+          'denied',
           'system:worker-shutdown',
           'the worker shut down while waiting',
         );
         throw new Error('approval: the wait was interrupted because the worker is shutting down');
       }
       const current = await this.options.records.get(pending.id);
-      if (current !== null && current.outcome !== null) {
+      if (current === null) {
+        throw new Error('approval: pending record disappeared while waiting');
+      }
+      if (current.outcome !== null) {
         return { record: { ...current, outcome: current.outcome } };
       }
       if (this.now() >= deadline) {
         const timedOut = await this.closeAs(
           pending.id,
+          'escalated',
           'system:approval-timeout',
           `no decision within ${String(timeoutMs)}ms; escalated`,
         );
         if (timedOut !== null) {
+          if (timedOut.outcome !== 'escalated') throw new Error('approval: timeout did not record an escalation');
           return { record: { ...timedOut, outcome: 'escalated' } };
         }
         // An operator decision landed in the same instant: it wins, so re-read it.
-        const settled = (await this.options.records.get(pending.id)) ?? pending;
-        return { record: { ...settled, outcome: settled.outcome ?? 'escalated' } };
+        const settled = await this.options.records.get(pending.id);
+        if (settled === null || settled.outcome === null) {
+          throw new Error('approval: timeout lost its decision and no settled record is available');
+        }
+        return { record: { ...settled, outcome: settled.outcome } };
       }
       await this.sleep(this.pollMs);
     }
   }
 
   /**
-   * Closes a pending row as a system denial, audited in the same transaction like any decision: a
+   * Closes a pending row as a system denial or escalation, audited in the same transaction: a
    * system-closed approval is still a decision, and the console's live stream needs the event to drop
    * it from the inbox. `null` when an operator decided first.
    */
-  private closeAs(id: string, actor: string, rationale: string): Promise<ApprovalRecord | null> {
+  private closeAs(id: string, outcome: 'denied' | 'escalated', actor: string, rationale: string): Promise<ApprovalRecord | null> {
     return this.options.records.decide(
       id,
-      { outcome: 'denied', actor, role: null, rationale },
+      { outcome, actor, role: null, rationale },
       (decided) => ({
         actor,
         type: 'approval.decided',

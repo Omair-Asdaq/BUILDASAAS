@@ -78,7 +78,7 @@ has not been tested against separate database sessions. Do not claim general mul
 revision loop that ran out of revisions, writes a pending `approval` row naming the exact operation
 (`approval.raised` is appended so the console's live stream refreshes), then waits for the decision this
 API records. An approved deployment resumes the same blocked record; a denial fails the stage; no decision
-within `APPROVAL_TIMEOUT_MS` (default 15 minutes) closes the row as a system denial and leaves the stage
+within `APPROVAL_TIMEOUT_MS` (default 15 minutes) closes the row as a system escalation and leaves the stage
 `unresolved` — silence is never consent.
 For an exhausted agent-path revision loop, approval acknowledges the handoff for manual follow-up; it
 does not convert failed required checks or review into a successful run.

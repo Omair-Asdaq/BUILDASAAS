@@ -19,6 +19,8 @@ The approval store now refuses duplicate creation IDs instead of allowing a stal
 decision. Cooperating current workers serialize creation of the same pending question; a PostgreSQL test
 exercised two concurrently waiting connections. Older or custom writers can bypass this lock, and shared
 approval shutdown and non-atomic announcement remain limitations. See FA-067 and FA-068.
+Timeouts now persist an escalation so shared waiters, the stored decision and its event agree; historic
+timeout rows remain denials. See FA-069.
 
 The model gateway's default transport now checks DNS answers at socket connection and does not follow
 redirects; the previous guard checked only the initial URL. Loopback and injected-DNS tests cover these

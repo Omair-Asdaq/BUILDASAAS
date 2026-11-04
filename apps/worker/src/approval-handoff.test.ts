@@ -43,7 +43,7 @@ class MemoryRecords implements ApprovalRecords {
   decide(
     id: string,
     input: {
-      outcome: Exclude<ApprovalOutcome, 'escalated'>;
+      outcome: ApprovalOutcome;
       actor: string;
       role: string | null;
       rationale: string;
@@ -123,8 +123,8 @@ describe('DurableApprovalHandoff', () => {
       operations: ['x'],
     });
     expect(raised.record.outcome).toBe('escalated');
-    // The stale row is closed (as a system denial), so it leaves the inbox — and is audited.
-    expect([...records.rows.values()][0]?.outcome).toBe('denied');
+    // The stale row is closed with the same escalation returned to the caller — and is audited.
+    expect([...records.rows.values()][0]?.outcome).toBe('escalated');
     expect(records.audited).toEqual(['approval.decided']);
   });
 
@@ -203,6 +203,51 @@ describe('DurableApprovalHandoff', () => {
     expect(first.record.id).toBe(second.record.id);
     expect(records.rows.size).toBe(1);
     expect(announced).toEqual(['approval.raised']);
+  });
+
+  it('reports the same timeout outcome to every waiter sharing an approval', async () => {
+    const records = new MemoryRecords();
+    const handoff = new DurableApprovalHandoff({ records, now: () => 1_000, timeoutMs: 0 });
+    const request = { runId: 'r', stageId: 's', gateKey: 'policy', operations: ['write fixture'] };
+    const [first, second] = await Promise.all([handoff.raise(request), handoff.raise(request)]);
+    expect(first.record.id).toBe(second.record.id);
+    expect(first.record.outcome).toBe('escalated');
+    expect(second.record.outcome).toBe('escalated');
+    expect([...records.rows.values()][0]?.outcome).toBe('escalated');
+  });
+
+  it('returns an operator decision that wins the timeout race', async () => {
+    class OperatorWins extends MemoryRecords {
+      override async decide(id: string, input: Parameters<MemoryRecords['decide']>[1]): Promise<ApprovalRecord | null> {
+        if (input.actor === 'system:approval-timeout') {
+          await super.decide(id, { outcome: 'approved', actor: 'ops', role: null, rationale: 'ok' });
+          return null;
+        }
+        return super.decide(id, input);
+      }
+    }
+    const handoff = new DurableApprovalHandoff({ records: new OperatorWins(), now: () => 1_000, timeoutMs: 0 });
+    const raised = await handoff.raise({ runId: 'r', stageId: 's', gateKey: 'g', operations: ['x'] });
+    expect(raised.record.outcome).toBe('approved');
+    expect(raised.record.actor).toBe('ops');
+  });
+
+  it('fails explicitly if the approval disappears during the wait', async () => {
+    class MissingRecords extends MemoryRecords {
+      override get(): Promise<ApprovalRecord | null> { return Promise.resolve(null); }
+    }
+    const handoff = new DurableApprovalHandoff({ records: new MissingRecords(), now: () => 1_000, timeoutMs: 0 });
+    await expect(handoff.raise({ runId: 'r', stageId: 's', gateKey: 'g', operations: ['x'] }))
+      .rejects.toThrow(/record disappeared/);
+  });
+
+  it('does not invent an escalation if a timeout update loses without a settled row', async () => {
+    class LostUpdate extends MemoryRecords {
+      override decide(): Promise<ApprovalRecord | null> { return Promise.resolve(null); }
+    }
+    const handoff = new DurableApprovalHandoff({ records: new LostUpdate(), now: () => 1_000, timeoutMs: 0 });
+    await expect(handoff.raise({ runId: 'r', stageId: 's', gateKey: 'g', operations: ['x'] }))
+      .rejects.toThrow(/no settled record/);
   });
 
   it('refuses to raise an approval that names no operation', async () => {

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ApprovalRecord } from '@buildasaas/approvals';
 import { createPool, MIGRATIONS, PostgresApprovalStore } from '@buildasaas/memory';
+import { DurableApprovalHandoff } from './approval-handoff.js';
 
 // This test creates persistent fixture rows and applies two migrations. Never point it at a user database.
 const databaseUrl = process.env.DATABASE_URL ?? '';
@@ -31,6 +32,13 @@ describeFixture('PostgreSQL pending approval concurrency', () => {
       if (!migration) throw new Error(`missing migration ${id}`);
       await pool.query(migration.sql);
     }
+    // Minimal additional tables for the real decision SQL and transactional event append.
+    await pool.query('CREATE TABLE IF NOT EXISTS run (id text PRIMARY KEY, product_id text)');
+    await pool.query(`CREATE TABLE IF NOT EXISTS event_log (
+      seq bigserial PRIMARY KEY, actor text NOT NULL, type text NOT NULL, payload jsonb,
+      prev_hash text NOT NULL, hash text NOT NULL, at timestamptz NOT NULL
+    )`);
+    await pool.query('CREATE TABLE IF NOT EXISTS event_log_tip (id int PRIMARY KEY, seq bigint, hash text)');
     store = new PostgresApprovalStore(pool);
   });
   afterAll(async () => { await pool?.end(); });
@@ -86,4 +94,33 @@ describeFixture('PostgreSQL pending approval concurrency', () => {
     expect(other.created).toBe(true);
     expect(await store.listByRun(original.runId)).toHaveLength(2);
   });
+
+  it('persists and audits the same timeout outcome seen by both waiters', async () => {
+    let joined = 0;
+    let release!: () => void;
+    const bothJoined = new Promise<void>((resolve) => { release = resolve; });
+    const records = {
+      getOrCreatePending: async (input: ApprovalRecord) => {
+        const result = await store.getOrCreatePending(input);
+        if (++joined === 2) release();
+        await bothJoined;
+        return result;
+      },
+      get: store.get.bind(store),
+      decide: store.decide.bind(store),
+    };
+    const handoff = new DurableApprovalHandoff({ records, timeoutMs: 0 });
+    const runId = randomUUID();
+    const request = { runId, stageId: 'review', gateKey: 'policy', operations: ['fixture action'] };
+    const [first, second] = await Promise.all([handoff.raise(request), handoff.raise(request)]);
+    expect(first.record.id).toBe(second.record.id);
+    expect(first.record.outcome).toBe('escalated');
+    expect(second.record.outcome).toBe('escalated');
+    expect((await store.get(first.record.id))?.outcome).toBe('escalated');
+    const events = await pool.query<{ payload: { outcome: string } }>(
+      "SELECT payload FROM event_log WHERE type = 'approval.decided' AND payload->>'runId' = $1", [runId],
+    );
+    expect(events.rows).toHaveLength(1);
+    expect(events.rows[0]?.payload.outcome).toBe('escalated');
+  }, 10_000);
 });
