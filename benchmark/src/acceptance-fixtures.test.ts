@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,17 +7,31 @@ import { afterAll, describe, expect, it } from 'vitest';
 
 import { auditAcceptanceFixtures } from './acceptance-fixtures.js';
 import { loadCalibrationTasks } from './calibration.js';
+import { verifyChecksums } from './checksums.js';
+import { assertCalibrationIsSeparate, selectDevelopmentTasks } from './development-selection.js';
 import { writeTaskFixture } from './fixtures.js';
+import { CHECKSUMS_FILE, FREEZE_FILE, SPLIT_FILE, freezeState } from './freeze.js';
 import { loadTasks } from './manifest.js';
+import { verifySplit } from './split.js';
+import type { ChecksumManifest, RecordedSplit } from './types.js';
 
 /** `/…/benchmark/` from this file, whether it runs from `src/` (vitest) or `dist/` (a build). */
 const BENCHMARK_ROOT = fileURLToPath(new URL('..', import.meta.url));
 
-describe('every acceptance suite resolves its fixture where the sandbox runs it', () => {
-  it('finds no suite in the shipped corpus that resolves a fixture against the working directory', () => {
-    const scores = auditAcceptanceFixtures([...loadTasks(BENCHMARK_ROOT), ...loadCalibrationTasks(BENCHMARK_ROOT)]);
-    // Every declared suite was read, so an empty audit is "nothing to check" only if nothing is declared.
-    expect(scores.checked).toBeGreaterThanOrEqual(8);
+describe('development and calibration suites resolve fixtures where the sandbox runs them', () => {
+  it('finds no selected suite that resolves a fixture against the working directory', () => {
+    const corpus = loadTasks(BENCHMARK_ROOT);
+    const split = JSON.parse(readFileSync(join(BENCHMARK_ROOT, SPLIT_FILE), 'utf8')) as RecordedSplit;
+    const checksums = JSON.parse(readFileSync(join(BENCHMARK_ROOT, CHECKSUMS_FILE), 'utf8')) as ChecksumManifest;
+    expect(verifySplit(split, corpus).ok).toBe(true);
+    expect(verifyChecksums(checksums, corpus, split).ok).toBe(true);
+    if (existsSync(join(BENCHMARK_ROOT, FREEZE_FILE))) expect(freezeState(BENCHMARK_ROOT, checksums).frozen).toBe(true);
+    const calibration = loadCalibrationTasks(BENCHMARK_ROOT);
+    assertCalibrationIsSeparate(calibration, split);
+    const selected = [...selectDevelopmentTasks(corpus, split), ...calibration];
+    const scores = auditAcceptanceFixtures(selected);
+    expect(scores.checked).toBeGreaterThan(0);
+    expect(scores.checked).toBe(selected.reduce((count, task) => count + task.manifest.acceptance.length, 0));
     expect(scores.problems.join('\n')).toBe('');
     expect(scores.ok).toBe(true);
   });
