@@ -74,6 +74,35 @@ describeFixture('PostgreSQL pending approval concurrency', () => {
     expect(await store.listByRun(first.runId)).toHaveLength(1);
   }, 10_000);
 
+  it('rechecks project ownership after a concurrent ownership change commits', async () => {
+    const input = proposal();
+    await pool.query('INSERT INTO run (id, product_id) VALUES ($1, $2)', [input.runId, 'owned']);
+    await store.record(input);
+    const held = await pool.connect();
+    let decision: Promise<Awaited<ReturnType<typeof store.decide>>> | undefined;
+    try {
+      await held.query('BEGIN');
+      await held.query('UPDATE run SET product_id = $2 WHERE id = $1', [input.runId, 'foreign']);
+      decision = store.decide(input.id, {
+        outcome: 'approved', actor: 'fixture', role: null, rationale: '',
+      }, undefined, ['owned']);
+      let waiting = false;
+      for (let i = 0; i < 100 && !waiting; i++) {
+        const result = await pool.query<{ count: number }>(
+          "SELECT count(*)::int AS count FROM pg_stat_activity WHERE application_name = 'audit_approval_concurrency' AND wait_event_type = 'Lock' AND query LIKE '%UPDATE approval%'",
+        );
+        waiting = (result.rows[0]?.count ?? 0) > 0;
+        if (!waiting) await new Promise((resolve) => setTimeout(resolve, 30));
+      }
+      expect(waiting).toBe(true);
+    } finally {
+      await held.query('COMMIT');
+      held.release();
+    }
+    expect(await decision).toBeNull();
+    expect((await store.get(input.id))?.decidedAt).toBeNull();
+  }, 10_000);
+
   it('does not weaken role requirements and keeps different operations separate', async () => {
     const original = proposal({ requiredRoles: ['admin'] });
     await store.getOrCreatePending(original);
