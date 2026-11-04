@@ -74,6 +74,34 @@ function missing(env) {
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
+/** Wait for the specific children we spawned to finish bootstrap, not an unrelated HTTP server. */
+export function waitForChildReadiness(children, timeoutMs = HEALTH_TIMEOUT_MS) {
+  return new Promise((resolveReady, reject) => {
+    const pending = new Set(children.keys());
+    const listeners = [];
+    const cleanup = () => {
+      clearTimeout(timer);
+      for (const [child, event, listener] of listeners) child.removeListener(event, listener);
+    };
+    const fail = (error) => { cleanup(); reject(error); };
+    const timer = setTimeout(() => fail(new Error(`services did not finish booting within ${timeoutMs / 1000} s`)), timeoutMs);
+    for (const [name, child] of children) {
+      const message = (value) => {
+        if (value?.type !== 'buildasaas.ready' || value.service !== name) return;
+        pending.delete(name);
+        if (pending.size === 0) { cleanup(); resolveReady(); }
+      };
+      const exited = () => fail(new Error(`${name} exited before all services were ready`));
+      const error = () => fail(new Error(`${name} could not be started`));
+      for (const [event, listener] of [['message', message], ['exit', exited], ['error', error]]) {
+        child.on(event, listener);
+        listeners.push([child, event, listener]);
+      }
+    }
+    if (pending.size === 0) { cleanup(); resolveReady(); }
+  });
+}
+
 async function waitForHealth(base) {
   const deadline = Date.now() + HEALTH_TIMEOUT_MS;
   while (Date.now() < deadline) {
@@ -157,7 +185,7 @@ async function main() {
     settle();
   };
   for (const [name, entry] of Object.entries(ENTRIES)) {
-    const child = spawn(process.execPath, [entry], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [entry], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
     relay(name, child.stdout, process.stdout);
     relay(name, child.stderr, process.stderr);
     child.on('exit', (code, signal) => {
@@ -174,7 +202,8 @@ async function main() {
 
   const base = `http://${(env.API_HOST ?? '').trim() || '127.0.0.1'}:${(env.API_PORT ?? '').trim() || '8787'}`;
   try {
-    await Promise.race([waitForHealth(base), stopped]);
+    await Promise.race([waitForChildReadiness(children), stopped]);
+    if (!stopping) await Promise.race([waitForHealth(base), stopped]);
     if (!stopping) {
       console.log(`serve: API healthy at ${base}; worker started`);
     }

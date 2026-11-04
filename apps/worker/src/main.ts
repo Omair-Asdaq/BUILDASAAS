@@ -668,6 +668,7 @@ async function main(): Promise<void> {
   console.log(
     `worker ready — queue '${runtime.queueName}' with ${Object.keys(runtime.handlers).length} stage handler(s)`,
   );
+  process.send?.({ type: 'buildasaas.ready', service: 'worker' });
 }
 
 if (isInvokedDirectly()) {

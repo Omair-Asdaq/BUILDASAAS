@@ -86,6 +86,7 @@ try {
   run('lint', pnpm, ['lint']);
   run('docs', process.execPath, ['scripts/verify-docs.mjs'], { shell: false });
   run('diff check', 'git', ['diff', '--check'], { shell: false });
+  run('launcher readiness tests', process.execPath, ['--test', 'scripts/serve-readiness.test.mjs'], { shell: false });
 
   const packages = packagesWithTests();
   if (packages.length === 0) throw new Error('no workspace package declares a test script');

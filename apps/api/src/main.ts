@@ -133,6 +133,7 @@ if (isInvokedDirectly()) {
   bootstrapApi()
     .then((runtime) => {
       console.log(`api listening on port ${runtime.port}`);
+      process.send?.({ type: 'buildasaas.ready', service: 'api' });
       let stopping = false;
       const shutdown = (): void => {
         // A second signal during a slow shutdown forces the exit, as an operator expects.

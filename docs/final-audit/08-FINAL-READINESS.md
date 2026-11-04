@@ -38,6 +38,9 @@ The Docker argument builder also rejects linked workspace ancestors, tested with
 hard-linked files and mount-time races remain open concerns (FA-077).
 The runner now also preflights workspace hard links before launching Docker (FA-082); real container
 behavior, mount-time races and compatibility with hard-linked dependency trees remain unverified.
+The combined launcher now requires both child processes to report bootstrap completion before probing
+HTTP or sending its smoke token (FA-083). A loopback occupied-port test passes; real service startup
+with this handshake remains unverified.
 Service verification now requires explicitly designated loopback fixture targets before its global
 epoch-reset test; that attestation cannot prove the services are disposable, and the full gated run and
 updated CI workflow remain unverified (FA-079).
