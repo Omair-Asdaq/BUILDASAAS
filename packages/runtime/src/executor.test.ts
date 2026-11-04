@@ -316,6 +316,61 @@ describe('run executor', () => {
 });
 
 describe('run executor memory wiring (G1)', () => {
+  it('retrieves once after project authorization and durable scope checks pass', async () => {
+    const order: string[] = [];
+    const memory = {
+      retrieve: () => {
+        order.push('retrieve');
+        return Promise.resolve({ items: [], negativeKnowledge: [], omitted: 0 });
+      },
+    } as unknown as MemoryGovernor;
+    const exec = new RunExecutor({
+      tracer: new Tracer(),
+      policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }),
+      eventLog: new InMemoryEventSink(),
+      effects: new InMemoryEffectLedger(),
+      runs: new InMemoryRunStore(),
+      handlers: { scaffold: handler('scaffolded') },
+      memory,
+      resolveProvenance: NO_PROVENANCE,
+      authorizeProject: () => { order.push('authorize'); return true; },
+      runProductOf: () => { order.push('recorded'); return Promise.resolve('project-a'); },
+    });
+    const result = await exec.execute({ ...request, productId: 'project-a' });
+    expect(result.status).toBe('succeeded');
+    expect(order).toEqual(['authorize', 'recorded', 'retrieve']);
+  });
+
+  it('does not retrieve knowledge for a run rejected by project authorization or recorded scope', async () => {
+    for (const refusal of ['authorization', 'recorded'] as const) {
+      let retrievals = 0;
+      const memory = {
+        retrieve: () => {
+          retrievals += 1;
+          return Promise.resolve({ items: [], negativeKnowledge: [], omitted: 0 });
+        },
+      } as unknown as MemoryGovernor;
+      const sink = new InMemoryEventSink();
+      const exec = new RunExecutor({
+        tracer: new Tracer(),
+        policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }),
+        eventLog: sink,
+        effects: new InMemoryEffectLedger(),
+        runs: new InMemoryRunStore(),
+        handlers: { scaffold: handler('scaffolded') },
+        memory,
+        resolveProvenance: NO_PROVENANCE,
+        ...(refusal === 'authorization'
+          ? { authorizeProject: () => false }
+          : { runProductOf: () => Promise.resolve('different-project') }),
+      });
+      const result = await exec.execute({ ...request, productId: 'private-project' });
+      expect(result.status).toBe('failed');
+      expect(retrievals).toBe(0);
+      expect(sink.types()).not.toContain('memory.retrieved');
+    }
+  });
+
   function memoryExecutor(memory: MemoryGovernor): {
     executor: RunExecutor;
     sink: InMemoryEventSink;

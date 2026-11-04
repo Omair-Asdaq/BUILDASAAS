@@ -169,12 +169,6 @@ export class RunExecutor {
       },
     });
 
-    // One retrieval owner per run: when an orchestrator is wired it retrieves per stage (with the
-    // right role profile), so the executor does not retrieve as well.
-    if (this.deps.memory !== undefined && this.deps.orchestrator === undefined) {
-      await this.retrieveRunContext(request, runSpan);
-    }
-
     // Project identity is checked before any stage is authorized or claimed. A configured
     // `authorizeProject` is the authorization boundary (the worker refuses a product the operator does
     // not own, including an unscoped run); the durable-record comparison then catches a payload edited
@@ -190,6 +184,12 @@ export class RunExecutor {
       });
       await this.raiseAlerts(trace, request.runId);
       return { runId: request.runId, status: 'failed', stages: [], traceId: trace.traceId };
+    }
+
+    // Check project scope before retrieving knowledge or recording the retrieved item identifiers.
+    // An orchestrator owns per-stage retrieval, so the executor does not retrieve in that mode.
+    if (this.deps.memory !== undefined && this.deps.orchestrator === undefined) {
+      await this.retrieveRunContext(request, runSpan);
     }
 
     const stages: StageResult[] = [];
