@@ -7,6 +7,8 @@ import type { ApprovalRecords } from './approval-handoff.js';
 
 class MemoryRecords implements ApprovalRecords {
   readonly rows = new Map<string, ApprovalRecord>();
+  readonly raised: string[] = [];
+  failRaised = false;
 
   record(record: ApprovalRecord): Promise<void> {
     if (this.rows.has(record.id)) return Promise.reject(new Error('approval already exists'));
@@ -14,7 +16,10 @@ class MemoryRecords implements ApprovalRecords {
     return Promise.resolve();
   }
 
-  getOrCreatePending(record: ApprovalRecord): Promise<{ record: ApprovalRecord; created: boolean }> {
+  getOrCreatePending(
+    record: ApprovalRecord,
+    audit: (created: ApprovalRecord) => { type: string },
+  ): Promise<{ record: ApprovalRecord; created: boolean }> {
     const existing = [...this.rows.values()].find((row) =>
       row.decidedAt === null && row.runId === record.runId && row.stageId === record.stageId &&
       row.gateKey === record.gateKey && JSON.stringify(row.operations) === JSON.stringify(record.operations),
@@ -25,6 +30,12 @@ class MemoryRecords implements ApprovalRecords {
         return Promise.reject(new Error('existing pending approval has weaker role requirements'));
       }
       return Promise.resolve({ record: existing, created: false });
+    }
+    if (this.failRaised) return Promise.reject(new Error('fixture audit failure'));
+    try {
+      this.raised.push(audit(record).type);
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
     }
     this.rows.set(record.id, record);
     return Promise.resolve({ record, created: true });
@@ -64,15 +75,24 @@ class MemoryRecords implements ApprovalRecords {
 }
 
 describe('DurableApprovalHandoff', () => {
+  it('does not leave a pending approval when the raised announcement fails', async () => {
+    const records = new MemoryRecords();
+    records.failRaised = true;
+    const handoff = new DurableApprovalHandoff({ records });
+    await expect(handoff.raise({ runId: 'r', stageId: 's', gateKey: 'g', operations: ['x'] }))
+      .rejects.toThrow('fixture audit failure');
+    expect(records.rows.size).toBe(0);
+  });
+
   it('writes a pending row the inbox can see, and returns the operator decision', async () => {
     const records = new MemoryRecords();
-    const announced: string[] = [];
+    const notified: string[] = [];
     let polls = 0;
     const handoff = new DurableApprovalHandoff({
       records,
-      announce: {
-        append: (input) => {
-          announced.push(input.type);
+      notifier: {
+        notify: (type) => {
+          notified.push(type);
           return Promise.resolve();
         },
       },
@@ -100,7 +120,23 @@ describe('DurableApprovalHandoff', () => {
 
     expect(raised.record.outcome).toBe('approved');
     expect(raised.record.operations).toEqual(['deploy api to production']);
-    expect(announced).toEqual(['approval.raised']);
+    expect(records.raised).toEqual(['approval.raised']);
+    expect(notified).toEqual(['approval.raised']);
+  });
+
+  it('continues waiting if notification fails after the approval commits', async () => {
+    const records = new MemoryRecords();
+    const handoff = new DurableApprovalHandoff({
+      records,
+      notifier: { notify: () => Promise.reject(new Error('fixture notification failure')) },
+      sleep: async () => {
+        const pending = [...records.rows.values()][0];
+        if (pending) await records.decide(pending.id, { outcome: 'approved', actor: 'ops', role: null, rationale: 'ok' });
+      },
+    });
+    const result = await handoff.raise({ runId: 'r', stageId: 's', gateKey: 'g', operations: ['x'] });
+    expect(result.record.outcome).toBe('approved');
+    expect(records.raised).toEqual(['approval.raised']);
   });
 
   it('escalates on timeout instead of treating silence as consent', async () => {
@@ -188,10 +224,10 @@ describe('DurableApprovalHandoff', () => {
 
   it('shares one pending approval when identical attempts arrive concurrently', async () => {
     const records = new MemoryRecords();
-    const announced: string[] = [];
+    const notified: string[] = [];
     const handoff = new DurableApprovalHandoff({
       records,
-      announce: { append: (event) => { announced.push(event.type); return Promise.resolve(); } },
+      notifier: { notify: (type) => { notified.push(type); return Promise.resolve(); } },
       sleep: async () => {
         for (const row of records.rows.values()) {
           await records.decide(row.id, { outcome: 'approved', actor: 'ops', role: null, rationale: 'ok' });
@@ -202,7 +238,8 @@ describe('DurableApprovalHandoff', () => {
     const [first, second] = await Promise.all([handoff.raise(request), handoff.raise(request)]);
     expect(first.record.id).toBe(second.record.id);
     expect(records.rows.size).toBe(1);
-    expect(announced).toEqual(['approval.raised']);
+    expect(records.raised).toEqual(['approval.raised']);
+    expect(notified).toEqual(['approval.raised']);
   });
 
   it('reports the same timeout outcome to every waiter sharing an approval', async () => {

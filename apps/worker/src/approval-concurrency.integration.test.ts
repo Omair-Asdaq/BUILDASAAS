@@ -95,13 +95,41 @@ describeFixture('PostgreSQL pending approval concurrency', () => {
     expect(await store.listByRun(original.runId)).toHaveLength(2);
   });
 
+  it('rolls back approval creation if the raised-event construction fails', async () => {
+    const input = proposal();
+    await expect(store.getOrCreatePending(input, () => { throw new Error('fixture audit failure'); }))
+      .rejects.toThrow('fixture audit failure');
+    expect(await store.listByRun(input.runId)).toHaveLength(0);
+  });
+
+  it('rolls back a failed event insert and creates exactly one event on retry and reuse', async () => {
+    const input = proposal();
+    await expect(store.getOrCreatePending(input, () => ({
+      actor: null as unknown as string, type: 'approval.raised', payload: { runId: input.runId },
+    }))).rejects.toThrow();
+    expect(await store.listByRun(input.runId)).toHaveLength(0);
+    const audit = (record: ApprovalRecord) => ({
+      actor: 'system:approvals', type: 'approval.raised', payload: { runId: record.runId, approvalId: record.id },
+    });
+    const created = await store.getOrCreatePending(proposal({ runId: input.runId }), audit);
+    const reused = await store.getOrCreatePending(proposal({ runId: input.runId }), audit);
+    expect(created.created).toBe(true);
+    expect(reused.created).toBe(false);
+    expect(reused.record.id).toBe(created.record.id);
+    const events = await pool.query<{ payload: { approvalId: string } }>(
+      "SELECT payload FROM event_log WHERE type = 'approval.raised' AND payload->>'runId' = $1", [input.runId],
+    );
+    expect(events.rows).toHaveLength(1);
+    expect(events.rows[0]?.payload.approvalId).toBe(created.record.id);
+  });
+
   it('persists and audits the same timeout outcome seen by both waiters', async () => {
     let joined = 0;
     let release!: () => void;
     const bothJoined = new Promise<void>((resolve) => { release = resolve; });
     const records = {
-      getOrCreatePending: async (input: ApprovalRecord) => {
-        const result = await store.getOrCreatePending(input);
+      getOrCreatePending: async (input: ApprovalRecord, audit: Parameters<typeof store.getOrCreatePending>[1]) => {
+        const result = await store.getOrCreatePending(input, audit);
         if (++joined === 2) release();
         await bothJoined;
         return result;

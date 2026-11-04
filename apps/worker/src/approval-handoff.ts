@@ -9,7 +9,10 @@ export const APPROVAL_POLL_MS = 2_000;
 
 /** The slice of `PostgresApprovalStore` the handoff writes and reads. */
 export interface ApprovalRecords {
-  getOrCreatePending(record: ApprovalRecord): Promise<{ record: ApprovalRecord; created: boolean }>;
+  getOrCreatePending(
+    record: ApprovalRecord,
+    audit: (created: ApprovalRecord) => { actor: string; type: string; payload: unknown },
+  ): Promise<{ record: ApprovalRecord; created: boolean }>;
   get(id: string): Promise<ApprovalRecord | null>;
   decide(
     id: string,
@@ -23,9 +26,9 @@ export interface ApprovalRecords {
   ): Promise<ApprovalRecord | null>;
 }
 
-/** Where `approval.raised` is announced, so the console's live stream refreshes its inbox. */
-export interface ApprovalAnnouncer {
-  append(input: { actor: string; type: string; payload: unknown }): Promise<unknown>;
+/** Optional, best-effort notification after the approval and its audit event commit. */
+export interface ApprovalNotifier {
+  notify(type: string, payload: unknown): Promise<void>;
 }
 
 export interface RaiseInput {
@@ -39,7 +42,7 @@ export interface RaiseInput {
 
 export interface DurableApprovalHandoffOptions {
   records: ApprovalRecords;
-  announce?: ApprovalAnnouncer;
+  notifier?: ApprovalNotifier;
   timeoutMs?: number;
   pollMs?: number;
   now?: () => number;
@@ -108,19 +111,26 @@ export class DurableApprovalHandoff {
       rationale: null,
       latencyMs: null,
     };
-    const { record: pending, created } = await this.options.records.getOrCreatePending(proposal);
-    if (created) {
-      await this.options.announce?.append({
-        actor: 'system:approvals',
-        type: 'approval.raised',
-        payload: {
-          runId: input.runId,
-          approvalId: pending.id,
-          gateKey: input.gateKey,
-          operations: input.operations,
-          ...(input.evidence === undefined ? {} : { evidence: input.evidence }),
-        },
-      });
+    const event = (record: ApprovalRecord) => ({
+      actor: 'system:approvals',
+      type: 'approval.raised',
+      payload: {
+        runId: input.runId,
+        approvalId: record.id,
+        gateKey: input.gateKey,
+        operations: input.operations,
+        ...(input.evidence === undefined ? {} : { evidence: input.evidence }),
+      },
+    });
+    const { record: pending, created } = await this.options.records.getOrCreatePending(proposal, event);
+    if (created && this.options.notifier !== undefined) {
+      const raised = event(pending);
+      try {
+        await this.options.notifier.notify(raised.type, raised.payload);
+      } catch (error) {
+        // A notification is best effort; the durable approval and event already committed.
+        console.error(`approval: notification failed (${error instanceof Error ? error.name : 'unknown error'})`);
+      }
     }
 
     const deadline = pending.raisedAt + timeoutMs;

@@ -83,10 +83,11 @@ within `APPROVAL_TIMEOUT_MS` (default 15 minutes) closes the row as a system esc
 For an exhausted agent-path revision loop, approval acknowledges the handoff for manual follow-up; it
 does not convert failed required checks or review into a successful run.
 
-Cooperating workers serialize creation of the same pending question. The row and `approval.raised` event
-are not written in one transaction, so an interrupted announcement can leave a pending inbox item without
-that event. A shutdown of one worker waiting on a shared row can deny it for another waiter. Older workers
-and custom writers do not necessarily participate in the serialization; see the rollout notes in FA-068.
+Cooperating workers serialize creation of the same pending question. A newly created row and its
+`approval.raised` event commit together; an optional webhook is sent afterward on a best-effort basis.
+Older unannounced rows are not repaired. A shutdown of one worker waiting on a shared row can deny it
+for another waiter. Older workers and custom writers do not necessarily participate in the serialization
+or transactional event; see FA-068 and FA-070.
 
 Every mutation is appended to the hash-chained `event_log` as the operator (`approval.decided`,
 `kill_switch.set`, `alert.acked`), so the audit trail of a human decision is the same chain that records

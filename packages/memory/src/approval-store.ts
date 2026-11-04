@@ -80,7 +80,10 @@ export class PostgresApprovalStore {
   }
 
   /** Atomically reuse or create the same pending approval across cooperating workers. */
-  async getOrCreatePending(proposal: ApprovalRecord): Promise<{ record: ApprovalRecord; created: boolean }> {
+  async getOrCreatePending(
+    proposal: ApprovalRecord,
+    audit?: (created: ApprovalRecord) => AppendEventInput,
+  ): Promise<{ record: ApprovalRecord; created: boolean }> {
     if (proposal.decidedAt !== null || proposal.outcome !== null || proposal.operations.length === 0) {
       throw new Error('approval proposal must be pending and name at least one operation');
     }
@@ -114,6 +117,7 @@ export class PostgresApprovalStore {
       const row = inserted.rows[0];
       if (row === undefined) throw new Error(`approval '${proposal.id}' already exists`);
       const record = toRecord(row);
+      if (audit !== undefined) await appendChained(client, audit(record));
       await client.query('COMMIT');
       return { record, created: true };
     } catch (error) {

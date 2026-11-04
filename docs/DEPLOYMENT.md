@@ -293,7 +293,8 @@ and mixed-version rollout have not been rehearsed for this change.
 The pending-approval creation fix also requires a coordinated worker rollout: drain all older worker
 processes before starting the new version. Older and custom writers that do not take the advisory lock
 can still create duplicate pending approvals. Existing duplicates are not automatically reconciled.
-The approval row and its raised event are separate writes; see FA-068 for the remaining limitations.
+New worker-created approval rows and raised events commit together; custom or older writers may not.
+Webhook notification follows commit and is best effort, not durable delivery. See FA-068 and FA-070.
 
 ## 9. Tests
 

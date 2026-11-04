@@ -170,15 +170,16 @@ export async function bootstrapWorker(
     // What a human must see — a raised approval, an alert — is recorded on the event log and, where a
     // webhook is configured, also posted to a channel someone watches (R26, R39/R40).
     const notifyConfig = loadNotifyConfig(env);
+    const notifier = notifyConfig === undefined ? undefined : new WebhookNotifier(notifyConfig);
     const watched =
-      notifyConfig === undefined ? eventLog : notifyingSink(eventLog, new WebhookNotifier(notifyConfig));
+      notifier === undefined ? eventLog : notifyingSink(eventLog, notifier);
     const alertSink = eventLogAlertSink(watched);
 
     // Human decisions go through the durable inbox the operator console reads: a gate writes a
-    // pending approval row, announces it on the event log and waits for the decision.
+    // pending approval row and event commit together; optional notification follows the commit.
     const handoff = new DurableApprovalHandoff({
       records: approvalStore,
-      announce: watched,
+      ...(notifier === undefined ? {} : { notifier }),
       timeoutMs: readApprovalTimeoutMs(env),
     });
 

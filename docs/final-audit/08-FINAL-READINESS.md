@@ -18,7 +18,9 @@ and mixed-version rollout have not been tested; older readers require coordinate
 The approval store now refuses duplicate creation IDs instead of allowing a stale record to overwrite a
 decision. Cooperating current workers serialize creation of the same pending question; a PostgreSQL test
 exercised two concurrently waiting connections. Older or custom writers can bypass this lock, and shared
-approval shutdown and non-atomic announcement remain limitations. See FA-067 and FA-068.
+approval shutdown remains a limitation. Newly created worker approvals and raised events now commit
+together; old unannounced rows and best-effort webhook delivery remain limitations. See FA-067, FA-068
+and FA-070.
 Timeouts now persist an escalation so shared waiters, the stored decision and its event agree; historic
 timeout rows remain denials. See FA-069.
 
