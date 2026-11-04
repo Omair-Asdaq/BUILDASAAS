@@ -1,7 +1,7 @@
-import { lchownSync, readdirSync } from 'node:fs';
+import { lchownSync, lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { DockerSandboxRunner } from '@buildasaas/sandbox';
+import { assertUnlinkedInsideRoot, DockerSandboxRunner } from '@buildasaas/sandbox';
 import type {
   DockerRunnerConfig,
   SandboxRunRequest,
@@ -38,6 +38,14 @@ function chownTree(dir: string, uid: number, gid: number): void {
   }
 }
 
+/** Preflight the whole tree so a linked file cannot change the ownership of another path. */
+function assertNoHardLinks(path: string): void {
+  const info = lstatSync(path);
+  if (!info.isDirectory() && info.nlink > 1) throw new Error(`sandbox workspace contains a hard link: ${path}`);
+  if (!info.isDirectory()) return; // In particular, do not traverse symlinks.
+  for (const entry of readdirSync(path)) assertNoHardLinks(join(path, entry));
+}
+
 /**
  * The sandbox runner the worker uses, with the container user matched to the workspace owner.
  *
@@ -50,12 +58,15 @@ function chownTree(dir: string, uid: number, gid: number): void {
  */
 export class WorkspaceOwnedRunner implements SandboxRunner {
   private readonly inner: SandboxRunner;
+  private readonly workspaceRoot: string | undefined;
 
   constructor(
     config: DockerRunnerConfig,
     private readonly identity: ProcessIdentity | undefined = currentIdentity(),
     inner?: SandboxRunner,
+    private readonly changeOwner: (path: string, uid: number, gid: number) => void = chownTree,
   ) {
+    this.workspaceRoot = config.workspaceRoot;
     const user =
       identity === undefined || identity.uid === 0
         ? undefined
@@ -66,7 +77,12 @@ export class WorkspaceOwnedRunner implements SandboxRunner {
 
   async run(request: SandboxRunRequest): Promise<SandboxRunResult> {
     if (this.identity?.uid === 0 && request.workspace !== undefined) {
-      chownTree(request.workspace, UNPRIVILEGED_UID, UNPRIVILEGED_GID);
+      if (this.workspaceRoot === undefined || this.workspaceRoot.trim() === '') {
+        throw new Error('sandbox workspace requires DockerRunnerConfig.workspaceRoot');
+      }
+      const workspace = assertUnlinkedInsideRoot(request.workspace, this.workspaceRoot, 'sandbox workspace');
+      assertNoHardLinks(workspace);
+      this.changeOwner(workspace, UNPRIVILEGED_UID, UNPRIVILEGED_GID);
     }
     return this.inner.run(request);
   }

@@ -30,6 +30,8 @@ redirected by a replaced root or ancestor before the fixes. The workspace class 
 ancestors on its file and snapshot operations, and the worker checks before creating a run workspace.
 Filesystem checks remain vulnerable to concurrent path changes and do not establish complete project
 isolation; see FA-072 through FA-075.
+For a root worker, workspace ownership changes now follow path validation and a hard-link preflight;
+the checks remain non-atomic and real root ownership operations have not been tested (FA-076).
 
 The model gateway's default transport now checks DNS answers at socket connection and does not follow
 redirects; the previous guard checked only the initial URL. Loopback and injected-DNS tests cover these
