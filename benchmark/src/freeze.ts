@@ -11,6 +11,13 @@ export const FREEZE_FILE = 'FREEZE.json';
 /** The final test run is repeated; a dev run is not. Enforced for the test split only. */
 export const TEST_RUN_REPEATS = 3;
 
+/** Preserve any freeze marker, including an invalid one, until it is deliberately handled. */
+export function assertCanRecord(benchmarkRoot: string): void {
+  if (existsSync(join(benchmarkRoot, FREEZE_FILE))) {
+    throw new Error('record refused: a freeze marker exists; preserve the frozen split and checksums');
+  }
+}
+
 /**
  * A test-split run needs a freeze marker **and** the owner's explicit confirmation. Neither is
  * implied by the other, and neither is inferred from an environment variable: a run that costs money

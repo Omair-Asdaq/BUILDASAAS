@@ -172,7 +172,23 @@ describe('the discriminating-corpus gate over a corpus', () => {
 
     expect(report.rows[0]?.referencePasses).toBeNull();
     expect(report.unreachable).toEqual([]);
-    expect(report.ok).toBe(true);
+    expect(report.unmeasurable).toEqual(['ref-timeout']);
+    expect(report.ok).toBe(false);
+  });
+
+  it('reports a timed-out visible suite as incomplete', async () => {
+    const root = corpusRoot();
+    const dir = writeTaskFixture(root, { id: 'visible-timeout', set: 'primary' });
+    writeFileSync(join(dir, 'snapshot', 'src', 'value.test.ts'), 'fixture', 'utf8');
+    const runner: SuiteRunner = {
+      label: 'scripted',
+      run: ({ scoreDir }: SuiteRequest) => Promise.resolve(scoreDir.endsWith('-visible')
+        ? result({ timedOut: true }) : FAILING_ASSERTION),
+    };
+    const report = await runDiscrimination({ tasks: loadTasks(root), scoreRoot: join(root, '.out'), runner });
+    expect(report.rows[0]?.visiblePasses).toBeNull();
+    expect(report.unmeasurable).toEqual(['visible-timeout']);
+    expect(report.ok).toBe(false);
   });
 
   it('does not report a gate that ran nothing as passing', async () => {

@@ -237,16 +237,17 @@ function asString(value: unknown): string {
  * Lint the corpus under `<root>/tasks`. Every rule is a fact about the files, and the shortfall is
  * reported against the planned sizes — a set that is 1 of 10 is not a finished set.
  *
- * `options.split` overrides the computed split so the pair rule can be exercised without depending on
- * the seed; the real run always computes it.
+ * `options.split` overrides the computed split. `taskIds` limits which task directories are inspected;
+ * a filtered report describes only that selection and does not validate the full corpus.
  */
-export function lintCorpus(root: string, options: { split?: { dev: readonly string[] } } = {}): LintReport {
+export function lintCorpus(root: string, options: { split?: { dev: readonly string[] }; taskIds?: readonly string[] } = {}): LintReport {
   const tasksRoot = join(root, 'tasks');
   const problems: LintProblem[] = [];
   const counts = new Map<TaskSet, number>(TASK_SETS.map((set) => [set, 0]));
   const seen = new Map<string, string>();
   const pairs = new Map<string, string[]>();
   const ids: { id: string; set: TaskSet; dir: string; pairId: string | null }[] = [];
+  const selected = options.taskIds === undefined ? undefined : new Set(options.taskIds);
 
   for (const setEntry of existsSync(tasksRoot) ? readdirSync(tasksRoot, { withFileTypes: true }) : []) {
     if (!setEntry.isDirectory() || !TASK_SETS.includes(setEntry.name as TaskSet)) {
@@ -260,6 +261,7 @@ export function lintCorpus(root: string, options: { split?: { dev: readonly stri
       }
       const dir = join(setDir, taskEntry.name);
       const id = taskEntry.name;
+      if (selected !== undefined && !selected.has(id)) continue;
       counts.set(set, (counts.get(set) ?? 0) + 1);
 
       const manifestPath = join(dir, 'manifest.json');
@@ -421,13 +423,13 @@ export function lintCorpus(root: string, options: { split?: { dev: readonly stri
   }
 
   // A pair is held together: both members on the same side of the split.
-  const split = options.split ?? ((): { dev: readonly string[] } | null => {
+  const split = options.split ?? (selected !== undefined ? null : ((): { dev: readonly string[] } | null => {
     try {
       return computeSplit(loadTasks(root));
     } catch {
       return null;
     }
-  })();
+  })());
   if (split !== null) {
     const dev = new Set(split.dev);
     for (const [pairId, members] of pairs) {

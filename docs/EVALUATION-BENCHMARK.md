@@ -1630,8 +1630,8 @@ confirmation and a token cap, and is therefore refused by default.
 
 ```bash
 node benchmark/dist/cli.js tasks                 # the corpus, the set plans and the split
-node benchmark/dist/cli.js lint                  # the authoring checklist; exit 1 on any problem
-node benchmark/dist/cli.js discriminate          # every hidden suite over the pristine snapshot; exit 1 if one passes
+node benchmark/dist/cli.js lint                  # development-only authoring checklist; exit 1 on any problem
+node benchmark/dist/cli.js discriminate          # development/calibration suites only; frozen test split excluded
 node benchmark/dist/cli.js record                # rewrite split.json and checksums.json
 node benchmark/dist/cli.js check                 # verify the split, the checksums and the freeze state
 node benchmark/dist/cli.js clean                 # housekeep benchmark/.out; the pass ledger survives

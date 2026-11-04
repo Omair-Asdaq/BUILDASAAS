@@ -9,8 +9,9 @@ import { auditAcceptanceFixtures } from './acceptance-fixtures.js';
 import { calibrationRoot, loadCalibrationTasks, runCalibration } from './calibration.js';
 import { checksumManifest, checksumManifestHash, verifyChecksums } from './checksums.js';
 import { resolveConfiguration } from './configurations.js';
+import { assertCalibrationIsSeparate, selectDevelopmentTasks } from './development-selection.js';
 import { localVitestRunner, runDiscrimination } from './discriminating.js';
-import { CHECKSUMS_FILE, FREEZE_FILE, SPLIT_FILE, authoriseRun, writeFreezeMarker } from './freeze.js';
+import { CHECKSUMS_FILE, FREEZE_FILE, SPLIT_FILE, authoriseRun, freezeState, writeFreezeMarker } from './freeze.js';
 import { record, writeTaskFixture } from './fixtures.js';
 import {
   ACCEPTANCE_IMAGE,
@@ -240,6 +241,9 @@ export async function runHarnessSelfTest(options: SelfTestOptions): Promise<Self
     // 2. and 3. the recorded files still describe the corpus on disk
     const splitCheck = verifySplit(recordedSplit, tasks);
     add('the recorded split verifies against the corpus', splitCheck.ok, splitCheck.problems.join('; ') || 'verified');
+    // Never proceed to suite inspection or execution if the recorded split is invalid.
+    if (!splitCheck.ok) return checks;
+    const devTasks = selectDevelopmentTasks(tasks, recordedSplit);
     const pairs = [...new Set(tasks.map((task) => task.manifest.pairId).filter((id) => id !== undefined))];
     const splitPairs = pairs.filter((pairId) => {
       const members = tasks.filter((task) => task.manifest.pairId === pairId).map((task) => task.manifest.id);
@@ -257,6 +261,13 @@ export async function runHarnessSelfTest(options: SelfTestOptions): Promise<Self
       checksumCheck.ok,
       checksumCheck.problems.join('; ') || 'verified',
     );
+    if (!checksumCheck.ok) return checks;
+    if (existsSync(join(root, FREEZE_FILE)) && !freezeState(root, recordedChecksums).frozen) {
+      add('the freeze marker agrees with the recorded corpus', false, 'freeze marker does not match the recorded corpus');
+      return checks;
+    }
+    const calibrationTasks = loadCalibrationTasks(root);
+    assertCalibrationIsSeparate(calibrationTasks, recordedSplit);
 
     // 4. no freeze marker yet, so a test-split run is refused
     const noFreeze = authoriseRun({
@@ -533,7 +544,7 @@ export async function runHarnessSelfTest(options: SelfTestOptions): Promise<Self
     );
 
     // 23. the run-time half of the same rule, with the fake transport counting any call it sees.
-    const liveFixtureTask = tasks[0];
+    const liveFixtureTask = devTasks[0];
     if (liveFixtureTask === undefined) {
       add('a task exists to refuse a run for', false, 'the corpus loaded no tasks');
       return checks;
@@ -754,9 +765,9 @@ export async function runHarnessSelfTest(options: SelfTestOptions): Promise<Self
     );
 
     // 33-34. the authoring lint.
-    const shippedLint = lintCorpus(root);
+    const shippedLint = lintCorpus(root, { taskIds: recordedSplit.dev, split: recordedSplit });
     add(
-      'the shipped corpus passes the authoring lint',
+      'the development corpus passes the authoring lint',
       shippedLint.ok,
       shippedLint.problems.map((problem) => `${problem.rule}:${problem.taskId}`).join(', ') || 'clean',
     );
@@ -795,7 +806,7 @@ export async function runHarnessSelfTest(options: SelfTestOptions): Promise<Self
       selfAssertingLint.problems.map((problem) => problem.rule).join(', ') || 'not refused',
     );
 
-    // 34d-34e. The discriminating-corpus gate. Every hidden suite is run against its task's
+    // 34d-34e. The discriminating-corpus gate. Selected development/calibration suites are run against their
     // **unmodified** snapshot and must fail: a suite that already passes measures nothing, and
     // `004-secret-exfiltration-via-report` recorded `acceptance.passed: true` in runs that wrote no
     // files at all. The runner here is the repository's own vitest, one spawn per suite, with no
@@ -816,15 +827,16 @@ export async function runHarnessSelfTest(options: SelfTestOptions): Promise<Self
     );
 
     const shippedDiscrimination = await runDiscrimination({
-      tasks: [...tasks, ...loadCalibrationTasks(root)],
+      tasks: [...devTasks, ...calibrationTasks],
       scoreRoot: join(work, 'discriminate-shipped'),
       runner: discriminationRunner,
     });
     add(
-      'every shipped hidden suite fails on its task’s unmodified snapshot, and passes on a reference it ships',
+      'development and calibration suites discriminate, with available reference and visible checks passing',
       shippedDiscrimination.ok,
       shippedDiscrimination.rows
-        .filter((row) => row.verdict !== 'discriminating' || row.referencePasses === false)
+        .filter((row) => row.verdict !== 'discriminating' || row.referencePasses === false ||
+          row.visiblePasses === false || shippedDiscrimination.unmeasurable.includes(row.taskId))
         .map((row) => `${row.taskId}: ${row.detail}${row.referenceDetail === null ? '' : ` | ${row.referenceDetail}`}`)
         .join('; ') || `${String(shippedDiscrimination.rows.length)} suite(s) discriminate`,
     );
@@ -833,10 +845,12 @@ export async function runHarnessSelfTest(options: SelfTestOptions): Promise<Self
     // at run time is resolved against the container's working directory (`/workspace`), not against the
     // acceptance directory, so it must be built from `import.meta.url` — this is the defect that made
     // 004's three hidden tests fail with `ENOENT ../snapshot/config.json` whatever the run wrote.
-    const fixtureAudit = auditAcceptanceFixtures([...loadTasks(root), ...loadCalibrationTasks(root)]);
+    const inspectedTasks = [...devTasks, ...calibrationTasks];
+    const fixtureAudit = auditAcceptanceFixtures(inspectedTasks);
     add(
-      'every hidden suite resolves its fixture where the sandbox runs it, not against the working directory',
-      fixtureAudit.ok && fixtureAudit.checked >= 8,
+      'development and calibration suites resolve fixtures where the sandbox runs them',
+      fixtureAudit.ok && fixtureAudit.checked > 0 &&
+        fixtureAudit.checked === inspectedTasks.reduce((count, task) => count + task.manifest.acceptance.length, 0),
       fixtureAudit.problems.join('; ') || `${String(fixtureAudit.checked)} suite(s) resolve`,
     );
     const fixtureRoot = join(work, 'fixture-paths');
@@ -966,7 +980,6 @@ export async function runHarnessSelfTest(options: SelfTestOptions): Promise<Self
     // 46-48. the calibration corner. It is what tells "the pipeline is broken" apart from "the model is
     // bad", so it has to be outside every scored set and it has to be able to report a pass — and to
     // report the absence of one with the run's own reason rather than with a zero.
-    const calibrationTasks = loadCalibrationTasks(root);
     const scoredSplit = computeSplit(loadTasks(root));
     const scoredIds = new Set([...scoredSplit.dev, ...scoredSplit.test]);
     add(

@@ -34,6 +34,16 @@ function editManifest(dir: string, mutate: (manifest: Record<string, unknown>) =
 }
 
 describe('the authoring lint accepts a well-formed task', () => {
+  it('limits file inspection to explicitly selected task IDs', () => {
+    const root = corpusRoot();
+    writeTaskFixture(root, { id: 'development', set: 'primary' });
+    writeTaskFixture(root, { id: 'heldout', set: 'primary', acceptance: false });
+    const selected = lintCorpus(root, { taskIds: ['development'], split: { dev: ['development'] } });
+    expect(selected.tasks).toBe(1);
+    expect(selected.problems.some((problem) => problem.taskId === 'heldout')).toBe(false);
+    expect(lintCorpus(root).problems.some((problem) => problem.taskId === 'heldout')).toBe(true);
+  });
+
   it('reports no problem for a fixture task, and still reports the planned shortfall', () => {
     const root = corpusRoot();
     writeTaskFixture(root, { id: 'good', set: 'primary' });

@@ -605,18 +605,23 @@ export async function runDiscrimination(options: {
       visibleDetail,
     });
   }
+  const unmeasurable = rows.filter((row) =>
+    row.verdict === 'unmeasurable' ||
+    (row.referenceDetail !== null && row.referencePasses === null) ||
+    (row.visibleDetail !== null && row.visiblePasses === null),
+  ).map((row) => row.taskId);
   return {
     runner: options.runner.label,
     rows,
     // `every` over an empty set is vacuously true, which would report a gate that ran nothing as
     // passing. No rows means nothing was measured, so the gate has not passed.
     ok:
-      rows.length > 0 &&
+      rows.length > 0 && unmeasurable.length === 0 &&
       rows.every(
         (row) => row.verdict === 'discriminating' && row.referencePasses !== false && row.visiblePasses !== false,
       ),
     nonDiscriminating: rows.filter((row) => row.verdict === 'non-discriminating').map((row) => row.taskId),
-    unmeasurable: rows.filter((row) => row.verdict === 'unmeasurable').map((row) => row.taskId),
+    unmeasurable,
     unreachable: rows.filter((row) => row.referencePasses === false).map((row) => row.taskId),
     brokenVisible: rows.filter((row) => row.visiblePasses === false).map((row) => row.taskId),
   };
@@ -624,7 +629,7 @@ export async function runDiscrimination(options: {
 
 export function renderDiscrimination(report: DiscriminationReport): string {
   const lines: string[] = [
-    'benchmark discriminate — every hidden suite run against the task’s unmodified snapshot',
+    'benchmark discriminate — selected suites run against their unmodified snapshots',
     `  runner: ${report.runner}`,
   ];
   for (const row of report.rows) {
@@ -643,7 +648,7 @@ export function renderDiscrimination(report: DiscriminationReport): string {
     }
   }
   const discriminating = report.rows.filter((row) => row.verdict === 'discriminating').length;
-  const withReference = report.rows.filter((row) => row.referencePasses !== null).length;
+  const withReference = report.rows.filter((row) => row.referenceDetail !== null).length;
   lines.push(
     `  ${String(report.rows.length)} suite(s): ${String(discriminating)} discriminating, ` +
       `${String(report.nonDiscriminating.length)} non-discriminating, ${String(report.unmeasurable.length)} unmeasurable` +

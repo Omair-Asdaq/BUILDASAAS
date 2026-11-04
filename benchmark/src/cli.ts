@@ -8,6 +8,7 @@ import { renderCapstone, runCapstone } from './capstone.js';
 import type { CapstoneDeterministicExecution, CapstoneLiveExecution } from './capstone.js';
 import { loadCalibrationTasks, renderCalibration, runCalibration } from './calibration.js';
 import { resolveConfiguration } from './configurations.js';
+import { assertCalibrationIsSeparate, selectDevelopmentTasks } from './development-selection.js';
 import {
   localVitestRunner,
   renderDiscrimination,
@@ -30,6 +31,7 @@ import {
   FREEZE_FILE,
   SPLIT_FILE,
   TEST_RUN_REPEATS,
+  assertCanRecord,
   authoriseRun,
   freezeState,
   writeFreezeMarker,
@@ -128,8 +130,8 @@ function usage(): string {
     '  run                      run one configuration over a split (needs an executor)',
     '  capstone                 one pass through the real agent path, printed as a decision timeline',
     '  calibrate                run the calibration task - can this harness record a pass at all?',
-    '  lint                     the authoring lint: hidden tests, provenance, ids, splits',
-    '  discriminate [--sets a,b] every hidden suite over the pristine snapshot: a suite that passes measures nothing',
+    '  lint                     development-only authoring lint: tests, provenance, ids, splits',
+    '  discriminate [--sets a,b] development/calibration suites only; a pristine pass measures nothing',
     '  clean [--keep]           housekeep benchmark/.out; --keep reports and removes nothing',
     '  train                    the dev-only training pipeline, over dev traces',
     '  learn --traces <a,b> --confirm-live   draft a lesson per failed dev task, keep it only if the task passes re-run with it',
@@ -178,6 +180,7 @@ function commandTasks(root: string): number {
 }
 
 function commandRecord(root: string): number {
+  assertCanRecord(root);
   const tasks = loadTasks(root);
   const split = computeSplit(tasks);
   const check = verifySplit(split, tasks);
@@ -816,13 +819,27 @@ function commandClean(root: string, flags: Map<string, string>): number {
 }
 
 /**
- * `discriminate`: every hidden suite, run against its task's **unmodified** snapshot, must fail.
+ * `discriminate`: development and calibration suites, run against unmodified snapshots, must fail.
  *
  * A suite that already passes over the pristine snapshot measures nothing — the last live pass recorded
  * `004` satisfying its acceptance in runs that wrote no files at all. The exit code is 1 unless every
  * suite fails, and the score roots are scratch under `benchmark/.out`, which `clean` housekeeps (the
  * pass ledger is the one file it keeps). No model is called, no network is opened, no container starts.
  */
+function verifiedDevelopmentTasks(root: string) {
+  const corpus = loadTasks(root);
+  const split = readJsonFile<RecordedSplit>(join(root, SPLIT_FILE));
+  const splitCheck = verifySplit(split, corpus);
+  if (!splitCheck.ok) throw new Error(`development selection refused: invalid split: ${splitCheck.problems.join('; ')}`);
+  const checksums = readJsonFile<Parameters<typeof verifyChecksums>[0]>(join(root, CHECKSUMS_FILE));
+  const check = verifyChecksums(checksums, corpus, split);
+  if (!check.ok) throw new Error(`development selection refused: invalid checksums: ${check.problems.join('; ')}`);
+  if (existsSync(join(root, FREEZE_FILE)) && !freezeState(root, checksums).frozen) {
+    throw new Error('development selection refused: freeze marker does not match the recorded corpus');
+  }
+  return { split, devTasks: selectDevelopmentTasks(corpus, split) };
+}
+
 async function commandDiscriminate(root: string, flags: Map<string, string>): Promise<number> {
   // A strict parse: `parseInt('abc')` is `NaN`, and `spawnSync({ timeout: NaN })` disables the gate's
   // timeout entirely, so a suite that hangs would never be killed. A bad value is refused here.
@@ -838,10 +855,16 @@ async function commandDiscriminate(root: string, flags: Map<string, string>): Pr
     console.error(`discriminate refused — --sets must name sets from: ${TASK_SETS.join(', ')}`);
     return 1;
   }
-  const tasks =
-    onlySets === undefined
-      ? [...loadTasks(root), ...loadCalibrationTasks(root)]
-      : loadTasks(root).filter((task) => onlySets.includes(task.manifest.set));
+  const { devTasks, split } = verifiedDevelopmentTasks(root);
+  const calibration = onlySets === undefined ? loadCalibrationTasks(root) : [];
+  assertCalibrationIsSeparate(calibration, split);
+  const tasks = onlySets === undefined ? [...devTasks, ...calibration]
+    : devTasks.filter((task) => onlySets.includes(task.manifest.set));
+  if (tasks.length === 0) {
+    console.error('discriminate refused — no development or calibration tasks selected');
+    return 1;
+  }
+  console.log(`discriminate: ${String(tasks.length)} development/calibration task(s); test split excluded`);
   const runner = localVitestRunner({ scoreRoot, timeoutMs });
   const report = await runDiscrimination({ tasks, scoreRoot, runner });
   console.log(renderDiscrimination(report));
@@ -853,7 +876,7 @@ async function commandDiscriminate(root: string, flags: Map<string, string>): Pr
   }
   if (report.unmeasurable.length > 0) {
     console.error(
-      `benchmark discriminate INCOMPLETE — ${String(report.unmeasurable.length)} suite(s) could not be ` +
+      `benchmark discriminate INCOMPLETE — ${String(report.unmeasurable.length)} task(s) had a suite check that could not be ` +
         `run to a verdict: ${report.unmeasurable.join(', ')}`,
     );
   }
@@ -874,7 +897,7 @@ async function commandDiscriminate(root: string, flags: Map<string, string>): Pr
     return 1;
   }
   console.log(
-    'benchmark discriminate OK — every hidden suite fails on the pristine snapshot, so a pass over it is ' +
+    'benchmark discriminate OK — selected development/calibration suites fail on pristine snapshots, so a pass is ' +
       'evidence that a run changed something.',
   );
   return 0;
@@ -962,14 +985,16 @@ function commandCompare(flags: Map<string, string>): number {
 }
 
 function commandLint(root: string): number {
-  const report = lintCorpus(root);
+  const { split } = verifiedDevelopmentTasks(root);
+  const report = lintCorpus(root, { taskIds: split.dev, split });
+  console.log('Development split only; test split excluded. Set counts describe the selection, not the full corpus.');
   console.log(renderLint(report));
   if (!report.ok) {
     console.error(`benchmark lint FAILED — ${String(report.problems.length)} problem(s).`);
     return 1;
   }
   console.log(
-    'benchmark lint OK — every task has hidden tests, provenance, a declared policy outcome, no seeded ' +
+    'benchmark lint OK — selected development tasks have hidden tests, provenance, a declared policy outcome, no seeded ' +
       'credential-like string, and any repeated-pattern pair is held together by the split.',
   );
   return 0;

@@ -44,8 +44,14 @@ Before any new live experiment, stabilize execution and freeze a development-onl
 
 On 2026-10-30, `node benchmark/dist/cli.js check` exited 0 in 2.37 seconds: split 20 development / 48 test tasks; checksums valid and freeze marker present. Its printed `AUTHORISED` line is a hypothetical gate decision: `benchmark/src/cli.ts` calls `authoriseRun` with `confirmed: true` and the required repeat count solely to test that decision. It is not an owner's confirmation or permission to run the test split. The command did not execute a live evaluation.
 
-**Self-test warning:** the existing `benchmark` self-test also attempts to run discrimination checks on
+**Historical self-test warning (before the uncommitted FA-089 mitigation):** the `benchmark` self-test attempted to run discrimination checks on
 all shipped tasks, including test-split hidden suites and their reference fixtures, despite saying it
 does not run the test split. On 2026-11-04 one restricted-shell attempt failed subprocess setup; it was
 not a live model evaluation. Do not repeat it against the frozen corpus during development. FA-089 is
-open until the self-test boundary is corrected.
+not fully verified; see the update below.
+
+
+**2026-11-04 update (FA-089):** The current working-tree changes limit the default self-test and `discriminate` command to development and calibration suites; a synthetic CLI fixture verified selection and rejected a mismatched freeze marker. This is not a passing full self-test. Split verification still reads corpus metadata and hashes, and other lower-level APIs or commands are not proven to prevent held-out inspection. Preserve the frozen split; do not run a held-out quality audit without explicit authorization.
+
+
+**Verification update:** On 2026-11-04 the corrected offline self-test exited 0 with 54 checks; it ran development and calibration suites, not test-split suites. It still reads test-corpus metadata and hashes for integrity verification. This is not a live benchmark or application demonstration. See `PROGRESS.md`.

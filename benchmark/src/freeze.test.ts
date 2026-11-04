@@ -9,6 +9,7 @@ import {
   FREEZE_FILE,
   TEST_RUN_REPEATS,
   TestSplitNotAuthorisedError,
+  assertCanRecord,
   assertRunAuthorised,
   authoriseRun,
   freezeState,
@@ -41,6 +42,13 @@ function manifestFixture(suffix = ''): ChecksumManifest {
 }
 
 describe('the freeze state', () => {
+  it('refuses recording when any freeze marker exists, even if malformed', () => {
+    const root = scratch();
+    expect(() => assertCanRecord(root)).not.toThrow();
+    writeFileSync(join(root, FREEZE_FILE), '{ malformed', 'utf8');
+    expect(() => assertCanRecord(root)).toThrow(/record refused/);
+  });
+
   it('reports unfrozen with the reason when there is no marker', () => {
     const state = freezeState(scratch(), manifestFixture());
     expect(state.frozen).toBe(false);
