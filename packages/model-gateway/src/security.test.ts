@@ -258,6 +258,14 @@ describe('token budget validation', () => {
 });
 
 describe('route budget validation', () => {
+  it('does not let later changes to the supplied configuration disable a validated cap', () => {
+    const route = 'openai|fixture' as const;
+    const config: Partial<Record<typeof route, number>> = { [route]: 1 };
+    const budget = new ProviderCostCaps(config);
+    delete config[route];
+    expect(() => budget.reserve(route, 2)).toThrow(/cost cap exceeded/);
+  });
+
   it('does not let an invalid release corrupt the reserved amount and bypass the cap', () => {
     const route = 'openai|fixture' as const;
     const budget = new ProviderCostCaps({ [route]: 1 });

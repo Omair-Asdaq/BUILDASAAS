@@ -97,9 +97,11 @@ export interface ProviderCostBudget {
 export class ProviderCostCaps implements ProviderCostBudget {
   private readonly spent = new Map<RouteKey, number>();
   private readonly reserved = new Map<RouteKey, number>();
+  private readonly capsUsd: Partial<Record<RouteKey, number>>;
 
-  constructor(private readonly capsUsd: Partial<Record<RouteKey, number>>) {
-    for (const [route, cap] of Object.entries(capsUsd)) {
+  constructor(capsUsd: Partial<Record<RouteKey, number>>) {
+    this.capsUsd = { ...capsUsd };
+    for (const [route, cap] of Object.entries(this.capsUsd)) {
       if (cap !== undefined && (!Number.isFinite(cap) || cap < 0)) {
         throw new BudgetExceededError(`invalid cost cap for '${route}': ${String(cap)}`);
       }
