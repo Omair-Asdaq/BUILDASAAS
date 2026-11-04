@@ -210,6 +210,14 @@ describe('approvals', () => {
     expect(plane.getApproval('ap-1')?.decidedAt).toBeNull();
   });
 
+  it('rejects an externally submitted escalation without deciding or auditing the approval', async () => {
+    plane.approvalRecords.set('ap-1', approval());
+    const before = plane.eventRows.length;
+    expect((await decide('ap-1', { outcome: 'escalated', rationale: 'pretend timeout' })).status).toBe(400);
+    expect(plane.getApproval('ap-1')?.decidedAt).toBeNull();
+    expect(plane.eventRows).toHaveLength(before);
+  });
+
   it('refuses a role-restricted approval the operator holds no role for, and allows it with the role', async () => {
     plane.approvalRecords.set('ap-1', approval({ requiredRoles: ['deployer'] }));
     expect((await decide('ap-1', { outcome: 'approved' })).status).toBe(403);
