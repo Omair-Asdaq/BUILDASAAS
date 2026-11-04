@@ -719,7 +719,7 @@ export class DefaultModelGateway implements ModelGateway {
    *     (a caller has seen nothing yet), a failure after it is thrown (the caller has seen a partial
    *     answer, and splicing a second provider's reply onto it would be a different completion);
    *   - the reservation is settled from the provider's final usage, the ledger and cache are written
-   *     as for `complete`, and a caller that stops reading early still has its reservation released;
+   *     as for `complete`; an interrupted stream with unknown usage retains its reservation;
    *   - a target whose adapter cannot stream is called through `complete` and yielded as one chunk.
    */
   async *stream(request: CompletionRequest): AsyncIterable<string> {
@@ -762,7 +762,11 @@ export class DefaultModelGateway implements ModelGateway {
         assertNotAborted(request);
         // Keep refusal outside the retry/fallback catch and before any reservation or provider effect.
         await request.beforeProviderAttempt?.(target);
-        const run = this.streamTarget(request, target, adapter, estimate);
+        const effective = this.withDefaultMaxTokens(request);
+        const started = this.now();
+        // This budget is shared across routes: a refusal must stop, not fall through to another model.
+        this.budget?.reserve(estimate);
+        const run = this.streamTarget(request, target, adapter, estimate, effective, started);
         let emitted = false;
         try {
           for (;;) {
@@ -820,10 +824,9 @@ export class DefaultModelGateway implements ModelGateway {
     target: RouteTarget,
     adapter: ProviderAdapter & { stream: NonNullable<ProviderAdapter['stream']> },
     estimate: number,
+    effective: CompletionRequest,
+    started: number,
   ): AsyncGenerator<string> {
-    const effective = this.withDefaultMaxTokens(request);
-    const started = this.now();
-    this.budget?.reserve(estimate);
     let reservation: number | undefined;
     let holdId: string | undefined;
     let settled = false;

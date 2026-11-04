@@ -38,6 +38,8 @@ their durable hold open for operator reconciliation; see FA-053 and FA-060.
 If a route is later capped, worker recovery now refuses an open hold for that route without a USD
 estimate instead of treating it as zero. This does not recover settled spend or share a cap between
 workers; see FA-062 and FA-054.
+The streaming gateway now surfaces a call-wide token-budget refusal without treating it as a provider
+failure; its budget is still process-local and optional. See FA-071.
 The UI labels unknown and partial costs explicitly and does not round tiny positive estimates to
 zero, but its events may omit failed attempts and failed event writes. See FA-061.
 

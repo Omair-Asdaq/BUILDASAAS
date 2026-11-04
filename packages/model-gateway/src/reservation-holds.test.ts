@@ -150,6 +150,54 @@ function gatewayWith(
 }
 
 describe('durable hold: written before the provider, settled once for a known outcome', () => {
+  it('stops a stream when the shared token budget refuses, without trying a fallback', async () => {
+    const primary: string[] = [];
+    const fallback: string[] = [];
+    const checked: string[] = [];
+    const budget = new TokenBudget(0);
+    const stream = async function* (): AsyncGenerator<ProviderStreamEvent> {
+      await Promise.resolve();
+      yield { type: 'text', text: 'unexpected' };
+    };
+    const gateway = gatewayWith(recordingAdapter(primary, () => Promise.resolve(OK_RESPONSE), { stream }), {
+      budget,
+      fallback: recordingAdapter(fallback, () => Promise.resolve(OK_RESPONSE), { id: 'anthropic', stream }),
+    });
+    await expect(async () => {
+      for await (const _chunk of gateway.stream({
+        tier: 'M', prompt: 'hold', maxTokens: 16,
+        beforeProviderAttempt: (target) => { checked.push(target.provider); return Promise.resolve(); },
+      })) { /* consume */ }
+    }).rejects.toBeInstanceOf(BudgetExceededError);
+    expect(primary).toEqual([]);
+    expect(fallback).toEqual([]);
+    expect(checked).toEqual(['openai']);
+    expect(budget.reservedTokens).toBe(0);
+  });
+
+  it('keeps an unknown first attempt held and stops before invoking the fallback', async () => {
+    const primary: string[] = [];
+    const fallback: string[] = [];
+    const budget = new TokenBudget(17);
+    const failed = async function* (): AsyncGenerator<ProviderStreamEvent> {
+      await Promise.resolve();
+      throw new ProviderError('openai', 500, 'fixture lost response');
+    };
+    const fallbackStream = async function* (): AsyncGenerator<ProviderStreamEvent> {
+      await Promise.resolve();
+      yield { type: 'text', text: 'unexpected' };
+    };
+    const gateway = gatewayWith(recordingAdapter(primary, () => Promise.resolve(OK_RESPONSE), { stream: failed }), {
+      budget, fallback: recordingAdapter(fallback, () => Promise.resolve(OK_RESPONSE), { id: 'anthropic', stream: fallbackStream }),
+    });
+    await expect(async () => {
+      for await (const _chunk of gateway.stream({ tier: 'M', prompt: 'hold', maxTokens: 16 })) { /* consume */ }
+    }).rejects.toBeInstanceOf(BudgetExceededError);
+    expect(primary).toEqual(['provider']);
+    expect(fallback).toEqual([]);
+    expect(budget.reservedTokens).toBe(17);
+    expect(budget.spentTokens).toBe(0);
+  });
   it('records unpriced usage as unknown rather than a free provider call', async () => {
     const { store, log } = fakeStore();
     const ledger = new InMemoryCostLedger();
