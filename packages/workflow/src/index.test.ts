@@ -15,6 +15,20 @@ describe('workflow', () => {
     });
   });
 
+  it('decodes percent-encoded Redis credentials', () => {
+    expect(redisConnection('redis://user%40example:p%40ss%3Aword%25@localhost:6379')).toMatchObject({
+      username: 'user@example',
+      password: 'p@ss:word%',
+    });
+  });
+
+  it('rejects invalid credential encoding without exposing the credential', () => {
+    expect(() => redisConnection('redis://user:secret%ZZ@localhost')).toThrow(/credential/i);
+    try { redisConnection('redis://user:secret%ZZ@localhost'); } catch (error) {
+      expect(String(error)).not.toContain('secret');
+    }
+  });
+
   it('defaults the port and omits an empty password', () => {
     expect(redisConnection('redis://localhost')).toEqual({
       host: 'localhost',

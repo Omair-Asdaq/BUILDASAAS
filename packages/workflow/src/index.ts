@@ -104,11 +104,12 @@ export function redisConnection(redisUrl: string): RedisConnection {
   if (!Number.isInteger(connection.port) || connection.port <= 0) {
     throw new Error(`workflow: REDIS_URL port must be a positive integer (got '${parsed.port}')`);
   }
-  if (parsed.password !== '') {
-    connection.password = parsed.password;
-  }
-  if (parsed.username !== '') {
-    connection.username = parsed.username;
+  try {
+    // URL exposes encoded userinfo, whereas ioredis connection options expect decoded values.
+    if (parsed.password !== '') connection.password = decodeURIComponent(parsed.password);
+    if (parsed.username !== '') connection.username = decodeURIComponent(parsed.username);
+  } catch {
+    throw new Error('workflow: REDIS_URL contains invalid credential encoding');
   }
   if (parsed.pathname !== '' && parsed.pathname !== '/') {
     const db = Number(parsed.pathname.replace(/^\//, ''));
