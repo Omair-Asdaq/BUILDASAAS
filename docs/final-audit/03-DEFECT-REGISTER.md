@@ -970,3 +970,11 @@ The API still has a single configured bearer principal per instance, not per-use
 **Fix:** worker integration suites now require their documented explicit opt-in. The epoch-reset suite validates an explicit disposable-service attestation and loopback PostgreSQL/Redis URLs before creating a pool or running migrations. `verify` and `verify:db` perform the same target checks before running service tests; the former no longer supplies hard-coded URLs. The disposable PostgreSQL database name must start with `buildasaas_test_`; PostgreSQL permits only the `application_name` query parameter and Redis permits none, avoiding a connection-string host override. CI's service database and the verification guide were updated accordingly. Offline tests exercise opt-in, unsafe target refusals, and both scripts' early failure with fake URLs. See `PROGRESS.md` and Git history.
 
 **Residual:** a loopback endpoint and a database name cannot prove the underlying service is disposable; port forwarding or misconfiguration can still target valuable data. Operators must verify the actual services. Other direct integration-test invocations and custom tools are not universally guarded, and the epoch test still mutates a global row in its designated fixture database. The full service-backed gate and updated CI workflow have not been run since this change.
+
+## FA-080 — MEDIUM: Redis connection parsing accepted non-Redis schemes
+
+**Confirmed at `f8d39ef` without a network connection.** `redisConnection` in `packages/workflow/src/index.ts` accepted an `https://` URL and built a Redis connection without TLS options; `loadRedisUrl` likewise accepted any parseable scheme. A focused fake-URL regression failed before the correction. This demonstrates unsafe configuration interpretation, not credential interception or a real connection.
+
+**Fix:** both entry points share a parser that requires `redis://` or `rediss://` and a host, with credential-free errors. Offline tests cover rejection and retain the existing TLS, IPv6 and normal Redis checks. See `PROGRESS.md` and Git history.
+
+**Residual:** plain `redis://` remains allowed for explicitly configured plaintext connections; this does not authenticate a server or verify deployment TLS policy. Real Redis/TLS and the service-backed worker path were not tested in this checkpoint.

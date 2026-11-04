@@ -84,8 +84,17 @@ export interface RedisConnection {
   maxRetriesPerRequest: null;
 }
 
+function parseRedisUrl(url: string): URL {
+  let parsed: URL;
+  try { parsed = new URL(url); } catch { throw new Error('REDIS_URL is not a valid URL'); }
+  if ((parsed.protocol !== 'redis:' && parsed.protocol !== 'rediss:') || parsed.hostname === '') {
+    throw new Error('REDIS_URL must use the redis or rediss scheme with a host');
+  }
+  return parsed;
+}
+
 export function redisConnection(redisUrl: string): RedisConnection {
-  const parsed = new URL(redisUrl);
+  const parsed = parseRedisUrl(redisUrl);
   // `URL.hostname` keeps the brackets around an IPv6 literal; ioredis wants the bare address.
   const connection: RedisConnection = {
     host: parsed.hostname.replace(/^\[|\]$/g, ''),
@@ -126,12 +135,8 @@ export function loadRedisUrl(env: NodeJS.ProcessEnv = process.env): string {
   if (url === '') {
     throw new Error('REDIS_URL is required (e.g. redis://localhost:6379)');
   }
-  try {
-    new URL(url);
-  } catch {
-    // Never echo the raw URL: it may carry a password, and this message reaches a log.
-    throw new Error('REDIS_URL is not a valid URL');
-  }
+  // Never echo the raw URL: it may carry a password, and this message reaches a log.
+  parseRedisUrl(url);
   return url;
 }
 

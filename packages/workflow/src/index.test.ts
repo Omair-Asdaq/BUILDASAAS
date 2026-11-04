@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { WORKFLOW_QUEUE, redactRedisUrl, redactSecrets, redisConnection } from './index.js';
+import { WORKFLOW_QUEUE, loadRedisUrl, redactRedisUrl, redactSecrets, redisConnection } from './index.js';
 
 describe('workflow', () => {
   it('names the workflow queue', () => {
@@ -37,6 +37,14 @@ describe('workflow', () => {
 
   it('rejects a non-positive port', () => {
     expect(() => redisConnection('redis://localhost:0')).toThrow(/positive integer/);
+  });
+
+  it('refuses non-Redis schemes before building a connection without exposing credentials', () => {
+    const url = 'https://fixture:secret-fixture@localhost:6380';
+    expect(() => redisConnection(url)).toThrow(/redis.*scheme/i);
+    expect(() => loadRedisUrl({ REDIS_URL: url })).toThrow(/redis.*scheme/i);
+    expect(() => redisConnection('redis:///0')).toThrow(/host/i);
+    try { redisConnection(url); } catch (error) { expect(String(error)).not.toContain('secret-fixture'); }
   });
 });
 
