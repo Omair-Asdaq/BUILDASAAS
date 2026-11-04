@@ -50,6 +50,9 @@ Both built-in model adapters now redact their configured credential from provide
 (FA-085); this does not establish comprehensive secret handling for all outputs and transports.
 The same adapters also sanitize their credential in visible transport and stream failure messages;
 error properties, other encodings and custom adapters remain outside that guarantee.
+At `cd703d4`, the uncached workspace build and typecheck passed 54 tasks; offline gateway, worker,
+API and sandbox suites passed with service-gated tests skipped as documented in `PROGRESS.md`.
+This does not verify the full migration chain, real services or the current-code demonstration.
 Service verification now requires explicitly designated loopback fixture targets before its global
 epoch-reset test; that attestation cannot prove the services are disposable, and the full gated run and
 updated CI workflow remain unverified (FA-079).
