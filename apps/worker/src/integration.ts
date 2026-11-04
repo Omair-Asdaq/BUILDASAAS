@@ -9,6 +9,8 @@
  * is never mute.
  */
 export const INTEGRATION_OPT_IN = 'BUILDASAAS_INTEGRATION_TESTS';
+export { assertDisposableDbTarget as assertDisposableEpochTarget } from '../../../scripts/verify-target.mjs';
+export { assertDisposableRedisTarget } from '../../../scripts/verify-target.mjs';
 
 export interface IntegrationGate {
   enabled: boolean;
@@ -16,16 +18,16 @@ export interface IntegrationGate {
 }
 
 export function integrationGate(required: readonly string[]): IntegrationGate {
+  if ((process.env[INTEGRATION_OPT_IN] ?? '').trim() !== '1') {
+    const reason = `${INTEGRATION_OPT_IN}=1 not set`;
+    console.warn(`integration suite skipped — ${reason}; use isolated test services before opting in`);
+    return { enabled: false, reason };
+  }
   const missing = required.filter((name) => (process.env[name] ?? '').trim() === '');
   if (missing.length === 0) {
     return { enabled: true, reason: 'services configured' };
   }
-  const reason = `missing ${missing.join(', ')}`;
-  if ((process.env[INTEGRATION_OPT_IN] ?? '').trim() === '1') {
-    throw new Error(
-      `${INTEGRATION_OPT_IN}=1 requires ${missing.join(', ')}: a gated suite must run, not skip (M18)`,
-    );
-  }
-  console.warn(`integration suite skipped — ${reason}; set ${INTEGRATION_OPT_IN}=1 to require it`);
-  return { enabled: false, reason };
+  throw new Error(
+    `${INTEGRATION_OPT_IN}=1 requires ${missing.join(', ')}: a gated suite must run, not skip (M18)`,
+  );
 }

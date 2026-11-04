@@ -16,7 +16,7 @@ rather than by memory:
 |---|---|---|---|
 | 0 | `pnpm --filter <pkg> typecheck && pnpm --filter <pkg> test` | the package compiles and its unit tests pass | nothing |
 | 1 | `pnpm test:pkg <pkg>` | the same, with dependencies freshly built (M17) | nothing |
-| 2 | `pnpm verify` (serial) | build + typecheck + lint + docs/diff + **every package's tests**, one worker at a time, with the service/Docker gates open | Docker and the isolated PostgreSQL/Redis |
+| 2 | `pnpm verify` (serial) | build + typecheck + lint + docs/diff + package test commands, one worker at a time; inspect each test summary for skips | Docker and the isolated PostgreSQL/Redis |
 | 3 | service-backed (below) | the DB-gated and Redis-gated suites **actually ran**, and any skip is named | Docker (or a reachable Postgres/Redis) |
 | 4 | live model smoke | the real provider path works end to end | the key in `.env` + network |
 | 5 | CI | the same on a clean machine | a push |
@@ -28,6 +28,13 @@ worker (and `NODE_OPTIONS=--max-old-space-size=768` only for tests), so the full
 parallel `turbo run test` OOMs. It opens `BUILDASAAS_INTEGRATION_TESTS`, `REDIS_INTEGRATION`,
 `SANDBOX_DOCKER`, `DEPLOYMENT_DOCKER` and `LIVE_ACCEPTANCE_DOCKER`; a missing service fails the gate
 rather than being reported as a pass. `pnpm test` is still the faster parallel path when memory allows.
+Worker service tests require `BUILDASAAS_INTEGRATION_TESTS=1` even when URLs are present. Both
+`pnpm verify` and `pnpm verify:db` require `BUILDASAAS_DISPOSABLE_SERVICES=1`, a loopback PostgreSQL URL
+whose database name starts `buildasaas_test_`, and a loopback Redis URL. PostgreSQL accepts only
+`application_name` as a URL query parameter; Redis query parameters are refused. This is an operator
+attestation and a guard against common mistakes, not proof that a service
+is disposable: loopback ports can forward to valuable services. In particular the worker drain test
+deletes the database's global `worker_epoch` row. Never point these tests at shared or production data.
 
 ## The docs gate (`pnpm verify:docs`)
 
@@ -156,22 +163,25 @@ command truncates the run and leaves an opaque half-state (that has already happ
 # 1. engine (bounded; if it does not come up in ~4 minutes on a loaded machine, stop and see below)
 docker version
 
-# 2. services
-docker compose up -d
+# 2. Create new isolated containers on unused loopback ports. Store only their returned IDs.
+PG_FIXTURE=$(docker run -d --rm -e POSTGRES_USER=fixture -e POSTGRES_PASSWORD=fixture-only \
+  -e POSTGRES_DB=buildasaas_test_local -p 127.0.0.1:55432:5432 pgvector/pgvector:pg16)
+REDIS_FIXTURE=$(docker run -d --rm -p 127.0.0.1:56379:6379 redis:7)
 
-# 3. wait until Postgres answers
-docker compose exec -T postgres pg_isready -U buildasaas
+# 3. Wait until the specific PostgreSQL container answers.
+docker exec "$PG_FIXTURE" pg_isready -U fixture
 
-# 4. the full pipeline, gated suites included
-DATABASE_URL=postgres://buildasaas:buildasaas@localhost:5432/buildasaas \
-REDIS_URL=redis://localhost:6379 \
+# 4. The service-backed pipeline (the flag attests these are disposable).
+export BUILDASAAS_DISPOSABLE_SERVICES=1
+export DATABASE_URL=postgres://fixture:fixture-only@127.0.0.1:55432/buildasaas_test_local
+export REDIS_URL=redis://127.0.0.1:56379
 pnpm verify
 
-# 5. the proof: fail unless every gated suite really ran
-DATABASE_URL=... REDIS_URL=... pnpm verify:db
+# 5. The service test report names any deliberately gated-off suites.
+pnpm verify:db
 
-# 6. cleanup — the machine is shared
-docker compose down
+# 6. Stop only the two containers created above; their --rm data is disposable.
+docker stop "$PG_FIXTURE" "$REDIS_FIXTURE"
 ```
 
 `pnpm verify:db` builds each gated package through Turbo, runs its suite with the JSON reporter, and
@@ -182,6 +192,13 @@ actually executed. A skipped suite is a failure of this command, not a pass of t
 Coverage is **discovered, not declared**: the command walks `packages/*` and `apps/*` for gated suites
 and runs every package that owns one, so a new suite is covered the moment it exists. A gated file on
 disk that does not appear in the run is itself a failure ("present but not executed").
+
+The separate approval-concurrency fixture is **gated off** unless
+`BUILDASAAS_APPROVAL_CONCURRENCY_FIXTURE=1`. It requires an isolated PostgreSQL database on
+`127.0.0.1:55435` named `buildasaas_test_approval_concurrency_*` and the connection parameter
+`application_name=audit_approval_concurrency`; it creates persistent fixture rows. When it is gated off,
+its scenarios have not passed. An older dedicated `audit_approval_concurrency_*` fixture can be run
+directly, but the general service-verification commands intentionally reject that database name.
 
 Suites whose gate is not the services **declare it** in the file:
 

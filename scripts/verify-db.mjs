@@ -15,6 +15,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { assertDisposableDbTarget, assertDisposableRedisTarget } from './verify-target.mjs';
 
 const ROOT = process.cwd();
 const VITEST_CLI = join(ROOT, 'node_modules', 'vitest', 'vitest.mjs');
@@ -164,6 +165,12 @@ if (!process.env.DATABASE_URL) {
 if (!process.env.REDIS_URL) {
   fail('REDIS_URL is not set. Start the services (docker compose up -d) and export it.');
 }
+try {
+  assertDisposableDbTarget(process.env.DATABASE_URL, process.env.BUILDASAAS_DISPOSABLE_SERVICES);
+  assertDisposableRedisTarget(process.env.REDIS_URL, process.env.BUILDASAAS_DISPOSABLE_SERVICES);
+} catch (error) {
+  fail(error instanceof Error ? error.message : 'disposable database validation failed');
+}
 if (!existsSync(VITEST_CLI)) {
   fail(`vitest CLI not found at ${VITEST_CLI}. Run pnpm install first.`);
 }
@@ -287,4 +294,6 @@ if (failed) {
   console.error('verify:db: at least one gated suite did not run. This is NOT a pass.');
   process.exit(1);
 }
-console.log('verify:db OK — every gated suite ran with services.');
+console.log(gatedOff > 0
+  ? `verify:db PARTIAL — ${gatedSuites} enabled suite(s) ran; ${gatedOff} gated-off suite(s) did not run.`
+  : 'verify:db OK — every discovered gated suite ran with services.');

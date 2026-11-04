@@ -16,6 +16,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { assertDisposableDbTarget, assertDisposableRedisTarget } from './verify-target.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const windows = process.platform === 'win32';
@@ -29,10 +30,8 @@ const env = {
   SANDBOX_DOCKER: '1',
   DEPLOYMENT_DOCKER: '1',
   LIVE_ACCEPTANCE_DOCKER: '1',
-  DATABASE_URL:
-    process.env.DATABASE_URL ??
-    'postgres://audit:audit-only@127.0.0.1:55432/audit_recovery_20261031_v2',
-  REDIS_URL: process.env.REDIS_URL ?? 'redis://127.0.0.1:56379',
+  DATABASE_URL: process.env.DATABASE_URL,
+  REDIS_URL: process.env.REDIS_URL,
 };
 // A live model is a paid call and is never part of this gate.
 delete env.LIVE_MODEL;
@@ -80,6 +79,8 @@ function packagesWithTests() {
 }
 
 try {
+  assertDisposableDbTarget(env.DATABASE_URL, env.BUILDASAAS_DISPOSABLE_SERVICES);
+  assertDisposableRedisTarget(env.REDIS_URL, env.BUILDASAAS_DISPOSABLE_SERVICES);
   run('build', pnpm, ['build']);
   run('typecheck', pnpm, ['typecheck']);
   run('lint', pnpm, ['lint']);
@@ -101,7 +102,7 @@ try {
     passed += 1;
   }
 
-  process.stdout.write(`\nverify:serial OK — ${passed} packages passed, build/typecheck/lint/docs/diff green.\n`);
+  process.stdout.write(`\nverify:serial completed — ${passed} package commands exited zero; build/typecheck/lint/docs/diff green. Check each test summary: skips did not run and are not passes.\n`);
 } catch (error) {
   process.stderr.write(`\nverify:serial FAILED — ${error instanceof Error ? error.message : String(error)}\n`);
   process.exitCode = 1;

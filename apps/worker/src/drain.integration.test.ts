@@ -3,12 +3,16 @@ import { BullMqEngine, createWorker } from '@buildasaas/workflow';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { EFFECT_CLAIM_EPOCH, assertQueueDrained, enforceDrain } from './drain.js';
-import { integrationGate } from './integration.js';
+import { assertDisposableEpochTarget, assertDisposableRedisTarget, integrationGate } from './integration.js';
 import { bootstrapWorker } from './main.js';
 
 const databaseUrl = process.env.DATABASE_URL ?? '';
 const redisUrl = process.env.REDIS_URL ?? '';
 const gated = integrationGate(['DATABASE_URL', 'REDIS_URL']);
+if (gated.enabled) {
+  assertDisposableEpochTarget(databaseUrl, process.env.BUILDASAAS_DISPOSABLE_SERVICES);
+  assertDisposableRedisTarget(redisUrl, process.env.BUILDASAAS_DISPOSABLE_SERVICES);
+}
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 

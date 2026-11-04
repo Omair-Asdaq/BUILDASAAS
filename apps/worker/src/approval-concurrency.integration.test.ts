@@ -4,6 +4,7 @@ import type { ApprovalRecord } from '@buildasaas/approvals';
 import { createPool, MIGRATIONS, PostgresApprovalStore } from '@buildasaas/memory';
 import { DurableApprovalHandoff } from './approval-handoff.js';
 
+// verify-db:requires BUILDASAAS_APPROVAL_CONCURRENCY_FIXTURE=1
 // This test creates persistent fixture rows and applies two migrations. Never point it at a user database.
 const databaseUrl = process.env.DATABASE_URL ?? '';
 let fixture = false;
@@ -11,7 +12,7 @@ try {
   const url = new URL(databaseUrl);
   fixture = process.env.BUILDASAAS_APPROVAL_CONCURRENCY_FIXTURE === '1' &&
     url.hostname === '127.0.0.1' && url.port === '55435' &&
-    /^\/audit_approval_concurrency_[a-z0-9_]+$/.test(url.pathname);
+    /^\/(?:audit_approval_concurrency_|buildasaas_test_approval_concurrency_)[a-z0-9_]+$/.test(url.pathname);
 } catch { /* Missing or invalid URL: skip rather than connect. */ }
 if (!fixture) process.stderr.write('approval concurrency integration: isolated fixture not configured (GATED OFF, NOT a pass)\n');
 
