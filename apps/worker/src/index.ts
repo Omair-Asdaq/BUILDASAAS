@@ -61,6 +61,9 @@ export function buildProcessor(
     if (request === undefined) {
       throw new Error(`workflow job '${data.runId}' carries no run request (ADR 0010)`);
     }
+    if (request.runId !== data.runId) {
+      throw new Error('workflow job run ID mismatch between envelope and request');
+    }
     // E.g. refresh the operator's kill switches, so a switch engaged since the last tick applies to
     // this run's very first stage.
     await hooks.beforeRun?.();

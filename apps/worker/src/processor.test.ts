@@ -45,6 +45,19 @@ describe('worker', () => {
     await expect(processor({ runId: 'run-x' })).rejects.toThrow(/carries no run request/);
   });
 
+  it('rejects a run whose queue envelope and request identify different runs', async () => {
+    const sink = new InMemoryEventSink();
+    let hooks = 0;
+    const processor = buildProcessor(makeExecutor(sink), {}, {
+      beforeRun: () => { hooks += 1; return Promise.resolve(); },
+    });
+
+    await expect(processor({ runId: 'envelope-run', request: request('different-run') }))
+      .rejects.toThrow(/run id.*mismatch/i);
+    expect(hooks).toBe(0);
+    expect(sink.types()).toEqual([]);
+  });
+
   it('records the delivery attempt, so a redelivery is not read as a second run (R57)', async () => {
     const sink = new InMemoryEventSink();
 
