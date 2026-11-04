@@ -1,4 +1,4 @@
-import { ProviderError } from '../errors.js';
+import { ProviderError, redactProviderError } from '../errors.js';
 import type { ProviderUsage } from '../errors.js';
 import { parseSse } from '../sse.js';
 import type {
@@ -131,7 +131,7 @@ export class OpenAiAdapter implements ProviderAdapter {
       throw new ProviderError(
         'openai',
         response.status,
-        data.error?.message ?? 'openai request failed',
+        redactProviderError(data.error?.message, this.config.apiKey, 'openai request failed'),
         usageOf(data.usage),
       );
     }
@@ -180,7 +180,7 @@ export class OpenAiAdapter implements ProviderAdapter {
       throw new ProviderError(
         'openai',
         response.status,
-        data.error?.message ?? 'openai request failed',
+        redactProviderError(data.error?.message, this.config.apiKey, 'openai request failed'),
         usageOf(data.usage),
       );
     }
@@ -211,7 +211,7 @@ export class OpenAiAdapter implements ProviderAdapter {
         throw new ProviderError(
           'openai',
           500,
-          chunk.error.message ?? 'openai stream failed',
+          redactProviderError(chunk.error.message, this.config.apiKey, 'openai stream failed'),
           usage,
         );
       }
@@ -307,7 +307,7 @@ export class OpenAiAdapter implements ProviderAdapter {
       throw new ProviderError(
         'openai',
         response.status,
-        data.error?.message ?? 'openai embed failed',
+        redactProviderError(data.error?.message, this.config.apiKey, 'openai embed failed'),
       );
     }
     if (typeof raw !== 'object' || raw === null) {

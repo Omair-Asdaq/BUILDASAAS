@@ -1,4 +1,4 @@
-import { ProviderError } from '../errors.js';
+import { ProviderError, redactProviderError } from '../errors.js';
 import type { ProviderUsage } from '../errors.js';
 import { parseSse } from '../sse.js';
 import type {
@@ -70,7 +70,7 @@ export class AnthropicAdapter implements ProviderAdapter {
       throw new ProviderError(
         'anthropic',
         response.status,
-        data.error?.message ?? 'anthropic request failed',
+        redactProviderError(data.error?.message, this.config.apiKey, 'anthropic request failed'),
         usageOf(data.usage),
       );
     }
@@ -117,7 +117,7 @@ export class AnthropicAdapter implements ProviderAdapter {
       throw new ProviderError(
         'anthropic',
         response.status,
-        data.error?.message ?? 'anthropic request failed',
+        redactProviderError(data.error?.message, this.config.apiKey, 'anthropic request failed'),
         usageOf(data.usage),
       );
     }
@@ -166,7 +166,7 @@ export class AnthropicAdapter implements ProviderAdapter {
           throw new ProviderError(
             'anthropic',
             500,
-            data.error?.message ?? 'anthropic stream failed',
+            redactProviderError(data.error?.message, this.config.apiKey, 'anthropic stream failed'),
             null, // A cumulative count before an error is not necessarily final usage.
           );
         default:

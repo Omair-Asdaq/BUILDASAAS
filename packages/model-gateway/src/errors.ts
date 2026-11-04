@@ -5,6 +5,18 @@ export class GatewayError extends Error {
   }
 }
 
+/** Remove the configured credential from untrusted provider error text before exposing it. */
+export function redactProviderError(message: unknown, apiKey: string, fallback: string): string {
+  let safe = typeof message === 'string' ? message : fallback;
+  if (apiKey === '') return safe;
+  const values = new Set([apiKey]);
+  try { values.add(encodeURIComponent(apiKey)); } catch { /* A malformed Unicode key has no URL encoding. */ }
+  for (const value of values) {
+    safe = safe.split(value).join('[redacted]');
+  }
+  return safe;
+}
+
 /** Token usage a provider reported for a call — including one that answered with an error. */
 export interface ProviderUsage {
   tokensIn: number;
