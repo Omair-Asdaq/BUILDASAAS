@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { createPool, MIGRATIONS, PostgresApprovalStore, PostgresRunStore } from '@buildasaas/memory';
+import { createPool, MIGRATIONS, PostgresApprovalStore, PostgresEventLog, PostgresRunStore } from '@buildasaas/memory';
 
 import { createApp } from './app.js';
 import { InMemoryControlPlane } from './fakes.js';
@@ -140,6 +140,47 @@ describeDb('project-scoped API with PostgreSQL run reader', () => {
     expect((await approvals.decide('fresh-approval', {
       outcome: 'approved', actor: 'fixture', role: null, rationale: '',
     }))?.outcome).toBe('approved');
+  });
+
+  it('filters run event and approval data in SQL against the current project', async () => {
+    await client.query(`INSERT INTO run (id, kind, actor, product_id, status, requested_at)
+      VALUES ('moving-read', 'build', 'fixture', 'owned', 'pending', now())`);
+    await client.query(`INSERT INTO approval (id, run_id, stage_id, gate_key, operations, required_roles, raised_at)
+      VALUES ('moving-secret', 'moving-read', 'review', 'review', '[]'::jsonb, ARRAY[]::text[], now())`);
+    const adapter = { query: client.query.bind(client),
+      connect: () => Promise.resolve({ query: client.query.bind(client), release: () => {} }),
+    } as unknown as ConstructorParameters<typeof PostgresRunStore>[0];
+    const events = new PostgresEventLog(adapter);
+    const approvals = new PostgresApprovalStore(adapter);
+    await events.append({ actor: 'fixture', type: 'fixture.event', payload: { runId: 'moving-read', secret: 'fixture' } });
+    expect(await events.readByRun('moving-read', undefined, ['owned'])).toHaveLength(1);
+    expect(await approvals.listByRun('moving-read', ['owned'])).toHaveLength(1);
+    await client.query("UPDATE run SET product_id = 'foreign' WHERE id = 'moving-read'");
+    expect(await events.readByRun('moving-read', undefined, ['owned'])).toEqual([]);
+    expect(await approvals.listByRun('moving-read', ['owned'])).toEqual([]);
+    expect(await events.readByRun('moving-read')).toHaveLength(1);
+    expect(await approvals.listByRun('moving-read')).toHaveLength(1);
+    const deps = new InMemoryControlPlane().deps();
+    deps.runs = new PostgresRunStore(adapter);
+    deps.events.readByRunScoped = async (id, projectIds, limit) => {
+      await client.query("UPDATE run SET product_id = 'foreign' WHERE id = 'moving-read'");
+      return events.readByRunScoped(id, projectIds, limit);
+    };
+    deps.approvals = approvals;
+    const readApprovals = approvals.listByRunScoped.bind(approvals);
+    deps.approvals.listByRunScoped = async (id, projectIds) => {
+      await client.query("UPDATE run SET product_id = 'foreign' WHERE id = 'moving-read'");
+      return readApprovals(id, projectIds);
+    };
+    const token = 'fixture-token-at-least-24-characters';
+    const app = createApp(deps, { token, operator: 'fixture', operatorRoles: [], projectIds: ['owned'],
+      accessScope: 'project', corsOrigin: null, streamPollMs: 100 });
+    for (const suffix of ['events', 'approvals']) {
+      await client.query("UPDATE run SET product_id = 'owned' WHERE id = 'moving-read'");
+      const reply = await app.request(`/api/runs/moving-read/${suffix}`, { headers: { Authorization: `Bearer ${token}` } });
+      expect(reply.status).toBe(200);
+      expect(await reply.json()).toEqual({ [suffix]: [] });
+    }
   });
 
   it('migrates old approval latencies and records waits longer than 25 days', async () => {

@@ -53,6 +53,9 @@ error properties, other encodings and custom adapters remain outside that guaran
 At `cd703d4`, the uncached workspace build and typecheck passed 54 tasks; offline gateway, worker,
 API and sandbox suites passed with service-gated tests skipped as documented in `PROGRESS.md`.
 This does not verify the full migration chain, real services or the current-code demonstration.
+Project-scoped event and approval reads now recheck ownership in their PostgreSQL data queries
+(FA-086). This closes the demonstrated between-operation fixture leak; it does not establish complete
+multi-tenant isolation or fence a concurrent ownership change beyond the statement snapshot.
 Service verification now requires explicitly designated loopback fixture targets before its global
 epoch-reset test; that attestation cannot prove the services are disposable, and the full gated run and
 updated CI workflow remain unverified (FA-079).

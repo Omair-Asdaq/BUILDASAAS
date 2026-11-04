@@ -110,12 +110,20 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink, 
     return Promise.resolve(this.eventRows.slice(-limit));
   }
 
-  readByRun(runId: string, limit = 1000): Promise<ChainedEvent[]> {
+  readByRun(runId: string, limit = 1000, projectIds?: readonly string[]): Promise<ChainedEvent[]> {
+    const project = this.runRecords.get(runId)?.productId;
+    if (projectIds !== undefined && (project === undefined || project === null || !projectIds.includes(project))) {
+      return Promise.resolve([]);
+    }
     return Promise.resolve(
       this.eventRows
         .filter((event) => (event.payload as { runId?: unknown } | null)?.runId === runId)
         .slice(0, limit),
     );
+  }
+
+  readByRunScoped(runId: string, projectIds: readonly string[], limit = 1000): Promise<ChainedEvent[]> {
+    return this.readByRun(runId, limit, projectIds);
   }
 
   readSince(seq: number, limit = 200, type?: string): Promise<ChainedEvent[]> {
@@ -155,7 +163,11 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink, 
     );
   }
 
-  listByRun(runId: string): Promise<ApprovalRecord[]> {
+  listByRun(runId: string, projectIds?: readonly string[]): Promise<ApprovalRecord[]> {
+    const project = this.runRecords.get(runId)?.productId;
+    if (projectIds !== undefined && (project === undefined || project === null || !projectIds.includes(project))) {
+      return Promise.resolve([]);
+    }
     return Promise.resolve(
       [...this.approvalRecords.values()].filter((record) => record.runId === runId),
     );
@@ -504,6 +516,7 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink, 
       approvals: {
         listPending: (limit, projectIds) => this.listPending(limit, projectIds),
         listByRun: (runId) => this.listByRun(runId),
+        listByRunScoped: (runId, projectIds) => this.listByRun(runId, projectIds),
         listDecided: () => this.listDecided(),
         get: (id) => Promise.resolve(this.getApproval(id)),
         decide: (id, input, audit, projectIds) => this.decide(id, input, audit, projectIds),

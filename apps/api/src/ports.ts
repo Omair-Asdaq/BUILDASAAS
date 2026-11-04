@@ -46,6 +46,7 @@ export interface EventReader {
   /** The most recent `limit` events, ascending — used to find the chain's tip. */
   read(limit?: number): Promise<ChainedEvent[]>;
   readByRun(runId: string, limit?: number): Promise<ChainedEvent[]>;
+  readByRunScoped(runId: string, projectIds: readonly string[], limit?: number): Promise<ChainedEvent[]>;
   readSince(seq: number, limit?: number, type?: string): Promise<ChainedEvent[]>;
 }
 
@@ -64,6 +65,7 @@ export interface AuditEntry {
 export interface ApprovalInbox {
   listPending(limit?: number, projectIds?: readonly string[]): Promise<ApprovalRecord[]>;
   listByRun(runId: string): Promise<ApprovalRecord[]>;
+  listByRunScoped(runId: string, projectIds: readonly string[]): Promise<ApprovalRecord[]>;
   /** Decided approvals, most recent first. */
   listDecided(limit?: number): Promise<ApprovalRecord[]>;
   get(id: string): Promise<ApprovalRecord | null>;

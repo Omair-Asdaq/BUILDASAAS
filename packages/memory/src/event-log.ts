@@ -127,15 +127,20 @@ export class PostgresEventLog implements EventLog {
   }
 
   /** One run's timeline: every event whose payload names `runId`, oldest first (index `event_log_run`). */
-  async readByRun(runId: string, limit = 1000): Promise<ChainedEvent[]> {
+  async readByRun(runId: string, limit = 1000, projectIds?: readonly string[]): Promise<ChainedEvent[]> {
     const result = await this.pool.query<EventRow>(
       `SELECT seq, actor, type, payload, prev_hash, hash, at FROM event_log
         WHERE payload->>'runId' = $1
+          ${projectIds === undefined ? '' : 'AND EXISTS (SELECT 1 FROM run WHERE run.id = $1 AND run.product_id = ANY($3::text[]))'}
         ORDER BY seq ASC
         LIMIT $2`,
-      [runId, clampLimit(limit)],
+      projectIds === undefined ? [runId, clampLimit(limit)] : [runId, clampLimit(limit), projectIds],
     );
     return result.rows.map((row) => toChainedEvent(row));
+  }
+
+  readByRunScoped(runId: string, projectIds: readonly string[], limit = 1000): Promise<ChainedEvent[]> {
+    return this.readByRun(runId, limit, projectIds);
   }
 
   /**

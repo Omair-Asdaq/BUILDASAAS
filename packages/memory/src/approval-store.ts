@@ -128,12 +128,18 @@ export class PostgresApprovalStore {
     }
   }
 
-  async listByRun(runId: string): Promise<ApprovalRecord[]> {
+  async listByRun(runId: string, projectIds?: readonly string[]): Promise<ApprovalRecord[]> {
     const result = await this.pool.query<ApprovalRow>(
-      `SELECT ${COLUMNS} FROM approval WHERE run_id = $1 ORDER BY raised_at ASC`,
-      [runId],
+      `SELECT ${COLUMNS} FROM approval WHERE run_id = $1
+        ${projectIds === undefined ? '' : 'AND EXISTS (SELECT 1 FROM run WHERE run.id = $1 AND run.product_id = ANY($2::text[]))'}
+        ORDER BY raised_at ASC`,
+      projectIds === undefined ? [runId] : [runId, projectIds],
     );
     return result.rows.map((row) => toRecord(row));
+  }
+
+  listByRunScoped(runId: string, projectIds: readonly string[]): Promise<ApprovalRecord[]> {
+    return this.listByRun(runId, projectIds);
   }
 
   /** Every undecided approval, oldest first — the operator's inbox (index `approval_pending`). */

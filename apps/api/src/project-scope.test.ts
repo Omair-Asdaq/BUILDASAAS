@@ -21,6 +21,10 @@ describe('explicit project-scoped API', () => {
     expect(() => createApp(new InMemoryControlPlane().deps(), {
       token, operator: 'scoped', operatorRoles: [], projectIds: [''], accessScope: 'project', corsOrigin: null, streamPollMs: 100,
     })).toThrow(/nonempty project allowlist/);
+    const missing = new InMemoryControlPlane().deps();
+    missing.events.readByRunScoped = undefined as unknown as typeof missing.events.readByRunScoped;
+    expect(() => createApp(missing, { token, operator: 'scoped', operatorRoles: [], projectIds: ['owned'],
+      accessScope: 'project', corsOrigin: null, streamPollMs: 100 })).toThrow(/scoped event and approval readers/);
   });
 
   it('filters before pagination and refuses foreign and unscoped run reads and effects', async () => {
@@ -147,5 +151,32 @@ describe('explicit project-scoped API', () => {
     expect(response.status).toBe(404);
     expect(plane.cancelIntents.has('moving')).toBe(false);
     expect(plane.eventRows).toHaveLength(0);
+  });
+
+  it('does not disclose run events or approvals after an ownership change before the data read', async () => {
+    for (const suffix of ['events', 'approvals'] as const) {
+      const plane = new InMemoryControlPlane();
+      await plane.startRun({ runId: 'moving', actor: 'fixture', kind: 'build', productId: 'owned', stages: [] });
+      await plane.append({ actor: 'fixture', type: 'fixture', payload: { runId: 'moving', secret: 'foreign-fixture-data' } });
+      plane.approvalRecords.set('sensitive', approval('sensitive', 'moving'));
+      const deps = plane.deps();
+      const move = (): void => {
+        const run = plane.runRecords.get('moving');
+        if (run === undefined) throw new Error('fixture run missing');
+        plane.runRecords.set('moving', { ...run, productId: 'foreign' });
+      };
+      if (suffix === 'events') {
+        const read = deps.events.readByRunScoped.bind(deps.events);
+        deps.events.readByRunScoped = (id, projectIds, limit) => { move(); return read(id, projectIds, limit); };
+      } else {
+        const read = deps.approvals.listByRunScoped.bind(deps.approvals);
+        deps.approvals.listByRunScoped = (id, projectIds) => { move(); return read(id, projectIds); };
+      }
+      const app = createApp(deps, { token, operator: 'scoped', operatorRoles: [], projectIds: ['owned'],
+        accessScope: 'project', corsOrigin: null, streamPollMs: 100 });
+      const response = await app.request(`/api/runs/moving/${suffix}`, { headers: auth });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ [suffix]: [] });
+    }
   });
 });

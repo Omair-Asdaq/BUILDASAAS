@@ -157,6 +157,10 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
   if (projectScope && (allowedProjects.length === 0 || allowedProjects.some((id) => id.trim() === '' || id !== id.trim()))) {
     throw new Error('project access scope requires a nonempty project allowlist');
   }
+  if (projectScope && (typeof deps.events.readByRunScoped !== 'function' ||
+      typeof deps.approvals.listByRunScoped !== 'function')) {
+    throw new Error('project access scope requires scoped event and approval readers');
+  }
   const visibleRun = async (runId: string) => {
     const run = await deps.runs.get(runId);
     return run !== null && (!projectScope || (run.productId !== null && allowedProjects.includes(run.productId)))
@@ -280,7 +284,7 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
     if ((await visibleRun(runId)) === null) {
       return c.json({ error: 'run not found' }, 404);
     }
-    const events = await deps.events.readByRun(runId);
+    const events = projectScope ? await deps.events.readByRunScoped(runId, allowedProjects) : await deps.events.readByRun(runId);
     return c.json({ events: events.map(toEvent) });
   });
 
@@ -288,7 +292,8 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
     if (projectScope && (await visibleRun(c.req.param('id'))) === null) {
       return c.json({ error: 'run not found' }, 404);
     }
-    const approvals = await deps.approvals.listByRun(c.req.param('id'));
+    const approvals = projectScope ? await deps.approvals.listByRunScoped(c.req.param('id'), allowedProjects)
+      : await deps.approvals.listByRun(c.req.param('id'));
     return c.json({ approvals });
   });
 
