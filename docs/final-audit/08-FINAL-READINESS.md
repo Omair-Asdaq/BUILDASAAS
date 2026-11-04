@@ -56,6 +56,8 @@ This does not verify the full migration chain, real services or the current-code
 Project-scoped event and approval reads now recheck ownership in their PostgreSQL data queries
 (FA-086). This closes the demonstrated between-operation fixture leak; it does not establish complete
 multi-tenant isolation or fence a concurrent ownership change beyond the statement snapshot.
+Uncached embedding provider calls now fail closed when gateway budget or reservation controls are
+active (FA-087). This avoids an unaccounted call but restricts embeddings; it is not shared accounting.
 Service verification now requires explicitly designated loopback fixture targets before its global
 epoch-reset test; that attestation cannot prove the services are disposable, and the full gated run and
 updated CI workflow remain unverified (FA-079).

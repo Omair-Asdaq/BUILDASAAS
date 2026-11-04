@@ -654,11 +654,8 @@ export class DefaultModelGateway implements ModelGateway {
   }
 
   /**
-   * Embeddings are **not** covered by the token budget, the per-route cost caps or a durable
-   * reservation hold, which gate completion calls only: a provider that answers `embed` reports no
-   * token usage, so there is no actual to reconcile a reservation against and no price to reserve
-   * with. Embedding traffic is metered separately (see {@link embeddingCacheStats}); routing it
-   * through those controls is a follow-up.
+   * Embedding providers report no usage through this port, so uncached calls are refused while a
+   * budget or reservation store is active. Cached vectors do not invoke a provider and remain usable.
    */
   async embed(text: string): Promise<number[]> {
     return this.embedText(text, true);
@@ -671,6 +668,7 @@ export class DefaultModelGateway implements ModelGateway {
    */
   private async embedText(text: string, countTraffic: boolean): Promise<number[]> {
     const attempts: { provider: string; reason: string }[] = [];
+    let refusedUnaccountedCall = false;
     // A hit/miss is counted once per logical call, not once per provider attempted (H2).
     let counted = false;
     const count = (kind: 'hit' | 'miss'): void => {
@@ -697,6 +695,10 @@ export class DefaultModelGateway implements ModelGateway {
         this.embeddingSavedTokens += estimateTokens({ tier: 'S', prompt: text, maxTokens: 0 });
         return cached;
       }
+      if (this.budget !== undefined || this.providerCaps !== undefined || this.reservations !== undefined) {
+        refusedUnaccountedCall = true;
+        continue;
+      }
       try {
         const vector = await adapter.embed(text);
         this.embeddingCache.set(model, text, vector);
@@ -708,6 +710,9 @@ export class DefaultModelGateway implements ModelGateway {
           reason: error instanceof Error ? error.message : 'unknown error',
         });
       }
+    }
+    if (refusedUnaccountedCall) {
+      throw new GatewayError('embedding provider calls are unavailable while budget or reservation controls are active');
     }
     throw new AllProvidersFailedError(attempts);
   }
