@@ -104,6 +104,12 @@ export interface WorkerBootstrapOptions {
   handlers?: Record<string, StageHandler>;
 }
 
+/** Start a consuming worker only after all required scheduling has succeeded. */
+export async function startScheduledConsumer<T>(schedule: () => Promise<void>, start: () => T): Promise<T> {
+  await schedule();
+  return start();
+}
+
 export async function bootstrapWorker(
   env: NodeJS.ProcessEnv = process.env,
   options: WorkerBootstrapOptions = {},
@@ -383,7 +389,14 @@ export async function bootstrapWorker(
 
     // Retry attempts and backoff are applied by the producer when it adds the job; the consumer does
     // not need the queue retry policy, so it is not read here.
-    const worker = createWorker<RunRequest>(
+    const worker = await startScheduledConsumer(async () => {
+      await scheduleReconciliation(redisUrl, queueName);
+      if (deployment !== undefined) {
+        await scheduleDeploymentReconciliation(redisUrl, queueName);
+      }
+      await scheduleRemediation(redisUrl, queueName);
+      await scheduleMaintenance(redisUrl, queueName);
+    }, () => createWorker<RunRequest>(
       redisUrl,
       buildProcessor(executor, namedJobs, { beforeRun: () => liveSwitches.refresh() }),
       {
@@ -392,7 +405,7 @@ export async function bootstrapWorker(
         // the log, the remediation loop and the watched channel instead of only the queue's state.
         breaker: { onTrip: (trip) => alertSink.raise(breakerTripAlert(trip)) },
       },
-    );
+    ));
     cleanups.push(() => worker.close());
     // Runs before the worker's close (cleanups run newest first): a job waiting on an approval would
     // otherwise hold the shutdown for the whole approval window.
@@ -400,15 +413,6 @@ export async function bootstrapWorker(
       handoff.close();
       return Promise.resolve();
     });
-
-    // Register the sweeps, then let them run on the queue like any other job: a reconciler that nothing
-    // schedules is the same gap this was meant to close.
-    await scheduleReconciliation(redisUrl, queueName);
-    if (deployment !== undefined) {
-      await scheduleDeploymentReconciliation(redisUrl, queueName);
-    }
-    await scheduleRemediation(redisUrl, queueName);
-    await scheduleMaintenance(redisUrl, queueName);
 
     // This timer is independent of BullMQ scheduling: a pending request remains in PostgreSQL
     // until a worker starts it, so queue loss or a producer crash can be retried after restart.

@@ -1,6 +1,25 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { bootstrapWorker } from './main.js';
+import { bootstrapWorker, startScheduledConsumer } from './main.js';
+
+describe('worker consumer startup ordering', () => {
+  it('does not start consuming if scheduling fails', async () => {
+    const start = vi.fn();
+    await expect(startScheduledConsumer(() => Promise.reject(new Error('schedule failed')), start))
+      .rejects.toThrow('schedule failed');
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it('starts the consumer only after scheduling completes', async () => {
+    const order: string[] = [];
+    const worker = await startScheduledConsumer(() => { order.push('scheduled'); return Promise.resolve(); }, () => {
+      order.push('started');
+      return 'worker';
+    });
+    expect(order).toEqual(['scheduled', 'started']);
+    expect(worker).toBe('worker');
+  });
+});
 
 /** The consumer refuses to start on a configuration it cannot actually run with (audit finding C4). */
 describe('worker bootstrap configuration', () => {
