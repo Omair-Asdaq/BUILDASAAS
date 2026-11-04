@@ -1,4 +1,4 @@
-import { assertInsideRoot } from './paths.js';
+import { assertUnlinkedInsideRoot } from './paths.js';
 import { isEgressAllowed } from './types.js';
 import type { SandboxRunRequest } from './types.js';
 
@@ -99,7 +99,7 @@ export function buildDockerRunArgs(
     if (config.workspaceRoot === undefined || config.workspaceRoot.trim().length === 0) {
       throw new Error('sandbox workspace requires DockerRunnerConfig.workspaceRoot');
     }
-    const workspace = assertInsideRoot(request.workspace, config.workspaceRoot, 'sandbox workspace');
+    const workspace = assertUnlinkedInsideRoot(request.workspace, config.workspaceRoot, 'sandbox workspace');
     args.push('-v', `${workspace}:/workspace:rw`, '-w', '/workspace');
   }
 

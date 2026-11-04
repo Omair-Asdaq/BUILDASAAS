@@ -945,4 +945,12 @@ The API still has a single configured bearer principal per instance, not per-use
 
 **Fix:** when the worker is root and a workspace is supplied, require a guard root, validate all workspace path components, and preflight the tree for multiply linked non-directory entries before any ownership operation. A fake ownership function verifies invalid and linked fixtures cause no ownership call and a valid fixture proceeds. This also rejects benign hard links. See `PROGRESS.md` and Git history.
 
-**Residual:** validation, tree preflight and recursive ownership changes are not atomic; concurrent filesystem changes can race them. A later ownership error can still leave a partially changed tree, and the added scan costs time proportional to workspace size. Custom ownership functions and other sandbox callers are trusted; real root ownership changes, Docker and cross-tenant isolation were not tested. The Docker bind-mount validation itself is a separate boundary still under review.
+**Residual:** validation, tree preflight and recursive ownership changes are not atomic; concurrent filesystem changes can race them. A later ownership error can still leave a partially changed tree, and the added scan costs time proportional to workspace size. Custom ownership functions and other sandbox callers are trusted; real root ownership changes, Docker and cross-tenant isolation were not tested. The separate bind-mount argument gap was subsequently addressed for non-concurrent ancestor links (FA-077).
+
+## FA-077 — HIGH: sandbox mount arguments accepted a linked workspace ancestor
+
+**Confirmed at `2398a17` with a disposable Windows junction and no Docker daemon.** `buildDockerRunArgs` in `packages/sandbox/src/docker-args.ts` validated that the resolved workspace was under a broad guard root, but accepted a linked ancestor redirecting the requested workspace to another fixture also inside that root. The focused argument-builder regression failed before the fix. It did not launch a container or demonstrate a real host-data access.
+
+**Fix:** the argument builder now uses `assertUnlinkedInsideRoot`, refusing linked workspace path components before returning a bind-mount argument. Existing normal mount and sandbox workspace tests pass. This conservatively rejects benign linked ancestors. See `PROGRESS.md` and Git history.
+
+**Residual:** validation and Docker's later mount are not atomic, so concurrent path changes remain a race. Hard-linked files already inside a workspace can still alias other host files for non-root workers; the argument builder does not scan their contents. Custom runners, filesystem-specific behavior, real Docker mounting and comprehensive tenant isolation remain unverified (FA-052).

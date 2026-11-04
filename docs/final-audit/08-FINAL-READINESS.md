@@ -32,6 +32,8 @@ Filesystem checks remain vulnerable to concurrent path changes and do not establ
 isolation; see FA-072 through FA-075.
 For a root worker, workspace ownership changes now follow path validation and a hard-link preflight;
 the checks remain non-atomic and real root ownership operations have not been tested (FA-076).
+The Docker argument builder also rejects linked workspace ancestors, tested without launching Docker;
+hard-linked files and mount-time races remain open concerns (FA-077).
 
 The model gateway's default transport now checks DNS answers at socket connection and does not follow
 redirects; the previous guard checked only the initial URL. Loopback and injected-DNS tests cover these

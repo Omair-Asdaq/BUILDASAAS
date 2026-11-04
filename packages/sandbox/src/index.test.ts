@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, rmdirSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -64,6 +64,24 @@ describe('docker run args', () => {
     // The exact mount string, not just a substring: a wrong source or a missing `:rw` must fail.
     expect(valueAfter(args, '-v')).toBe(`${resolve('/tmp/ws')}:/workspace:rw`);
     expect(args).not.toContain('docker.sock');
+  });
+
+  it('refuses a linked workspace ancestor even when it points inside the guard root', () => {
+    const root = mkdtempSync(join(tmpdir(), 'buildasaas-mountlink-'));
+    const other = join(root, 'other');
+    const workspace = join(other, 'workspace');
+    const link = join(root, 'linked-run');
+    try {
+      mkdirSync(workspace, { recursive: true });
+      symlinkSync(other, link, 'junction');
+      expect(() => buildDockerRunArgs({ ...base, workspace: join(link, 'workspace') }, { workspaceRoot: root }))
+        .toThrow(/symlink/);
+    } finally {
+      if (existsSync(link)) rmSync(link);
+      if (existsSync(workspace)) rmdirSync(workspace);
+      if (existsSync(other)) rmdirSync(other);
+      rmdirSync(root);
+    }
   });
 
   (symlinksSupported ? it : it.skip)('rejects a symlinked workspace', () => {
