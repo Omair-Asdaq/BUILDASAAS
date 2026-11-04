@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 
 import { buildDockerRunArgs } from './docker-args.js';
 import type { DockerRunnerConfig } from './docker-args.js';
+import { assertNoHardLinks } from './paths.js';
 import { sandboxAbortError } from './types.js';
 import type { SandboxRunRecord, SandboxRunRequest, SandboxRunResult, SandboxRunner } from './types.js';
 
@@ -52,6 +53,10 @@ export class DockerSandboxRunner implements SandboxRunner {
     const name = this.config.name ?? `buildasaas-sandbox-${randomUUID()}`;
     const { args, timeoutMs } = prepareDockerRun(request, { ...this.config, name });
     const signal = request.signal;
+    if (request.workspace !== undefined) {
+      assertNoHardLinks(request.workspace);
+      if (signal?.aborted === true) throw sandboxAbortError(signal);
+    }
     const started = Date.now();
 
     return await new Promise<SandboxRunResult>((resolve, reject) => {

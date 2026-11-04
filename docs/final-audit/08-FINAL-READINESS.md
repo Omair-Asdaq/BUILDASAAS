@@ -36,6 +36,8 @@ The worker now also checks sandbox request validity and an already-aborted signa
 preparation; in-progress synchronous ownership changes remain non-cancellable (FA-078).
 The Docker argument builder also rejects linked workspace ancestors, tested without launching Docker;
 hard-linked files and mount-time races remain open concerns (FA-077).
+The runner now also preflights workspace hard links before launching Docker (FA-082); real container
+behavior, mount-time races and compatibility with hard-linked dependency trees remain unverified.
 Service verification now requires explicitly designated loopback fixture targets before its global
 epoch-reset test; that attestation cannot prove the services are disposable, and the full gated run and
 updated CI workflow remain unverified (FA-079).

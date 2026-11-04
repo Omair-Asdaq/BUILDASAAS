@@ -1,7 +1,7 @@
-import { lchownSync, lstatSync, readdirSync } from 'node:fs';
+import { lchownSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { assertUnlinkedInsideRoot, DockerSandboxRunner, prepareDockerRun, sandboxAbortError } from '@buildasaas/sandbox';
+import { assertNoHardLinks, assertUnlinkedInsideRoot, DockerSandboxRunner, prepareDockerRun, sandboxAbortError } from '@buildasaas/sandbox';
 import type {
   DockerRunnerConfig,
   SandboxRunRequest,
@@ -36,14 +36,6 @@ function chownTree(dir: string, uid: number, gid: number): void {
       lchownSync(child, uid, gid);
     }
   }
-}
-
-/** Preflight the whole tree so a linked file cannot change the ownership of another path. */
-function assertNoHardLinks(path: string): void {
-  const info = lstatSync(path);
-  if (!info.isDirectory() && info.nlink > 1) throw new Error(`sandbox workspace contains a hard link: ${path}`);
-  if (!info.isDirectory()) return; // In particular, do not traverse symlinks.
-  for (const entry of readdirSync(path)) assertNoHardLinks(join(path, entry));
 }
 
 /**

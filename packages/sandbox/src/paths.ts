@@ -1,8 +1,16 @@
-import { lstatSync, realpathSync } from 'node:fs';
+import { lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 
 /** Paths that must never be handed to sandboxed code or recursively deleted. */
 export const SENSITIVE_PATH = /(docker\.sock|\.ssh|\.aws|\.kube|\.gnupg|id_rsa|id_ed25519)/i;
+
+/** Refuse multiply linked files without traversing symlinks. This is a non-atomic preflight. */
+export function assertNoHardLinks(path: string): void {
+  const info = lstatSync(path);
+  if (!info.isDirectory() && info.nlink > 1) throw new Error(`sandbox workspace contains a hard link: ${path}`);
+  if (!info.isDirectory()) return;
+  for (const entry of readdirSync(path)) assertNoHardLinks(join(path, entry));
+}
 
 /**
  * Resolve `target` to its real path, tolerating components that do not exist yet: the deepest
