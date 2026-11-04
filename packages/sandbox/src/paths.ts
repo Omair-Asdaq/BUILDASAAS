@@ -89,3 +89,20 @@ export function assertInsideRoot(target: string, root: string, label: string): s
 
   return resolved;
 }
+
+/** Also reject linked components below the guard root, even when they resolve inside it. */
+export function assertUnlinkedInsideRoot(target: string, root: string, label: string): string {
+  const checked = assertInsideRoot(target, root, label);
+  let current = resolve(root);
+  for (const segment of relative(current, checked).split(sep)) {
+    current = join(current, segment);
+    try {
+      if (lstatSync(current).isSymbolicLink()) {
+        throw new Error(`${label} has a symlinked path component: ${current}`);
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
+  return checked;
+}

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -705,6 +705,23 @@ describe('a run through the wired stages', () => {
     // `run/1` and `run_1` both sanitize to `run_1`; without the digest they would share one workspace.
     expect(runWorkspaceSegment('run/1')).not.toBe(runWorkspaceSegment('run_1'));
     expect(runWorkspaceSegment('run/1')).not.toContain('/');
+  });
+
+  it('refuses a linked run parent before creating a workspace in another run', async () => {
+    const settings = config();
+    const runs = join(settings.root, 'runs');
+    const other = join(settings.root, 'other-fixture');
+    const link = join(runs, runWorkspaceSegment('linked-run'));
+    mkdirSync(runs);
+    mkdirSync(other);
+    try {
+      symlinkSync(other, link, 'junction');
+      const handlers = createAgentPathHandlers(settings, ports());
+      await expect(handlers.plan.run(context('linked-run'))).rejects.toThrow(/symlink/);
+      expect(existsSync(join(other, 'workspace'))).toBe(false);
+    } finally {
+      if (existsSync(link)) rmSync(link);
+    }
   });
 
   it('refuses a run whose stage params carry no specification, as a rejection', async () => {

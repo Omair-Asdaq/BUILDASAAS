@@ -24,7 +24,7 @@ import type {
   Transport,
   UnknownUsageSink,
 } from '@buildasaas/model-gateway';
-import { isEgressAllowed } from '@buildasaas/sandbox';
+import { assertUnlinkedInsideRoot, isEgressAllowed } from '@buildasaas/sandbox';
 import type { DockerRunnerConfig, SandboxRunner } from '@buildasaas/sandbox';
 import { AGENT_PATH_INTERNAL_ACTIONS, AGENT_PATH_STAGE_SPECS, FileWorkspace, MAX_WORK_STEPS, StageOutcome, buildAgentPath, checkFailureReason } from '@buildasaas/runtime';
 import type {
@@ -619,7 +619,9 @@ export function createAgentPathHandlers(
     const workspaceDir = join(runRoot, 'workspace');
     // The path snapshots the workspace before its first write, and a snapshot of a directory that
     // does not exist is an error rather than an empty baseline — so the directory is created here.
+    assertUnlinkedInsideRoot(workspaceDir, config.root, 'workspace');
     mkdirSync(workspaceDir, { recursive: true });
+    assertUnlinkedInsideRoot(workspaceDir, config.root, 'workspace');
     const built = buildAgentPath({
       coder: slotFor(ports.coder, runId, 'coder'),
       reviewer: slotFor(ports.reviewer, runId, 'reviewer'),

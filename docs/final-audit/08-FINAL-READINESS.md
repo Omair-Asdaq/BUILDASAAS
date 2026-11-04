@@ -27,8 +27,9 @@ timeout rows remain denials. See FA-069.
 The file workspace now rejects multiply linked regular files and rechecks its root on reads, writes and
 listings. Controlled Windows fixtures demonstrated a hard-link write outside the workspace and reads
 redirected by a replaced root or ancestor before the fixes. The workspace class now refuses linked
-ancestors on its file and snapshot operations. Filesystem checks remain vulnerable to concurrent path
-changes and do not establish complete project isolation; see FA-072 through FA-074.
+ancestors on its file and snapshot operations, and the worker checks before creating a run workspace.
+Filesystem checks remain vulnerable to concurrent path changes and do not establish complete project
+isolation; see FA-072 through FA-075.
 
 The model gateway's default transport now checks DNS answers at socket connection and does not follow
 redirects; the previous guard checked only the initial URL. Loopback and injected-DNS tests cover these

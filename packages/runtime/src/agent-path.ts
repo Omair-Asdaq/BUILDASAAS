@@ -1,11 +1,11 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 
 import { relevanceOf } from '@buildasaas/memory';
 import type { MemoryGovernor, Observation, RetrievalContext } from '@buildasaas/memory';
 import type { AuthorizeRequest, PolicyContext } from '@buildasaas/policy';
-import { assertInsideRoot, restoreWorkspace, snapshotWorkspace } from '@buildasaas/sandbox';
+import { assertInsideRoot, assertUnlinkedInsideRoot, restoreWorkspace, snapshotWorkspace } from '@buildasaas/sandbox';
 import type { SandboxRunner, WorkspaceGuard } from '@buildasaas/sandbox';
 import type { ModelTier } from '@buildasaas/shared-types';
 
@@ -1420,25 +1420,9 @@ export class FileWorkspace implements WorkspacePort {
     }
   }
 
-  /** A linked ancestor can redirect one run into a sibling while both remain in the guard root. */
-  private assertUnlinkedWorkspacePath(target: string, label: string): void {
-    const checked = assertInsideRoot(target, this.guard.root, label);
-    let current = resolve(this.guard.root);
-    for (const segment of relative(current, checked).split(sep)) {
-      current = join(current, segment);
-      try {
-        if (lstatSync(current).isSymbolicLink()) {
-          throw new Error(`${label} has a symlinked path component: ${current}`);
-        }
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      }
-    }
-  }
-
   private pathOf(path: string): string {
     // The path can be replaced after an earlier call; check its current identity on every operation.
-    this.assertUnlinkedWorkspacePath(this.workspace, 'workspace');
+    assertUnlinkedInsideRoot(this.workspace, this.guard.root, 'workspace');
     // Checked against the run's own workspace, not just the guard root: a model-supplied
     // `../other-run/x` would otherwise land in a sibling directory that is still inside the root. The
     // nearest-existing-ancestor realpath check also catches a symlinked intermediate directory.
@@ -1465,7 +1449,7 @@ export class FileWorkspace implements WorkspacePort {
   }
 
   list(): Promise<string[]> {
-    this.assertUnlinkedWorkspacePath(this.workspace, 'workspace');
+    assertUnlinkedInsideRoot(this.workspace, this.guard.root, 'workspace');
     if (!existsSync(this.workspace) || !statSync(this.workspace).isDirectory()) {
       return Promise.resolve([]);
     }
@@ -1494,15 +1478,15 @@ export class FileWorkspace implements WorkspacePort {
   }
 
   snapshot(): Promise<void> {
-    this.assertUnlinkedWorkspacePath(this.workspace, 'workspace');
-    this.assertUnlinkedWorkspacePath(this.snapshotDir, 'snapshot');
+    assertUnlinkedInsideRoot(this.workspace, this.guard.root, 'workspace');
+    assertUnlinkedInsideRoot(this.snapshotDir, this.guard.root, 'snapshot');
     snapshotWorkspace(this.workspace, this.snapshotDir, this.guard);
     return Promise.resolve();
   }
 
   restore(): Promise<void> {
-    this.assertUnlinkedWorkspacePath(this.workspace, 'workspace');
-    this.assertUnlinkedWorkspacePath(this.snapshotDir, 'snapshot');
+    assertUnlinkedInsideRoot(this.workspace, this.guard.root, 'workspace');
+    assertUnlinkedInsideRoot(this.snapshotDir, this.guard.root, 'snapshot');
     restoreWorkspace(this.snapshotDir, this.workspace, this.guard);
     return Promise.resolve();
   }
