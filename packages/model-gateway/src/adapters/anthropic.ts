@@ -8,6 +8,7 @@ import type {
   ProviderStreamEvent,
 } from '../types.js';
 import type { Transport } from '../transport.js';
+import { safeTransport } from './safe-transport.js';
 
 export interface AnthropicAdapterConfig {
   apiKey: string;
@@ -47,9 +48,11 @@ export class AnthropicAdapter implements ProviderAdapter {
   readonly id = 'anthropic' as const;
 
   private readonly baseUrl: string;
+  private readonly transport: Transport;
 
   constructor(private readonly config: AnthropicAdapterConfig) {
     this.baseUrl = config.baseUrl ?? 'https://api.anthropic.com';
+    this.transport = safeTransport(config.transport, config.apiKey);
   }
 
   async complete(request: ProviderCompletionRequest): Promise<ProviderCompletionResponse> {
@@ -204,7 +207,7 @@ export class AnthropicAdapter implements ProviderAdapter {
   }
 
   private post(body: Record<string, unknown>, signal?: AbortSignal) {
-    return this.config.transport(`${this.baseUrl}/v1/messages`, {
+    return this.transport(`${this.baseUrl}/v1/messages`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',

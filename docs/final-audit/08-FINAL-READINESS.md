@@ -48,6 +48,8 @@ Large prompts no longer have their input estimate clipped by the output-token ce
 estimate remains heuristic and neither shared-worker enforcement nor provider billing is established.
 Both built-in model adapters now redact their configured credential from provider error messages
 (FA-085); this does not establish comprehensive secret handling for all outputs and transports.
+The same adapters also sanitize their credential in visible transport and stream failure messages;
+error properties, other encodings and custom adapters remain outside that guarantee.
 Service verification now requires explicitly designated loopback fixture targets before its global
 epoch-reset test; that attestation cannot prove the services are disposable, and the full gated run and
 updated CI workflow remain unverified (FA-079).

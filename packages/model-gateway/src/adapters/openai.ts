@@ -9,6 +9,7 @@ import type {
 } from '../types.js';
 import { toFiniteInt } from '../transport.js';
 import type { Transport } from '../transport.js';
+import { safeTransport } from './safe-transport.js';
 
 export interface OpenAiAdapterConfig {
   apiKey: string;
@@ -104,10 +105,12 @@ export class OpenAiAdapter implements ProviderAdapter {
   readonly id = 'openai' as const;
 
   private readonly baseUrl: string;
+  private readonly transport: Transport;
   readonly embedModel: string;
 
   constructor(private readonly config: OpenAiAdapterConfig) {
     this.baseUrl = config.baseUrl ?? 'https://api.openai.com';
+    this.transport = safeTransport(config.transport, config.apiKey);
     this.embedModel = config.embedModel ?? 'text-embedding-3-small';
   }
 
@@ -272,7 +275,7 @@ export class OpenAiAdapter implements ProviderAdapter {
   }
 
   private post(body: Record<string, unknown>, signal?: AbortSignal, idempotencyKey?: string) {
-    return this.config.transport(`${this.baseUrl}/v1/chat/completions`, {
+    return this.transport(`${this.baseUrl}/v1/chat/completions`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -286,7 +289,7 @@ export class OpenAiAdapter implements ProviderAdapter {
   }
 
   async embed(text: string): Promise<number[]> {
-    const response = await this.config.transport(`${this.baseUrl}/v1/embeddings`, {
+    const response = await this.transport(`${this.baseUrl}/v1/embeddings`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',

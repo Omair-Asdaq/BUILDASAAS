@@ -63,4 +63,32 @@ describe('provider error credential handling', () => {
     expect(completion).not.toContain(encodeURIComponent(SECRET));
     expect(completion).toContain('[redacted]');
   });
+
+  it('removes keys from transport exceptions without calling a real provider', async () => {
+    const transport: Transport = () => Promise.reject(new Error(`transport rejected ${SECRET}`));
+    for (const adapter of [new OpenAiAdapter({ apiKey: SECRET, transport }),
+      new AnthropicAdapter({ apiKey: SECRET, transport })]) {
+      const message = await rejectedMessage(() => adapter.complete(request));
+      expect(message).not.toContain(SECRET);
+      expect(message).toContain('[redacted]');
+    }
+    const openai = new OpenAiAdapter({ apiKey: SECRET, transport });
+    expect(await rejectedMessage(() => openai.embed('fixture'))).not.toContain(SECRET);
+    const gateway = new DefaultModelGateway({ providers: { openai },
+      routes: { M: [{ provider: 'openai', model: 'fixture' }] }, retry: { maxAttempts: 1, baseDelayMs: 0 } });
+    expect(await rejectedMessage(() => gateway.complete({ tier: 'M', prompt: 'fixture' }))).not.toContain(SECRET);
+  });
+
+  it('removes keys from a response stream that throws during iteration', async () => {
+    const transport: Transport = () => Promise.resolve({ ...response(200, {}),
+      body: (async function* () { await Promise.resolve(); throw new Error(`stream failed ${SECRET}`); })() });
+    for (const adapter of [new OpenAiAdapter({ apiKey: SECRET, transport }),
+      new AnthropicAdapter({ apiKey: SECRET, transport })]) {
+      const message = await rejectedMessage(async () => {
+        for await (const _item of adapter.stream(request)) { /* consume */ }
+      });
+      expect(message).not.toContain(SECRET);
+      expect(message).toContain('[redacted]');
+    }
+  });
 });
