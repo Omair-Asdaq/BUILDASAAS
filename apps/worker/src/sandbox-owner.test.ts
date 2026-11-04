@@ -96,4 +96,55 @@ describe('WorkspaceOwnedRunner', () => {
       rmdirSync(root);
     }
   });
+
+  it('does not change ownership or start the runner for an already-cancelled request', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'buildasaas-owner-abort-'));
+    const workspace = join(root, 'workspace');
+    const calls: string[] = [];
+    class AbortAwareRunner extends RecordingRunner {
+      override run(request: SandboxRunRequest): Promise<SandboxRunResult> {
+        if (request.signal?.aborted) return Promise.reject(request.signal.reason as Error);
+        return super.run(request);
+      }
+    }
+    const inner = new AbortAwareRunner();
+    try {
+      mkdirSync(workspace);
+      const controller = new AbortController();
+      controller.abort(new Error('fixture cancelled'));
+      const runner = new WorkspaceOwnedRunner({ workspaceRoot: root }, { uid: 0, gid: 0 }, inner,
+        (path) => { calls.push(path); });
+      await expect(runner.run({ image: 'node:22', command: ['true'], workspace, signal: controller.signal }))
+        .rejects.toThrow('fixture cancelled');
+      expect(calls).toEqual([]);
+      expect(inner.requests).toHaveLength(0);
+    } finally {
+      if (existsSync(workspace)) rmdirSync(workspace);
+      rmdirSync(root);
+    }
+  });
+
+  it('validates image, command, timeout and egress before changing ownership', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'buildasaas-owner-invalid-'));
+    const workspace = join(root, 'workspace');
+    const calls: string[] = [];
+    try {
+      mkdirSync(workspace);
+      const runner = new WorkspaceOwnedRunner({ workspaceRoot: root }, { uid: 0, gid: 0 }, undefined,
+        (path) => { calls.push(path); });
+      const valid = { image: 'node:22', command: ['true'], workspace };
+      for (const request of [
+        { ...valid, image: '--privileged' },
+        { ...valid, command: [] },
+        { ...valid, timeoutMs: 0 },
+        { ...valid, egressAllowlist: ['example.com'] },
+      ]) {
+        await expect(runner.run(request)).rejects.toThrow();
+        expect(calls).toEqual([]);
+      }
+    } finally {
+      if (existsSync(workspace)) rmdirSync(workspace);
+      rmdirSync(root);
+    }
+  });
 });

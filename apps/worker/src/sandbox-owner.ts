@@ -1,7 +1,7 @@
 import { lchownSync, lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { assertUnlinkedInsideRoot, DockerSandboxRunner } from '@buildasaas/sandbox';
+import { assertUnlinkedInsideRoot, DockerSandboxRunner, prepareDockerRun, sandboxAbortError } from '@buildasaas/sandbox';
 import type {
   DockerRunnerConfig,
   SandboxRunRequest,
@@ -59,6 +59,7 @@ function assertNoHardLinks(path: string): void {
 export class WorkspaceOwnedRunner implements SandboxRunner {
   private readonly inner: SandboxRunner;
   private readonly workspaceRoot: string | undefined;
+  private readonly config: DockerRunnerConfig;
 
   constructor(
     config: DockerRunnerConfig,
@@ -71,17 +72,19 @@ export class WorkspaceOwnedRunner implements SandboxRunner {
       identity === undefined || identity.uid === 0
         ? undefined
         : `${String(identity.uid)}:${String(identity.gid)}`;
-    this.inner =
-      inner ?? new DockerSandboxRunner({ ...config, ...(user === undefined ? {} : { user }) });
+    this.config = { ...config, ...(user === undefined ? {} : { user }) };
+    this.inner = inner ?? new DockerSandboxRunner(this.config);
   }
 
   async run(request: SandboxRunRequest): Promise<SandboxRunResult> {
     if (this.identity?.uid === 0 && request.workspace !== undefined) {
+      prepareDockerRun(request, this.config);
       if (this.workspaceRoot === undefined || this.workspaceRoot.trim() === '') {
         throw new Error('sandbox workspace requires DockerRunnerConfig.workspaceRoot');
       }
       const workspace = assertUnlinkedInsideRoot(request.workspace, this.workspaceRoot, 'sandbox workspace');
       assertNoHardLinks(workspace);
+      if (request.signal?.aborted === true) throw sandboxAbortError(request.signal);
       this.changeOwner(workspace, UNPRIVILEGED_UID, UNPRIVILEGED_GID);
     }
     return this.inner.run(request);

@@ -22,6 +22,20 @@ function appendCapped(current: string, chunk: string): string {
   return next.length <= MAX_OUTPUT_BYTES ? next : next.slice(0, MAX_OUTPUT_BYTES);
 }
 
+/** Validate the complete request before any caller performs preparation with side effects. */
+export function prepareDockerRun(
+  request: SandboxRunRequest,
+  config: DockerRunnerConfig = {},
+): { args: string[]; timeoutMs: number } {
+  const args = buildDockerRunArgs(request, config);
+  const timeoutMs = request.timeoutMs ?? 60_000;
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    throw new Error(`sandbox timeoutMs must be a positive finite number (got ${String(request.timeoutMs)})`);
+  }
+  if (request.signal?.aborted === true) throw sandboxAbortError(request.signal);
+  return { args, timeoutMs };
+}
+
 /** Runs untrusted code in an ephemeral, hardened container (ADR 0005). */
 export class DockerSandboxRunner implements SandboxRunner {
   constructor(private readonly config: DockerRunnerConfig = {}) {}
@@ -36,19 +50,8 @@ export class DockerSandboxRunner implements SandboxRunner {
   async run(request: SandboxRunRequest): Promise<SandboxRunResult> {
     const binary = this.config.dockerBinary ?? 'docker';
     const name = this.config.name ?? `buildasaas-sandbox-${randomUUID()}`;
-    const args = buildDockerRunArgs(request, { ...this.config, name });
-    const timeoutMs = request.timeoutMs ?? 60_000;
-    // A `setTimeout` on a non-finite or non-positive delay is a bug: NaN fires immediately, Infinity
-    // never fires. Reject it before building the promise so it surfaces as a rejection, not a hang.
-    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-      throw new Error(`sandbox timeoutMs must be a positive finite number (got ${String(request.timeoutMs)})`);
-    }
+    const { args, timeoutMs } = prepareDockerRun(request, { ...this.config, name });
     const signal = request.signal;
-    // An abort that has already fired starts nothing: no container is created, so there is nothing to
-    // remove, and the command's effects never begin.
-    if (signal?.aborted === true) {
-      throw sandboxAbortError(signal);
-    }
     const started = Date.now();
 
     return await new Promise<SandboxRunResult>((resolve, reject) => {

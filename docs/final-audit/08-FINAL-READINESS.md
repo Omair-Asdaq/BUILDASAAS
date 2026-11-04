@@ -32,6 +32,8 @@ Filesystem checks remain vulnerable to concurrent path changes and do not establ
 isolation; see FA-072 through FA-075.
 For a root worker, workspace ownership changes now follow path validation and a hard-link preflight;
 the checks remain non-atomic and real root ownership operations have not been tested (FA-076).
+The worker now also checks sandbox request validity and an already-aborted signal before ownership
+preparation; in-progress synchronous ownership changes remain non-cancellable (FA-078).
 The Docker argument builder also rejects linked workspace ancestors, tested without launching Docker;
 hard-linked files and mount-time races remain open concerns (FA-077).
 

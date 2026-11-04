@@ -954,3 +954,11 @@ The API still has a single configured bearer principal per instance, not per-use
 **Fix:** the argument builder now uses `assertUnlinkedInsideRoot`, refusing linked workspace path components before returning a bind-mount argument. Existing normal mount and sandbox workspace tests pass. This conservatively rejects benign linked ancestors. See `PROGRESS.md` and Git history.
 
 **Residual:** validation and Docker's later mount are not atomic, so concurrent path changes remain a race. Hard-linked files already inside a workspace can still alias other host files for non-root workers; the argument builder does not scan their contents. Custom runners, filesystem-specific behavior, real Docker mounting and comprehensive tenant isolation remain unverified (FA-052).
+
+## FA-078 — HIGH: rejected sandbox requests could change ownership first
+
+**Confirmed at `900f729` using fake ownership and a disposable workspace.** The root-worker `WorkspaceOwnedRunner` validated the path but invoked its ownership function before `DockerSandboxRunner` checked the image, command, timeout, egress configuration or an already-aborted signal. An abort-aware fake runner rejected a cancelled request only after the fake ownership call; an invalid image with the actual Docker request validator similarly reached fake ownership before rejection. Both focused regressions failed before the fix. No file ownership or permissions were changed and no container was started.
+
+**Fix:** `prepareDockerRun` centralizes the existing Docker argument, timeout and initial-abort checks. The root-worker wrapper invokes that preflight before ownership, checks the signal again after its hard-link scan, and the actual Docker runner uses the same preflight. Tests cover an already-cancelled request, invalid image, empty command, invalid timeout and unconfigured egress, with no ownership call. See `PROGRESS.md` and Git history.
+
+**Residual:** ownership scanning and changes are synchronous and cannot be interrupted once underway; a cancellation after they start does not undo changes. A later Docker startup failure or a partial ownership error can still leave changed ownership. Checks remain vulnerable to concurrent filesystem changes. Tests used a fake ownership function and mocked subprocesses, not a real root worker or container.
