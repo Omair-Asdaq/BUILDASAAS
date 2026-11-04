@@ -1261,6 +1261,21 @@ describe('the reservation matches the call (Phase L)', () => {
     await expect(aCentShort.complete(request)).rejects.toThrow(/cost cap exceeded/);
   });
 
+  it('does not hide prompt tokens above one million from token or cost caps', async () => {
+    const large = { tier: 'M' as const, prompt: 'x'.repeat(4_000_000), maxTokens: 100 };
+    let calls = 0;
+    const transport: Transport = (...args) => { calls += 1; return okTransport(...args); };
+    const tokens = gatewayWith({ defaultMaxTokens: DEFAULT, transport, budget: new TokenBudget(1_000_000) });
+    await expect(tokens.complete(large)).rejects.toThrow(/token budget exceeded/);
+    const costs = gatewayWith({ defaultMaxTokens: DEFAULT, transport,
+      providerCaps: new ProviderCostCaps({ [routeKey('openai', 'm')]: 8 }) });
+    await expect(costs.complete(large)).rejects.toThrow(/cost cap exceeded/);
+    const stream = gatewayWith({ defaultMaxTokens: DEFAULT, transport, budget: new TokenBudget(1_000_000) });
+    await expect(async () => { for await (const _chunk of stream.stream(large)) { /* consume */ } })
+      .rejects.toThrow(/token budget exceeded/);
+    expect(calls).toBe(0);
+  });
+
   it('clamps an over-large maxTokens in the request that is sent, matching the reservation', async () => {
     const bodies: string[] = [];
     const transport: Transport = (_url, init) => {

@@ -246,7 +246,8 @@ export function estimateTokens(request: CompletionRequest): number {
     throw new GatewayError(`invalid maxTokens: ${String(requested)}`);
   }
   const promptTokens = estimatePromptTokens(request.prompt) + estimatePromptTokens(request.system ?? '');
-  return Math.max(1, Math.min(MAX_TOKENS_PER_CALL, promptTokens + requested));
+  // Only output is capped when the request is sent. Preserve the full prompt estimate in addition.
+  return Math.max(1, promptTokens + Math.min(MAX_TOKENS_PER_CALL, requested));
 }
 
 export class DefaultModelGateway implements ModelGateway {
@@ -1263,9 +1264,8 @@ export class DefaultModelGateway implements ModelGateway {
   /**
    * The request as the provider should see it: an unnamed `max_tokens` becomes the configured
    * default, and the ceiling is clamped to `MAX_TOKENS_PER_CALL`. The clamp is what keeps the sent
-   * request and the reservation in agreement — `estimateTokens` reserves against
-   * `MAX_TOKENS_PER_CALL`, so a request asking for more output than that would be sent un-clamped
-   * and under-bound the very call the reservation exists to stop.
+   * request and the reservation in agreement — `estimateTokens` reserves the prompt estimate plus
+   * at most `MAX_TOKENS_PER_CALL` output tokens.
    */
   private withDefaultMaxTokens(request: CompletionRequest): CompletionRequest {
     const requested = request.maxTokens ?? this.defaultMaxTokens;

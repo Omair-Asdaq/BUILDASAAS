@@ -44,6 +44,8 @@ with this handshake remains unverified.
 At code commit `1d57535`, a single real zero-priced Beam request succeeded through the model gateway
 and guarded transport; this was not an application workflow or an end-to-end demonstration. See
 `evidence/beam-gateway-2026-11-04.md`.
+Large prompts no longer have their input estimate clipped by the output-token ceiling (FA-084); the
+estimate remains heuristic and neither shared-worker enforcement nor provider billing is established.
 Service verification now requires explicitly designated loopback fixture targets before its global
 epoch-reset test; that attestation cannot prove the services are disposable, and the full gated run and
 updated CI workflow remain unverified (FA-079).
