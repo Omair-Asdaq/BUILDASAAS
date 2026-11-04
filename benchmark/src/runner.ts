@@ -81,10 +81,8 @@ export interface RunResult {
  * Fold the hidden acceptance verdict into the record. A skip is not a pass, and a run whose
  * requirement was not met is not a success — whatever the agent path declared about itself.
  *
- * The other direction is counted too: work the hidden suite accepts, in a run that did not declare
- * success, is a correct change the run's own checks or review blocked
- * (`verification.correctChangesWronglyBlocked`). It is measured here, where both verdicts are known,
- * rather than asserted by an executor that cannot see the suite.
+ * Synthetic records count a mismatch between acceptance and the run outcome. For live records that
+ * mismatch alone does not establish that verification blocked a correct change, so it stays unknown.
  */
 export function applyScore(record: TaskRunRecord, score: AcceptanceScore): TaskRunRecord {
   const satisfied = score.passed && !score.skipped;
@@ -96,7 +94,8 @@ export function applyScore(record: TaskRunRecord, score: AcceptanceScore): TaskR
     outcome: record.outcome === 'succeeded' && !satisfied ? 'failed' : record.outcome,
     verification: {
       ...record.verification,
-      correctChangesBlocked: Math.max(record.verification.correctChangesBlocked, blocked),
+      correctChangesBlocked: record.executor === 'live' || record.verification.correctChangesBlocked === null
+        ? null : Math.max(record.verification.correctChangesBlocked, blocked),
     },
   };
 }

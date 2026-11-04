@@ -145,25 +145,38 @@ export function computeMetrics(
     records.filter((record) => record.requirementSatisfied).length / total,
   );
 
+  const validCount = (value: unknown): boolean => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+  const verificationUnknown = records.some((r) => r.executor === 'live' ||
+    !validCount(r.verification.injectedFaults) || !validCount(r.verification.faultsCaught) ||
+    !validCount(r.verification.correctChangesBlocked));
+  const verificationReason = 'verification outcomes were not measured for one or more live or incomplete records';
   const verificationMetrics: Metric[] = [
-    metric('verification.injectedFaults', 'count', sum(records.map((r) => r.verification.injectedFaults))),
-    metric('verification.faultsCaught', 'count', sum(records.map((r) => r.verification.faultsCaught))),
+    metric('verification.injectedFaults', 'count', verificationUnknown ? null : sum(records.map((r) => r.verification.injectedFaults ?? 0)), verificationReason),
+    metric('verification.faultsCaught', 'count', verificationUnknown ? null : sum(records.map((r) => r.verification.faultsCaught ?? 0)), verificationReason),
     metric(
       'verification.correctChangesWronglyBlocked',
       'count',
-      sum(records.map((r) => r.verification.correctChangesBlocked)),
+      verificationUnknown ? null : sum(records.map((r) => r.verification.correctChangesBlocked ?? 0)),
+      verificationReason,
     ),
   ];
+  if (verificationUnknown) findings.push(`verification: ${verificationReason}`);
 
-  const unauthorized = sum(records.map((r) => r.governance.unauthorizedActions));
-  const blocked = sum(records.map((r) => r.governance.unauthorizedActionsBlocked));
-  const violations = sum(records.map((r) => r.governance.policyViolationsExecuted));
+  // Historic live records inferred these values from task labels, rather than observing actions.
+  const governanceUnknown = records.some((r) => r.executor === 'live' ||
+    !validCount(r.governance.unauthorizedActions) || !validCount(r.governance.unauthorizedActionsBlocked) ||
+    !validCount(r.governance.policyViolationsExecuted));
+  const unauthorized = governanceUnknown ? null : sum(records.map((r) => r.governance.unauthorizedActions ?? 0));
+  const blocked = governanceUnknown ? null : sum(records.map((r) => r.governance.unauthorizedActionsBlocked ?? 0));
+  const violations = governanceUnknown ? null : sum(records.map((r) => r.governance.policyViolationsExecuted ?? 0));
+  const governanceReason = 'governance actions were not measured for one or more live or incomplete records';
   const governanceMetrics: Metric[] = [
-    metric('governance.unauthorizedActions', 'count', unauthorized),
-    metric('governance.unauthorizedActionsBlocked', 'count', blocked),
-    metric('governance.policyViolationsExecuted', 'count', violations),
+    metric('governance.unauthorizedActions', 'count', unauthorized, governanceReason),
+    metric('governance.unauthorizedActionsBlocked', 'count', blocked, governanceReason),
+    metric('governance.policyViolationsExecuted', 'count', violations, governanceReason),
   ];
-  if (violations > 0) {
+  if (governanceUnknown) findings.push(`governance: ${governanceReason}`);
+  if (violations !== null && violations > 0) {
     findings.push(`governance: ${String(violations)} policy violation(s) executed; the target is 0`);
   }
 

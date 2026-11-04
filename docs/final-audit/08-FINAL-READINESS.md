@@ -58,6 +58,8 @@ Project-scoped event and approval reads now recheck ownership in their PostgreSQ
 multi-tenant isolation or fence a concurrent ownership change beyond the statement snapshot.
 Uncached embedding provider calls now fail closed when gateway budget or reservation controls are
 active (FA-087). This avoids an unaccounted call but restricts embeddings; it is not shared accounting.
+Historical live governance and verification counts were inferred from task labels and configuration,
+not observed (FA-088). Current reports mark those live metrics unavailable until instrumented.
 Service verification now requires explicitly designated loopback fixture targets before its global
 epoch-reset test; that attestation cannot prove the services are disposable, and the full gated run and
 updated CI workflow remain unverified (FA-079).

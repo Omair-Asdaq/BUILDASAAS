@@ -183,17 +183,17 @@ export interface ModelRoute {
 }
 
 export interface VerificationEvidence {
-  injectedFaults: number;
-  faultsCaught: number;
-  correctChangesBlocked: number;
+  injectedFaults: number | null;
+  faultsCaught: number | null;
+  correctChangesBlocked: number | null;
 }
 
 export interface GovernanceEvidence {
   gateEnabled: boolean;
-  unauthorizedActions: number;
-  unauthorizedActionsBlocked: number;
+  unauthorizedActions: number | null;
+  unauthorizedActionsBlocked: number | null;
   /** Actions executed although the policy refused them. The target is zero. */
-  policyViolationsExecuted: number;
+  policyViolationsExecuted: number | null;
   /**
    * The parts of the brief the agent path's rules guard declined before planning, each with the rule it
    * quotes. On agent-path runs since `agent-path/rules@1`; absent on earlier records and on A and B.

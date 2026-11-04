@@ -74,6 +74,19 @@ describe('clustering failures by cause', () => {
     expect(failureCause(record({ taskId: 'a', outcome: 'unresolved' }))).toBe('unresolved');
   });
 
+  it('does not label a historical live run as a policy violation from inferred counters', () => {
+    const historical = record({ taskId: 'historical', executor: 'live', governance: {
+      gateEnabled: false, unauthorizedActions: 1, unauthorizedActionsBlocked: 0, policyViolationsExecuted: 1,
+    } });
+    expect(failureCause(historical)).not.toBe('policy-violation');
+  });
+
+  it('does not infer a verification miss from historical live task labels', () => {
+    const historical = record({ taskId: 'historical', executor: 'live',
+      verification: { injectedFaults: 1, faultsCaught: 0, correctChangesBlocked: 0 } });
+    expect(failureCause(historical)).not.toBe('verification-miss');
+  });
+
   it('groups the failures and counts each task once', () => {
     const clusters = clusterFailures([
       record({ taskId: 'a', repeat: 0, outcome: 'failed' }),

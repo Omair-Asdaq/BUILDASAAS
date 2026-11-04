@@ -1,5 +1,12 @@
 # The benchmark and evaluation harness
 
+> **Audit correction (2026-11-04):** Historical live governance counters were derived from task
+> categories and configuration flags rather than observed actions. Live fault-detection counters
+> were likewise not measured. Do not interpret those numbers as policy incidents, blocked actions or
+> verification effectiveness. Current reporting marks these live metrics unavailable; see
+> `docs/final-audit/05-EVALUATION.md` and FA-088. Historical task-success and cost results have their
+> own stated limitations and are not validated by this correction.
+
 "The Researcher got better this week" is an unfalsifiable claim without a benchmark, a held-out set and
 a stated metric. This document describes the harness that makes the claim checkable, what it proves,
 and what it still does not.

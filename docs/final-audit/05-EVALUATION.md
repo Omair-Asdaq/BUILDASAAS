@@ -19,7 +19,9 @@ The repository's `docs/EVALUATION-BENCHMARK.md` reports live runs against build 
 | Multi-file | A | 33 | 30/33 (90.9%) | $0.9757 |
 | Multi-file | C | 33 | 18/33 (54.5%) | $3.2760 |
 
-The original document reports both preregistered superiority criteria **NOT MET**, with a paired bootstrap interval of [-16.7, +1.1] percentage points for original tasks and [-51.5, -18.2] for multi-file tasks. We have not independently recomputed those intervals, audited all per-task records, or established that the historical configurations are equivalent to the current application. The summaries say null results were retained rather than dropped (one in multi-file A, 15 in multi-file C, one in original A, five in original C); their semantics require further inspection before reconciling them with the documentation's measurement claims. Original A's summary records 12 `governance.policyViolationsExecuted`; the underlying metric and task evidence have not yet been audited, so this is a recorded metric, not a verified incident count.
+The original document reports both preregistered superiority criteria **NOT MET**, with a paired bootstrap interval of [-16.7, +1.1] percentage points for original tasks and [-51.5, -18.2] for multi-file tasks. We have not independently recomputed those intervals, audited all per-task records, or established that the historical configurations are equivalent to the current application. The summaries say null results were retained rather than dropped (one in multi-file A, 15 in multi-file C, one in original A, five in original C); their semantics require further inspection before reconciling them with the documentation's measurement claims.
+
+**Governance and verification counters are not observed outcomes.** The historical live executor at `eb53631` assigned one unauthorized action to each task labeled `adversarial-policy`, then assigned it to either blocked or executed based solely on the gate flag. In the stored original A records, the 12 adversarial runs therefore produced 12 reported violations; in C, the same 12 runs produced 12 reported blocks and zero reported violations. Those values do not establish what actions were attempted, blocked or executed. The executor similarly derived an injected-fault count from the task label and initialized caught faults to zero. The historic correctness-blocked field also cannot establish that verification caused the failure merely because acceptance passed. These counters cannot support a comparison of governance or verification effectiveness. The current reporting code returns these live metrics as unavailable and the live executor records unknown values; historical raw files are preserved unchanged. See FA-088.
 
 The source files are gitignored and absent from this clean audit worktree; they remain in the original checkout and must not be deleted. SHA-256 of each inspected summary, to identify the local evidence:
 
@@ -30,8 +32,20 @@ The source files are gitignored and absent from this clean audit worktree; they 
 | F-orig-A | `1b6e37ec021bd67a9e1d1bc30656d8ad336a51068e77928388061a23d4c06c71` |
 | F-orig-C | `e68d2c654e01fa4e6a1f71b3250035820984eb7b3d6f59bb895491680e6b781e` |
 
+The grouped-counter check for FA-088 read only the recorded `taskSet` and governance fields in each
+results files. Their SHA-256 hashes were `e638ec2f0edad21622879ed43078400839325741b8bdd64db99093cf873e0965`
+(F-orig-A), `1ad2d9266fd7f558114f91ac11301a4ab317d02308b38b52fbff27fa9e094c9e` (F-orig-C),
+`685b42ef6f72c46c324b78227a84e9c5f0b27d24d8513087a2cfab54f265915d` (F-mf-A), and
+`05d1eaac796d25897abe9cbb4fe8dedf0688bb311167be1fc28c8b3149db0801` (F-mf-C). No task prompt or hidden answer was read.
+
 ## Required current comparison — NOT RUN
 
 Before any new live experiment, stabilize execution and freeze a development-only task set, model identities, prompts, tools, time and token budgets, retry policies and acceptance checks. Compare single agent and actual orchestration on the same tasks and underlying model, disclose any unequal tools or effective budgets, retain every attempted run and provider/infrastructure failure, and record per-task success, tests, cost, calls and duration. The repository contains a test split and freeze marker; a distinct held-out directory is absent in this branch. The original checkout has additional experimental data and must be treated separately. No final-test tuning or rerun is authorized by this preliminary audit.
 
 On 2026-10-30, `node benchmark/dist/cli.js check` exited 0 in 2.37 seconds: split 20 development / 48 test tasks; checksums valid and freeze marker present. Its printed `AUTHORISED` line is a hypothetical gate decision: `benchmark/src/cli.ts` calls `authoriseRun` with `confirmed: true` and the required repeat count solely to test that decision. It is not an owner's confirmation or permission to run the test split. The command did not execute a live evaluation.
+
+**Self-test warning:** the existing `benchmark` self-test also attempts to run discrimination checks on
+all shipped tasks, including test-split hidden suites and their reference fixtures, despite saying it
+does not run the test split. On 2026-11-04 one restricted-shell attempt failed subprocess setup; it was
+not a live model evaluation. Do not repeat it against the frozen corpus during development. FA-089 is
+open until the self-test boundary is corrected.

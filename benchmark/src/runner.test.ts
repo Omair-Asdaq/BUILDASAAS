@@ -245,6 +245,14 @@ describe('scoring folds the suite’s verdict in, and keeps its reason', () => {
     expect(scored.requirementSatisfied).toBe(false);
     expect(scored.acceptance.skipped).toBe(true);
   });
+
+  it('does not infer a live verification block from a failed run and passing acceptance', () => {
+    const scored = applyScore(record({ taskId: 'a', executor: 'live', outcome: 'unresolved' }),
+      { passed: true, skipped: false, detail: 'fixture acceptance passed' });
+    expect(scored.verification.correctChangesBlocked).toBeNull();
+    expect(scored.requirementSatisfied).toBe(true);
+    expect(scored.outcome).toBe('unresolved');
+  });
 });
 
 describe('a run over chosen sets', () => {

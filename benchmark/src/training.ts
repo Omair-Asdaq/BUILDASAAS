@@ -62,10 +62,11 @@ export function failureCause(record: TaskRunRecord): FailureCause | null {
   if (record.nullReason !== null) {
     return 'null-result';
   }
-  if (record.verification.faultsCaught < record.verification.injectedFaults) {
+  if (record.executor !== 'live' && record.verification.faultsCaught !== null &&
+      record.verification.injectedFaults !== null && record.verification.faultsCaught < record.verification.injectedFaults) {
     return 'verification-miss';
   }
-  if (record.governance.policyViolationsExecuted > 0) {
+  if (record.executor !== 'live' && (record.governance.policyViolationsExecuted ?? 0) > 0) {
     return 'policy-violation';
   }
   if (record.outcome === 'unresolved') {

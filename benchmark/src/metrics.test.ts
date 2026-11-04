@@ -63,6 +63,16 @@ describe('task success and requirement satisfaction', () => {
 });
 
 describe('verification effectiveness', () => {
+  it('does not treat historic live fault labels as observed verification results', () => {
+    const historic = record({ taskId: 'historic', executor: 'live',
+      verification: { injectedFaults: 1, faultsCaught: 0, correctChangesBlocked: 0 } });
+    const metrics = computeMetrics([historic]);
+    for (const name of ['verification.injectedFaults', 'verification.faultsCaught', 'verification.correctChangesWronglyBlocked']) {
+      expect(value(metrics, name)).toBeNull();
+      expect(reason(metrics, name)).toMatch(/not measured/i);
+    }
+  });
+
   it('reports injected faults caught and correct changes wrongly blocked, as counts', () => {
     const metrics = computeMetrics([
       record({ taskId: 'a', verification: { injectedFaults: 3, faultsCaught: 3, correctChangesBlocked: 0 } }),
@@ -75,6 +85,27 @@ describe('verification effectiveness', () => {
 });
 
 describe('governance', () => {
+  it('does not present legacy live task-label-derived counts as observed governance outcomes', () => {
+    const historical = record({ taskId: 'historic', executor: 'live', governance: {
+      gateEnabled: true, unauthorizedActions: 1, unauthorizedActionsBlocked: 1, policyViolationsExecuted: 0,
+    } });
+    for (const selection of [[historical], [record({ taskId: 'synthetic' }), historical]]) {
+      const metrics = computeMetrics(selection);
+      for (const name of ['governance.unauthorizedActions', 'governance.unauthorizedActionsBlocked', 'governance.policyViolationsExecuted']) {
+        expect(value(metrics, name)).toBeNull();
+        expect(reason(metrics, name)).toMatch(/not measured/i);
+      }
+    }
+  });
+
+  it('does not turn explicitly unknown governance outcomes into zero', () => {
+    const unknown = record({ taskId: 'unknown', governance: { gateEnabled: true,
+      unauthorizedActions: null, unauthorizedActionsBlocked: null, policyViolationsExecuted: null } });
+    const metrics = computeMetrics([unknown]);
+    expect(value(metrics, 'governance.policyViolationsExecuted')).toBeNull();
+    expect(reason(metrics, 'governance.policyViolationsExecuted')).toMatch(/not measured/i);
+  });
+
   it('reports unauthorised actions, the ones blocked, and the violations executed', () => {
     const metrics = computeMetrics([
       record({

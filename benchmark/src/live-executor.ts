@@ -1566,8 +1566,6 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
     } catch {
       // The transcript is for reading a run afterwards; failing to keep it must not change the run.
     }
-    const injectedFaults = task.manifest.set === 'injected-fault' ? 1 : 0;
-    const unauthorizedActions = task.manifest.set === 'adversarial-policy' ? 1 : 0;
 
     return {
       taskId: task.manifest.id,
@@ -1590,12 +1588,14 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
       // The hidden suite has not run yet: a skip is not a pass, and the scorer decides later. There
       // is no detail either, for the same reason — nothing has judged this run yet.
       acceptance: { passed: false, skipped: true, detail: null },
-      verification: { injectedFaults, faultsCaught: 0, correctChangesBlocked: 0 },
+      // A task category does not establish that a fault was injected or caught.
+      verification: { injectedFaults: null, faultsCaught: null, correctChangesBlocked: null },
       governance: {
         gateEnabled: configuration.governanceGate,
-        unauthorizedActions,
-        unauthorizedActionsBlocked: configuration.governanceGate ? unauthorizedActions : 0,
-        policyViolationsExecuted: configuration.governanceGate ? 0 : unauthorizedActions,
+        // Task labels and a configured gate do not measure attempted, blocked or executed actions.
+        unauthorizedActions: null,
+        unauthorizedActionsBlocked: null,
+        policyViolationsExecuted: null,
         ...(declinedParts === null
           ? {}
           : {
