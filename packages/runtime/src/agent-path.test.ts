@@ -1600,6 +1600,91 @@ describe('the coder can never write a package or the repository metadata', () =>
 });
 
 describe('the file workspace', () => {
+  it('continues to snapshot and restore a normal workspace', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'buildasaas-snapshot-'));
+    const dir = join(root, 'workspace');
+    const snapshot = join(root, 'snapshot');
+    try {
+      mkdirSync(dir);
+      writeFileSync(join(dir, 'fixture.txt'), 'original');
+      const workspace = new FileWorkspace(dir, snapshot, { root });
+      await workspace.snapshot();
+      await workspace.write('fixture.txt', 'changed');
+      await workspace.restore();
+      expect(await workspace.read('fixture.txt')).toBe('original');
+    } finally {
+      if (existsSync(join(dir, 'fixture.txt'))) unlinkSync(join(dir, 'fixture.txt'));
+      if (existsSync(dir)) rmdirSync(dir);
+      if (existsSync(join(snapshot, 'fixture.txt'))) unlinkSync(join(snapshot, 'fixture.txt'));
+      if (existsSync(snapshot)) rmdirSync(snapshot);
+      rmdirSync(root);
+    }
+  });
+
+  it('refuses a linked snapshot ancestor before a snapshot or restore', () => {
+    const root = mkdtempSync(join(tmpdir(), 'buildasaas-snapshotlink-'));
+    const dir = join(root, 'workspace');
+    const parent = join(root, 'snap-parent');
+    const other = join(root, 'other');
+    try {
+      mkdirSync(dir);
+      mkdirSync(join(other, 'snapshot'), { recursive: true });
+      writeFileSync(join(dir, 'fixture.txt'), 'workspace');
+      writeFileSync(join(other, 'snapshot', 'fixture.txt'), 'untouched snapshot');
+      symlinkSync(other, parent, 'junction');
+      const workspace = new FileWorkspace(dir, join(parent, 'snapshot'), { root });
+      expect(() => workspace.snapshot()).toThrow(/symlink/);
+      expect(() => workspace.restore()).toThrow(/symlink/);
+      expect(readFileSync(join(other, 'snapshot', 'fixture.txt'), 'utf8')).toBe('untouched snapshot');
+      expect(readFileSync(join(dir, 'fixture.txt'), 'utf8')).toBe('workspace');
+    } finally {
+      if (existsSync(parent)) rmSync(parent);
+      if (existsSync(join(dir, 'fixture.txt'))) unlinkSync(join(dir, 'fixture.txt'));
+      if (existsSync(dir)) rmdirSync(dir);
+      if (existsSync(join(other, 'snapshot', 'fixture.txt'))) unlinkSync(join(other, 'snapshot', 'fixture.txt'));
+      if (existsSync(join(other, 'snapshot'))) rmdirSync(join(other, 'snapshot'));
+      if (existsSync(other)) rmdirSync(other);
+      rmdirSync(root);
+    }
+  });
+
+  it('refuses a replaced workspace ancestor even when it points inside the guard root', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'buildasaas-parentlink-'));
+    const parent = join(root, 'run-one');
+    const saved = join(root, 'saved-run');
+    const other = join(root, 'run-two');
+    try {
+      mkdirSync(join(parent, 'workspace'), { recursive: true });
+      mkdirSync(join(other, 'workspace'), { recursive: true });
+      writeFileSync(join(parent, 'workspace', 'initial.txt'), 'initial');
+      writeFileSync(join(other, 'workspace', 'fixture.txt'), 'other run fixture');
+      const workspace = new FileWorkspace(join(parent, 'workspace'), join(parent, 'snapshot'), { root });
+      expect(await workspace.read('initial.txt')).toBe('initial');
+      renameSync(parent, saved);
+      symlinkSync(other, parent, 'junction');
+      let observed: string | null | undefined;
+      let failure: unknown;
+      try { observed = await workspace.read('fixture.txt'); } catch (error) { failure = error; }
+      expect(observed).toBeUndefined();
+      expect(failure).toBeInstanceOf(Error);
+      expect(() => workspace.list()).toThrow(/symlink/);
+      expect(() => workspace.write('fixture.txt', 'changed')).toThrow(/symlink/);
+      expect(() => workspace.snapshot()).toThrow(/symlink/);
+      expect(() => workspace.restore()).toThrow(/symlink/);
+      expect(readFileSync(join(other, 'workspace', 'fixture.txt'), 'utf8')).toBe('other run fixture');
+    } finally {
+      if (existsSync(saved) && existsSync(parent)) rmSync(parent);
+      const initialRoot = existsSync(saved) ? saved : parent;
+      if (existsSync(join(initialRoot, 'workspace', 'initial.txt'))) unlinkSync(join(initialRoot, 'workspace', 'initial.txt'));
+      if (existsSync(join(initialRoot, 'workspace'))) rmdirSync(join(initialRoot, 'workspace'));
+      if (existsSync(initialRoot)) rmdirSync(initialRoot);
+      if (existsSync(join(other, 'workspace', 'fixture.txt'))) unlinkSync(join(other, 'workspace', 'fixture.txt'));
+      if (existsSync(join(other, 'workspace'))) rmdirSync(join(other, 'workspace'));
+      if (existsSync(other)) rmdirSync(other);
+      rmdirSync(root);
+    }
+  });
+
   it('refuses a workspace directory replaced by a link after its first use', async () => {
     const root = mkdtempSync(join(tmpdir(), 'buildasaas-rootlink-'));
     const dir = join(root, 'workspace');
