@@ -211,8 +211,8 @@ export async function bootstrapWorker(
     // One set of model gateways for every subsystem that calls a model, so MODEL_COST_CAP_USD is one
     // ceiling per route for the whole worker rather than one per subsystem. Two opt-in stores are
     // attached here because this process owns a pool: an attempt whose usage was never reported is
-    // recorded durably (FA-024), and the reservation taken before each attempt is held durably too, so
-    // a restart does not hand back headroom that may already have been spent.
+    // recorded durably (FA-024), and open reservations are held durably too. Settled spend is not
+    // restored after restart, and caps are not shared across worker processes (FA-054).
     const reservationStore = new PostgresReservationStore(pool);
     const gateways =
       agentPathConfig !== undefined || researchConfig !== undefined

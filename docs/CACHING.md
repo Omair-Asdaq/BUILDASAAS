@@ -171,7 +171,11 @@ they change):
 | `SEMANTIC_CACHE_ENABLED` | enable the semantic cache | off |
 | `SEMANTIC_THRESHOLD` | similarity floor for a semantic hit | 0.97 |
 | `MEMORY_RETENTION_DAYS` | retrieval-log retention (`docs/MEMORY.md`) | 30 |
-| `MODEL_COST_CAP_USD` | per-route (`provider|model`) USD ceiling on model spend (agent path) | off |
+| `MODEL_COST_CAP_USD` | estimated USD cap per route (`provider|model`) within each worker process | off |
+
+The cap is not shared among workers. Open durable holds are reapplied at worker startup, but settled
+spend is not restored, so restarting can restore headroom. Estimates and configured prices do not enforce
+a provider billing limit. See FA-054 in the final audit defect register.
 
 `apps/orchestrator/src/workers.ts` builds the per-role workers. Role prompts are registered in the
 `PromptRegistry`, so the prompt's content hash is the request's `promptVersion` — which is in the
