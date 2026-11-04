@@ -1977,3 +1977,9 @@ Next: (1) capture verification completion and skipped suites; (2) reproduce and 
 
 - Base `334412f`, `final-audit`, Windows / Node 24.15.0. Approval access became available. In `benchmark`, elevated `node ../node_modules/vitest/vitest.mjs run src/development-selection.test.ts src/lint.test.ts src/freeze.test.ts src/discriminating.test.ts --maxWorkers=1 --minWorkers=1` exited 0: 44 passed in 4 files, Vitest duration 2.06 s. This covers the uncommitted FA-089 through FA-092 changes using test fixtures; it does not establish that the full application works.
 - The corrected offline `node dist/cli.js self-test` in `benchmark`, run with elevated access, exited 0: 54 checks passed. It ran selected development and calibration suites; it read test-corpus metadata and hashes for verification but did not run frozen test-split suites. Its exact duration was not recorded (over one minute). This is not a live application or model test. Docker engine pipe remained unavailable from the restricted shell; no live model or paid benchmark was called.
+
+
+## 2026-11-04 - benchmark checkpoint committed
+
+- Benchmark integrity fixes and the preceding evidence were committed on `final-audit` as `8f803ca`. The earlier entries describe their state before that commit. Targeted Vitest: 44 passed; corrected offline self-test: 54 checks passed. Neither is an end-to-end application demonstration.
+- Remaining priorities: isolated infrastructure and full migration/service verification; current-code model-backed engineering demonstration; a defined, shared and restart-safe budget policy; remaining security and operational boundaries. Docker engine was unavailable in the restricted shell. Preserve existing untracked evidence and other agents work. Verdict NOT READY.
