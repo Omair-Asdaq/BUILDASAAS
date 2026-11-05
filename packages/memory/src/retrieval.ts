@@ -273,7 +273,7 @@ function clamp01(value: number): number {
 
 /** §3.10 — weight goes up on a borne-out lesson and down on repeated irrelevance. */
 export function applyRetrievalFeedback(
-  records: readonly KnowledgeItem[],
+  records: readonly Pick<KnowledgeItem, 'id' | 'retrievalScore' | 'scope'>[],
   outcome: RetrievalFeedbackOutcome,
 ): RetrievalUpdate[] {
   const used = new Set(outcome.usedItemIds);

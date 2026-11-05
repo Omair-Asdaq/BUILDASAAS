@@ -28,7 +28,7 @@ import type {
 } from './lifecycle.js';
 import { InMemoryKnowledgeStore } from './knowledge-store.js';
 import type { MemoryGovernorStore } from './knowledge-store.js';
-import { applyRetrievalFeedback, buildRetrievalContext } from './retrieval.js';
+import { buildRetrievalContext } from './retrieval.js';
 import type { RetrievalContext, RetrievalRequest, RetrievalUpdate } from './retrieval.js';
 
 export interface MemoryGovernorOptions {
@@ -147,22 +147,7 @@ export class MemoryGovernor {
     // A governor can serve several runs at once. Only the caller knows which retrieval this outcome
     // belongs to, so never use mutable process-wide "last retrieval" state for feedback.
     const ids = new Set([...used, ...retrieved]);
-    // Fetch only the named items (one round-trip), rather than reading the whole corpus and filtering
-    // it in memory — the corpus grows without bound and feedback names at most a retrieval's worth.
-    const records = await this.store.getItems([...ids]);
-    const updates = applyRetrievalFeedback(records, { usedItemIds: used, success: outcome.success });
-    for (const update of updates) {
-      const item = records.find((entry) => entry.id === update.itemId);
-      if (item === undefined) {
-        continue;
-      }
-      await this.store.saveItem({
-        ...item,
-        retrievalScore: update.retrievalScore,
-        ...(update.scope === undefined ? {} : { scope: update.scope }),
-      });
-    }
-    return updates;
+    return this.store.applyFeedback([...ids], { usedItemIds: used, success: outcome.success });
   }
 
   /** Rule 12 — dedupe/merge, mark stale, drop low-value working items. */

@@ -4,7 +4,9 @@ import type { Pool, PoolClient } from 'pg';
 import type { TrustLabel } from '@buildasaas/shared-types';
 
 import { KNOWLEDGE_SCOPES } from './lifecycle.js';
-import type { Contradiction, Evidence, KnowledgeItem, Provenance } from './lifecycle.js';
+import type { Contradiction, Evidence, KnowledgeItem, KnowledgeScope, Provenance } from './lifecycle.js';
+import { applyRetrievalFeedback } from './retrieval.js';
+import type { RetrievalFeedbackOutcome, RetrievalUpdate } from './retrieval.js';
 
 /** One line in the retrieval log. */
 export interface RetrievalLogEntry {
@@ -36,6 +38,8 @@ export interface MemoryGovernorStore {
    * the layer predicate, so it must never be fed ids from an unscoped source.
    */
   getItems(ids: readonly string[]): Promise<KnowledgeItem[]>;
+  /** Apply feedback to current rows atomically, without overwriting unrelated fields. */
+  applyFeedback(ids: readonly string[], outcome: RetrievalFeedbackOutcome): Promise<RetrievalUpdate[]>;
   /** Every row, for maintenance and feedback bookkeeping — not a read path served to an agent. */
   allItems(): Promise<KnowledgeItem[]>;
   /**
@@ -106,6 +110,20 @@ export class InMemoryKnowledgeStore implements MemoryGovernorStore {
     const wanted = new Set(ids);
     const found = [...this.items.values()].filter((item) => wanted.has(item.id));
     return Promise.resolve(found.map((item) => clone(item)));
+  }
+
+  applyFeedback(ids: readonly string[], outcome: RetrievalFeedbackOutcome): Promise<RetrievalUpdate[]> {
+    const wanted = new Set(ids);
+    const records = [...this.items.values()].filter((item) => wanted.has(item.id));
+    const updates = applyRetrievalFeedback(records, outcome);
+    for (const update of updates) {
+      const item = this.items.get(update.itemId);
+      if (item !== undefined) {
+        item.retrievalScore = update.retrievalScore;
+        if (update.scope !== undefined) item.scope = update.scope;
+      }
+    }
+    return Promise.resolve(updates);
   }
 
   allItems(): Promise<KnowledgeItem[]> {
@@ -272,6 +290,36 @@ function toItem(row: ItemRow, evidence: Evidence[]): KnowledgeItem {
 
 export class PostgresKnowledgeStore implements MemoryGovernorStore {
   constructor(private readonly pool: Pool) {}
+
+  async applyFeedback(ids: readonly string[], outcome: RetrievalFeedbackOutcome): Promise<RetrievalUpdate[]> {
+    if (ids.length === 0) return [];
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      // Lock in a stable order so concurrent overlapping batches cannot lose updates or deadlock.
+      const result = await client.query<{ id: string; retrieval_score: number; scope: KnowledgeScope }>(
+        'SELECT id, retrieval_score::float8 AS retrieval_score, scope FROM knowledge_item WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE',
+        [ids],
+      );
+      const updates = applyRetrievalFeedback(
+        result.rows.map((row) => ({ id: row.id, retrievalScore: row.retrieval_score, scope: row.scope })),
+        outcome,
+      );
+      for (const update of updates) {
+        await client.query(
+          'UPDATE knowledge_item SET retrieval_score = $2, scope = COALESCE($3, scope) WHERE id = $1',
+          [update.itemId, update.retrievalScore, update.scope ?? null],
+        );
+      }
+      await client.query('COMMIT');
+      return updates;
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
 
   async saveItem(item: KnowledgeItem): Promise<void> {
     const client = await this.pool.connect();

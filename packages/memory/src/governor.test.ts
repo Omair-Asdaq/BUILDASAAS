@@ -156,6 +156,20 @@ describe('MemoryGovernor.promote', () => {
 });
 
 describe('MemoryGovernor round trip', () => {
+  it('preserves both concurrent feedback updates on the same item', async () => {
+    const store = new InMemoryKnowledgeStore();
+    const governor = new MemoryGovernor({ store });
+    const item = await governor.observe(observation({ projectId: 'p1' }));
+    await store.saveItem({ ...item, retrievalScore: 0.5 });
+
+    await Promise.all([
+      governor.feedback([item.id], { success: true }),
+      governor.feedback([item.id], { success: true }),
+    ]);
+
+    expect((await store.getItem(item.id, 'p1'))?.retrievalScore).toBeCloseTo(0.7, 6);
+  });
+
   it('does not apply one project’s feedback to a different project’s later retrieval', async () => {
     const store = new InMemoryKnowledgeStore();
     const governor = new MemoryGovernor({ store });

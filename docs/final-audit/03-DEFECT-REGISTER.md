@@ -1097,3 +1097,12 @@ The API still has a single configured bearer principal per instance, not per-use
 
 
 **FA-097 verification update:** On the dedicated loopback PostgreSQL fixture, a gated test created a uniquely named schema within an outer transaction, pre-marked all migrations except `0021`, and ran the real migrator and migration SQL with its per-migration transaction commands adapted to savepoints. An unattested old-style write succeeded before the migration and was refused afterward. The outer transaction rolled back the schema, tables and trigger. This confirms the version incompatibility of that migration in isolation, not that an actual old worker, queue or full migration chain was exercised. The pre-migration drain problem remains OPEN.
+## FA-102 - MEDIUM: concurrent memory feedback loses updates
+
+- Status: FIXED for concurrent feedback; other whole-record writers remain a risk. Base commit `9b19867`.
+- Component: `packages/memory/src/governor.ts` feedback and `packages/memory/src/knowledge-store.ts`.
+- Reproduction: two concurrent successful feedback calls for an item with score 0.5. Before the fix, the targeted in-memory regression produced 0.6 instead of 0.7 (exit 1).
+- Cause: each call fetched a snapshot, calculated a score, and saved the entire stale item. This could also overwrite unrelated changes or resurrect a deleted row.
+- Fix: feedback is applied at the store boundary; PostgreSQL locks the selected rows in a stable order inside a transaction, calculates against current scores and updates only score and scope. The in-memory implementation likewise updates current items synchronously.
+- Verification: 30 targeted in-memory tests passed; an isolated two-connection PostgreSQL test passed with 0.7 and a retained unrelated column. Package no-emit typecheck and targeted lint passed. The database test uses a dedicated fixture schema, not the full application or migrations.
+- Risk and limitations: row locks can delay overlapping feedback; full-row writes elsewhere can still overwrite a newer feedback value. Authorization of feedback IDs is unchanged. Custom implementations of `MemoryGovernorStore` must implement the new method. No production data was used. Commit: see commit containing this entry.
