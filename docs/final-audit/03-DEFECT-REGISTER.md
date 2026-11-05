@@ -1106,3 +1106,12 @@ The API still has a single configured bearer principal per instance, not per-use
 - Fix: feedback is applied at the store boundary; PostgreSQL locks the selected rows in a stable order inside a transaction, calculates against current scores and updates only score and scope. The in-memory implementation likewise updates current items synchronously.
 - Verification: 30 targeted in-memory tests passed; an isolated two-connection PostgreSQL test passed with 0.7 and a retained unrelated column. Package no-emit typecheck and targeted lint passed. The database test uses a dedicated fixture schema, not the full application or migrations.
 - Risk and limitations: row locks can delay overlapping feedback; full-row writes elsewhere can still overwrite a newer feedback value. Authorization of feedback IDs is unchanged. Custom implementations of `MemoryGovernorStore` must implement the new method. No production data was used. Commit: see commit containing this entry.
+
+## FA-103 - MEDIUM: promotion overwrites newer memory feedback
+
+- Status: FIXED for the demonstrated interleaving; base `ce15dd2`. Component: `packages/memory/src/governor.ts` and `knowledge-store.ts`.
+- Reproduction: retain a promotion snapshot at score 0.5, apply successful feedback to reach 0.6, then promote the snapshot. The pre-fix in-memory regression exited 1: promotion restored 0.5.
+- Cause: promotion upserted the whole old item, including score and evidence; an old snapshot could also recreate a deleted row.
+- Fix: apply only promotion-owned fields and require the original status, layer and content hash to match. Return the current stored record and reject changed or deleted items. This avoids overwriting newer score, scope, evidence and other unrelated fields.
+- Verification: 32 targeted in-memory tests passed. A dedicated PostgreSQL fixture test with temporary tables passed for the feedback interleaving, stale status and deletion. Package no-emit typecheck and targeted lint passed. See PROGRESS for commands and commit context.
+- Remaining limitations: promotion decisions and approvals are not revalidated against all concurrently changing evidence, confidence or scope. Direct `saveItem` remains a whole-record upsert. Custom store implementations must implement the new method. No full application or production test was run. Commit: see commit containing this entry.

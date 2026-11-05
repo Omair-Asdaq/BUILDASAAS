@@ -58,6 +58,37 @@ describe('MemoryGovernor.observe', () => {
 });
 
 describe('MemoryGovernor.promote', () => {
+  it('does not overwrite feedback that arrived after the promotion snapshot', async () => {
+    const store = new InMemoryKnowledgeStore();
+    const governor = new MemoryGovernor({ store });
+    const observed = await governor.observe(observation({ confidence: 0.6, evidence: [{
+      kind: 'test', summary: 'verified', provenance: null, trustLabel: 'trusted',
+      observedAt: '2026-01-01T00:00:00.000Z',
+    }] }));
+    await store.saveItem({ ...observed, retrievalScore: 0.5 });
+    const snapshot = (await store.getItem(observed.id, 'p1'))!;
+    await governor.feedback([observed.id], { success: true });
+
+    const promoted = await governor.promote(snapshot, 'project_knowledge', signals());
+
+    expect((await store.getItem(observed.id, 'p1'))?.retrievalScore).toBeCloseTo(0.6, 6);
+    expect(promoted.retrievalScore).toBeCloseTo(0.6, 6);
+  });
+
+  it('refuses to promote a deleted or already changed item', async () => {
+    const store = new InMemoryKnowledgeStore();
+    const governor = new MemoryGovernor({ store });
+    const observed = await governor.observe(observation({ confidence: 0.6, evidence: [{
+      kind: 'test', summary: 'verified', provenance: null, trustLabel: 'trusted',
+      observedAt: '2026-01-01T00:00:00.000Z',
+    }] }));
+    await governor.promote(observed, 'project_knowledge', signals());
+    await expect(governor.promote(observed, 'project_knowledge', signals())).rejects.toThrow(/changed or was deleted/);
+    await store.deleteItem(observed.id);
+    await expect(governor.promote(observed, 'project_knowledge', signals())).rejects.toThrow(/changed or was deleted/);
+    expect(await store.getItem(observed.id, 'p1')).toBeNull();
+  });
+
   it('promotes a corroborated project item', async () => {
     const store = new InMemoryKnowledgeStore();
     const governor = new MemoryGovernor({ store });

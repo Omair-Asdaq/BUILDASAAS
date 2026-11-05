@@ -40,6 +40,8 @@ export interface MemoryGovernorStore {
   getItems(ids: readonly string[]): Promise<KnowledgeItem[]>;
   /** Apply feedback to current rows atomically, without overwriting unrelated fields. */
   applyFeedback(ids: readonly string[], outcome: RetrievalFeedbackOutcome): Promise<RetrievalUpdate[]>;
+  /** Apply promotion fields only if the item's status, layer and content have not changed. */
+  applyPromotion(expected: KnowledgeItem, updated: KnowledgeItem): Promise<KnowledgeItem>;
   /** Every row, for maintenance and feedback bookkeeping — not a read path served to an agent. */
   allItems(): Promise<KnowledgeItem[]>;
   /**
@@ -124,6 +126,19 @@ export class InMemoryKnowledgeStore implements MemoryGovernorStore {
       }
     }
     return Promise.resolve(updates);
+  }
+
+  applyPromotion(expected: KnowledgeItem, updated: KnowledgeItem): Promise<KnowledgeItem> {
+    const item = this.items.get(expected.id);
+    if (item === undefined || item.status !== expected.status || item.layer !== expected.layer ||
+        item.contentHash !== expected.contentHash) {
+      return Promise.reject(new Error(`knowledge item '${expected.id}' changed or was deleted during promotion`));
+    }
+    item.status = updated.status;
+    item.layer = updated.layer;
+    item.lastVerifiedAt = updated.lastVerifiedAt;
+    item.contentHash = updated.contentHash;
+    return Promise.resolve(clone(item));
   }
 
   allItems(): Promise<KnowledgeItem[]> {
@@ -290,6 +305,36 @@ function toItem(row: ItemRow, evidence: Evidence[]): KnowledgeItem {
 
 export class PostgresKnowledgeStore implements MemoryGovernorStore {
   constructor(private readonly pool: Pool) {}
+
+  async applyPromotion(expected: KnowledgeItem, updated: KnowledgeItem): Promise<KnowledgeItem> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await client.query<ItemRow>(
+        `UPDATE knowledge_item SET status = $2, layer = $3, last_verified_at = $4, content_hash = $5
+         WHERE id = $1 AND status = $6 AND layer = $7 AND content_hash = $8
+         RETURNING ${ITEM_COLUMNS}`,
+        [expected.id, updated.status, updated.layer, updated.lastVerifiedAt, updated.contentHash,
+          expected.status, expected.layer, expected.contentHash],
+      );
+      const row = result.rows[0];
+      if (row === undefined) {
+        throw new Error(`knowledge item '${expected.id}' changed or was deleted during promotion`);
+      }
+      const evidence = await client.query<EvidenceRow>(
+        `SELECT item_id, kind, summary, provenance, trust_label, observed_at
+         FROM knowledge_evidence WHERE item_id = $1 ORDER BY observed_at ASC`, [expected.id],
+      );
+      const item = toItem(row, evidence.rows.map(toEvidence));
+      await client.query('COMMIT');
+      return item;
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
 
   async applyFeedback(ids: readonly string[], outcome: RetrievalFeedbackOutcome): Promise<RetrievalUpdate[]> {
     if (ids.length === 0) return [];

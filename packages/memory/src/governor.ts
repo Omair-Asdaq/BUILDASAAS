@@ -194,8 +194,7 @@ export class MemoryGovernor {
       lastVerifiedAt: verified ? new Date(this.now()).toISOString() : item.lastVerifiedAt,
       contentHash: contentHash({ layer, topic: item.topic, statement: item.statement }),
     };
-    await this.store.saveItem(updated);
-    return updated;
+    return this.store.applyPromotion(item, updated);
   }
 
   private async requestGlobalApproval(item: KnowledgeItem): Promise<boolean> {
