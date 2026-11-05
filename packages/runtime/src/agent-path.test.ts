@@ -333,6 +333,44 @@ describe('the repository rules a reviewer reads', () => {
 });
 
 describe('a skip is not a pass', () => {
+  it('does not accept code changed by acceptance after the build passed', async () => {
+    const workspace = new FakeWorkspace();
+    const acceptance: AcceptancePort = { results: async () => {
+      await workspace.write('src/a.ts', 'changed after the build');
+      return [PASSED];
+    } };
+    const { handlers } = buildAgentPath(base({ workspace, acceptance,
+      config: { image: 'node:20', checks: [{ name: 'build', command: ['pnpm', 'build'] }], maxRevisions: 1 },
+    }));
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+    await expect(handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() }))
+      .rejects.toMatchObject({ outcome: 'unresolved' });
+  });
+
+  it('does not accept an existing file changed by a passing build command', async () => {
+    const workspace = new FakeWorkspace();
+    const runner: SandboxRunner = { run: async () => {
+      await workspace.write('src/a.ts', 'changed by the build');
+      return { exitCode: 0, stdout: 'ok', stderr: '', timedOut: false, durationMs: 1 };
+    } };
+    const { handlers } = buildAgentPath(base({ workspace, runner,
+      config: { image: 'node:20', checks: [{ name: 'build', command: ['pnpm', 'build'] }], maxRevisions: 1 },
+    }));
+    await expect(handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() }))
+      .rejects.toMatchObject({ outcome: 'unresolved' });
+  });
+
+  it('allows a passing build to create a new output file', async () => {
+    const workspace = new FakeWorkspace();
+    const runner: SandboxRunner = { run: async () => {
+      await workspace.write('dist/output.js', 'generated');
+      return { exitCode: 0, stdout: 'ok', stderr: '', timedOut: false, durationMs: 1 };
+    } };
+    const { handlers } = buildAgentPath(base({ workspace, runner }));
+    const result = await handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() });
+    expect(result.detail).toContain('review accepted');
+  });
+
   it('does not pass when the acceptance adapter returns no results', async () => {
     const { handlers } = buildAgentPath(base({ acceptance: new FakeAcceptance([[]]) }));
     await expect(handlers.test.run({ runId: 'run-path', stageKey: 'test', params: {}, span: span() }))
@@ -1955,6 +1993,21 @@ describe('the QA specialist writes the tests first', () => {
     await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
     return handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() });
   }
+
+  it('refuses a passing QA command that changes an already checked source file', async () => {
+    const workspace = new FakeWorkspace();
+    let qaRuns = 0;
+    const runner: SandboxRunner = { run: async (request) => {
+      if (request.command[0] === 'qa-run' && qaRuns++ > 0) {
+        await workspace.write('src/a.ts', 'changed by QA');
+      }
+      return { exitCode: 0, stdout: 'ok', stderr: '', timedOut: false, durationMs: 1 };
+    } };
+    await expect(code(base({ workspace, runner,
+      reviewer: { family: 'family-b', tier: 'L', model: reviewerModel() },
+      config: { image: 'node:22', checks: [{ name: 'build', command: ['tsc'] }], maxRevisions: 1, qa: QA },
+    }))).rejects.toMatchObject({ outcome: 'unresolved' });
+  });
 
   it('reports a timed-out QA command as failed to the reviewer even when its exit code is zero', async () => {
     const reviewer = reviewerModel();

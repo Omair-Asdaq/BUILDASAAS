@@ -1921,6 +1921,19 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         return summarize(checks);
       }
     }
+    // Checks can create build output, but they must not modify or remove files already present when
+    // verification starts: an earlier pass would then describe a different candidate.
+    const beforeChecks = await readWorkspace(deps.workspace);
+    const finishChecks = async (evidence: TestEvidence): Promise<TestEvidence> => {
+      const afterChecks = await readWorkspace(deps.workspace);
+      const changed = [...beforeChecks].filter(([path, content]) => afterChecks.get(path) !== content).map(([path]) => path);
+      if (changed.length === 0) return evidence;
+      const failed = summarize([...evidence.checks, {
+        name: 'workspace-integrity', status: 'failed',
+        detail: `verification modified or removed existing files: ${clipText(changed.join(', '), FINDING_DETAIL_MAX_CHARS)}`,
+      }]);
+      return evidence.qa === undefined ? failed : withQa(failed, evidence.qa);
+    };
     for (const check of deps.config.checks) {
       authorize('sandbox_exec', `sandbox:${check.name}`);
       authorizeCheckEgress();
@@ -1968,17 +1981,17 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     const evidence = summarize(checks);
     const qa = deps.config.qa;
     if (qa === undefined) {
-      return evidence;
+      return finishChecks(evidence);
     }
     if (!evidence.passed) {
-      return withQa(evidence, { name: 'qa', status: 'skipped', detail: 'required checks did not pass' });
+      return finishChecks(withQa(evidence, { name: 'qa', status: 'skipped', detail: 'required checks did not pass' }));
     }
     if ((await deps.workspace.read(qa.path)) === null) {
-      return withQa(evidence, {
+      return finishChecks(withQa(evidence, {
         name: 'qa',
         status: 'skipped',
         detail: sessions.get(deps.runId)?.qaNote ?? 'no QA test file was available',
-      });
+      }));
     }
     authorize('sandbox_exec', 'sandbox:qa');
     const result = await deps.runner.run({
@@ -1989,22 +2002,22 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       ...(stageSignal === undefined ? {} : { signal: stageSignal }),
     });
     if (!result.timedOut && result.exitCode === 0) {
-      return withQa(evidence, { name: 'qa', status: 'passed', detail: 'every QA test passed' });
+      return finishChecks(withQa(evidence, { name: 'qa', status: 'passed', detail: 'every QA test passed' }));
     }
     if (result.timedOut) {
-      return withQa(evidence, { name: 'qa', status: 'failed', detail: 'the QA tests timed out' });
+      return finishChecks(withQa(evidence, { name: 'qa', status: 'failed', detail: 'the QA tests timed out' }));
     }
     const wrong = new Set(sessions.get(deps.runId)?.qaWrong ?? []);
     const failing = failingTestNames(`${result.stdout}\n${result.stderr}`);
     const notCounted = failing.filter((name) => wrong.has(name));
     if (failing.length > 0 && notCounted.length === failing.length) {
-      return withQa(evidence, {
+      return finishChecks(withQa(evidence, {
         name: 'qa',
         status: 'passed',
         detail: `every QA test passed but ${String(notCounted.length)} that failed on the unchanged code too, so are wrong and not counted: ${notCounted.join('; ')}`,
-      });
+      }));
     }
-    return withQa(evidence, {
+    return finishChecks(withQa(evidence, {
       name: 'qa',
       status: 'failed',
       detail:
@@ -2012,7 +2025,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
           ? ''
           : `Not counted, because they failed on the unchanged code too: ${notCounted.join('; ')}.\n`) +
         checkFailureReason(result),
-    });
+    }));
   };
 
   /**
