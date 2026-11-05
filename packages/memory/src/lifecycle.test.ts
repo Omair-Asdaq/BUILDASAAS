@@ -114,6 +114,12 @@ describe('rule 2 — working memory is not automatically persistent', () => {
 });
 
 describe('rule 3 — project relevance', () => {
+  it('does not treat an infinite observation count as corroboration', () => {
+    const unverified = item({ evidence: [], provenance: prov({ verificationStatus: 'unverified' }) });
+    expect(evaluateProjectPromotion(unverified, signals({ independentObservations: Infinity })).promote).toBe(false);
+    expect(evaluateProjectPromotion(unverified, signals({ independentObservations: 1 })).promote).toBe(true);
+  });
+
   it('blocks promotion without a project id, provenance or confidence', () => {
     const missingProject = evaluateProjectPromotion(item({ projectId: null }), signals());
     expect(missingProject.promote).toBe(false);
@@ -169,6 +175,27 @@ describe('rule 4 — strictly stronger evidence for global', () => {
       signals({ reproducible: true, independentObservations: 2, projects: ['p1'], authoritativeSupport: true }),
     );
     expect(authoritative.promote).toBe(true);
+  });
+
+  it.each([
+    ['duplicate', ['p1', 'p1']],
+    ['whitespace duplicate', ['p1', ' p1 ']],
+    ['empty identifier', ['p1', '  ']],
+  ])('requires distinct nonempty project identifiers for %s', (_label, projects) => {
+    const result = evaluateGlobalKnowledge(
+      candidate,
+      signals({ reproducible: true, independentObservations: 2, projects }),
+    );
+    expect(result.promote).toBe(false);
+    expect(result.reasons).toContain('fewer than 2 distinct projects and no authoritative support');
+  });
+
+  it.each([Number.NaN, Number.POSITIVE_INFINITY, 2.5])('rejects invalid observation count %s', (count) => {
+    const result = evaluateGlobalKnowledge(
+      candidate,
+      signals({ reproducible: true, independentObservations: count, projects: ['p1', 'p2'] }),
+    );
+    expect(result.promote).toBe(false);
   });
 
   it('refuses when contradicted by an authoritative source', () => {

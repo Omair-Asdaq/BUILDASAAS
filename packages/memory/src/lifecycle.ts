@@ -253,7 +253,8 @@ export function evaluateProjectPromotion(item: KnowledgeItem, signals: Promotion
     reasons.push(`confidence ${item.confidence} below ${PROJECT_PROMOTION_MIN_CONFIDENCE}`);
   }
   const corroborated =
-    item.evidence.length > 0 || hasVerifiedProvenance(item.provenance) || signals.independentObservations >= 1;
+    item.evidence.length > 0 || hasVerifiedProvenance(item.provenance) ||
+    (Number.isSafeInteger(signals.independentObservations) && signals.independentObservations >= 1);
   if (!corroborated) {
     reasons.push('no evidence, verified provenance or independent observation');
   }
@@ -302,10 +303,12 @@ export function evaluateGlobalKnowledge(item: KnowledgeItem, signals: PromotionS
   if (!signals.reproducible) {
     reasons.push('not reproducible');
   }
-  if (signals.independentObservations < GLOBAL_CANDIDATE_REQUIREMENTS.minIndependentObservations) {
+  if (!Number.isSafeInteger(signals.independentObservations) ||
+      signals.independentObservations < GLOBAL_CANDIDATE_REQUIREMENTS.minIndependentObservations) {
     reasons.push(`fewer than ${GLOBAL_CANDIDATE_REQUIREMENTS.minIndependentObservations} independent observations`);
   }
-  if (signals.projects.length < GLOBAL_CANDIDATE_REQUIREMENTS.minDistinctProjects && !signals.authoritativeSupport) {
+  const distinctProjects = new Set(signals.projects.map((project) => project.trim()).filter((project) => project !== ''));
+  if (distinctProjects.size < GLOBAL_CANDIDATE_REQUIREMENTS.minDistinctProjects && !signals.authoritativeSupport) {
     reasons.push('fewer than 2 distinct projects and no authoritative support');
   }
   if (signals.contradictedByAuthority) {
