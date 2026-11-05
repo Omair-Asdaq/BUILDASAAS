@@ -1936,10 +1936,14 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       authorizeCheckEgress();
     };
     authorizeAcceptance();
-    for (const result of await deps.acceptance.results(
+    const acceptanceResults = await deps.acceptance.results(
       authorizeAcceptance,
       { ...(stageSignal === undefined ? {} : { signal: stageSignal }) },
-    )) {
+    );
+    if (acceptanceResults.length === 0) {
+      checks.push({ name: 'acceptance', status: 'skipped', detail: 'acceptance adapter returned no cases' });
+    }
+    for (const result of acceptanceResults) {
       checks.push(result);
     }
     const evidence = summarize(checks);

@@ -333,6 +333,22 @@ describe('the repository rules a reviewer reads', () => {
 });
 
 describe('a skip is not a pass', () => {
+  it('does not pass when the acceptance adapter returns no results', async () => {
+    const { handlers } = buildAgentPath(base({ acceptance: new FakeAcceptance([[]]) }));
+    await expect(handlers.test.run({ runId: 'run-path', stageKey: 'test', params: {}, span: span() }))
+      .rejects.toMatchObject({ outcome: 'failed' });
+  });
+
+  it('does not accept generated code without any acceptance results', async () => {
+    const { handlers } = buildAgentPath(base({
+      acceptance: new FakeAcceptance([[]]),
+      config: { image: 'node:20', checks: [{ name: 'build', command: ['pnpm', 'build'] }], maxRevisions: 1 },
+    }));
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+    await expect(handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() }))
+      .rejects.toMatchObject({ outcome: 'unresolved' });
+  });
+
   it('does not pass a timed-out build check even when its exit code is zero', async () => {
     const runner: SandboxRunner = {
       run: () => Promise.resolve({ exitCode: 0, stdout: 'ok', stderr: '', timedOut: true, durationMs: 1 }),
