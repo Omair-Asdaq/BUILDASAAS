@@ -217,14 +217,17 @@ export class PostgresRunStore {
     return (result.rowCount ?? 0) === 1;
   }
 
-  /** Existing internal submissions are idempotent only for exactly the same serialized request. */
+  /** Match pending requests by JSON value; retain legacy fingerprint matching after payload cleanup. */
   async matchesDispatchRequest(runId: string, request: unknown, queue: string): Promise<boolean> {
     const serialized = JSON.stringify(request);
     if (serialized === undefined) return false;
     const fingerprint = createHash('sha256').update(serialized).digest('hex');
     const rows = await this.pool.query<{ matches: boolean }>(
-      `SELECT (dispatch_fingerprint = $2 AND dispatch_queue = $3) AS matches FROM run WHERE id = $1`,
-      [runId, fingerprint, queue],
+      `SELECT (dispatch_queue = $3 AND CASE
+        WHEN dispatch_request IS NOT NULL THEN dispatch_request = $4::jsonb
+        ELSE dispatch_fingerprint = $2 END) AS matches
+         FROM run WHERE id = $1`,
+      [runId, fingerprint, queue, serialized],
     );
     return rows.rows[0]?.matches === true;
   }
