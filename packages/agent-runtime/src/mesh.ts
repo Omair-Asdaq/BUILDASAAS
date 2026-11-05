@@ -56,8 +56,8 @@ function abortReason(signal: AbortSignal): string {
 
 /**
  * Refuse to start more work once the dispatching run has been canceled. Exported because the
- * orchestrator has two calls after the producer's turn — the review round and its verifier fallback —
- * and "no further model call" has to hold at each of them, not only inside `dispatch`.
+ * orchestrator also has a review round after the producer's turn, and "no further model call" must
+ * hold there too, not only inside `dispatch`.
  */
 export function throwIfAborted(signal: AbortSignal | undefined, what: string): void {
   if (signal?.aborted !== true) {

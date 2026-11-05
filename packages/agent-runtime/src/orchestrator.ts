@@ -7,7 +7,6 @@ import type { Verifier } from './adversarial.js';
 import { throwIfAborted, type AgentMesh } from './mesh.js';
 import { splitPlan } from './model-backed.js';
 import type { Artifact, PolicyBinding } from './types.js';
-import { candidateText, verifyCandidate } from './verifier.js';
 
 export interface ReviewerPolicy {
   criteria: string[];
@@ -97,9 +96,10 @@ export class Orchestrator {
   private readonly projectId: string | undefined;
   private spent = 0;
 
+  /** The verifier parameter is retained for API compatibility; unguarded fallback is disabled. */
   constructor(
     private readonly mesh: AgentMesh,
-    private readonly verifier: Verifier,
+    _verifier: Verifier,
     options: OrchestratorOptions = {},
   ) {
     this.id = mesh.orchestratorId;
@@ -150,7 +150,7 @@ export class Orchestrator {
     });
 
     // The review is a second round of agent work, not a bookkeeping step: a canceled run starts none of
-    // it, so no reviewer and no fallback verifier is called on an artifact whose stage was stopped.
+    // it, so no reviewer is called on an artifact whose stage was stopped.
     throwIfAborted(signal, `orchestrator: review of stage '${stage.id}'`);
     const review = await this.requestReview(artifact, task.to, signal === undefined ? {} : { signal });
     throwIfAborted(signal, `orchestrator: learning for stage '${stage.id}'`);
@@ -169,13 +169,9 @@ export class Orchestrator {
 
   /**
    * Only the orchestrator commissions reviews. The reviewer agent is dispatched as a mesh task (so it
-   * appears in the run tree); if it does not return a score, the orchestrator falls back to its own
-   * verifier.
+   * appears in the run tree); if it does not return a score, the review is refused.
    *
-   * **A cancellation is not a reviewer failure.** An aborted dispatch is rethrown instead of falling
-   * back, because the fallback is another scored call — a model one, when the verifier is model-backed
-   * — and the run asked for no further call at that point. The signal is checked again before the
-   * fallback for the same reason.
+   * **A cancellation is not a reviewer failure.** An aborted dispatch is rethrown.
    *
    * **Family difference is enforced, not assumed.** An independent reviewer (a different declared
    * family) is preferred. When none exists the best allowed reviewer is used and the review is
@@ -236,22 +232,15 @@ export class Orchestrator {
       };
     }
 
-    // The dispatched reviewer produced no score, so the orchestrator's own verifier stands in. That
-    // is a *self*-review, not an independent one: it is reported `independent: false`, its reason is
-    // preserved, and the verdict is refused like a same-family review — a producer's own verifier
-    // cannot vouch for the producer's work, so it must never read as a pass.
-    throwIfAborted(signal, `orchestrator: verifier fallback for '${producerId}'`);
-    const score = await verifyCandidate(this.verifier, artifact.id, candidateText(artifact.content), {
-      criteria: this.policy.criteria,
-      repeats: this.policy.repeats,
-      granularity: this.policy.granularity,
-    });
+    // A verifier may call an external model and has no policy boundary here. Running it after a
+    // denied or failed dispatch would bypass that refusal, and its self-review cannot be accepted.
+    throwIfAborted(signal, `orchestrator: review refusal for '${producerId}'`);
     return {
       reviewerId: reviewer.id,
-      score,
+      score: 0,
       accepted: false,
       independent: false,
-      detail: `self-verifier fallback (${dispatchFailure}); not independent — review refused`,
+      detail: `review unavailable (${dispatchFailure}); review refused`,
     };
   }
 

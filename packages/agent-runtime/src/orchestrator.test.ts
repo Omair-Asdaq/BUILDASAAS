@@ -50,7 +50,7 @@ function mesh(withAdversaries = true, reviewScore?: number): AgentMesh {
   return built;
 }
 
-/** A full roster whose reviewer dispatch always fails, forcing the self-verifier fallback. */
+/** A full roster whose reviewer dispatch always fails. */
 function failingReviewerMesh(): AgentMesh {
   const orchestrator = DEFAULT_ROSTER.find((card) => card.role === 'orchestrator');
   if (orchestrator === undefined) {
@@ -75,6 +75,36 @@ function failingReviewerMesh(): AgentMesh {
 const stage = { id: 'build-api', capability: 'implement-api', skillId: 'build-api', payload: { contract: 'x' } };
 
 describe('single orchestrator', () => {
+  it('does not call the fallback verifier after reviewer policy denial', async () => {
+    const root = DEFAULT_ROSTER.find((card) => card.role === 'orchestrator');
+    if (root === undefined) throw new Error('no orchestrator in roster');
+    const built = new AgentMesh(root.id, undefined, {
+      resolveProvenance: () => Promise.resolve(null),
+      authorize: (request) => request.resource === 'artifact:review'
+        ? { result: 'deny', reason: 'review denied' }
+        : { result: 'allow', reason: 'fixture' },
+    });
+    for (const card of DEFAULT_ROSTER) built.register(worker(card, 0.9));
+    let verifierCalls = 0;
+    const verifier: Verifier = {
+      distribution: () => { verifierCalls += 1; return Promise.resolve([1]); },
+    };
+    const outcome = await new Orchestrator(built, verifier).runStage(stage);
+    expect(outcome.accepted).toBe(false);
+    expect(verifierCalls).toBe(0);
+  });
+
+  it('does not call the verifier when a reviewer returns no score', async () => {
+    let verifierCalls = 0;
+    const verifier: Verifier = {
+      distribution: () => { verifierCalls += 1; return Promise.resolve([1]); },
+    };
+    const outcome = await new Orchestrator(mesh(), verifier).runStage(stage);
+    expect(outcome.accepted).toBe(false);
+    expect(outcome.reviewDetail).toContain('reviewer returned no score');
+    expect(verifierCalls).toBe(0);
+  });
+
   it('routes a stage to a specialist and commissions an independent review', async () => {
     const orchestrator = new Orchestrator(mesh(true, 0.9), pointVerifier(0.9));
     const outcome = await orchestrator.runStage(stage);
@@ -101,14 +131,14 @@ describe('single orchestrator', () => {
     await expect(orchestrator.runStage(stage)).rejects.toThrow(/no independent reviewer/);
   });
 
-  it('refuses a self-verifier fallback when the reviewer dispatch fails', async () => {
+  it('refuses review without invoking the verifier when the reviewer dispatch fails', async () => {
     const orchestrator = new Orchestrator(failingReviewerMesh(), pointVerifier(0.99));
     const outcome = await orchestrator.runStage(stage);
 
-    // The verifier answered perfectly, but it is the orchestrator's own — not an independent review.
+    // A fallback would be an unauthorized external call and would not be an independent review.
     expect(outcome.independent).toBe(false);
     expect(outcome.accepted).toBe(false);
-    expect(outcome.reviewDetail).toMatch(/self-verifier fallback/);
+    expect(outcome.reviewDetail).toMatch(/review unavailable/);
     expect(outcome.reviewDetail).toMatch(/reviewer down/); // the failure reason is preserved
     expect(orchestrator.gate([outcome]).advanced).toBe(false);
   });

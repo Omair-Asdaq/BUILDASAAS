@@ -2,6 +2,10 @@
 
 ## Updates 2026-11-06
 
+An agent-mesh reviewer denial previously triggered an unguarded self-verifier; a fake verifier was
+called 12 times after denial. The orchestrator now rejects unavailable reviews without that fallback
+(FA-106). This is tested offline and does not establish policy coverage for other model/tool paths.
+
 The worker's queue-envelope ID check does not authenticate the request. In an isolated PostgreSQL
 temporary-table fixture, an altered same-ID request reached a fake handler and completed a run under
 the stored run ID (FA-100). No Redis, real project, or external effect was involved. Durable request

@@ -1133,3 +1133,12 @@ The API still has a single configured bearer principal per instance, not per-use
 - Fix: count distinct trimmed nonempty project identifiers, and require independent-observation counts to be safe integers when used for corroboration or global promotion. Project IDs remain case-sensitive. The separate authoritative-support alternative is unchanged.
 - Verification: lifecycle and governor suites passed 49 tests; package typecheck and targeted lint passed. Existing tests cover two distinct projects and the authoritative-support alternative. No persisted data, real approvals or model calls were involved.
 - Remaining limitations: project names, observation counts and authoritative support are still caller-supplied claims; uniqueness does not prove independent observations or authenticity. Whitespace trimming may reject IDs differing only in leading or trailing whitespace. Commit: see commit containing this entry.
+
+## FA-106 - HIGH: reviewer denial can trigger an unguarded verifier
+
+- Status: FIXED for the orchestrator fallback path; base `3dfac3c`. Component: `packages/agent-runtime/src/orchestrator.ts`, `requestReview`.
+- Reproduction: allow a synthetic producer dispatch, deny the reviewer's `artifact:review` policy binding, and count calls to a fake verifier. The pre-fix targeted test exited 1: the verifier was invoked 12 times after the denial, although the review was ultimately rejected. A verifier can be model-backed; the fixture made no provider calls and demonstrates no actual charge or exfiltration.
+- Cause: all review dispatch errors and missing scores fell through to a self-verifier without a policy check. Its score could never make the review acceptable because self-review is explicitly non-independent.
+- Fix: refuse an unavailable or denied review with score zero and its failure reason, without invoking the unguarded verifier. The diagnostic fallback score is no longer produced; the constructor parameter remains for compatibility. A valid independent review is unchanged.
+- Verification: offline review, policy, cancellation and wiring suites passed 38 tests; package typecheck and targeted lint passed. See PROGRESS for commands.
+- Remaining limitations: custom code can invoke a verifier directly; this change does not establish policy enforcement for every model/tool route, provider billing, or a real application execution. No live model, real policy service or Redis was used. Commit: see commit containing this entry.
