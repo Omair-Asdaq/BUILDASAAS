@@ -114,6 +114,35 @@ describe('MemoryGovernor.promote', () => {
     return governor.promote(project, 'global_candidate', signals({ reproducible: true }));
   }
 
+  it('refuses a global candidate when its reusable scope changed after evaluation input was read', async () => {
+    const store = new InMemoryKnowledgeStore();
+    const governor = new MemoryGovernor({ store });
+    const observed = await governor.observe(observation({ scope: 'reusable', confidence: 0.9 }));
+    const project = await governor.promote(observed, 'project_knowledge', signals());
+    await store.saveItem({ ...project, scope: 'project' });
+
+    await expect(governor.promote(project, 'global_candidate', signals({ reproducible: true })))
+      .rejects.toThrow(/changed or was deleted/);
+    expect((await store.getItem(project.id, 'p1'))?.status).toBe('project_knowledge');
+  });
+
+  it('refuses an approved promotion when its provenance changed while approval was pending', async () => {
+    const store = new InMemoryKnowledgeStore();
+    const gate = new ApprovalGate();
+    const governor = new MemoryGovernor({ store, approvals: gate });
+    const candidate = await toCandidate(governor);
+    const pending = governor.promote(candidate, 'global_knowledge', strong());
+    const request = gate.pendingRequests()[0];
+    if (request === undefined) throw new Error('expected a pending approval');
+    await store.saveItem({ ...candidate, provenance: { ...candidate.provenance, source: 'changed' } });
+    // Also mutate the caller-owned object: it must not change the snapshot awaiting approval.
+    candidate.provenance.source = 'changed';
+    gate.decide(request.id, { actor: 'alice', outcome: 'approved', rationale: 'fixture' });
+
+    await expect(pending).rejects.toThrow(/changed or was deleted/);
+    expect((await store.getItem(candidate.id))?.status).toBe('global_candidate');
+  });
+
   it('makes a global candidate without raising an approval', async () => {
     const gate = new ApprovalGate();
     const governor = new MemoryGovernor({ store: new InMemoryKnowledgeStore(), approvals: gate });

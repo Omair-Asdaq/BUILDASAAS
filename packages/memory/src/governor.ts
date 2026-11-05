@@ -97,15 +97,17 @@ export class MemoryGovernor {
 
   /** Applies a promotion; a global promotion must clear the approval gate first. */
   async promote(item: KnowledgeItem, target: KnowledgeStatus, signals: PromotionSignals): Promise<KnowledgeItem> {
-    const result = this.evaluate(item, signals, target);
+    // Approval can wait for a human; do not let the caller mutate the submitted item during that wait.
+    const snapshot = JSON.parse(JSON.stringify(item)) as KnowledgeItem;
+    const result = this.evaluate(snapshot, signals, target);
     if (!result.promote) {
-      return this.applyStatus(item, result.target);
+      return this.applyStatus(snapshot, result.target);
     }
     if (result.target === 'global_knowledge') {
-      const approved = await this.requestGlobalApproval(item);
-      return this.applyStatus(item, approved ? 'global_knowledge' : 'global_candidate');
+      const approved = await this.requestGlobalApproval(snapshot);
+      return this.applyStatus(snapshot, approved ? 'global_knowledge' : 'global_candidate');
     }
-    return this.applyStatus(item, result.target);
+    return this.applyStatus(snapshot, result.target);
   }
 
   /** Rule 10 — records a contradiction; neither side is overwritten. */

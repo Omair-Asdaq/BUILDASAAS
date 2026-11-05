@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { Pool, PoolClient } from 'pg';
 
 import type { TrustLabel } from '@buildasaas/shared-types';
@@ -40,7 +41,7 @@ export interface MemoryGovernorStore {
   getItems(ids: readonly string[]): Promise<KnowledgeItem[]>;
   /** Apply feedback to current rows atomically, without overwriting unrelated fields. */
   applyFeedback(ids: readonly string[], outcome: RetrievalFeedbackOutcome): Promise<RetrievalUpdate[]>;
-  /** Apply promotion fields only if the item's status, layer and content have not changed. */
+  /** Apply promotion fields only if the decision's stored inputs still match. */
   applyPromotion(expected: KnowledgeItem, updated: KnowledgeItem): Promise<KnowledgeItem>;
   /** Every row, for maintenance and feedback bookkeeping — not a read path served to an agent. */
   allItems(): Promise<KnowledgeItem[]>;
@@ -75,6 +76,27 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
+}
+
+/** Evidence is an unordered collection; normalize database timestamp formatting before comparing. */
+function sameEvidence(left: readonly Evidence[], right: readonly Evidence[]): boolean {
+  if (left.length !== right.length) return false;
+  const remaining = right.map((entry) => ({ ...entry, observedAt: Date.parse(entry.observedAt) }));
+  for (const entry of left) {
+    const normalized = { ...entry, observedAt: Date.parse(entry.observedAt) };
+    const index = remaining.findIndex((candidate) => isDeepStrictEqual(candidate, normalized));
+    if (index < 0) return false;
+    remaining.splice(index, 1);
+  }
+  return true;
+}
+
+function samePromotionInputs(current: KnowledgeItem, expected: KnowledgeItem): boolean {
+  return current.id === expected.id && current.status === expected.status && current.layer === expected.layer &&
+    current.contentHash === expected.contentHash && current.statement === expected.statement &&
+    current.topic === expected.topic && current.scope === expected.scope && current.confidence === expected.confidence &&
+    current.projectId === expected.projectId && isDeepStrictEqual(current.provenance, expected.provenance) &&
+    sameEvidence(current.evidence, expected.evidence);
 }
 
 /**
@@ -130,8 +152,7 @@ export class InMemoryKnowledgeStore implements MemoryGovernorStore {
 
   applyPromotion(expected: KnowledgeItem, updated: KnowledgeItem): Promise<KnowledgeItem> {
     const item = this.items.get(expected.id);
-    if (item === undefined || item.status !== expected.status || item.layer !== expected.layer ||
-        item.contentHash !== expected.contentHash) {
+    if (item === undefined || !samePromotionInputs(item, expected)) {
       return Promise.reject(new Error(`knowledge item '${expected.id}' changed or was deleted during promotion`));
     }
     item.status = updated.status;
@@ -310,14 +331,10 @@ export class PostgresKnowledgeStore implements MemoryGovernorStore {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
-      const result = await client.query<ItemRow>(
-        `UPDATE knowledge_item SET status = $2, layer = $3, last_verified_at = $4, content_hash = $5
-         WHERE id = $1 AND status = $6 AND layer = $7 AND content_hash = $8
-         RETURNING ${ITEM_COLUMNS}`,
-        [expected.id, updated.status, updated.layer, updated.lastVerifiedAt, updated.contentHash,
-          expected.status, expected.layer, expected.contentHash],
+      const current = await client.query<ItemRow>(
+        `SELECT ${ITEM_COLUMNS} FROM knowledge_item WHERE id = $1 FOR UPDATE`, [expected.id],
       );
-      const row = result.rows[0];
+      const row = current.rows[0];
       if (row === undefined) {
         throw new Error(`knowledge item '${expected.id}' changed or was deleted during promotion`);
       }
@@ -325,7 +342,17 @@ export class PostgresKnowledgeStore implements MemoryGovernorStore {
         `SELECT item_id, kind, summary, provenance, trust_label, observed_at
          FROM knowledge_evidence WHERE item_id = $1 ORDER BY observed_at ASC`, [expected.id],
       );
-      const item = toItem(row, evidence.rows.map(toEvidence));
+      if (!samePromotionInputs(toItem(row, evidence.rows.map(toEvidence)), expected)) {
+        throw new Error(`knowledge item '${expected.id}' changed or was deleted during promotion`);
+      }
+      const result = await client.query<ItemRow>(
+        `UPDATE knowledge_item SET status = $2, layer = $3, last_verified_at = $4, content_hash = $5
+         WHERE id = $1 RETURNING ${ITEM_COLUMNS}`,
+        [expected.id, updated.status, updated.layer, updated.lastVerifiedAt, updated.contentHash],
+      );
+      const updatedRow = result.rows[0];
+      if (updatedRow === undefined) throw new Error(`knowledge item '${expected.id}' disappeared during promotion`);
+      const item = toItem(updatedRow, evidence.rows.map(toEvidence));
       await client.query('COMMIT');
       return item;
     } catch (error) {

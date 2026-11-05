@@ -44,6 +44,12 @@ describe.skipIf(!enabled)('promotion against isolated PostgreSQL', () => {
       await governor.feedback([observed.id], { success: true });
       const signals = { independentObservations: 0, projects: [], reproducible: false,
         authoritativeSupport: false, contradictedByAuthority: false };
+      await client.query('UPDATE knowledge_item SET scope = $2 WHERE id = $1', [observed.id, 'hypothetical']);
+      await expect(governor.promote(snapshot, 'project_knowledge', signals)).rejects.toThrow(/changed or was deleted/);
+      await client.query('UPDATE knowledge_item SET scope = $2 WHERE id = $1', [observed.id, snapshot.scope]);
+      await client.query('UPDATE knowledge_evidence SET summary = $2 WHERE item_id = $1', [observed.id, 'changed']);
+      await expect(governor.promote(snapshot, 'project_knowledge', signals)).rejects.toThrow(/changed or was deleted/);
+      await client.query('UPDATE knowledge_evidence SET summary = $2 WHERE item_id = $1', [observed.id, 'verified']);
       const promoted = await governor.promote(snapshot, 'project_knowledge', signals);
       expect(promoted.retrievalScore).toBeCloseTo(0.6, 6);
       expect(promoted.evidence).toHaveLength(1);
