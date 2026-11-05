@@ -1,5 +1,13 @@
 # Engineering demonstration — observed 2026-10-30
 
+**Current restriction:** The operator later restricted model use to DeepSeek V4.1 Flash and possibly
+GLM 5.3 Flash. The Beam settings below document historical runs and are not authorized for a new run
+under that instruction. A new two-family demonstration needs a verified provider model identifier,
+availability and pricing for an allowed reviewer, compatible tool/JSON behavior, and a separately
+approved live-evaluation budget. The $20 authorization for Command Code sessions does not establish
+an application evaluation budget. Until those prerequisites and the isolated-service setup are
+confirmed, the procedure below is historical and the current-model demonstration is NOT RUN.
+
 The run `audit-two-model-demo-02` used the API, Postgres, BullMQ/Redis, worker, DeepSeek V4.1 Flash, Beam reviewer and Docker checks. It produced `return a + b` in a seeded isolated workspace. The run record said `succeeded` and four applied effects were present. A separately authored seven-case check passed in a network-disabled read-only container after the run. Evidence is in [`evidence/demo-2026-10-30`](evidence/demo-2026-10-30/). This is **one small run**, not evidence of general reliability or comprehensive isolation.
 
 The earlier `audit-free-demo-01` used Beam for both roles and failed at `code` because the reviewer family equalled the coder family. Its real planner invocation and failure are preserved. We did not change the independence gate to make that run pass.
