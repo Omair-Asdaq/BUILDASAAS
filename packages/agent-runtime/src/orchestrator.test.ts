@@ -75,6 +75,47 @@ function failingReviewerMesh(): AgentMesh {
 const stage = { id: 'build-api', capability: 'implement-api', skillId: 'build-api', payload: { contract: 'x' } };
 
 describe('single orchestrator', () => {
+  it('delivers the produced artifact content to the independent reviewer', async () => {
+    const root = DEFAULT_ROSTER.find((card) => card.role === 'orchestrator');
+    if (root === undefined) throw new Error('no orchestrator in roster');
+    const built = new AgentMesh(root.id, undefined, { resolveProvenance: () => Promise.resolve(null), authorize: ALLOW });
+    let reviewPayload: unknown;
+    for (const card of DEFAULT_ROSTER) {
+      built.register({
+        card,
+        handle: (skillId, payload) => {
+          if (skillId === 'review-artifact') {
+            reviewPayload = structuredClone(payload);
+            (payload as { content: { implementation: string } }).content.implementation = 'reviewer mutation';
+            return Promise.resolve({ score: 0.9 });
+          }
+          return Promise.resolve({ implementation: 'fixture implementation' });
+        },
+      });
+    }
+    const outcome = await new Orchestrator(built, pointVerifier(0.1)).runStage(stage);
+    expect(outcome.accepted).toBe(true);
+    expect(reviewPayload).toMatchObject({ content: { implementation: 'fixture implementation' } });
+    expect(outcome.artifact.content).toEqual({ implementation: 'fixture implementation' });
+  });
+
+  it('refuses uncloneable artifacts instead of reviewing partial content', async () => {
+    const root = DEFAULT_ROSTER.find((card) => card.role === 'orchestrator');
+    if (root === undefined) throw new Error('no orchestrator in roster');
+    const built = new AgentMesh(root.id, undefined, { resolveProvenance: () => Promise.resolve(null), authorize: ALLOW });
+    let reviews = 0;
+    for (const card of DEFAULT_ROSTER) {
+      built.register({ card, handle: (skillId) => {
+        if (skillId === 'review-artifact') reviews += 1;
+        return Promise.resolve({ work: () => 'uncopyable' });
+      } });
+    }
+    const outcome = await new Orchestrator(built, pointVerifier(0.9)).runStage(stage);
+    expect(outcome.accepted).toBe(false);
+    expect(reviews).toBe(0);
+    expect(outcome.reviewDetail).toContain('review unavailable');
+  });
+
   it('does not call the fallback verifier after reviewer policy denial', async () => {
     const root = DEFAULT_ROSTER.find((card) => card.role === 'orchestrator');
     if (root === undefined) throw new Error('no orchestrator in roster');

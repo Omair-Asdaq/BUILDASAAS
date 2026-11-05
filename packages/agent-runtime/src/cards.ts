@@ -167,7 +167,7 @@ export const DEFAULT_ROSTER: AgentCard[] = [
     role: 'critic',
     displayName: 'Critic',
     capabilities: ['review'],
-    skills: [skill('review-artifact', 'adversarial review', '{ artifactId: string }', '{ verdict: string }', { action: 'read', resource: 'artifact:review' })],
+    skills: [skill('review-artifact', 'adversarial review', '{ artifactId: string, kind: string, content: unknown }', '{ verdict: string }', { action: 'read', resource: 'artifact:review' })],
     tools: ['read'],
     tier: 'L',
     trustInput: 'trusted',

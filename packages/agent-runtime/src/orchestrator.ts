@@ -205,12 +205,18 @@ export class Orchestrator {
     let dispatched: number | undefined;
     let dispatchFailure = 'reviewer returned no score';
     try {
+      if (artifact.content === undefined || artifact.content === null) {
+        throw new Error('artifact has no content to review');
+      }
+      // Review the work itself. A copy prevents the reviewer from mutating the produced artifact.
+      // Uncloneable content fails closed rather than being silently replaced by a partial rendering.
+      const content: unknown = structuredClone(artifact.content);
       const handoff = await this.mesh.dispatch({
         from: this.id,
         to: reviewer.id,
         skillId: 'review-artifact',
         kind: 'review',
-        payload: { artifactId: artifact.id, kind: artifact.kind },
+        payload: { artifactId: artifact.id, kind: artifact.kind, content },
         ...(signal === undefined ? {} : { signal }),
       });
       dispatched = extractScore(handoff.result);

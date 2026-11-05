@@ -1142,3 +1142,12 @@ The API still has a single configured bearer principal per instance, not per-use
 - Fix: refuse an unavailable or denied review with score zero and its failure reason, without invoking the unguarded verifier. The diagnostic fallback score is no longer produced; the constructor parameter remains for compatibility. A valid independent review is unchanged.
 - Verification: offline review, policy, cancellation and wiring suites passed 38 tests; package typecheck and targeted lint passed. See PROGRESS for commands.
 - Remaining limitations: custom code can invoke a verifier directly; this change does not establish policy enforcement for every model/tool route, provider billing, or a real application execution. No live model, real policy service or Redis was used. Commit: see commit containing this entry.
+
+## FA-107 - HIGH: independent reviewer receives metadata but not the artifact
+
+- Status: FIXED for the mesh handoff; base `e2a6f31`. Component: `packages/agent-runtime/src/orchestrator.ts`, `requestReview`.
+- Reproduction: a synthetic producer returns `{ implementation: 'fixture implementation' }` and a fake independent reviewer scores it. The pre-fix targeted regression exited 1: the reviewer received only `artifactId` and `kind`, yet the stage was accepted. No real model or code execution was used.
+- Cause: the review dispatch did not carry the produced content, and the mesh passes that payload directly to the worker.
+- Fix: send a structured clone of the produced content along with the ID and kind, and refuse absent or uncloneable content. Mutation of the clone cannot alter the original artifact. The default reviewer card's input description now reflects the payload.
+- Verification: 45 offline agent-runtime tests passed, including content delivery, reviewer mutation isolation and uncloneable refusal; typecheck and targeted lint passed. See PROGRESS for commands.
+- Remaining limitations: receiving content does not establish that a reviewer reads it, has the original requirements, applies correct criteria or uses authorized tools. Custom reviewers can expose content externally; their policy and transport boundaries must be enforced separately. The clone is not size-bounded. The orchestrator helper's default fixed-score placeholder is a separate issue under review and is not used by the documented worker startup. No real model or end-to-end run was tested. Commit: see commit containing this entry.
