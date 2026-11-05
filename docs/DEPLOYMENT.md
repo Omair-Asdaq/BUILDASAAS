@@ -248,6 +248,15 @@ and a pull preserve, so the provider's identity check holds on the other host to
 
 ## 8. Rolling out a worker build (including across `0019_effect_claim_owner` and `0021_stage_effect_epoch_guard`)
 
+**Migration ordering limitation (FA-097):** API, orchestrator, and worker startup can each apply
+database migrations automatically. The worker performs its queue drain check **after** its migrations,
+so that check cannot protect an older process from a migration already applied by any of these
+services. Before starting any new-version service or other migration runner against an existing
+database, stop incompatible old API, orchestrator, and worker processes and let their in-flight work
+finish. Confirm no other process can apply migrations or restart an old consumer during the
+transition. This is a manual operational requirement; automatic pre-migration coordination is not
+implemented. A mixed-version rollout has not been verified.
+
 A worker of this build refuses to start consuming while the queue is not drained
 (`apps/worker/src/drain.ts`): it reads the number of connected consumers and `active` jobs, and
 refuses when either is above zero, naming both counts and what to do. The check is enforced while the
@@ -259,9 +268,9 @@ records its epoch once the check passes, so a second replica of the same build s
 Order, for any rollout and mandatory across `0019_effect_claim_owner` and
 `0021_stage_effect_epoch_guard`:
 
-1. **Stop the old workers.** Let their in-flight jobs finish; do not start the new build against a
-   queue that still has an old consumer attached.
-2. **Start the new build.** A refusal is the expected outcome if a job is still `active` (a killed
+1. **Stop incompatible old services and migration runners.** Let worker jobs finish and ensure no
+   old consumer or incompatible API/orchestrator remains able to use the database.
+2. **Start the new build only after the manual drain.** A refusal is the expected outcome if a job is still `active` (a killed
    worker holds its lock until it expires) or a consumer is still connected; the message names which.
 3. **Scale out** once it is up. Later boots skip the check because the epoch is now this build's.
 

@@ -1,5 +1,17 @@
 # Final readiness — NOT READY
 
+## Updates 2026-11-06
+
+The worker's queue-envelope ID check does not authenticate the request. In an isolated PostgreSQL
+temporary-table fixture, an altered same-ID request reached a fake handler and completed a run under
+the stored run ID (FA-100). No Redis, real project, or external effect was involved. Durable request
+binding and the treatment of unverifiable legacy runs remain unresolved.
+
+API, orchestrator, and worker startup can apply migrations before the worker's drain check (FA-097).
+An isolated, rolled-back PostgreSQL fixture confirmed that migration `0021` rejects an unattested
+old-style writer. A real mixed-version rollout was not tested; manual draining before any new service
+starts remains required. Shared spending limits and a current-code live demonstration also remain open.
+
 ## Updates 2026-11-03–04
 
 The outbound classifier now rejects private IPv4 destinations encoded in the well-known NAT64 and
