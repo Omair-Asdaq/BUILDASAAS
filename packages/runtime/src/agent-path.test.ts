@@ -2533,6 +2533,33 @@ describe('the calibrated reviewer', () => {
     finishReason: null,
   });
 
+  it('never converts an explicit reviewer rejection without findings into acceptance', () => {
+    const verdict = parseVerdict(completion({ accepted: false, findings: [] }), spec, true);
+    expect(verdict.accepted).toBe(false);
+  });
+
+  it('refuses an accepted verdict containing an uncited blocking finding', () => {
+    const verdict = parseVerdict(completion({ accepted: true, findings: [
+      { severity: 'blocking', issue: 'potential security defect' },
+    ] }), spec, true);
+    expect(verdict.accepted).toBe(false);
+  });
+
+  it.each([{ accepted: true }, { accepted: true, findings: [null] },
+    { accepted: true, findings: [{ severity: 'blocking' }] }])('rejects malformed reviewer output', (body) => {
+    expect(() => parseVerdict(completion(body), spec)).toThrow(/findings|malformed/);
+  });
+
+  it('does not accept an explicit reviewer rejection at the code stage', async () => {
+    const reviewer = new FakeModel(() => JSON.stringify({ accepted: false, findings: [] }));
+    const { handlers } = buildAgentPath(base({
+      reviewer: { family: 'family-b', tier: 'L', model: reviewer },
+      config: { image: 'node:20', checks: [{ name: 'build', command: ['pnpm', 'build'] }], maxRevisions: 1 },
+    }));
+    await expect(handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() }))
+      .rejects.toMatchObject({ outcome: 'unresolved' });
+  });
+
   it('upholds a blocking finding that quotes the requirement it violates', () => {
     const verdict = parseVerdict(
       completion({
@@ -2551,7 +2578,7 @@ describe('the calibrated reviewer', () => {
     expect(verdict.findings[0]).toContain('rounds down');
   });
 
-  it('does not let a rejection stand without a quoted requirement', () => {
+  it('preserves a rejection even without a quoted requirement', () => {
     const verdict = parseVerdict(
       completion({
         accepted: false,
@@ -2562,11 +2589,13 @@ describe('the calibrated reviewer', () => {
       }),
       spec,
     );
-    expect(verdict).toMatchObject({ accepted: true, overridden: true, findings: [], downgraded: 0 });
+    expect(verdict).toMatchObject({ accepted: false, overridden: false, downgraded: 0 });
+    expect(verdict.findings).toHaveLength(2);
+    expect(verdict.findings[0]).toContain('not elegant');
     expect(verdict.advisory).toEqual(['not elegant', 'I am unsure']);
   });
 
-  it('does not let a catch-all sentence block alone when every check passed', () => {
+  it('does not convert a catch-all rejection into acceptance when checks passed', () => {
     const withCatchAll = `${spec} Everything else is unchanged.`;
     const reply = completion({
       accepted: false,
@@ -2575,7 +2604,7 @@ describe('the calibrated reviewer', () => {
       ],
     });
     const passed = parseVerdict(reply, withCatchAll, true);
-    expect(passed.accepted).toBe(true);
+    expect(passed.accepted).toBe(false);
     expect(passed.advisory[0]).toContain('cited only "Everything else is unchanged."');
     // When a check failed, the sentence may describe a real regression, so it still blocks.
     expect(parseVerdict(reply, withCatchAll, false).accepted).toBe(false);
@@ -2596,8 +2625,8 @@ describe('the calibrated reviewer', () => {
     expect(verdict.accepted).toBe(false);
   });
 
-  it('downgrades a catch-all block on a run whose checks passed, end to end', async () => {
-    const result = await buildAgentPath(
+  it('keeps a catch-all rejection from passing the code stage', async () => {
+    const run = buildAgentPath(
       base({
         spec: 'The export endpoint returns the invoice as a PDF. Everything else is unchanged.',
         reviewer: {
@@ -2618,9 +2647,7 @@ describe('the calibrated reviewer', () => {
         },
       }),
     ).handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() });
-    expect(result.detail).toContain(
-      'review accepted (1 advisory finding(s); a rejection that cited only a catch-all sentence was not upheld: every check passed)',
-    );
+    await expect(run).rejects.toMatchObject({ outcome: 'unresolved' });
   });
 
   it('keeps the legacy reply meaning: plain findings block only under a rejection', () => {

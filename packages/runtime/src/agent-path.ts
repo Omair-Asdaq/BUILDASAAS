@@ -286,8 +286,8 @@ export interface AgentPathConfig {
    */
   decompose?: { maxSteps: number };
   /**
-   * A blocking finding that quotes only a catch-all sentence ("everything else is unchanged") is advisory
-   * when every check passed. On by default; `false` is the `no-catch-all-filter` ablation.
+   * Classify a catch-all finding as advisory in the report when checks passed. A reported blocking
+   * finding still prevents acceptance. `false` disables this presentation filter.
    */
   catchAllFilter?: boolean;
   /** The bounded revision loop's limit — a validated integer, never a literal in the loop. */
@@ -1261,18 +1261,15 @@ export interface CalibratedVerdict {
   /** The blocking findings: each cites the specification (or is a legacy string under a rejection). */
   findings: string[];
   advisory: string[];
-  /** The reviewer rejected, but named no blocking finding that cites the specification. */
+  /** Retained for compatibility; an explicit rejection is never overridden. */
   overridden: boolean;
   /** Blocking findings made advisory because they cited only a catch-all sentence and every check passed. */
   downgraded: number;
 }
 
 /**
- * The reviewer's verdict, calibrated. Only a **blocking** finding that quotes the requirement it says
- * is violated can reject; an uncited one is advisory. Measured before this rule: the reviewer rejected
- * both revisions of a change whose code passed the hidden acceptance suite, a correct change wrongly
- * blocked. A legacy reply of plain-string findings keeps its old meaning — they block only when the
- * reviewer also said `accepted: false`.
+ * Parse the reviewer's verdict. A rejection or any reported blocking finding must prevent acceptance,
+ * even when its citation is missing or the finding is classified as advisory for presentation.
  */
 export function parseVerdict(
   completion: PathCompletion,
@@ -1283,34 +1280,51 @@ export function parseVerdict(
   if (typeof parsed.accepted !== 'boolean') {
     throw new StageOutcome('failed', 'the reviewer returned no verdict');
   }
+  if (!Array.isArray(parsed.findings)) {
+    throw new StageOutcome('failed', 'the reviewer returned no findings list');
+  }
   const blocking: string[] = [];
   const advisory: string[] = [];
   let downgraded = 0;
-  for (const entry of Array.isArray(parsed.findings) ? parsed.findings : []) {
+  for (const entry of parsed.findings) {
     if (typeof entry === 'string') {
       (parsed.accepted ? advisory : blocking).push(entry);
       continue;
     }
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new StageOutcome('failed', 'the reviewer returned a malformed finding');
+    }
     const finding = (entry ?? {}) as { severity?: unknown; requirement?: unknown; issue?: unknown };
+    if ((finding.severity !== 'blocking' && finding.severity !== 'advisory') ||
+        typeof finding.issue !== 'string' || finding.issue.trim() === '') {
+      throw new StageOutcome('failed', 'the reviewer returned a malformed finding');
+    }
     const issue = typeof finding.issue === 'string' ? finding.issue : '';
     if (finding.severity === 'blocking' && citesSpec(finding.requirement, spec)) {
       if (checksPassed && isCatchAll(String(finding.requirement))) {
         // Measured (multi-file 056, 058): blocks that quoted only "everything else is unchanged" on code
         // whose checks all passed. That sentence is true of every passing change, so it cannot decide one.
         advisory.push(`${issue} (cited only "${String(finding.requirement)}", and every check passed)`);
+        blocking.push(`${issue} (reviewer reported blocking despite the catch-all citation)`);
         downgraded += 1;
         continue;
       }
       blocking.push(`${issue} (violates: "${String(finding.requirement)}")`);
     } else if (issue !== '') {
       advisory.push(issue);
+      if (finding.severity === 'blocking') {
+        blocking.push(`${issue} (requirement citation not validated)`);
+      }
     }
   }
+  if (blocking.length === 0 && !parsed.accepted) {
+    blocking.push('reviewer rejected the candidate without a validated blocking finding');
+  }
   return {
-    accepted: blocking.length === 0,
+    accepted: parsed.accepted && blocking.length === 0,
     findings: blocking,
     advisory,
-    overridden: !parsed.accepted && blocking.length === 0,
+    overridden: false,
     downgraded,
   };
 }
@@ -2215,13 +2229,6 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       ...(parsed.advisory.length === 0
         ? []
         : [`${String(parsed.advisory.length)} advisory finding(s)`]),
-      ...(parsed.overridden
-        ? [
-            parsed.downgraded > 0
-              ? 'a rejection that cited only a catch-all sentence was not upheld: every check passed'
-              : 'a rejection that cited no requirement was not upheld',
-          ]
-        : []),
     ];
     return {
       independent: true,

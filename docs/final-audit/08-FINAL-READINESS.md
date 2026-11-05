@@ -15,6 +15,9 @@ The worker's runtime now treats an acceptance adapter returning no cases as a sk
 a passing build to stand in for acceptance (FA-111). This was tested with offline adapters.
 Restored candidates are now checked again before review instead of reusing evidence from an earlier
 workspace (FA-112); mutable check effects and post-check changes still limit that guarantee.
+The real agent path could previously override an explicit reviewer rejection and report accepted code
+(FA-113). It now preserves rejection and reported blocking findings in offline tests. Earlier benchmark
+results used the previous review policy and are not directly comparable to new runs.
 
 The worker's queue-envelope ID check does not authenticate the request. In an isolated PostgreSQL
 temporary-table fixture, an altered same-ID request reached a fake handler and completed a run under
