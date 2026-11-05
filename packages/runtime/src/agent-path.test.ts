@@ -333,6 +333,30 @@ describe('the repository rules a reviewer reads', () => {
 });
 
 describe('a skip is not a pass', () => {
+  it.each([
+    ['test', 'src/a.ts'], ['review', 'src/a.ts'], ['test', 'new-file.ts'], ['review', 'new-file.ts'],
+  ] as const)('refuses stale %s evidence after %s changes', async (stageKey, path) => {
+    const workspace = new FakeWorkspace();
+    const { handlers } = buildAgentPath(base({ workspace }));
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+    await handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() });
+    await workspace.write(path, 'changed after verification');
+    await expect(handlers[stageKey].run({ runId: 'run-path', stageKey, params: {}, span: span() }))
+      .rejects.toMatchObject({ outcome: 'failed' });
+  });
+
+  it('refuses success if the workspace changes while the reviewer is running', async () => {
+    const workspace = new FakeWorkspace();
+    const reviewer = new FakeModel((prompt) => {
+      if (prompt.includes('Diff (')) void workspace.write('src/a.ts', 'changed during review');
+      return JSON.stringify({ accepted: true, findings: [] });
+    });
+    const { handlers } = buildAgentPath(base({ workspace, reviewer: { family: 'family-b', tier: 'L', model: reviewer } }));
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+    await expect(handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() }))
+      .rejects.toMatchObject({ outcome: 'unresolved' });
+  });
+
   it('does not accept code changed by acceptance after the build passed', async () => {
     const workspace = new FakeWorkspace();
     const acceptance: AcceptancePort = { results: async () => {

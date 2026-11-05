@@ -20,6 +20,8 @@ The real agent path could previously override an explicit reviewer rejection and
 results used the previous review policy and are not directly comparable to new runs.
 Verification now rejects changes to files present before the checks (FA-114), but the snapshot omits
 new and excluded files and cannot fence later changes; workspace integrity remains incomplete.
+Later test and review stages now compare visible files against the passing-check snapshot (FA-115),
+but the comparison is not atomic and does not cover excluded paths or survive process restart.
 
 The worker's queue-envelope ID check does not authenticate the request. In an isolated PostgreSQL
 temporary-table fixture, an altered same-ID request reached a fake handler and completed a run under

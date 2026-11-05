@@ -1011,6 +1011,8 @@ interface Session {
   baseline: Map<string, string> | null;
   evidence: TestEvidence | null;
   verdict: ReviewVerdict | null;
+  /** Visible workspace contents at the end of the most recent passing checks. */
+  verifiedFiles?: Map<string, string>;
   /** The lessons memory served this run (rendered), `null` when none; absent until retrieved. */
   lessons?: string | null;
   /** What the QA specialist did this run; absent until it ran. */
@@ -1927,7 +1929,15 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     const finishChecks = async (evidence: TestEvidence): Promise<TestEvidence> => {
       const afterChecks = await readWorkspace(deps.workspace);
       const changed = [...beforeChecks].filter(([path, content]) => afterChecks.get(path) !== content).map(([path]) => path);
-      if (changed.length === 0) return evidence;
+      const session = sessions.get(deps.runId);
+      if (changed.length === 0) {
+        if (session !== undefined) {
+          if (evidence.passed) session.verifiedFiles = afterChecks;
+          else delete session.verifiedFiles;
+        }
+        return evidence;
+      }
+      if (session !== undefined) delete session.verifiedFiles;
       const failed = summarize([...evidence.checks, {
         name: 'workspace-integrity', status: 'failed',
         detail: `verification modified or removed existing files: ${clipText(changed.join(', '), FINDING_DETAIL_MAX_CHARS)}`,
@@ -2118,6 +2128,16 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
 
   const readCurrent = (): Promise<Map<string, string>> => readWorkspace(deps.workspace);
 
+  const assertVerifiedWorkspace = async (session: Session, outcome: 'failed' | 'unresolved'): Promise<Map<string, string>> => {
+    const expected = session.verifiedFiles;
+    const current = await readCurrent();
+    if (expected === undefined || current.size !== expected.size ||
+        [...expected].some(([path, content]) => current.get(path) !== content)) {
+      throw new StageOutcome(outcome, 'workspace changed after verification; prior evidence cannot be reused');
+    }
+    return current;
+  };
+
   /**
    * What memory has to say about this task, retrieved once per run and kept on the session, so the plan
    * and every revision read the same lessons. Advisory everywhere: a memory that fails to answer leaves
@@ -2179,7 +2199,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       };
     }
     const baseline = session.baseline ?? new Map<string, string>();
-    const diff = diffAgainst(baseline, await readCurrent());
+    const diff = diffAgainst(baseline, await assertVerifiedWorkspace(session, 'unresolved'));
     // A per-call random marker: the coder wrote this text, so a fixed delimiter could be closed from
     // inside it and the rest would read as reviewer instructions.
     const fence = `<<<DIFF-${randomUUID()}>>>`;
@@ -2232,6 +2252,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
             ]),
       ].join('\n'),
     });
+    await assertVerifiedWorkspace(session, 'unresolved');
     // A QA failure the baseline did not excuse may be a regression, which a catch-all sentence describes.
     const parsed = parseVerdict(
       completion,
@@ -2837,6 +2858,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
 
         if (evidence.passed && verdict !== null && verdict.accepted && verdict.independent) {
           await reportToMemory(true);
+          await assertVerifiedWorkspace(session, 'unresolved');
           context.span.setAttribute('agent_path.attempt', attempt);
           context.span.setAttribute('agent_path.reviewer_family', verdict.family);
           return {
@@ -2880,6 +2902,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
           session.verdict = verdict;
           if (verdict.accepted && verdict.independent) {
             await reportToMemory(true);
+            await assertVerifiedWorkspace(session, 'unresolved');
             context.span.setAttribute('agent_path.reviewed_at_bound', true);
             context.span.setAttribute('agent_path.reviewer_family', verdict.family);
             return {
@@ -2949,6 +2972,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       if (!evidence.passed) {
         throw new StageOutcome('failed', `tests did not pass: ${evidence.detail}`);
       }
+      if (session !== undefined) await assertVerifiedWorkspace(session, 'failed');
       return { detail: evidence.detail };
     },
   };
@@ -2956,7 +2980,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
   const reviewHandler: StageHandler = {
     // The reviewer's completion and nothing else. The verdict itself is the `code` stage's.
     internalActions: AGENT_PATH_INTERNAL_ACTIONS.review,
-    run(context) {
+    async run(context) {
       // The internal actions a human approved for this attempt, if any (see `stageApprovedActions`).
       enterStage(context);
       const session = sessions.get(deps.runId) ?? {
@@ -2973,24 +2997,25 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         detail: 'no test evidence was recorded',
       };
       if (!evidence.passed) {
-        return Promise.reject(new StageOutcome('failed', `review requires passing verification: ${evidence.detail}`));
+        throw new StageOutcome('failed', `review requires passing verification: ${evidence.detail}`);
       }
       if (deps.coder.family === deps.reviewer.family) {
-        return Promise.reject(new StageOutcome('failed', `reviewer family '${deps.reviewer.family}' equals the coder's — not independent`));
+        throw new StageOutcome('failed', `reviewer family '${deps.reviewer.family}' equals the coder's — not independent`);
       }
       // The code stage produces the candidate and its review together. Passing tests for an existing
       // workspace alone cannot be promoted into a successful review of a nonexistent candidate.
       if (session.baseline === null || session.verdict === null) {
-        return Promise.reject(new StageOutcome('failed', 'review requires a candidate reviewed by the code stage'));
+        throw new StageOutcome('failed', 'review requires a candidate reviewed by the code stage');
       }
       const verdict = session.verdict;
       if (!verdict.independent) {
-        return Promise.reject(new StageOutcome('failed', verdict.detail));
+        throw new StageOutcome('failed', verdict.detail);
       }
       if (!verdict.accepted) {
-        return Promise.reject(new StageOutcome('failed', verdict.detail));
+        throw new StageOutcome('failed', verdict.detail);
       }
-      return Promise.resolve({ detail: verdict.detail });
+      await assertVerifiedWorkspace(session, 'failed');
+      return { detail: verdict.detail };
     },
   };
 
