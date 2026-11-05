@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { InMemoryKnowledgeStore, MemoryGovernor } from '@buildasaas/memory';
+import type { RosterExecutor } from '@buildasaas/agent-runtime';
 import { InMemoryEffectLedger, InMemoryEventSink, InMemoryRunStore, NO_PROVENANCE } from '@buildasaas/runtime';
 import { buildAgentExecutor } from './index.js';
 
 const policy = { authorize: () => ({ result: 'allow' as const, reason: 'ok', at: 'now' }) };
+const fakeWorker = (score: number): RosterExecutor => (card, skillId, payload) =>
+  Promise.resolve(skillId === 'review-artifact' ? { score } : { by: card.id, skillId, payload });
 
 function deps() {
   return {
@@ -17,10 +20,20 @@ function deps() {
 }
 
 describe('orchestrator app wiring', () => {
-  it('runs a capable stage through the mesh with an adversarial review', async () => {
+  it('does not report simulated default roster work as successful', async () => {
+    const executor = buildAgentExecutor(deps());
+    const result = await executor.execute({
+      runId: 'placeholder', actor: 'agent:orchestrator', kind: 'build',
+      stages: [{ key: 'build-api', action: 'write', resource: 'workspace', capability: 'implement-api',
+        skillId: 'build-api', params: {} }],
+    });
+    expect(result.status).not.toBe('succeeded');
+  });
+
+  it('runs a capable stage through the mesh with an explicit fake reviewer', async () => {
     const executor = buildAgentExecutor(
       deps(),
-      undefined,
+      fakeWorker(0.9),
       { verifierScore: 0.9 },
     );
 
@@ -40,7 +53,7 @@ describe('orchestrator app wiring', () => {
   it('rejects a capable stage that fails review', async () => {
     const executor = buildAgentExecutor(
       deps(),
-      undefined,
+      fakeWorker(0.1),
       { verifierScore: 0.1 },
     );
 
@@ -65,7 +78,7 @@ describe('orchestrator app wiring', () => {
 
     const executor = buildAgentExecutor(
       deps(),
-      undefined,
+      fakeWorker(0.9),
       { verifierScore: 0.9, memory, projectId: 'p1' },
     );
 

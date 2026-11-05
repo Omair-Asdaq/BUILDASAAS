@@ -114,9 +114,10 @@ export async function startRun(
  * agent logic; the control path (single orchestrator → specialist → review) stays the same.
  */
 export const echoWorker: RosterExecutor = (card, skillId, payload) =>
-  Promise.resolve({ by: card.id, skillId, payload });
+  Promise.resolve({ by: card.id, skillId, payload, simulated: true });
 
 export interface AgentExecutorOptions {
+  /** Retained for compatibility with the verifier parameter; no longer supplies a default review score. */
   verifierScore?: number;
   mesh?: AgentMesh;
   /** Memory governor; when present the orchestrator retrieves, observes and feeds back per stage. */
@@ -126,27 +127,17 @@ export interface AgentExecutorOptions {
 }
 
 /**
- * Build a run executor wired to the agent mesh: a capable stage is dispatched by the orchestrator
- * to a specialist agent and reviewed by an independent reviewer before it is accepted.
+ * Build a run executor wired to the agent mesh. The default echo worker is simulated and cannot
+ * pass review; a caller must supply an appropriate worker or mesh for an independent review.
  */
 export function buildAgentExecutor(
   deps: Omit<RunExecutorDeps, 'tracer' | 'orchestrator'>,
   worker?: RosterExecutor,
   options: AgentExecutorOptions = {},
 ): RunExecutor {
-  const reviewScore = options.verifierScore ?? 0.8;
-  // The default (placeholder) roster worker must answer a review dispatch with a score. Without one
-  // the orchestrator's own verifier would stand in, which is a *self*-review and is refused (Phase
-  // 3b) — so the app's default wiring would never accept a stage. A real deployment replaces this
-  // worker; the score it returns is what makes the dispatched reviewer an actual reviewer.
-  const rosterWorker: RosterExecutor =
-    worker ??
-    ((card, skillId, payload) =>
-      Promise.resolve(
-        skillId === 'review-artifact'
-          ? { by: card.id, skillId, payload, score: reviewScore }
-          : { by: card.id, skillId, payload },
-      ));
+  // The placeholder is useful for wiring, but it cannot review or certify its own simulated work.
+  // A caller that needs a successful mesh execution must provide a real worker or mesh.
+  const rosterWorker: RosterExecutor = worker ?? echoWorker;
   const mesh =
     options.mesh ??
     meshFromRoster(rosterWorker, {
