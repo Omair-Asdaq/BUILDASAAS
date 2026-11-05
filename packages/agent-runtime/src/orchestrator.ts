@@ -134,18 +134,21 @@ export class Orchestrator {
   /** Route one stage to a specialist, then commission an independent review of the result. */
   async runStage(stage: StageSpec): Promise<StageOutcome> {
     const signal = stage.signal;
+    throwIfAborted(signal, `orchestrator: stage '${stage.id}'`);
+    // Preserve the original request before retrieval or a producer can mutate caller-owned input.
+    const originalTask: unknown = structuredClone(stage.payload);
     const injected = await this.retrieveContext(stage);
     // Retrieval is advisory and may take a moment; a cancellation that arrived during it means no
     // agent work starts at all, and no budget is charged for work that will not happen.
     throwIfAborted(signal, `orchestrator: stage '${stage.id}'`);
     // Charge before the work runs: charging after dispatch let an over-budget payload do real work
     // and only then fail, so the budget gate was advisory rather than enforcing.
-    this.charge(stage.payload);
+    this.charge(originalTask);
     const { artifact, task } = await this.mesh.dispatch({
       from: this.id,
       capability: stage.capability,
       skillId: stage.skillId,
-      payload: withRetrievalContext(stage.payload, injected?.context),
+      payload: withRetrievalContext(structuredClone(originalTask), injected?.context),
       ...(stage.to === undefined ? {} : { to: stage.to }),
       ...(stage.trustLabel === undefined ? {} : { trustLabel: stage.trustLabel }),
       ...(stage.provenanceId === undefined ? {} : { provenanceId: stage.provenanceId }),
@@ -157,7 +160,7 @@ export class Orchestrator {
     // The review is a second round of agent work, not a bookkeeping step: a canceled run starts none of
     // it, so no reviewer is called on an artifact whose stage was stopped.
     throwIfAborted(signal, `orchestrator: review of stage '${stage.id}'`);
-    const review = await this.requestReview(artifact, task.to, signal === undefined ? {} : { signal });
+    const review = await this.requestReview(artifact, task.to, { task: originalTask, ...(signal === undefined ? {} : { signal }) });
     throwIfAborted(signal, `orchestrator: learning for stage '${stage.id}'`);
     await this.recordLearning(stage, task.to, review, injected?.servedIds ?? []);
     return {
@@ -186,7 +189,7 @@ export class Orchestrator {
   async requestReview(
     artifact: Artifact,
     producerId: string,
-    options: { signal?: AbortSignal } = {},
+    options: { signal?: AbortSignal; task?: unknown } = {},
   ): Promise<ReviewResult> {
     const signal = options.signal;
     throwIfAborted(signal, `orchestrator: review of '${producerId}'`);
@@ -213,15 +216,19 @@ export class Orchestrator {
       if (artifact.content === undefined || artifact.content === null) {
         throw new Error('artifact has no content to review');
       }
+      if (options.task === undefined || options.task === null) {
+        throw new Error('original task is unavailable for review');
+      }
       // Review the work itself. A copy prevents the reviewer from mutating the produced artifact.
       // Uncloneable content fails closed rather than being silently replaced by a partial rendering.
       const content: unknown = structuredClone(artifact.content);
+      const originalTask: unknown = structuredClone(options.task);
       const handoff = await this.mesh.dispatch({
         from: this.id,
         to: reviewer.id,
         skillId: 'review-artifact',
         kind: 'review',
-        payload: { artifactId: artifact.id, kind: artifact.kind, content },
+        payload: { artifactId: artifact.id, kind: artifact.kind, content, task: originalTask },
         ...(signal === undefined ? {} : { signal }),
       });
       dispatched = extractScore(handoff.result);

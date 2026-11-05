@@ -75,6 +75,31 @@ function failingReviewerMesh(): AgentMesh {
 const stage = { id: 'build-api', capability: 'implement-api', skillId: 'build-api', payload: { contract: 'x' } };
 
 describe('single orchestrator', () => {
+  it('gives the reviewer the original task even if the producer mutates its input', async () => {
+    const root = DEFAULT_ROSTER.find((card) => card.role === 'orchestrator');
+    if (root === undefined) throw new Error('no orchestrator in roster');
+    const built = new AgentMesh(root.id, undefined, { resolveProvenance: () => Promise.resolve(null), authorize: ALLOW });
+    let reviewPayload: unknown;
+    for (const card of DEFAULT_ROSTER) {
+      built.register({ card, handle: (skillId, payload) => {
+        if (skillId === 'review-artifact') {
+          reviewPayload = payload;
+          return Promise.resolve({ score: 0.9 });
+        }
+        (payload as { requirement: string }).requirement = 'producer changed this';
+        return Promise.resolve({ implementation: 'fixture' });
+      } });
+    }
+    await new Orchestrator(built, pointVerifier(0.1)).runStage({ ...stage, payload: { requirement: 'original requirement' } });
+    expect(reviewPayload).toMatchObject({ task: { requirement: 'original requirement' } });
+  });
+
+  it('refuses review without an original task', async () => {
+    const outcome = await new Orchestrator(mesh(true, 0.9), pointVerifier(0.1)).runStage({ ...stage, payload: undefined });
+    expect(outcome.accepted).toBe(false);
+    expect(outcome.reviewDetail).toContain('original task is unavailable');
+  });
+
   it.each([Number.NaN, Number.POSITIVE_INFINITY, -0.1, 1.1])('refuses invalid reviewer score %s', async (score) => {
     const outcome = await new Orchestrator(mesh(true, score), pointVerifier(0.9)).runStage(stage);
     expect(outcome.accepted).toBe(false);

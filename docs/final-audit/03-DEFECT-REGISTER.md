@@ -1168,4 +1168,13 @@ The API still has a single configured bearer principal per instance, not per-use
 - Cause: the code checked only that the reviewer value was a number, and did not validate or copy the configured acceptance threshold.
 - Fix: refuse non-finite and out-of-range scores, validate thresholds in [0,1] at construction and copy the caller's policy. Invalid scores yield a refused review with zero score.
 - Verification: 49 offline orchestrator, policy, cancellation and wiring tests passed, including a caller-mutation regression; package typecheck and targeted lint passed. See PROGRESS.
-- Limitations: a valid in-range score can still be fabricated or based on poor review; the reviewer does not yet receive the original task requirements. Custom implementations outside this path remain unverified. No real model or live workflow was exercised. Commit: see commit containing this entry.
+- Limitations: a valid in-range score can still be fabricated or based on poor review. At this fix the reviewer did not receive the original task; see the subsequent FA-110 mitigation. Custom implementations outside this path remain unverified. No real model or live workflow was exercised. Commit: see commit containing this entry.
+
+## FA-110 - HIGH: reviewer receives no original task
+
+- Status: FIXED for delivery of the caller's stage payload; base `929449e`. Component: `packages/agent-runtime/src/orchestrator.ts`, `runStage` and `requestReview`.
+- Reproduction: a synthetic stage requests an original requirement and its producer mutates the input. The fake reviewer gets artifact content but no task; the targeted pre-fix regression exited 1. No real model was involved.
+- Cause: review dispatch included the produced content but not the original task. A reviewer therefore lacked the original context needed to compare work against the request.
+- Fix: snapshot stage payload before asynchronous work; pass a separate copy to the producer, and send the original task snapshot alongside artifact content to the reviewer. Refuse a review with no original task or uncloneable content. Token charging uses the same original snapshot. The card description reflects the new payload.
+- Verification: 56 offline agent-runtime tests and six orchestrator helper tests passed; agent-runtime and orchestrator typechecks and targeted lint passed. A mutation fixture verifies the original task survives producer modification. See PROGRESS for commands.
+- Remaining limitations: an empty task object is accepted and may lack meaningful requirements; no test proves a reviewer actually reads or follows its task. Custom reviewers may transmit task or artifact content outside authorized boundaries. Payload cloning is not size-bounded. The reviewer now receives task data it did not previously receive; operators must authorize that recipient and transport. No real provider, full application or external side effect was tested. Commit: see commit containing this entry.

@@ -9,6 +9,8 @@ The mesh reviewer previously received only artifact metadata. It now receives a 
 verified with offline workers (FA-107); a reviewer may still ignore it or lack the original criteria.
 The separate `buildAgentExecutor` helper no longer turns its simulated default worker into a passing
 review with a fixed score (FA-108). This helper is not the documented service bootstrap.
+Mesh reviews now receive an original task snapshot as well as the artifact (FA-110); an empty task or
+an inattentive reviewer can still make the review uninformative, and reviewer transport remains a risk.
 
 The worker's queue-envelope ID check does not authenticate the request. In an isolated PostgreSQL
 temporary-table fixture, an altered same-ID request reached a fake handler and completed a run under
