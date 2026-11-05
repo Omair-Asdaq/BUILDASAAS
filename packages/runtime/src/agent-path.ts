@@ -1891,6 +1891,11 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     qa,
   });
 
+  const withPreviousQa = (current: TestEvidence, previous: TestEvidence): TestEvidence =>
+    previous.qa?.status !== 'failed'
+      ? current
+      : { ...current, detail: `${current.detail}; previous QA failure before restore: ${clipText(previous.qa.detail, APPROVAL_DETAIL_MAX_CHARS)}` };
+
   const runChecks = async (): Promise<TestEvidence> => {
     const checks: CheckResult[] = [];
     const installed = await runInstall();
@@ -2692,11 +2697,11 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
           }
           if (sentBack !== null) {
             context.span.setAttribute('agent_path.revision_without_candidate', error.message);
-            // Every attempt starts from the baseline, so its files reproduce the sent-back candidate
-            // exactly as it was checked.
+            // A restore and file replay can discard files made by checks or installs. Verify the
+            // workspace that actually exists now instead of reusing the earlier evidence.
             await deps.workspace.restore();
             await writeFiles(sentBack.candidate.files);
-            return { ...sentBack, fellBack: true };
+            return { candidate: sentBack.candidate, evidence: withPreviousQa(await runChecks(), sentBack.evidence), fellBack: true };
           }
           if (attempt >= maxRevisions) {
             throw error;
@@ -2848,16 +2853,22 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         // anyone is asked to accept a candidate that failed; QA's failures are part of its evidence.
         await deps.workspace.restore();
         await writeFiles(unreviewed.candidate.files);
-        session.evidence = unreviewed.evidence;
-        const verdict = await review(session, unreviewed.evidence);
-        session.verdict = verdict;
-        if (verdict.accepted && verdict.independent) {
-          await reportToMemory(true);
-          context.span.setAttribute('agent_path.reviewed_at_bound', true);
-          context.span.setAttribute('agent_path.reviewer_family', verdict.family);
-          return {
-            detail: `${unreviewed.candidate.summary} — ${unreviewed.evidence.detail}; review ${verdict.detail} (QA had sent it back; reviewed at ${budgetStop === null ? 'the revision bound' : 'the budget stop'})`,
-          };
+        const restoredEvidence = withPreviousQa(await runChecks(), unreviewed.evidence);
+        session.evidence = restoredEvidence;
+        if (restoredEvidence.passed) {
+          const verdict = await review(session, restoredEvidence);
+          session.verdict = verdict;
+          if (verdict.accepted && verdict.independent) {
+            await reportToMemory(true);
+            context.span.setAttribute('agent_path.reviewed_at_bound', true);
+            context.span.setAttribute('agent_path.reviewer_family', verdict.family);
+            return {
+              detail: `${unreviewed.candidate.summary} — ${restoredEvidence.detail}; review ${verdict.detail} (QA had sent it back; reviewed at ${budgetStop === null ? 'the revision bound' : 'the budget stop'})`,
+            };
+          }
+        } else {
+          session.verdict = null;
+          await recordFailure(unreviewed.candidate, restoredEvidence, null);
         }
       }
 

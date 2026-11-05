@@ -1187,3 +1187,12 @@ The API still has a single configured bearer principal per instance, not per-use
 - Fix: add an explicit skipped acceptance result when the adapter returns no cases, so an otherwise passing build cannot satisfy acceptance. No required check was removed or relaxed.
 - Verification: the offline runtime agent-path suite passed 130 tests and the worker adapter suite passed 64; runtime and worker no-emit typechecks and targeted runtime lint passed. See PROGRESS for commands.
 - Limitations: a dishonest or faulty adapter can still fabricate a passing case; no test proves acceptance tests are independent of the generated code. No real sandbox, model, queue or database was used. Commit: see commit containing this entry.
+
+## FA-112 - HIGH: restored candidate can reuse verification from a different workspace
+
+- Status: FIXED for the two candidate-restoration paths; base `df027ab`. Component: `packages/runtime/src/agent-path.ts`, `nextCandidate` and revision-bound fallback.
+- Reproduction: an offline acceptance fixture creates a file while checking the first candidate, then a later truncated revision causes the workspace to be restored and the candidate's own files replayed. The generated file disappears. Before the fix, the targeted regression exited 1: the handler accepted the restored candidate using its earlier passing evidence without calling acceptance again. No real sandbox or provider was used.
+- Cause: the implementation assumed baseline restore plus candidate-file replay reproduced the entire checked workspace, overlooking changes made by checks or installs.
+- Fix: rerun required checks and acceptance after both restoration paths before any review or success. Preserve the earlier advisory QA failure as explicitly historical context while using the new result as current evidence. This can run installs and checks more than once.
+- Verification: 132 offline runtime agent-path tests passed, including both restoration branches; 64 worker adapter tests passed after rebuilding runtime. Runtime and worker no-emit typechecks and targeted runtime lint passed. See PROGRESS for the initial diagnostic failure and commands.
+- Limitations: checks themselves can still mutate the workspace; rerunning them does not establish immutable artifacts or prevent changes after verification. Real containers, external effects, model calls and full workflow execution were not tested. Commit: see commit containing this entry.

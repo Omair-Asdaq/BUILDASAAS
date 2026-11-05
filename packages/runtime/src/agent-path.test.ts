@@ -2192,6 +2192,29 @@ describe('the QA specialist writes the tests first', () => {
     expect(workspace.content('src/a.ts')).toBe('first');
   });
 
+  it('rechecks a restored candidate instead of reusing acceptance from a different workspace', async () => {
+    const workspace = new FakeWorkspace();
+    let acceptanceCalls = 0;
+    const acceptance: AcceptancePort = {
+      results: async () => {
+        acceptanceCalls += 1;
+        if (acceptanceCalls === 1) {
+          await workspace.write('generated/required.txt', 'fixture');
+          return [PASSED];
+        }
+        return [workspace.content('generated/required.txt') === undefined ? FAILED : PASSED];
+      },
+    };
+    await expect(code(base({
+      workspace, acceptance,
+      coder: { family: 'family-a', tier: 'L', model: truncatingRevision() },
+      reviewer: { family: 'family-b', tier: 'L', model: reviewerModel() },
+      runner: scriptedRunner([0, 1]),
+      config: { image: 'node:22', checks: [{ name: 'build', command: ['tsc'] }], maxRevisions: 2, qa: QA },
+    }))).rejects.toMatchObject({ outcome: 'unresolved' });
+    expect(acceptanceCalls).toBeGreaterThan(1);
+  });
+
   it('still fails a revision without a candidate when nothing passed the checks before it', async () => {
     const coder = truncatingRevision();
     await expect(
@@ -2348,6 +2371,18 @@ describe('the QA specialist writes the tests first', () => {
     const review = reviewer.prompts.find((prompt) => prompt.includes('Diff (')) ?? '';
     expect(review).toContain('+first');
     expect(review).toContain('not ok 1 - totals round half-up');
+  });
+
+  it('rechecks the saved candidate after later revisions fail', async () => {
+    const acceptance = new FakeAcceptance([[PASSED], [FAILED]]);
+    await expect(code(base({
+      acceptance,
+      coder: { family: 'family-a', tier: 'L', model: new FakeModel((prompt) =>
+        patch(prompt.includes('Findings to address') ? 'broken' : 'first')) },
+      reviewer: { family: 'family-b', tier: 'L', model: reviewerModel() },
+      runner: laterBuildFails(),
+      config: { image: 'node:22', checks: [{ name: 'build', command: ['tsc'] }], maxRevisions: 2, qa: QA },
+    }))).rejects.toMatchObject({ outcome: 'unresolved' });
   });
 
   it('hands off as before when the reviewer rejects that candidate too', async () => {
