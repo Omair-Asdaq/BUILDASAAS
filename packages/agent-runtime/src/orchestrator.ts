@@ -103,7 +103,12 @@ export class Orchestrator {
     options: OrchestratorOptions = {},
   ) {
     this.id = mesh.orchestratorId;
-    this.policy = options.reviewerPolicy ?? DEFAULT_REVIEWER_POLICY;
+    const configuredPolicy = options.reviewerPolicy ?? DEFAULT_REVIEWER_POLICY;
+    if (!Number.isFinite(configuredPolicy.acceptThreshold) ||
+        configuredPolicy.acceptThreshold < 0 || configuredPolicy.acceptThreshold > 1) {
+      throw new Error('orchestrator: reviewer acceptance threshold must be between 0 and 1');
+    }
+    this.policy = { ...configuredPolicy, criteria: [...configuredPolicy.criteria] };
     this.maxTokens = options.maxTokens ?? Number.POSITIVE_INFINITY;
     this.memory = options.memory;
     this.projectId = options.projectId;
@@ -413,7 +418,7 @@ function withRetrievalContext(payload: unknown, context: RetrievalContext | unde
 function extractScore(result: unknown): number | undefined {
   if (typeof result === 'object' && result !== null && 'score' in result) {
     const value: unknown = result.score;
-    return typeof value === 'number' ? value : undefined;
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1 ? value : undefined;
   }
   return undefined;
 }

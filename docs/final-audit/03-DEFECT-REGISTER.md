@@ -1160,3 +1160,12 @@ The API still has a single configured bearer principal per instance, not per-use
 - Fix: the default uses the labeled `simulated` echo worker and supplies no score. An unavailable review is rejected; successful mesh execution needs a caller-supplied worker or mesh. Existing simulated-score tests now explicitly inject a fake worker. `verifierScore` remains accepted for API compatibility but no longer creates a default passing score.
 - Verification: after rebuilding the local agent-runtime package, six orchestrator helper and adjacent tests passed; package typecheck and targeted lint passed. See PROGRESS for commands.
 - Remaining limitations: an explicitly supplied worker can still return an arbitrary passing score or ignore artifact content. This is not a real-model demonstration or proof of review quality. The separate real worker execution path and its own verification are unaffected. Commit: see commit containing this entry.
+
+## FA-109 - HIGH: invalid reviewer scores and thresholds can accept a stage
+
+- Status: FIXED at the mesh review boundary; base `be58306`. Component: `packages/agent-runtime/src/orchestrator.ts`, constructor and `extractScore`.
+- Reproduction: synthetic reviewers return infinity or 1.1; both were accepted. NaN and -0.1 were retained as invalid result scores. The constructor also accepted NaN, infinity, -0.1 and 1.1 as thresholds. The targeted pre-fix in-memory regression exited 1 with eight failures; no provider was used.
+- Cause: the code checked only that the reviewer value was a number, and did not validate or copy the configured acceptance threshold.
+- Fix: refuse non-finite and out-of-range scores, validate thresholds in [0,1] at construction and copy the caller's policy. Invalid scores yield a refused review with zero score.
+- Verification: 49 offline orchestrator, policy, cancellation and wiring tests passed, including a caller-mutation regression; package typecheck and targeted lint passed. See PROGRESS.
+- Limitations: a valid in-range score can still be fabricated or based on poor review; the reviewer does not yet receive the original task requirements. Custom implementations outside this path remain unverified. No real model or live workflow was exercised. Commit: see commit containing this entry.

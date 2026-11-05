@@ -75,6 +75,25 @@ function failingReviewerMesh(): AgentMesh {
 const stage = { id: 'build-api', capability: 'implement-api', skillId: 'build-api', payload: { contract: 'x' } };
 
 describe('single orchestrator', () => {
+  it.each([Number.NaN, Number.POSITIVE_INFINITY, -0.1, 1.1])('refuses invalid reviewer score %s', async (score) => {
+    const outcome = await new Orchestrator(mesh(true, score), pointVerifier(0.9)).runStage(stage);
+    expect(outcome.accepted).toBe(false);
+    expect(outcome.score).toBe(0);
+  });
+
+  it.each([Number.NaN, Number.POSITIVE_INFINITY, -0.1, 1.1])('rejects invalid acceptance threshold %s', (threshold) => {
+    expect(() => new Orchestrator(mesh(true, 0.5), pointVerifier(0.9), {
+      reviewerPolicy: { criteria: ['output'], repeats: 1, granularity: 10, acceptThreshold: threshold },
+    })).toThrow(/threshold/);
+  });
+
+  it('does not let caller mutation lower the configured acceptance threshold', async () => {
+    const policy = { criteria: ['output'], repeats: 1, granularity: 10, acceptThreshold: 0.8 };
+    const orchestrator = new Orchestrator(mesh(true, 0.5), pointVerifier(0.9), { reviewerPolicy: policy });
+    policy.acceptThreshold = 0;
+    expect((await orchestrator.runStage(stage)).accepted).toBe(false);
+  });
+
   it('delivers the produced artifact content to the independent reviewer', async () => {
     const root = DEFAULT_ROSTER.find((card) => card.role === 'orchestrator');
     if (root === undefined) throw new Error('no orchestrator in roster');
