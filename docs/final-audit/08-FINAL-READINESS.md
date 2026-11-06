@@ -2,6 +2,11 @@
 
 ## Updates 2026-11-06
 
+An experimental `WORKER_DELIVERY_IDENTITY=strict` opt-in now connects the prepared bound-start path
+to worker bootstrap. The default remains `legacy`, which is vulnerable to altered queue payloads.
+Strict mode refuses unverifiable existing deliveries and retains request contents without a cleanup
+policy; it has not been exercised with actual Redis and worker bootstrap. FA-100 remains open.
+
 An uncached full offline test command failed 11 benchmark tests because configuration C
 supplied an empty acceptance adapter that the runtime correctly classified as skipped (FA-125). C now
 reruns its configured visible checks and the four affected fake-provider suites pass. The hidden suite

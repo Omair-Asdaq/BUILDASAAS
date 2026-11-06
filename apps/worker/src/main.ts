@@ -50,6 +50,7 @@ import type { BuildQueue, ResearchWorkerConfig } from './research-path.js';
 import { coveringApproval } from './approval-covers.js';
 import { DEFAULT_APPROVAL_TIMEOUT_MS, DurableApprovalHandoff } from './approval-handoff.js';
 import { buildProcessor, eventLogAlertSink } from './index.js';
+import { createBoundStart, loadDeliveryIdentityMode } from './bound-start.js';
 import { EFFECT_CLAIM_EPOCH, enforceDrain, loadDrainMode } from './drain.js';
 import { WebhookNotifier, breakerTripAlert, loadNotifyConfig, notifyingSink } from './notifier.js';
 import { KILL_SWITCH_REFRESH_MS, KillSwitchSnapshot } from './kill-switches.js';
@@ -117,6 +118,10 @@ export async function bootstrapWorker(
   const databaseUrl = loadDatabaseUrl(env);
   const redisUrl = loadRedisUrl(env);
   const queueName = options.queueName ?? WORKFLOW_QUEUE;
+  const deliveryIdentityMode = loadDeliveryIdentityMode(env);
+  if (deliveryIdentityMode === 'strict' && queueName.trim() === '') {
+    throw new Error('bound delivery identity requires a non-empty worker queue');
+  }
 
   // Configuration that can throw is validated **before** any connection is opened: a boot that opens
   // a pool and then throws on a later loader leaks the connection and leaves a process that cannot
@@ -315,12 +320,14 @@ export async function bootstrapWorker(
       handlers[stage] = handler;
     }
 
+    const boundStart = createBoundStart(deliveryIdentityMode, runs, queueName);
     const executor = new RunExecutor({
       tracer: new Tracer(),
       policy,
       eventLog,
       effects,
       runs,
+      ...(boundStart === undefined ? {} : { boundStart }),
       handlers,
       alerts: alertSink,
       // Resolved, never declared: a stage's `trusted` claim is substantiated against the provenance

@@ -38,4 +38,14 @@ describe('worker bootstrap configuration', () => {
       bootstrapWorker({ DATABASE_URL: 'postgres://localhost/db', REDIS_URL: 'not a url' }),
     ).rejects.toThrow(/REDIS_URL is not a valid URL/);
   });
+
+  it('rejects an invalid delivery identity mode before opening a connection', async () => {
+    await expect(bootstrapWorker({ DATABASE_URL: 'postgres://localhost/db', REDIS_URL: 'redis://localhost:6379',
+      WORKER_DELIVERY_IDENTITY: 'typo' })).rejects.toThrow(/WORKER_DELIVERY_IDENTITY/);
+  });
+
+  it('rejects an empty strict queue before opening a connection', async () => {
+    await expect(bootstrapWorker({ DATABASE_URL: 'postgres://localhost/db', REDIS_URL: 'redis://localhost:6379',
+      WORKER_DELIVERY_IDENTITY: 'strict' }, { queueName: ' ' })).rejects.toThrow(/non-empty worker queue/);
+  });
 });

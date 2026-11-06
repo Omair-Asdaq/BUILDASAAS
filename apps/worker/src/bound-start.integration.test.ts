@@ -7,6 +7,7 @@ import type { RunRequest } from '@buildasaas/runtime';
 import { describe, expect, it } from 'vitest';
 
 import { buildProcessor } from './index.js';
+import { createBoundStart, loadDeliveryIdentityMode } from './bound-start.js';
 
 // verify-db:requires BUILDASAAS_BOUND_START_FIXTURE=1
 const url = process.env.DATABASE_URL ?? '';
@@ -87,7 +88,7 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
         policy: { authorize: () => ({ result: 'allow', reason: 'fixture', at: 'now' }) },
         effects: new InMemoryEffectLedger(), resolveProvenance: NO_PROVENANCE,
         handlers: { work: { run: () => { calls += 1; return Promise.resolve({ detail: 'done' }); } } },
-        boundStart: (input, attempt) => store.startBound(input.runId, 'queue-a', input, attempt) });
+        boundStart: createBoundStart(loadDeliveryIdentityMode({ WORKER_DELIVERY_IDENTITY: 'strict' }), store, 'queue-a')! });
       const processor = buildProcessor(exec);
       await expect(processor({ runId: queued.runId, request: { ...queued, actor: 'altered' } }))
         .rejects.toThrow(/delivery refused/);
