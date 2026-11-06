@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-06 — semantic threshold validation
+
+- Branch `final-audit`, base `b22a254`. FA-127: built-in semantic cache accepted non-finite or non-positive similarity thresholds; with `NaN`, the threshold comparison could accept a best candidate without a meaningful similarity bound. It now refuses values outside `(0, 1]`. Tests cover invalid values and the upper boundary. This intentionally changes behavior for users who set zero or negative thresholds; no pre-fix or real-provider test was run.
+- `corepack pnpm exec turbo run build typecheck test --filter=@buildasaas/model-gateway --concurrency=2 --force`: PASS exit 0, 6.865s, 4 tasks / zero cached; 207 tests passed. Windows / Node 24.15.0; targeted semantic-cache ESLint exited 0. No live model or integration service was used.
+- A positive threshold is not proof of semantic equivalence, and custom caches must validate their own settings. FA-054, FA-097, FA-100 and the real end-to-end demo remain open; readiness NOT READY. Next: resolve the pending legacy-run decision, establish authorized isolated services, and validate the real queue/task path.
+
 ## 2026-11-06 — full offline test rerun
 
 - Branch `final-audit`, commit `4a4799c`, Windows / Node 24.15.0 / pnpm 12.6.0; service and live-model gates unset. `corepack pnpm exec turbo run test --concurrency=2 --force`: PASS exit 0, 3m37.287s, 49 tasks successful / zero cached. The 27 package test summaries in their `.turbo/turbo-test.log` files total 1,887 passed and 225 skipped; the logs are generated and may be overwritten by future runs. The benchmark reported 348 passed / 8 skipped, and its self-test took 163.7s. This supersedes the previous offline command failure, not the missing service-backed verification.

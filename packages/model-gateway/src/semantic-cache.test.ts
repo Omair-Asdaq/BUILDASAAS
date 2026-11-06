@@ -121,6 +121,16 @@ describe('semantic embedding source', () => {
 });
 
 describe('InMemorySemanticCache', () => {
+  it.each([Number.NaN, Number.POSITIVE_INFINITY, -0.1, 0, 1.01])(
+    'rejects invalid similarity threshold %s instead of returning unrelated hits', (threshold) => {
+      expect(() => new InMemorySemanticCache({ threshold })).toThrow(/threshold must be finite/);
+    },
+  );
+
+  it('allows the exact-similarity threshold', () => {
+    expect(() => new InMemorySemanticCache({ threshold: 1 })).not.toThrow();
+  });
+
   it('separates requests with different reasoning effort', () => {
     const cache = new InMemorySemanticCache();
     const request: CompletionRequest = { ...base, prompt: 'x', temperature: 0, semanticEligible: true,

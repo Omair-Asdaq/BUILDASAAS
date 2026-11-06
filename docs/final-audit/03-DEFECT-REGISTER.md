@@ -1305,3 +1305,10 @@ The API still has a single configured bearer principal per instance, not per-use
 - Fix: store and compare reasoning effort, distinguishing an explicit value from an omitted one. A direct in-memory regression covers low, high and omitted settings.
 - Verification: uncached model-gateway build/typecheck/test passed (201 tests); targeted lint passed. See PROGRESS. No real provider was invoked.
 - Limitations: external semantic-cache implementations must implement their own request namespace correctly, and semantic similarity remains approximate. This is not a hard token or billing budget. FA-054, FA-097 and FA-100 remain open. Commit: see commit containing this entry.
+
+## FA-127 - MEDIUM: invalid semantic similarity thresholds could permit unrelated hits
+
+- Status: fixed for the built-in semantic cache; base `b22a254`. Source inspection showed `InMemorySemanticCache` accepted `NaN`, infinity, negative or out-of-range thresholds without validation. In particular, `score < NaN` is false, so a best candidate could be returned despite not meeting any meaningful threshold. No real provider or pre-fix reproduction was run.
+- Fix: reject thresholds that are non-finite, non-positive or greater than one; one remains allowed. Regression tests cover these invalid values and the boundary. This intentionally refuses configurations that previously requested zero or negative similarity thresholds.
+- Verification: uncached model-gateway build, typecheck and suite passed (207 tests); targeted lint passed. See PROGRESS. No paid call or real service was used.
+- Limitations: an allowed positive threshold may still be too low for a particular workload, and custom semantic caches remain responsible for their own validation. This does not resolve queue identity, shared budgets or acceptance integrity. Commit: see commit containing this entry.

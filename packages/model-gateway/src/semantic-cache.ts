@@ -120,6 +120,9 @@ export class InMemorySemanticCache implements SemanticCache {
 
   constructor(options: SemanticCacheOptions = {}) {
     this.threshold = options.threshold ?? DEFAULT_SIMILARITY_THRESHOLD;
+    if (!Number.isFinite(this.threshold) || this.threshold <= 0 || this.threshold > 1) {
+      throw new Error(`InMemorySemanticCache: threshold must be finite and greater than 0, at most 1 (got ${String(options.threshold)})`);
+    }
     this.maxEntries = options.maxEntries ?? DEFAULT_MAX_ENTRIES;
     if (!Number.isInteger(this.maxEntries) || this.maxEntries < 1) {
       throw new Error(`InMemorySemanticCache: maxEntries must be a positive integer (got ${String(options.maxEntries)})`);
