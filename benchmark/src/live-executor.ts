@@ -413,14 +413,34 @@ export function runBudget(options: {
 }
 
 /**
- * No acceptance suite runs during the agent's own run. The runtime's acceptance port reports a
- * `skipped` case when it has none — which the tester treats as not-passed — so this returns **no
- * cases at all**: during the run the agent is judged by its configured checks, and the hidden suite is
- * applied by the scorer afterwards. Nothing here can read `acceptance/**`.
+ * An intentionally empty acceptance port. The runtime treats this as skipped and cannot accept it.
  */
 export class NoAcceptance implements AcceptancePort {
   results(): Promise<readonly CheckResult[]> {
     return Promise.resolve([]);
+  }
+}
+
+/**
+ * Re-run the public checks as visible verification during the agent path. These are not the hidden
+ * scoring suite and are not independent of the first check pass. The independent scorer runs later.
+ */
+export class VisibleCheckAcceptance implements AcceptancePort {
+  constructor(private readonly runner: SandboxRunner, private readonly image: string,
+    private readonly workspace: string, private readonly checks: readonly AgentPathCheck[]) {}
+
+  async results(beforeCase?: () => void, options?: { signal?: AbortSignal }): Promise<readonly CheckResult[]> {
+    const results: CheckResult[] = [];
+    for (const check of this.checks) {
+      beforeCase?.();
+      const result = await this.runner.run({ image: this.image, workspace: this.workspace,
+        command: [...check.command], ...(options?.signal === undefined ? {} : { signal: options.signal }) });
+      results.push({ name: `visible-recheck:${check.name}`,
+        status: !result.timedOut && result.exitCode === 0 ? 'passed' : 'failed',
+        detail: result.timedOut ? `${check.name} timed out` : result.exitCode === 0
+          ? 'visible check passed again; hidden acceptance has not run' : checkFailureReason(result) });
+    }
+    return results;
   }
 }
 
@@ -1460,7 +1480,7 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
           policy,
           workspace,
           runner,
-          acceptance: new NoAcceptance(),
+          acceptance: new VisibleCheckAcceptance(runner, options.image, workspaceDir, options.checks),
           config: {
             image: options.image,
             checks: [...options.checks],

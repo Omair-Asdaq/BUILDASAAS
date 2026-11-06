@@ -15,6 +15,7 @@ import {
   ACCEPTANCE_IMAGE,
   LIVE_EXECUTOR,
   NoAcceptance,
+  VisibleCheckAcceptance,
   TRANSCRIPT_FILE,
   countingTransport,
   createLiveExecutor,
@@ -864,7 +865,7 @@ describe('a failed check names its cause (Phase L pilot fix)', () => {
 });
 
 describe('NoAcceptance during the run', () => {
-  it('reports no cases at all, so the tester is not failed by an empty suite', async () => {
+  it('reports no cases, which the runtime treats as a skip', async () => {
     await expect(new NoAcceptance().results()).resolves.toEqual([]);
   });
 
@@ -875,6 +876,32 @@ describe('NoAcceptance during the run', () => {
     const record = await run(settings, task, configuration('C'));
     const absent = { ...record, repeat: 9 };
     await expect(run_.score({ task, record: absent })).rejects.toThrow(/workspace is missing/);
+  });
+});
+
+describe('visible check rechecks', () => {
+  it('runs the configured visible command with authorization and forwards the abort signal', async () => {
+    const calls: SandboxRunRequest[] = [];
+    const runner: SandboxRunner = { run: (request) => { calls.push(request); return Promise.resolve({
+      exitCode: 0, stdout: 'ok', stderr: '', timedOut: false, durationMs: 1 }); } };
+    let authorized = 0;
+    const signal = new AbortController().signal;
+    const acceptance = new VisibleCheckAcceptance(runner, 'fixture-image', 'fixture-workspace',
+      [{ name: 'public', command: ['node', 'public-test.js'] }]);
+    const results = await acceptance.results(() => { authorized += 1; }, { signal });
+    expect(authorized).toBe(1);
+    expect(calls[0]).toMatchObject({ image: 'fixture-image', workspace: 'fixture-workspace',
+      command: ['node', 'public-test.js'], signal });
+    expect(results).toEqual([{ name: 'visible-recheck:public', status: 'passed',
+      detail: 'visible check passed again; hidden acceptance has not run' }]);
+  });
+
+  it('records a failed check and never invents a case for an empty check list', async () => {
+    const runner = new FakeRunner(() => 1);
+    const failing = new VisibleCheckAcceptance(runner, 'fixture-image', 'fixture-workspace',
+      [{ name: 'public', command: ['node', 'public-test.js'] }]);
+    expect(await failing.results()).toMatchObject([{ name: 'visible-recheck:public', status: 'failed' }]);
+    expect(await new VisibleCheckAcceptance(runner, 'fixture-image', 'fixture-workspace', []).results()).toEqual([]);
   });
 });
 

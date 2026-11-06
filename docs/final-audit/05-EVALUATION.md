@@ -60,3 +60,11 @@ not fully verified; see the update below.
 
 
 **Verification update:** On 2026-11-04 the corrected offline self-test exited 0 with 54 checks; it ran development and calibration suites, not test-split suites. It still reads test-corpus metadata and hashes for integrity verification. This is not a live benchmark or application demonstration. See `PROGRESS.md`.
+# Benchmark execution change — 2026-11-06
+
+Configuration C now repeats its configured visible checks as labeled internal rechecks before review.
+The independent hidden acceptance suite remains deferred to the scorer; a visible recheck is not its
+result. This adds runtime and resource cost to C compared with earlier versions and with configurations
+that do not repeat the checks. Disclose this asymmetry in comparisons, preserve per-task results, and do
+not compare historical and current timings as if their execution paths were identical. The correction
+was verified with fake providers and runners; no new live or held-out evaluation was performed (FA-125).

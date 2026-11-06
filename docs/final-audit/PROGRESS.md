@@ -1,5 +1,12 @@
 # Audit progress
 
+## 2026-11-06 — full offline test checkpoint and benchmark integration repair
+
+- Branch `final-audit`, base `ae79391`, Windows / Node 24.15.0 / pnpm 12.6.0; integration and live-model environment gates unset. `corepack pnpm exec turbo run test --concurrency=2 --force`: FAIL exit 1 after 3m33.726s, 48 successful / 49 attempted tasks, zero cached. Benchmark: 335 passed / 11 failed / 8 skipped. The previously recorded repository-wide build/typecheck remains separate. Other suites also had service-gated skips; they are not passes. The benchmark self-test alone consumed about 160s; no live model was called.
+- FA-125: C configured an empty acceptance adapter after runtime started treating empty cases as skipped, so it exhausted revisions before reaching review. Replaced that wiring with a real rerun of configured visible checks, explicitly labeled as a visible recheck; the hidden scoring suite remains separate and skipped until the scorer executes it. The recheck calls the authorization callback, forwards the signal, and an empty list remains empty. This adds check execution time to C and is not independent acceptance.
+- In `benchmark`, `node ../node_modules/vitest/vitest.mjs run src/capstone.test.ts src/large-repo.test.ts src/live-executor.test.ts src/verify-live.test.ts --maxWorkers=1 --minWorkers=1`: PASS exit 0, 100 tests, Vitest duration 7.58s, with fake providers/runners. `corepack pnpm --filter @buildasaas/benchmark typecheck` and targeted ESLint on both changed benchmark files: PASS exit 0. No full-suite rerun after this fix. No real model, Docker, Redis, or PostgreSQL was used in this checkpoint.
+- Redis and Valkey executables were not found on PATH or in the workspace; WSL listed only Docker Desktop after a read-only elevated check. Docker was not started. Readiness remains NOT READY; durable queue identity FA-100, shared spending FA-054, migration coordination FA-097, and current-code live demonstration remain open. Next: resolve the pending legacy-row decision, establish authorized isolated services, and run the real task path.
+
 ## 2026-11-06 — repository-wide offline compilation checkpoint
 
 - Branch `final-audit`, commit `de73c62`, Windows / Node 24.15.0 / pnpm 12.6.0. `corepack pnpm exec turbo run build typecheck --concurrency=2 --force`: PASS exit 0, 49.742s, 54 tasks / zero cached across 27 packages. Vite emitted two warnings about annotations in dependency `zod`; the UI build completed. `corepack pnpm lint`: PASS exit 0. No integration service or model call was involved.
