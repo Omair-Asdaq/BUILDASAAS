@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-07 — orchestrator regression and session context
+
+- At `bb3b6c7`, branch `final-audit`, Windows / Node 24.15.0, with fixture/integration/Docker/DB/Redis gates cleared, `LIVE_MODEL=0` and `NODE_OPTIONS=--max-old-space-size=512`, ran `node ../../node_modules/vitest/vitest.mjs run --maxWorkers=1 --minWorkers=1` in `apps/orchestrator`: PASS exit 0, 44 tests, 3 skipped, 18.13s. The skipped tests need real services; no live model, Redis or production service was used. The earlier stitched repository checkpoint predates FA-138.
+- Added a dated handoff at the top of the workspace-level `context.md` outside this repository, preserving its earlier notes and directing future sessions to this audit's progress and readiness records. That workspace file is not part of this repository commit. An initial attempt to update it failed due to shell quoting; the subsequent patch succeeded.
+- FA-054, FA-097, FA-100, FA-131, FA-132, FA-134 and FA-135 remain open; readiness NOT READY. Docker-start authorization and shared-budget scope remain pending. Next: isolated full migration and real queue/bootstrap, shared spending and ownership-aware recovery.
+
 ## 2026-11-07 — orchestrator unknown model pricing
 
 - Base `0cfab98`, branch `final-audit`. FA-138: the orchestrator gateway no longer supplies implicit zero rates when model pricing is absent. A fake provider's first uncached response now reports unknown cost; an explicit configured rate is still used and a cache hit remains zero. This does not enforce a shared budget or establish provider billing.
