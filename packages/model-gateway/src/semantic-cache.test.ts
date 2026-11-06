@@ -121,6 +121,16 @@ describe('semantic embedding source', () => {
 });
 
 describe('InMemorySemanticCache', () => {
+  it('separates requests with different reasoning effort', () => {
+    const cache = new InMemorySemanticCache();
+    const request: CompletionRequest = { ...base, prompt: 'x', temperature: 0, semanticEligible: true,
+      reasoningEffort: 'low' };
+    cache.insert(request, [1, 0], TARGET, result('low'));
+    expect(cache.lookup({ ...request, prompt: 'y', reasoningEffort: 'high' }, [1, 0], TARGET)).toBeUndefined();
+    expect(cache.lookup({ ...base, prompt: 'y', temperature: 0, semanticEligible: true }, [1, 0], TARGET)).toBeUndefined();
+    expect(cache.lookup({ ...request, prompt: 'y' }, [1, 0], TARGET)?.result.text).toBe('low');
+  });
+
   it('never compares identical coordinates from different embedding spaces', () => {
     const cache = new InMemorySemanticCache();
     const request: CompletionRequest = { ...base, prompt: 'x', temperature: 0, semanticEligible: true };

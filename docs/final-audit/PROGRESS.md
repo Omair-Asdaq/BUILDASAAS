@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-06 — semantic reasoning-effort identity
+
+- Branch `final-audit`, base `726e6b3`. FA-126: the built-in semantic cache omitted reasoning effort from its namespace even though the exact cache used it. Added comparison of low, high and omitted effort with a direct in-memory regression. No pre-fix or real-model test was performed.
+- `corepack pnpm exec turbo run build typecheck test --filter=@buildasaas/model-gateway --concurrency=2 --force`: PASS exit 0, 8.977s, 4 tasks / zero cached, 201 tests passed; Windows / Node 24.15.0. Targeted lint for both semantic-cache files: PASS exit 0. No paid model call or service integration occurred.
+- External cache implementations remain responsible for their own namespaces. The full offline test command previously failed before the benchmark fix and has not been rerun; FA-054, FA-097, FA-100 and the genuine live demo remain open. Readiness is NOT READY. Next: resolve the pending legacy-run policy and isolated infrastructure permissions, then validate the real queue and task path.
+
 ## 2026-11-06 — full offline test checkpoint and benchmark integration repair
 
 - Branch `final-audit`, base `ae79391`, Windows / Node 24.15.0 / pnpm 12.6.0; integration and live-model environment gates unset. `corepack pnpm exec turbo run test --concurrency=2 --force`: FAIL exit 1 after 3m33.726s, 48 successful / 49 attempted tasks, zero cached. Benchmark: 335 passed / 11 failed / 8 skipped. The previously recorded repository-wide build/typecheck remains separate. Other suites also had service-gated skips; they are not passes. The benchmark self-test alone consumed about 160s; no live model was called.

@@ -18,6 +18,7 @@ export interface SemanticCacheEntry {
   /** Decoding parameters that change the reply's distribution, not just the prompt's meaning. */
   temperature: number | null;
   seed: number | null;
+  reasoningEffort: NonNullable<CompletionRequest['reasoningEffort']> | null;
   promptVersion: string | null;
   cacheScope: string;
   /**
@@ -180,6 +181,7 @@ export class InMemorySemanticCache implements SemanticCache {
       maxTokens: request.maxTokens ?? null,
       temperature: request.temperature ?? null,
       seed: request.seed ?? null,
+      reasoningEffort: request.reasoningEffort ?? null,
       promptVersion: request.promptVersion ?? null,
       cacheScope: request.cacheScope ?? 'global',
       responseFormat: responseFormatKey(request.responseFormat),
@@ -239,6 +241,7 @@ function sameNamespace(entry: SemanticCacheEntry, request: CompletionRequest, ta
     entry.maxTokens === (request.maxTokens ?? null) &&
     entry.temperature === (request.temperature ?? null) &&
     entry.seed === (request.seed ?? null) &&
+    entry.reasoningEffort === (request.reasoningEffort ?? null) &&
     entry.promptVersion === (request.promptVersion ?? null) &&
     entry.cacheScope === (request.cacheScope ?? 'global') &&
     entry.responseFormat === responseFormatKey(request.responseFormat)
