@@ -133,18 +133,20 @@ export class RunExecutor {
     assertValidRunStages(request.stages);
     const trace = this.deps.tracer.startTrace(request.runId);
     const runSpan = trace.root('workflow', { kind: request.kind, actor: request.actor });
-    const attemptState = { heldByAnotherAttempt: false };
+    const attemptState = { heldByAnotherAttempt: false, started: false };
 
     try {
       return await this.executeRun(request, options, trace, runSpan, attemptState);
     } catch (error) {
-      // A rejection from `runs.start`, `policy.authorize`, `effects.claim` or a pre-termination
+      // A rejection from `policy.authorize`, `effects.claim` or a pre-termination
       // `eventLog.append` would otherwise escape with the run left `running` forever and the root span
       // open. Fail closed: record an `unresolved` verdict before rethrowing, so a run cannot be
       // stranded. The store's guarded `finish` means a verdict already recorded on the happy path wins.
       // Only on the final delivery: when a retry is coming, it records the verdict, and a terminal
       // `unresolved` written now would be the first verdict and win over the retry's real one.
-      if (options.finalAttempt === false || attemptState.heldByAnotherAttempt) {
+      // A failed read or start has not even confirmed the start of the named run. In particular, a
+      // rejected delivery must not terminalize an unrelated pending record in this catch handler.
+      if (!attemptState.started || options.finalAttempt === false || attemptState.heldByAnotherAttempt) {
         throw error;
       }
       const reason = error instanceof Error ? error.message : 'unknown error';
@@ -168,7 +170,7 @@ export class RunExecutor {
     options: ExecuteOptions,
     trace: RunTrace,
     runSpan: Span,
-    attemptState: { heldByAnotherAttempt: boolean },
+    attemptState: { heldByAnotherAttempt: boolean; started: boolean },
   ): Promise<RunResult> {
     // A run that was queued and then canceled stops here: the operator's intent arrived before any
     // stage could act, so no claim is taken and no body runs. It is recorded `canceled` rather than
@@ -189,6 +191,7 @@ export class RunExecutor {
     // The record comes before the announcement, so a run that is visible in the log is also visible in
     // the run table — which is what makes a run that vanished detectable (R55, R56).
     await this.deps.runs.start(request.runId, options.attempt);
+    attemptState.started = true;
 
     await this.deps.eventLog.append({
       actor: request.actor,

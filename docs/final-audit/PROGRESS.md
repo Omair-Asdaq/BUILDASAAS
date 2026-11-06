@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-06 — pre-start failure handling
+
+- Branch `final-audit`, base `f296d5a`. FA-122: the executor's generic catch could call `finish(..., unresolved)` after a failed cancellation lookup or rejected start, despite never confirming a start. It now does so only after `runs.start` returns successfully. Fake-store regressions cover both pre-start failures and the existing post-start unresolved behavior remains tested. No pre-fix test, real queue or database reproduction was run.
+- `corepack pnpm exec turbo run build typecheck test --filter=@buildasaas/runtime --concurrency=2 --force`: PASS exit 0, 15.899s, 13 tasks / zero cached; runtime 307 passed / 3 skipped. Windows / Node 24.15.0; sandbox integration gate unset. `corepack pnpm exec eslint packages/runtime/src/executor.ts packages/runtime/src/executor.test.ts`: PASS exit 0. No real model or service was used.
+- A start whose database commit succeeds but response is lost may still leave a running record for reconciliation. Successful start is not a distributed lease or queue identity check. FA-100, FA-054, FA-097 and live demonstration remain open; readiness NOT READY. Next: resolve the pending legacy-row policy for durable payload binding, establish authorized isolated Redis/Docker, then run the bounded real task.
+
 ## 2026-11-06 — concurrent agent-session guard
 
 - Branch `final-audit`, base `69a508a`. FA-121: the worker's cached agent path shares mutable stage signal and authorization/session context, making concurrent same-run stages unsafe. Added a process-local in-flight guard that stays held until the handler and decline logging settle, including after cache eviction. A fake-model regression holds one plan in flight, refuses another, and checks the first observes its own cancellation. No pre-fix or real multi-worker reproduction was run.

@@ -633,11 +633,25 @@ class CapturingTracer extends Tracer {
 }
 
 /**
- * A rejection from the executor's own infrastructure (`runs.start`, `policy.authorize`,
+ * A rejection after a successful start from executor infrastructure (`policy.authorize`,
  * `effects.claim`, a pre-termination `eventLog.append`) is not a stage failure and must not leave the
  * run stranded `running` with an open span — the run would look forever in flight (F2/R55).
  */
 describe('executor infrastructure failures', () => {
+  it.each(['cancel-read', 'start'] as const)('does not close a run when %s fails before start', async (failure) => {
+    const finishes: string[] = [];
+    const runs: RunStore = {
+      cancelRequested: () => failure === 'cancel-read' ? Promise.reject(new Error('read failed')) : Promise.resolve(false),
+      start: () => Promise.reject(new Error('start failed')),
+      finish: (_runId, status) => { finishes.push(status); return Promise.resolve(); },
+    };
+    const exec = new RunExecutor({ tracer: new Tracer(), runs, eventLog: new InMemoryEventSink(),
+      policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }), effects: new InMemoryEffectLedger(),
+      handlers: { scaffold: handler('never reached') }, resolveProvenance: NO_PROVENANCE });
+    await expect(exec.execute(request)).rejects.toThrow(failure === 'cancel-read' ? 'read failed' : 'start failed');
+    expect(finishes).toEqual([]);
+  });
+
   it('records an unresolved verdict and ends the root span when effects.claim throws', async () => {
     const runs = new InMemoryRunStore();
     const tracer = new CapturingTracer();
