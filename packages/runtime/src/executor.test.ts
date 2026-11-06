@@ -1345,6 +1345,78 @@ describe('a cancellation aborts the call that is running, without touching its c
       .toBe('stalled');
   }, 10_000);
 
+  it('stops waiting for an uncooperative body after cancellation and a cleanup grace period', async () => {
+    vi.useFakeTimers();
+    const request = inFlightRun('run-abort-stuck');
+    const records = new InMemoryRunStore();
+    const effects = new InMemoryEffectLedger();
+    const sink = new InMemoryEventSink();
+    let entered = false;
+    let finish: ((value: { detail: string }) => void) | undefined;
+    const exec = new RunExecutor({
+      tracer: new Tracer(), policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }),
+      eventLog: sink, effects, runs: records, resolveProvenance: NO_PROVENANCE,
+      handlers: { first: { run: () => new Promise((resolve) => { entered = true; finish = resolve; }) },
+        second: { run: () => Promise.resolve({ detail: 'never' }) } },
+    });
+    const execution = exec.execute(request);
+    let result: Awaited<typeof execution> | undefined;
+    void execution.then((value) => { result = value; });
+    try {
+      for (let i = 0; i < 100 && !entered; i += 1) await Promise.resolve();
+      expect(entered).toBe(true);
+      await records.requestCancel(request.runId, { actor: 'operator' });
+      await vi.advanceTimersByTimeAsync(21_000);
+      expect(result?.status).toBe('unresolved');
+      expect(result?.stages[0]?.status).toBe('unresolved');
+      expect(sink.types()).not.toContain('stage.succeeded');
+      expect(await effects.claim({ runId: request.runId, stageKey: 'first', effectKey: 'first' }, 'write', 'later'))
+        .toBe('stalled');
+      finish?.({ detail: 'late fixture completion' });
+      await Promise.resolve();
+      expect(sink.types()).not.toContain('stage.succeeded');
+    } finally {
+      finish?.({ detail: 'late fixture completion' });
+      await execution;
+      vi.useRealTimers();
+    }
+  });
+
+  it('waits for cooperative cleanup during the abort grace period', async () => {
+    vi.useFakeTimers();
+    const request = inFlightRun('run-abort-cleanup');
+    const records = new InMemoryRunStore();
+    let entered = false;
+    let cleaned = false;
+    const exec = new RunExecutor({
+      tracer: new Tracer(), policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }),
+      eventLog: new InMemoryEventSink(), effects: new InMemoryEffectLedger(), runs: records,
+      resolveProvenance: NO_PROVENANCE,
+      handlers: { first: { run: (context) => new Promise((resolve) => {
+        entered = true;
+        context.signal?.addEventListener('abort', () => {
+          setTimeout(() => { cleaned = true; resolve({ detail: 'cleaned' }); }, 1_000);
+        }, { once: true });
+      }) }, second: { run: () => Promise.resolve({ detail: 'never' }) } },
+    });
+    try {
+      const execution = exec.execute(request);
+      let settled = false;
+      void execution.then(() => { settled = true; });
+      for (let i = 0; i < 100 && !entered; i += 1) await Promise.resolve();
+      expect(entered).toBe(true);
+      await records.requestCancel(request.runId, { actor: 'operator' });
+      await vi.advanceTimersByTimeAsync(750);
+      expect(settled).toBe(false);
+      expect(cleaned).toBe(false);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect((await execution).status).toBe('unresolved');
+      expect(cleaned).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('records monitoring loss as unresolved without claiming an operator canceled', async () => {
     vi.useFakeTimers();
     let entered = false;

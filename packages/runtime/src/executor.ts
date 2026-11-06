@@ -24,6 +24,34 @@ import type {
 /** The trace type `Tracer.startTrace` hands back, without widening it to `unknown`. */
 type RunTrace = ReturnType<Tracer['startTrace']>;
 
+/** Allow normal sandbox cleanup (which has its own 15-second deadline) before abandoning a body. */
+const ABORT_CLEANUP_GRACE_MS = 20_000;
+
+/** Stop waiting after abort and a cleanup grace period; the underlying work may still be running. */
+function awaitBodyWithAbortGrace<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const cleanup = (): void => {
+      signal.removeEventListener('abort', onAbort);
+      if (timer !== undefined) clearTimeout(timer);
+    };
+    const onAbort = (): void => {
+      if (timer !== undefined) return;
+      timer = setTimeout(() => {
+        cleanup();
+        reject(new Error('stage did not settle during the abort cleanup grace period; its work may still be running'));
+      }, ABORT_CLEANUP_GRACE_MS);
+    };
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+    // Both handlers remain attached even after the grace expires, so a late rejection is drained.
+    work.then(
+      (value) => { cleanup(); resolve(value); },
+      (error: unknown) => { cleanup(); reject(error instanceof Error ? error : new Error('stage failed with a non-error rejection')); },
+    );
+  });
+}
+
 /** Deterministic JSON for a stage request, so its approval line does not depend on key order. */
 function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) {
@@ -497,7 +525,9 @@ export class RunExecutor {
       const cancellation = new RunCancellationSource(this.deps.runs, request.runId);
       try {
         cancellation.start();
-        detail = await this.runStageBody(spec, stageContext, cancellation.signal);
+        detail = await awaitBodyWithAbortGrace(
+          this.runStageBody(spec, stageContext, cancellation.signal), cancellation.signal,
+        );
         // A handler may ignore abort and resolve anyway. Once interrupted, its outcome is unknown;
         // do not complete the claim or record a successful stage from that late result.
         if (cancellation.signal.aborted) {
@@ -558,10 +588,10 @@ export class RunExecutor {
           // `unresolved` reads the reason bare.
           const detail = aborted
             ? monitoringFailed
-              ? `cancellation monitoring became unavailable while stage '${spec.key}' ran; an abort signal was issued ` +
-                `and whether it applied an effect is unknown: ${reason}`
-              : `cancellation was requested while stage '${spec.key}' ran; the in-flight call was aborted ` +
-                `and whether it applied an effect is unknown: ${reason}`
+              ? `cancellation monitoring became unavailable while stage '${spec.key}' ran; an abort signal was issued, ` +
+                `the handler may still be running, and its effects are unknown: ${reason}`
+              : `cancellation was requested while stage '${spec.key}' ran; the signal was aborted, ` +
+                `the handler may still be running, and its effects are unknown: ${reason}`
             : declared !== undefined
               ? reason
               : `body failed and retry safety was not established: ${reason}`;
@@ -574,8 +604,8 @@ export class RunExecutor {
               reason,
               note: aborted
                 ? monitoringFailed
-                  ? 'cancellation monitoring was unavailable; whether the body applied an effect is unknown, so no retry is attempted'
-                  : 'the body was aborted by the cancellation; whether it applied an effect before it stopped is unknown, so no retry is attempted'
+                  ? 'cancellation monitoring was unavailable; the body may still be running and its effects are unknown, so no retry is attempted'
+                  : 'the abort signal was issued; the body may still be running and its effects are unknown, so no retry is attempted'
                 : 'the body failed; whether it applied an effect is unknown, so no retry is attempted',
             },
           });
