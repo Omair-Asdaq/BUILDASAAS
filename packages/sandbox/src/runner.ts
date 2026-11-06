@@ -90,7 +90,7 @@ export class DockerSandboxRunner implements SandboxRunner {
           const removal = spawn(binary, ['rm', '-f', name], { stdio: ['ignore', 'ignore', 'pipe'] });
           let errorText = '';
           const cleanupTimer = setTimeout(() => {
-            removal.kill('SIGKILL');
+            try { removal.kill('SIGKILL'); } catch { /* cleanup remains unconfirmed */ }
             fail(new Error(`${wording} and Docker cleanup did not finish`));
           }, 15_000);
           removal.stderr?.on('data', (chunk: Buffer) => { errorText = appendCapped(errorText, chunk.toString('utf8')); });
@@ -104,8 +104,12 @@ export class DockerSandboxRunner implements SandboxRunner {
             else fail(new Error(`${wording} and Docker cleanup failed`));
           });
         });
-        // Attach a rejection handler immediately, including when the Docker CLI has not yet closed.
-        cleanup.catch(() => {});
+        // A Docker client that never emits close/error must not hide a cleanup failure forever.
+        // The container's state remains unknown when this rejection reaches the caller.
+        cleanup.catch((error: unknown) => {
+          release();
+          reject(error instanceof Error ? error : new Error('Docker cleanup failed'));
+        });
       };
 
       const timer = setTimeout(() => stop('timeout'), timeoutMs);

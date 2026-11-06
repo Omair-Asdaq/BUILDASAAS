@@ -1,5 +1,12 @@
 # Audit progress
 
+## 2026-11-06 — sandbox cleanup failure propagation
+
+- Branch `final-audit`, base `2e3d937`. Changes in `packages/sandbox/src/runner.ts` and `runner-timeout.test.ts` surface cleanup failure even if the Docker client never closes, including a cleanup-client kill that throws. The reported failure means cleanup is unconfirmed; it does not prove the container stopped. No actual Docker daemon was used.
+- Before the last small error-normalization edit, `corepack pnpm exec turbo run build typecheck test --filter=@buildasaas/sandbox --concurrency=2 --force` exited 0 in 3.173s: 49 passed / 5 Docker tests skipped. Targeted ESLint then exited 1 on `prefer-promise-reject-errors`; the code was adjusted to wrap non-Error rejections.
+- Initial attempts to rerun were not executed because automatic approval review hit a usage limit. After access returned, in `packages/sandbox`, `node ../../node_modules/vitest/vitest.mjs run src/runner-timeout.test.ts src/runner-abort.test.ts --maxWorkers=1 --minWorkers=1` exited 0: 8 passed, 1.78s Vitest duration. `corepack pnpm --filter @buildasaas/sandbox typecheck` and targeted ESLint on the changed sandbox files each exited 0. These use fake processes, not Docker.
+- FA-100 durable queue identity, FA-054 shared budgets, FA-097 migration coordination, isolated services, and the real-model demonstration remain open; readiness is NOT READY.
+
 ## 2026-11-06 — sandbox cleanup error ordering
 
 - Branch `final-audit`, base `a473853`. FA-128: a Docker client `error` event after abort/timeout could reject before already-started container removal finished, concealing its failure. The runner now waits for that cleanup and propagates cleanup failure. A fake-process test checks the delayed settlement and failure path. No pre-fix or real-Docker reproduction was run.
