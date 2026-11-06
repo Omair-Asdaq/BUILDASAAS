@@ -53,6 +53,9 @@ export function buildProcessor(
     const named =
       jobName === undefined || !Object.hasOwn(jobs, jobName) ? undefined : jobs[jobName];
     if (named !== undefined) {
+      if (data.request !== undefined) {
+        throw new Error('workflow job cannot carry a run request and a registered maintenance job name');
+      }
       await named();
       return;
     }

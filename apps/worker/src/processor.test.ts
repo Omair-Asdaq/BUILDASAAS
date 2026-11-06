@@ -93,4 +93,18 @@ describe('worker', () => {
 
     expect(ran).toBe(1);
   });
+
+  it('refuses a run request disguised as a registered maintenance job', async () => {
+    const sink = new InMemoryEventSink();
+    let maintenance = 0;
+    let hooks = 0;
+    const processor = buildProcessor(makeExecutor(sink), {
+      'runs.reconcile': () => { maintenance += 1; return Promise.resolve(); },
+    }, { beforeRun: () => { hooks += 1; return Promise.resolve(); } });
+    await expect(processor({ runId: 'mixed', request: request('mixed') }, 'runs.reconcile'))
+      .rejects.toThrow(/cannot carry a run request/);
+    expect(maintenance).toBe(0);
+    expect(hooks).toBe(0);
+    expect(sink.types()).toEqual([]);
+  });
 });

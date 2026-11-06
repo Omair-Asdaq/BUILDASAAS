@@ -1,5 +1,15 @@
 # Audit progress
 
+## 2026-11-07 — ambiguous maintenance/run envelopes
+
+- Base `7ce72a7`, branch `final-audit`. FA-139: the worker now rejects a queue item that names a registered maintenance job while also carrying a run request, instead of silently choosing maintenance. Fake-processor tests verify neither maintenance nor run hooks execute; ordinary named-job and run cases remain covered. This does not authenticate maintenance jobs or bind legacy run payloads.
+- Windows / Node 24.15.0: in `apps/worker`, the command below PASS exit 0, 13 tests in 2 files, 3.58s. The third named test file was absent, so it contributed no test. Worker typecheck and targeted lint PASS exit 0. No Redis, database, model or production service was used.
+
+  ```text
+  node ../../node_modules/vitest/vitest.mjs run src/processor.test.ts src/maintenance.test.ts src/reconcile-job.test.ts --maxWorkers=1 --minWorkers=1
+  ```
+- FA-054, FA-097, FA-100, FA-131, FA-132, FA-134 and FA-135 remain open; readiness NOT READY. Docker authorization and shared-budget scope remain pending. Next: isolated real queue/bootstrap testing, shared spending and worker ownership.
+
 ## 2026-11-07 — orchestrator regression and session context
 
 - At `bb3b6c7`, branch `final-audit`, Windows / Node 24.15.0, with fixture/integration/Docker/DB/Redis gates cleared, `LIVE_MODEL=0` and `NODE_OPTIONS=--max-old-space-size=512`, ran `node ../../node_modules/vitest/vitest.mjs run --maxWorkers=1 --minWorkers=1` in `apps/orchestrator`: PASS exit 0, 44 tests, 3 skipped, 18.13s. The skipped tests need real services; no live model, Redis or production service was used. The earlier stitched repository checkpoint predates FA-138.
