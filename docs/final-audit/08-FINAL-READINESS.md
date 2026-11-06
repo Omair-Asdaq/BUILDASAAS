@@ -2,6 +2,15 @@
 
 ## Updates 2026-11-06
 
+At `de73c62`, an uncached repository-wide build and typecheck completed all 54 tasks across 27
+packages, and repository-wide lint passed. This is an offline compilation checkpoint, not a full
+verification gate: no isolated Redis/Docker integration or current-code live demonstration ran.
+The executor now rejects duplicate stage keys and avoids writing a generic unresolved verdict after
+an unconfirmed start (FA-119, FA-122). A worker-local guard refuses overlapping agent session stages
+(FA-121), but is not a distributed lease. Embedding and built-in semantic caches now distinguish
+provider/model embedding identity (FA-123, FA-124); custom adapters and endpoint/account isolation
+remain limitations. These changes do not resolve the durable queue-payload binding vulnerability.
+
 An agent-mesh reviewer denial previously triggered an unguarded self-verifier; a fake verifier was
 called 12 times after denial. The orchestrator now rejects unavailable reviews without that fallback
 (FA-106). This is tested offline and does not establish policy coverage for other model/tool paths.

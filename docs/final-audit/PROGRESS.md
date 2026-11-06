@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-06 — repository-wide offline compilation checkpoint
+
+- Branch `final-audit`, commit `de73c62`, Windows / Node 24.15.0 / pnpm 12.6.0. `corepack pnpm exec turbo run build typecheck --concurrency=2 --force`: PASS exit 0, 49.742s, 54 tasks / zero cached across 27 packages. Vite emitted two warnings about annotations in dependency `zod`; the UI build completed. `corepack pnpm lint`: PASS exit 0. No integration service or model call was involved.
+- The `pnpm verify` script was inspected but NOT RUN at this checkpoint: it explicitly enables PostgreSQL, Redis, Docker sandbox, deployment and acceptance gates and requires disposable targets. The currently unavailable Docker environment was not started. Build and lint do not establish runtime integration or a successful demo. FA-054, FA-097, FA-100, and genuine live end-to-end verification remain open; readiness remains NOT READY.
+- Next: resolve the pending decision on legacy rows for durable queue-payload binding, establish authorized isolated service infrastructure, and validate a bounded live engineering task. Preserve all existing untracked audit artifacts.
+
 ## 2026-11-06 — semantic embedding-space identity
 
 - Branch `final-audit`, base `e637c32`. FA-124: semantic cache namespace omitted the provider/model that generated the embedding, so a fallback and recovered primary could compare incompatible vectors. Gateway now carries that identity to the built-in semantic cache. Fake-provider tests cover fallback, recovery and a same-space cache hit. No pre-fix or live-provider test was run.
