@@ -1,5 +1,10 @@
 # Audit progress
 
+## 2026-11-07 — remaining offline package suites
+
+- Base `aefc575`, branch `final-audit`. Compared every workspace manifest declaring a test script against the completed package summaries in `.audit-offline-20261107-rerun.log`: API and worker were the only two without a summary before interruption. With `LIVE_MODEL=0`, integration/fixture/Docker/DB/Redis gates cleared and `NODE_OPTIONS=--max-old-space-size=512`, ran `node ../../node_modules/vitest/vitest.mjs run --maxWorkers=1 --minWorkers=1` separately in each package on Windows / Node 24.15.0. API PASS exit 0: 63 tests, 7 skipped, 10.90s. Worker PASS exit 0: 261 tests, 80 skipped, 31.99s. Logs: `.audit-offline-api-20261107.log` and `.audit-offline-worker-20261107.log` (local ignored artifacts).
+- Across the prior 25 completed package summaries and these two separate commands: 27 package summaries, 1,913 passed and 227 skipped. This is a stitched offline checkpoint, not a successful single `pnpm verify` or proof of service-backed behavior; the original full command was interrupted and live model tests were excluded. No Redis, Docker, external model or production service was used. FA-054, FA-097, FA-100, FA-131, FA-132, FA-134 and FA-135 remain open; readiness NOT READY. Next: obtain Docker permission for isolated full-service tests, define shared spend scope and address worker ownership.
+
 ## 2026-11-07 — offline checkpoint and cancellation test correction
 
 - Base `942ddd2`, branch `final-audit`. With integration/Docker/fixture environment gates cleared and `LIVE_MODEL=0`, `corepack pnpm exec turbo run test --concurrency=1 --force -- --maxWorkers=1 --minWorkers=1` initially FAIL exit 1 after 134.7s, 35 successful/39 tasks: agent-runtime's in-flight cancellation test saw zero provider calls. The test announced provider entry before the provider was actually invoked; the later gateway pre-call abort check exposed that ordering. Moved the test signal into the fake adapter's `complete`, so the assertion still requires an actual fake-provider call and the same abort signal. Focused `mesh-abort.test.ts` PASS exit 0, 7 tests; agent-runtime typecheck and lint PASS.
