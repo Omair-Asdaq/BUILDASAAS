@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-06 — model gateway package regression checkpoint
+
+- Base `f8294ab`, branch `final-audit`. On Windows / Node 24.15.0, with `LIVE_MODEL=0`, ran `node ../../node_modules/vitest/vitest.mjs run --maxWorkers=1 --minWorkers=1` in `packages/model-gateway`: PASS exit 0, 10 files and 211 tests, Vitest duration 7.86s. The package configuration excluded `live.test.ts`; it was NOT RUN, not a live pass. This suite uses fakes and local test infrastructure; no model call or billing occurred.
+- Inspected the reservation boundary: `PostgresReservationStore.open` inserts a hold but has no shared budget check or cross-worker serialization, and the worker restores only open holds into process-local caps. A shared lifetime or periodic cap needs explicit accounting scope, behavior for unpriced/open/settled historical rows, concurrent settlement and reset policy, and mixed-version enforcement. FA-054 remains OPEN; do not represent the local cap as the authorized aggregate budget.
+- Docker client could not find its engine socket in the sandbox; no Docker service was started. Previous inspection found no local Redis binary or listener; isolated real queue testing remains outstanding. FA-097, FA-100, FA-131 and FA-132 remain open and readiness NOT READY.
+
 ## 2026-11-06 — model cancellation before provider invocation
 
 - Base `9385466`, branch `final-audit`. FA-133: the completion and streaming paths now recheck abort after their asynchronous provider guard and after the durable hold opens. If aborted before invocation, the local reservations and durable hold are released through the existing cleanup path. This does not provide shared spend control or terminate a provider call already started.
