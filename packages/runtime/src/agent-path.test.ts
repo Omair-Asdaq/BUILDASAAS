@@ -333,6 +333,44 @@ describe('the repository rules a reviewer reads', () => {
 });
 
 describe('a skip is not a pass', () => {
+  it('does not write a candidate returned after the stage was aborted', async () => {
+    const controller = new AbortController();
+    const workspace = new FakeWorkspace();
+    const runner = new FakeRunner();
+    const coder = new FakeModel(() => { controller.abort(); return patch('late candidate'); });
+    const { handlers } = buildAgentPath(base({ workspace, runner,
+      coder: { family: 'family-a', tier: 'L', model: coder },
+      config: { image: 'node:20', checks: [{ name: 'build', command: ['pnpm', 'build'] }], maxRevisions: 1 },
+    }));
+    await expect(handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span(), signal: controller.signal }))
+      .rejects.toMatchObject({ outcome: 'unresolved' });
+    expect(workspace.writes).not.toContain('src/a.ts');
+    expect(runner.commands).toHaveLength(0);
+  });
+
+  it('does not start review when acceptance resolves after abort', async () => {
+    const controller = new AbortController();
+    const reviewer = new FakeModel(() => JSON.stringify({ accepted: true, findings: [] }));
+    const acceptance: AcceptancePort = { results: () => { controller.abort(); return Promise.resolve([PASSED]); } };
+    const { handlers } = buildAgentPath(base({ acceptance,
+      reviewer: { family: 'family-b', tier: 'L', model: reviewer },
+      config: { image: 'node:20', checks: [{ name: 'build', command: ['pnpm', 'build'] }], maxRevisions: 1 },
+    }));
+    await expect(handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span(), signal: controller.signal }))
+      .rejects.toMatchObject({ outcome: 'unresolved' });
+    expect(reviewer.prompts).toHaveLength(0);
+  });
+
+  it.each(['test', 'review'] as const)('does not return cached %s results for an aborted stage', async (stageKey) => {
+    const { handlers } = buildAgentPath(base());
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+    await handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() });
+    const controller = new AbortController();
+    controller.abort();
+    await expect(handlers[stageKey].run({ runId: 'run-path', stageKey, params: {}, span: span(), signal: controller.signal }))
+      .rejects.toMatchObject({ outcome: 'unresolved' });
+  });
+
   it.each([
     ['test', 'src/a.ts'], ['review', 'src/a.ts'], ['test', 'new-file.ts'], ['review', 'new-file.ts'],
   ] as const)('refuses stale %s evidence after %s changes', async (stageKey, path) => {

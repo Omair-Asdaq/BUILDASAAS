@@ -6,7 +6,7 @@ import type { AuthorizeRequest, PolicyContext } from '@buildasaas/policy';
 import type { TrustLabel } from '@buildasaas/shared-types';
 
 import type { EffectKey } from './effects.js';
-import { RunCancellationSource } from './cancellation.js';
+import { CancellationRequestedError, RunCancellationSource } from './cancellation.js';
 import { declaredInternalActions, internalActionOperations } from './internal-approval.js';
 import { StageOutcome } from './stage-outcome.js';
 import type {
@@ -498,6 +498,9 @@ export class RunExecutor {
       try {
         cancellation.start();
         detail = await this.runStageBody(spec, stageContext, cancellation.signal);
+        // A handler may ignore abort and resolve anyway. Once interrupted, its outcome is unknown;
+        // do not complete the claim or record a successful stage from that late result.
+        if (cancellation.signal.aborted) throw new CancellationRequestedError(request.runId);
       } catch (error) {
         const reason = error instanceof Error ? error.message : 'unknown error';
         // An abort of this attempt's own source is not evidence about the effect: the call was

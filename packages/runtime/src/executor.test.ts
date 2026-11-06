@@ -1321,6 +1321,30 @@ describe('a cancellation aborts the call that is running, without touching its c
     };
   }
 
+  it('does not mark an interrupted body successful when it resolves after abort', async () => {
+    const request = inFlightRun('run-abort-ignored');
+    const records = new InMemoryRunStore();
+    const effects = new InMemoryEffectLedger();
+    const sink = new InMemoryEventSink();
+    const exec = new RunExecutor({
+      tracer: new Tracer(), policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }),
+      eventLog: sink, effects, runs: records, resolveProvenance: NO_PROVENANCE,
+      handlers: { first: { run: (context) => new Promise((resolve) => {
+        context.signal?.addEventListener('abort', () => resolve({ detail: 'late success' }), { once: true });
+      }) }, second: { run: () => Promise.resolve({ detail: 'never' }) } },
+    });
+    const cancel = setTimeout(() => {
+      void records.requestCancel(request.runId, { actor: 'operator' }).catch(() => undefined);
+    }, 20);
+    const result = await exec.execute(request);
+    clearTimeout(cancel);
+    expect(result.status).toBe('unresolved');
+    expect(result.stages.map((entry) => entry.status)).toEqual(['unresolved']);
+    expect(sink.types()).not.toContain('stage.succeeded');
+    expect(await effects.claim({ runId: request.runId, stageKey: 'first', effectKey: 'first' }, 'write', 'later'))
+      .toBe('stalled');
+  }, 10_000);
+
   it('aborts the body within the poll bound, and the stage stays unresolved with its claim held', async () => {
     const request = inFlightRun('run-inflight');
     const records = new InMemoryRunStore();

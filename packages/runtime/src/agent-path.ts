@@ -1595,7 +1595,14 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
   let stageApprovedKey = '';
   let stageFenceToken: string | undefined;
   let modelCallIndex = 0;
+  const assertStageActive = (): void => {
+    if (stageSignal?.aborted === true) {
+      throw new StageOutcome('unresolved', 'agent path: stage was aborted; further work is refused');
+    }
+  };
   const enterStage = (context: StageContext): void => {
+    stageSignal = context.signal;
+    assertStageActive();
     stageApprovedActions = context.approvedActions;
     stageApprovedKey = context.stageKey;
     stageFenceToken = context.fenceToken;
@@ -1661,6 +1668,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       declined = parseConflicts(completion.text, deps.spec, rules);
       declinedText = renderDeclined(declined);
     } catch (error) {
+      assertStageActive();
       if (error instanceof AgentPolicyRefusal) throw error;
       // Advisory: the run continues without the guard.
     }
@@ -1749,6 +1757,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
 
   /** Trust is resolved, never declared: model output and workspace writes are untrusted input. */
   const authorize = (action: string, resource: string): void => {
+    assertStageActive();
     const context: PolicyContext = { trustLabel: 'untrusted',
       ...(deps.projectId === undefined ? {} : { productId: deps.projectId }) };
     const request: AuthorizeRequest = { actor: deps.actor, action, resource, context };
@@ -1780,6 +1789,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
    * the thing that lets a write through.
    */
   const permitted = (action: string, resource: string): boolean => {
+    assertStageActive();
     const context: PolicyContext = { trustLabel: 'untrusted',
       ...(deps.projectId === undefined ? {} : { productId: deps.projectId }) };
     try {
@@ -1802,12 +1812,12 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
   const knowledgeResource = (): string =>
     deps.projectId === undefined ? 'knowledge:unattributed' : `knowledge:project:${deps.projectId}`;
 
-  const completeModel = (role: 'coder' | 'reviewer', request: PathCompletionRequest): Promise<PathCompletion> => {
+  const completeModel = async (role: 'coder' | 'reviewer', request: PathCompletionRequest): Promise<PathCompletion> => {
     const check = (): void => authorize('model_call', `model:${role}`);
     check();
     const idempotencyKey =
       stageFenceToken === undefined ? undefined : `${stageFenceToken}:${role}:${++modelCallIndex}`;
-    return deps[role].model.complete({
+    const result = await deps[role].model.complete({
       ...request,
       ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
       beforeProviderAttempt: check,
@@ -1815,6 +1825,8 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       // rather than waiting for it to answer. A model port that ignores the field keeps its timeout.
       ...(stageSignal === undefined ? {} : { signal: stageSignal }),
     });
+    assertStageActive();
+    return result;
   };
 
   /** Check every configured host before starting a network-enabled check or acceptance case. */
@@ -1865,6 +1877,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       // A cancellation stops the install's command; the runner removes its container before settling.
       ...(stageSignal === undefined ? {} : { signal: stageSignal }),
     });
+    assertStageActive();
     if (!result.timedOut && result.exitCode === 0) {
       // The package manager's own summary ("added 1 package in 2s"), so the evidence says what landed.
       const summary = result.stdout
@@ -1927,7 +1940,9 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     // verification starts: an earlier pass would then describe a different candidate.
     const beforeChecks = await readWorkspace(deps.workspace);
     const finishChecks = async (evidence: TestEvidence): Promise<TestEvidence> => {
+      assertStageActive();
       const afterChecks = await readWorkspace(deps.workspace);
+      assertStageActive();
       const changed = [...beforeChecks].filter(([path, content]) => afterChecks.get(path) !== content).map(([path]) => path);
       const session = sessions.get(deps.runId);
       if (changed.length === 0) {
@@ -1961,6 +1976,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         // A cancellation stops this check's command; the runner removes its container before settling.
         ...(stageSignal === undefined ? {} : { signal: stageSignal }),
       });
+      assertStageActive();
       if (!result.timedOut && result.exitCode === 0) {
         checks.push({ name: check.name, status: 'passed', detail: result.stdout.trim() || 'ok' });
       } else {
@@ -1982,6 +1998,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       authorizeAcceptance,
       { ...(stageSignal === undefined ? {} : { signal: stageSignal }) },
     );
+    assertStageActive();
     if (acceptanceResults.length === 0) {
       checks.push({ name: 'acceptance', status: 'skipped', detail: 'acceptance adapter returned no cases' });
     }
@@ -2011,6 +2028,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       // A cancellation stops the QA command; the runner removes its container before settling.
       ...(stageSignal === undefined ? {} : { signal: stageSignal }),
     });
+    assertStageActive();
     if (!result.timedOut && result.exitCode === 0) {
       return finishChecks(withQa(evidence, { name: 'qa', status: 'passed', detail: 'every QA test passed' }));
     }
@@ -2055,11 +2073,13 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         // A cancellation stops the QA command; the runner removes its container before settling.
         ...(stageSignal === undefined ? {} : { signal: stageSignal }),
       });
+      assertStageActive();
       if (result.exitCode === 0 || result.timedOut) {
         return;
       }
       output = `${result.stdout}\n${result.stderr}`;
     } catch {
+      assertStageActive();
       return;
     }
     const wrong = wrongQaTests(output);
@@ -2119,6 +2139,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         await triageQaTests(session, qa);
       }
     } catch (error) {
+      assertStageActive();
       if (error instanceof StageOutcome && /policy/.test(error.message)) {
         throw error;
       }
@@ -2129,8 +2150,10 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
   const readCurrent = (): Promise<Map<string, string>> => readWorkspace(deps.workspace);
 
   const assertVerifiedWorkspace = async (session: Session, outcome: 'failed' | 'unresolved'): Promise<Map<string, string>> => {
+    assertStageActive();
     const expected = session.verifiedFiles;
     const current = await readCurrent();
+    assertStageActive();
     if (expected === undefined || current.size !== expected.size ||
         [...expected].some(([path, content]) => current.get(path) !== content)) {
       throw new StageOutcome(outcome, 'workspace changed after verification; prior evidence cannot be reused');
@@ -2642,6 +2665,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
                 },
               );
             } catch (error) {
+              assertStageActive();
               if (!(error instanceof StageOutcome) || error instanceof AgentPolicyRefusal) {
                 throw error;
               }
@@ -2733,6 +2757,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         try {
           drafted = await draft(findings, step);
         } catch (error) {
+          assertStageActive();
           if (!(error instanceof StageOutcome) || error instanceof AgentPolicyRefusal) {
             throw error;
           }
@@ -2823,6 +2848,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         try {
           next = await nextCandidate(attempt, findings, sentBack);
         } catch (error) {
+          assertStageActive();
           if (!(error instanceof BudgetStop)) {
             throw error;
           }
