@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-06 — bound-start PostgreSQL concurrency
+
+- Branch `final-audit`, base `8693277`. Extended the gated bound-start test with separate PostgreSQL connections. One transaction changed the stored intent or set cancellation while holding a row lock; an observer confirmed the bound start was blocked before the transaction committed. In both cases the waiting start refused the request and left the row pending. The test used a newly created random fixture schema and removed only that schema. The worker does not use `startBound` yet.
+- Windows / Node 24.15.0, isolated PostgreSQL 18 at `127.0.0.1:55435/precision_after`: with `BUILDASAAS_BOUND_START_FIXTURE=1`, `node ../../node_modules/vitest/vitest.mjs run src/bound-start.integration.test.ts --maxWorkers=1 --minWorkers=1` in `apps/worker`: PASS exit 0, 2 tests, 0.846s Vitest duration. Worker typecheck and targeted lint passed. The fixture process was identified by data directory and port, stopped, and its data retained. No Redis, Docker or real model was used.
+- The test does not establish exclusive ownership, identical-delivery safety, lost-response recovery, end-to-end cancellation, or an old-worker migration fence. Legacy and canceled-row handling, retention and rollout remain undecided; FA-100 remains OPEN. Next: resolve those choices, integrate the boundary before any worker status changes, and test against isolated Redis and the real worker. Readiness NOT READY.
+
 ## 2026-11-06 — strict run-start primitive, not wired
 
 - Branch `final-audit`, base `5483945`. Added `PostgresRunStore.startBound`, a single guarded update comparing the retained JSONB request and queue while refusing canceled, terminal, missing, mismatched and unverifiable rows. It retains the request through a matching retry. A false result is deliberately ambiguous and does not change the row. This is a preparatory primitive only: the worker still calls the old `start`, so FA-100 is NOT FIXED. It is not a worker lease; identical concurrent deliveries may both start. Legacy handling, canceled-run outcome, retention/cleanup and rollout must be decided before wiring it.

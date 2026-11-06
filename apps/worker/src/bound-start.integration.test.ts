@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { createPool, PostgresRunStore } from '@buildasaas/memory';
 import { describe, expect, it } from 'vitest';
 
@@ -49,6 +50,78 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
     } finally {
       client.release();
       await pool.end();
+    }
+  }, 20_000);
+
+  it('rechecks changed intent and cancellation after waiting for a row lock', async () => {
+    const target = new URL(url);
+    if (target.hostname !== '127.0.0.1' || target.port !== '55435' || target.pathname !== '/precision_after') {
+      throw new Error('bound-start test requires the dedicated loopback PostgreSQL fixture');
+    }
+    const schema = `audit_bound_${randomUUID().replaceAll('-', '')}`;
+    const pool = createPool(url);
+    const admin = await pool.connect();
+    const held = await pool.connect();
+    const worker = await pool.connect();
+    let transactionOpen = false;
+    let schemaCreated = false;
+    let pending: Promise<boolean> | undefined;
+    try {
+      await admin.query(`CREATE SCHEMA ${schema}`);
+      schemaCreated = true;
+      await admin.query(`CREATE TABLE ${schema}.run (
+        id text PRIMARY KEY, status text, dispatch_request jsonb, dispatch_queue text,
+        dispatch_attempted_at timestamptz, attempt integer, started_at timestamptz,
+        cancel_requested_at timestamptz
+      )`);
+      await held.query(`SET search_path TO ${schema}`);
+      await worker.query(`SET search_path TO ${schema}`);
+      await worker.query("SET statement_timeout = '5s'");
+      const pid = await worker.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+      const workerPid = pid.rows[0]?.pid;
+      expect(workerPid).toBeDefined();
+      const store = new PostgresRunStore(worker as unknown as ConstructorParameters<typeof PostgresRunStore>[0]);
+      for (const change of ['intent', 'cancel'] as const) {
+        const request = { runId: change, actor: 'operator', kind: 'build' };
+        await admin.query(`INSERT INTO ${schema}.run (id, status, dispatch_request, dispatch_queue)
+          VALUES ($1, 'pending', $2::jsonb, 'queue-a')`, [change, JSON.stringify(request)]);
+        await held.query('BEGIN');
+        transactionOpen = true;
+        if (change === 'intent') {
+          await held.query('UPDATE run SET dispatch_request = $2::jsonb WHERE id = $1',
+            [change, JSON.stringify({ ...request, actor: 'altered' })]);
+        } else {
+          await held.query('UPDATE run SET cancel_requested_at = now() WHERE id = $1', [change]);
+        }
+        pending = store.startBound(change, 'queue-a', request);
+        void pending.catch(() => {});
+        let blocked = false;
+        for (let i = 0; i < 100 && !blocked; i += 1) {
+          const lock = await admin.query<{ blocked: boolean }>(
+            'SELECT cardinality(pg_blocking_pids($1::integer)) > 0 AS blocked', [workerPid]);
+          blocked = lock.rows[0]?.blocked === true;
+          if (!blocked) await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        expect(blocked).toBe(true);
+        await held.query('COMMIT');
+        transactionOpen = false;
+        expect(await pending).toBe(false);
+        pending = undefined;
+        const row = await admin.query<{ status: string }>(`SELECT status FROM ${schema}.run WHERE id = $1`, [change]);
+        expect(row.rows[0]?.status).toBe('pending');
+      }
+    } finally {
+      if (transactionOpen) await held.query('ROLLBACK');
+      if (pending !== undefined) await pending.catch(() => false);
+      try {
+        // Drop only a unique schema whose creation by this test actually succeeded.
+        if (schemaCreated) await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+      } finally {
+        worker.release();
+        held.release();
+        admin.release();
+        await pool.end();
+      }
     }
   }, 20_000);
 });
