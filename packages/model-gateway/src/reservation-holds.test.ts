@@ -150,6 +150,48 @@ function gatewayWith(
 }
 
 describe('durable hold: written before the provider, settled once for a known outcome', () => {
+  it.each(['completion', 'stream'] as const)('does not invoke the provider if aborted while opening a %s hold', async (mode) => {
+    const { store, log } = fakeStore();
+    const controller = new AbortController();
+    const open = store.open.bind(store);
+    store.open = async (input) => {
+      const hold = await open(input);
+      controller.abort();
+      return hold;
+    };
+    const adapter = recordingAdapter(log.events, () => Promise.resolve(OK_RESPONSE), {
+      stream: async function* () { await Promise.resolve(); yield { type: 'text', text: 'unexpected' }; },
+    });
+    const budget = new TokenBudget(100);
+    const caps = new ProviderCostCaps({ [ROUTE]: 1 });
+    const gateway = gatewayWith(adapter, { reservations: store, budget, caps });
+    const request = { tier: 'M' as const, prompt: 'test', maxTokens: 16, signal: controller.signal };
+    if (mode === 'completion') {
+      await expect(gateway.complete(request)).rejects.toThrow();
+    } else {
+      await expect(async () => { for await (const _chunk of gateway.stream(request)) { /* consume */ } }).rejects.toThrow();
+    }
+    expect(log.events).toEqual(['open', 'release']);
+    expect(log.released).toEqual(['hold-1']);
+    expect(budget.reservedTokens).toBe(0);
+    expect(() => caps.reserve(ROUTE, 1)).not.toThrow();
+  });
+  it.each(['completion', 'stream'] as const)('stops before reservations if the %s guard aborts', async (mode) => {
+    const { store, log } = fakeStore();
+    const controller = new AbortController();
+    const adapter = recordingAdapter(log.events, () => Promise.resolve(OK_RESPONSE), {
+      stream: async function* () { await Promise.resolve(); yield { type: 'text', text: 'unexpected' }; },
+    });
+    const gateway = gatewayWith(adapter, { reservations: store });
+    const request = { tier: 'M' as const, prompt: 'test', maxTokens: 16, signal: controller.signal,
+      beforeProviderAttempt: () => { controller.abort(); return Promise.resolve(); } };
+    if (mode === 'completion') {
+      await expect(gateway.complete(request)).rejects.toThrow();
+    } else {
+      await expect(async () => { for await (const _chunk of gateway.stream(request)) { /* consume */ } }).rejects.toThrow();
+    }
+    expect(log.events).toEqual([]);
+  });
   it('stops a stream when the shared token budget refuses, without trying a fallback', async () => {
     const primary: string[] = [];
     const fallback: string[] = [];

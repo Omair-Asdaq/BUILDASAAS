@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-06 — model cancellation before provider invocation
+
+- Base `9385466`, branch `final-audit`. FA-133: the completion and streaming paths now recheck abort after their asynchronous provider guard and after the durable hold opens. If aborted before invocation, the local reservations and durable hold are released through the existing cleanup path. This does not provide shared spend control or terminate a provider call already started.
+- Windows / Node 24.15.0. In `packages/model-gateway`, `node ../../node_modules/vitest/vitest.mjs run src/reservation-holds.test.ts src/stream.test.ts --maxWorkers=1 --minWorkers=1`: PASS exit 0, 46 tests, final duration 1.37s; fake providers and fake reservation store only. Gateway typecheck and targeted lint PASS exit 0. An earlier lint run failed two test generator `require-await` checks; corrected before final checks. No real model, provider account, PostgreSQL, Redis or charge was used.
+- FA-054, FA-097, FA-100, FA-131 and FA-132 remain open; readiness NOT READY. Next: implement a defined shared-spend policy and atomic durable reservation, obtain isolated queue services, and establish safe ownership/recovery.
+
 ## 2026-11-06 — manual recovery of strict cancellation fixture
 
 - Base `219787c`, branch `final-audit`. Extended the isolated fixture to pass the reproduced canceled-running state through the real `PostgresRunStore.resolveStalled` transaction with an operator attestation. It recorded `unresolved`, one recovery event and one unfinished claim, which remained untouched. The API delegates to this store method; the HTTP route and actual worker termination were not exercised in this scenario. Updated the runbook with the manual recovery boundary and explicit evidence requirement; automatic recovery and ownership remain open.

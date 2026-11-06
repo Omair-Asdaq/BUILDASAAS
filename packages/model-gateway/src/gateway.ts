@@ -439,6 +439,7 @@ export class DefaultModelGateway implements ModelGateway {
       assertNotAborted(request);
       // Run outside provider-error handling: a refusal must abort the whole request, not retry or fall back.
       await request.beforeProviderAttempt?.(target);
+      assertNotAborted(request);
       const started = this.now();
       // Reserved per attempt, so a retry cannot run beside an abandoned reservation. A hard token
       // ceiling throws `BudgetExceededError` here, which aborts the whole call rather than falling
@@ -464,6 +465,9 @@ export class DefaultModelGateway implements ModelGateway {
           holdFailure = true;
           throw error;
         }
+        // A cancellation may have arrived while the durable hold was being written. The provider
+        // has not been called yet, so the catch path can safely release the hold and local budgets.
+        assertNotAborted(request);
         providerInvoked = true;
         response = await adapter.complete(this.toProviderRequest(effective, target));
         latencyMs = this.now() - started;
@@ -516,9 +520,7 @@ export class DefaultModelGateway implements ModelGateway {
           if (reservation !== undefined) {
             this.providerCaps?.release(route, reservation);
           }
-          // Defensive: the hold is opened immediately before `providerInvoked` is set, so nothing
-          // between the two can fail today. It is kept so "a hold never outlives an attempt that could
-          // not run" holds by construction rather than by the current ordering.
+          // No provider call was made; return the durable hold as well as the local reservations.
           await this.releaseHold(holdId);
         } else {
           // No usage is not proof of no spend: the provider may have processed a request whose
@@ -769,6 +771,7 @@ export class DefaultModelGateway implements ModelGateway {
         assertNotAborted(request);
         // Keep refusal outside the retry/fallback catch and before any reservation or provider effect.
         await request.beforeProviderAttempt?.(target);
+        assertNotAborted(request);
         const effective = this.withDefaultMaxTokens(request);
         const started = this.now();
         // This budget is shared across routes: a refusal must stop, not fall through to another model.
@@ -893,6 +896,7 @@ export class DefaultModelGateway implements ModelGateway {
     try {
       reservation = this.reserveProviderCost(effective, target);
       holdId = await this.openHold(effective, target, estimate, reservation);
+      assertNotAborted(request);
       providerInvoked = true;
       for await (const event of adapter.stream(this.toProviderRequest(effective, target))) {
         if (event.type === 'text') {
