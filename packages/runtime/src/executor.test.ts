@@ -178,6 +178,18 @@ describe('run executor', () => {
     expect(runs.runs.get(request.runId)?.status).toBe('running');
   });
 
+  it('preserves the start error when the pre-start cancellation boundary refuses', async () => {
+    const runs = new InMemoryRunStore();
+    vi.spyOn(runs, 'start').mockRejectedValue(new Error('start unavailable'));
+    const atomicFinish = vi.fn().mockRejectedValue(new Error('not a pending cancellation'));
+    const exec = new RunExecutor({ tracer: new Tracer(), runs, eventLog: new InMemoryEventSink(),
+      policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }), effects: new InMemoryEffectLedger(),
+      handlers: { scaffold: handler('must not run') }, resolveProvenance: NO_PROVENANCE, atomicFinish });
+    await expect(exec.execute(request)).rejects.toThrow('start unavailable');
+    expect(atomicFinish).toHaveBeenCalledOnce();
+    expect(atomicFinish).toHaveBeenCalledWith(request, 'canceled', expect.any(String), undefined, true);
+  });
+
   it('passes previously successful stage keys to the next handler', async () => {
     let prior: readonly string[] | undefined;
     const { executor: exec } = executor({ policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }),

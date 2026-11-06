@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-07 — recover cancellation racing the default start
+
+- Base `ba6e21c`, branch `final-audit`. After a default start error, the executor tries its atomic pre-start cancellation boundary; that boundary accepts only a pending row with cancellation recorded. When it refuses or fails, the original start error is preserved. An isolated fake-handler processor fixture injected cancellation between the read and start on the final delivery: the row became canceled, one event was recorded, and no stage started. This does not authenticate legacy deliveries, fence active workers, or prove real queue and lost-response behavior.
+- Windows / Node 24.15.0: uncached worker/dependency build PASS exit 0, 15 tasks, 49.776s; runtime executor/idempotency PASS exit 0, 88 tests, 5.32s; worker typecheck and targeted lint PASS exit 0. With `BUILDASAAS_BOUND_START_FIXTURE=1` on isolated PostgreSQL 18 `127.0.0.1:55435/precision_after`, worker `bound-start.integration.test.ts` PASS exit 0, 2 tests, 8.95s. Identified fixture stopped and data retained. No Redis, live model or production service was used.
+- FA-054, FA-097, FA-100, FA-131, FA-132, FA-134 and FA-135 remain open; readiness NOT READY. Next: real queue validation, shared spending and ownership-aware recovery.
+
 ## 2026-11-07 — guard default start against cancellation
 
 - Base `5f5dad2`, branch `final-audit`. FA-135: `PostgresRunStore.start` now refuses a row with cancellation already recorded. An isolated two-session fixture observed start waiting behind a cancellation transaction, then refusing it and leaving the run pending. A last delivery may leave that pending run for operator recovery; this does not stop work that already started or authenticate the delivery.

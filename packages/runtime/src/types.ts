@@ -323,7 +323,7 @@ export interface RunExecutorDeps {
   boundStart?: (request: RunRequest, attempt?: number) => Promise<'started' | 'canceled' | 'refused'>;
   /** Optional matching terminal boundary; it must atomically persist the verdict and its terminal event. */
   boundFinish?: (request: RunRequest, status: RunVerdict, reason?: string, attempt?: number) => Promise<void>;
-  /** Optional atomic legacy terminal boundary; it does not authenticate the delivery. */
+  /** Atomic legacy terminal boundary; preStart must only close a pending row with cancellation recorded. */
   atomicFinish?: (request: RunRequest, status: RunVerdict, reason?: string, attempt?: number, preStart?: boolean) => Promise<void>;
   /**
    * When present, the alert rules get a reader (R39/R40): rules are evaluated at the end of the run

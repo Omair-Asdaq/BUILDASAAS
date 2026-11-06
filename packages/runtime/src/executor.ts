@@ -215,8 +215,22 @@ export class RunExecutor {
         return { runId: request.runId, status: 'canceled', stages: [], traceId: trace.traceId };
       }
 
-      // Record state before announcing the run.
-      await this.deps.runs.start(request.runId, options.attempt);
+      // A cancellation can commit after the first read but before start. The atomic pre-start
+      // boundary accepts only a still-pending canceled row, so it is safe to try after refusal.
+      try {
+        await this.deps.runs.start(request.runId, options.attempt);
+      } catch (startError) {
+        if (this.deps.atomicFinish !== undefined) {
+          const reason = 'cancellation was requested before this run started; no stage was attempted and no claim was taken';
+          try {
+            await this.deps.atomicFinish(request, 'canceled', reason, undefined, true);
+            return { runId: request.runId, status: 'canceled', stages: [], traceId: trace.traceId };
+          } catch {
+            // Missing, running, terminal, uncanceled or unreachable: preserve the original error.
+          }
+        }
+        throw startError;
+      }
     }
     attemptState.started = true;
 

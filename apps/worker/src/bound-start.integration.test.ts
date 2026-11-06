@@ -177,6 +177,29 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
       const preStartEvents = await client.query<{ payload: { status: string; stages: unknown[] } }>(
         "SELECT payload FROM event_log WHERE type = 'run.canceled' AND payload->>'runId' = $1", [atomicCancel.runId]);
       expect(preStartEvents.rows).toMatchObject([{ payload: { status: 'canceled', stages: [] } }]);
+      const lateCancel = { ...atomicJob, runId: 'legacy-cancel-during-start' };
+      await store.requestNew({ runId: lateCancel.runId, kind: lateCancel.kind, actor: lateCancel.actor });
+      const lateSink = new InMemoryEventSink();
+      const lateExec = new RunExecutor({ tracer: new Tracer(), eventLog: lateSink,
+        runs: { cancelRequested: (id) => store.cancelRequested(id), finish: (id, status, reason) => store.finish(id, status, reason),
+          start: async (id, attempt) => {
+            await client.query('UPDATE run SET cancel_requested_at = now() WHERE id = $1', [id]);
+            await store.start(id, attempt);
+          } },
+        policy: { authorize: () => ({ result: 'allow', reason: 'fixture', at: 'now' }) },
+        effects: new InMemoryEffectLedger(), resolveProvenance: NO_PROVENANCE,
+        handlers: { work: { run: () => Promise.reject(new Error('must not run')) } },
+        atomicFinish: (request, status, reason, attempt, preStart) => store.finishWithEvent({
+          runId: request.runId, status, ...(reason === undefined ? {} : { reason }),
+          ...(attempt === undefined ? {} : { attempt }), ...(preStart === undefined ? {} : { preStart }) }) });
+      await buildProcessor(lateExec)({ runId: lateCancel.runId, request: lateCancel }, undefined, 0, 1);
+      const lateState = await client.query<{ status: string; started_at: Date | null }>(
+        'SELECT status, started_at FROM run WHERE id = $1', [lateCancel.runId]);
+      expect(lateState.rows).toEqual([{ status: 'canceled', started_at: null }]);
+      expect(lateSink.types()).toEqual([]);
+      const lateEvents = await client.query<{ count: number }>(
+        "SELECT count(*)::int AS count FROM event_log WHERE type = 'run.canceled' AND payload->>'runId' = $1", [lateCancel.runId]);
+      expect(lateEvents.rows[0]?.count).toBe(1);
       const alreadyRunning = { ...atomicJob, runId: 'legacy-canceled-running' };
       await store.requestNew({ runId: alreadyRunning.runId, kind: alreadyRunning.kind, actor: alreadyRunning.actor });
       await store.start(alreadyRunning.runId);
