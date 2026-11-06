@@ -1,5 +1,10 @@
 # Audit progress
 
+## 2026-11-07 — API and orchestrator migration refusal
+
+- Base `565d90e`, branch `final-audit`. With `BUILDASAAS_MIGRATION_BOUNDARY_FIXTURE=1` against isolated PostgreSQL 18 at `127.0.0.1:55435/precision_after`, ran `node ../../node_modules/vitest/vitest.mjs run src/migration-preflight.integration.test.ts --maxWorkers=1 --minWorkers=1` separately in `apps/api` and `apps/orchestrator`: API PASS exit 0, 1 test, 6.71s; orchestrator PASS exit 0, 1 test, 5.23s. Both actual bootstrap functions refused unguarded existing effect tables before Redis/model use and created no migration table. Each test removed its own uniquely generated schema. API/orchestrator typechecks and targeted lint PASS exit 0. Identified PostgreSQL fixture stopped and retained.
+- These tests establish only refusal, not successful service startup, full fresh migrations, Redis operation or actual mixed-version behavior. The drain attestation remains operator-supplied, not a fence; FA-097 stays OPEN. FA-054, FA-100, FA-131, FA-132, FA-134 and FA-135 remain open; readiness NOT READY. Next: isolated full migrations and real queue/bootstrap, shared spending and worker ownership.
+
 ## 2026-11-07 — worker bootstrap migration refusal
 
 - Base `3ad6128`, branch `final-audit`. Extended the isolated migration boundary test to call the actual `bootstrapWorker` with a uniquely created schema holding an unguarded effect table and no attestation. Bootstrap refused at the migration preflight before reaching an intentionally unavailable loopback Redis endpoint, and did not create migration history. The test removed only its own uniquely named schema. It does not prove successful bootstrap, API/orchestrator preflight behavior, full migration, actual Redis or mixed-version rollout.

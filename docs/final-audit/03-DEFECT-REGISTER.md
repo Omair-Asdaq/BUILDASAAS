@@ -1075,6 +1075,8 @@ The API still has a single configured bearer principal per instance, not per-use
 
 **Worker bootstrap follow-up at `3ad6128`:** an actual `bootstrapWorker` call against a uniquely created isolated PostgreSQL schema containing an unguarded `stage_effect` table refused with the preflight error before attempting its intentionally unavailable Redis endpoint. It did not create `schema_migrations`; the fixture's own schema was removed. This does not test successful startup, API/orchestrator bootstraps, the full migration chain, actual Redis or a live old worker. FA-097 remains OPEN.
 
+**API and orchestrator follow-up at `565d90e`:** isolated PostgreSQL tests invoked the actual API and orchestrator bootstraps against separately created unguarded effect tables without attestation. Both refused with the preflight error and did not create `schema_migrations`; each removed only its own generated schema. No Redis or model call occurred. Successful startup, full migrations and mixed-version rollout remain untested; FA-097 remains OPEN.
+
 
 ## FA-098 - HIGH: a stalled kill-switch read leaves a permissive snapshot active
 
