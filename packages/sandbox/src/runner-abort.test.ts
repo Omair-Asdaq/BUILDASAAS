@@ -63,6 +63,24 @@ describe('aborting a sandbox run', () => {
     expect(spawnMock).not.toHaveBeenCalled();
   });
 
+  it('waits for container removal when the killed client reports an error', async () => {
+    const child = fakeProcess();
+    const removal = fakeProcess();
+    spawnMock.mockReturnValueOnce(child).mockReturnValueOnce(removal);
+    const caller = new AbortController();
+    const run = new DockerSandboxRunner().run({ image: 'alpine:3', command: ['sleep', '30'], signal: caller.signal });
+    let settled = false;
+    void run.then(() => { settled = true; }, () => { settled = true; });
+    caller.abort();
+    child.emit('error', new Error('kill failed'));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    removal.stderr.write('daemon unavailable');
+    removal.emit('close', 1);
+    await expect(run).rejects.toThrow('Docker cleanup failed');
+  });
+
   it('leaves a finished run untouched when the signal aborts afterwards', async () => {
     const child = fakeProcess();
     spawnMock.mockReturnValueOnce(child);

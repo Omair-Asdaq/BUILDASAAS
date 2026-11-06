@@ -1312,3 +1312,10 @@ The API still has a single configured bearer principal per instance, not per-use
 - Fix: reject thresholds that are non-finite, non-positive or greater than one; one remains allowed. Regression tests cover these invalid values and the boundary. This intentionally refuses configurations that previously requested zero or negative similarity thresholds.
 - Verification: uncached model-gateway build, typecheck and suite passed (207 tests); targeted lint passed. See PROGRESS. No paid call or real service was used.
 - Limitations: an allowed positive threshold may still be too low for a particular workload, and custom semantic caches remain responsible for their own validation. This does not resolve queue identity, shared budgets or acceptance integrity. Commit: see commit containing this entry.
+
+## FA-128 - HIGH: sandbox client error could settle before container cleanup
+
+- Status: mitigated for the observed event ordering; base `a473853`. In `packages/sandbox/src/runner.ts`, a client `error` event rejected the run immediately, even if an abort or timeout had already started `docker rm -f`. A caller could receive an error before removal finished and a subsequent cleanup failure could be hidden. This is source-confirmed; no real Docker failure or pre-fix regression was run.
+- Fix: when cleanup is already in progress, defer the client error until cleanup settles; report a cleanup failure if removal fails. A fake-process regression aborts a run, emits a client error, verifies the promise remains pending and then simulates failed removal.
+- Verification: uncached sandbox build, typecheck and tests passed (47 passed, 5 Docker cases skipped); targeted lint passed. No real container or Docker daemon was used. See PROGRESS.
+- Limitations: this does not prove the container stopped when the daemon cannot remove it. The Docker creation/removal race, external processes and uncooperative cleanup remain unresolved (FA-009 and FA-118). A client error occurring before cleanup is started still rejects directly. Commit: see commit containing this entry.

@@ -125,7 +125,10 @@ export class DockerSandboxRunner implements SandboxRunner {
       });
       child.on('error', (error) => {
         release();
-        reject(error);
+        // A kill error may arrive after timeout/abort has already started container removal. Do not
+        // report the client error before that cleanup settles or hide a failure to remove the container.
+        if (cleanup === undefined) reject(error);
+        else cleanup.then(() => reject(error), reject);
       });
       child.on('close', (code) => {
         release();

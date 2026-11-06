@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-06 — sandbox cleanup error ordering
+
+- Branch `final-audit`, base `a473853`. FA-128: a Docker client `error` event after abort/timeout could reject before already-started container removal finished, concealing its failure. The runner now waits for that cleanup and propagates cleanup failure. A fake-process test checks the delayed settlement and failure path. No pre-fix or real-Docker reproduction was run.
+- `corepack pnpm exec turbo run build typecheck test --filter=@buildasaas/sandbox --concurrency=2 --force`: PASS exit 0, 3.223s, 3 tasks / zero cached; 47 passed / 5 skipped. Windows / Node 24.15.0, Docker integration gate unset. Targeted ESLint on `runner.ts` and `runner-abort.test.ts`: PASS exit 0. No actual container was launched.
+- A failed or timed-out cleanup still leaves container state unknown, and creation/removal race handling is not proven. FA-100 queue identity, FA-054 shared budgets, FA-097 migration coordination and live end-to-end execution remain open. Readiness remains NOT READY. Next: resolve the pending legacy-run decision, establish authorized isolated services, and test the real queue/task path.
+
 ## 2026-11-06 — queue-identity implementation boundary
 
 - Branch `final-audit`, base `b65aaff`. Rechecked `PostgresRunStore`, the worker processor and executor start/cancellation ordering against FA-100. Recorded a concrete proposed atomic binding boundary, rollout constraints, legacy alternatives and service-backed test requirements in DECISIONS. This is a proposal, not an implemented fix or a decision on unverifiable historical rows.
