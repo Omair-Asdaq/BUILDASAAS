@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-06 — cancellation guard in default finish
+
+- Base `b1fee55`, branch `final-audit`. The default PostgreSQL `finish` now refuses `succeeded` if cancellation was already committed, matching the experimental strict guard. A fixture injected cancellation before the final-attempt fake processor's finish and observed `unresolved`; two PostgreSQL sessions verified the success update waits behind cancellation and refuses after its commit. This does not make legacy state and event writes atomic, establish worker ownership, or prove real queue recovery.
+- Windows / Node 24.15.0: uncached worker dependency build PASS exit 0, 15 tasks, 27.399s; memory `run-store.test.ts` PASS exit 0, 15 tests; worker typecheck and targeted lint PASS exit 0. With `BUILDASAAS_BOUND_START_FIXTURE=1` and isolated PostgreSQL at `127.0.0.1:55435/precision_after`, `node ../../node_modules/vitest/vitest.mjs run src/bound-start.integration.test.ts --maxWorkers=1 --minWorkers=1` in `apps/worker` PASS exit 0, 2 tests, final duration 1.98s. The fixture used fake handlers and direct cancellation SQL, not the real API or Redis. The identified PostgreSQL fixture was stopped and its data retained.
+- FA-132 remains PARTIALLY MITIGATED; FA-054, FA-097, FA-100 and FA-131 remain open. Next: shared spending enforcement, ownership-aware retry recovery and isolated real queue validation. Readiness NOT READY.
+
 ## 2026-11-06 — model gateway package regression checkpoint
 
 - Base `f8294ab`, branch `final-audit`. On Windows / Node 24.15.0, with `LIVE_MODEL=0`, ran `node ../../node_modules/vitest/vitest.mjs run --maxWorkers=1 --minWorkers=1` in `packages/model-gateway`: PASS exit 0, 10 files and 211 tests, Vitest duration 7.86s. The package configuration excluded `live.test.ts`; it was NOT RUN, not a live pass. This suite uses fakes and local test infrastructure; no model call or billing occurred.

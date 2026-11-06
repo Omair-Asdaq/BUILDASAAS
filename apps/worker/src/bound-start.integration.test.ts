@@ -117,6 +117,34 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
         "SELECT payload FROM event_log WHERE type = 'run.finished' AND payload->>'runId' = $1", [racedRequest.runId]);
       expect(racedEvents.rows).toMatchObject([{ payload: { status: 'unresolved' } }]);
 
+      // The default legacy finish must also reject success after cancellation is recorded.
+      await store.requestNew({ runId: 'legacy-cancel-race', kind: 'build', actor: 'operator' });
+      await store.start('legacy-cancel-race');
+      await client.query("UPDATE run SET cancel_requested_at = now() WHERE id = 'legacy-cancel-race'");
+      await expect(store.finish('legacy-cancel-race', 'succeeded')).rejects.toThrow(/cannot finish/);
+      const legacyRaceState = await client.query<{ status: string }>(
+        "SELECT status FROM run WHERE id = 'legacy-cancel-race'");
+      expect(legacyRaceState.rows[0]?.status).toBe('running');
+      await store.finish('legacy-cancel-race', 'unresolved', 'cancellation raced completion');
+      const legacyJob: RunRequest = { runId: 'legacy-processor-race', actor: 'operator', kind: 'build',
+        stages: [{ key: 'work', action: 'read', resource: 'fixture' }] };
+      await store.requestNew({ runId: legacyJob.runId, kind: legacyJob.kind, actor: legacyJob.actor });
+      const legacyExec = new RunExecutor({ tracer: new Tracer(), eventLog: new InMemoryEventSink(),
+        runs: { start: (id, attempt) => store.start(id, attempt),
+          cancelRequested: (id) => store.cancelRequested(id),
+          finish: async (id, status, reason) => {
+            if (status === 'succeeded') {
+              await client.query('UPDATE run SET cancel_requested_at = now() WHERE id = $1', [id]);
+            }
+            await store.finish(id, status, reason);
+          } },
+        policy: { authorize: () => ({ result: 'allow', reason: 'fixture', at: 'now' }) },
+        effects: new InMemoryEffectLedger(), resolveProvenance: NO_PROVENANCE,
+        handlers: { work: { run: () => Promise.resolve({ detail: 'done' }) } } });
+      await expect(buildProcessor(legacyExec)({ runId: legacyJob.runId, request: legacyJob })).rejects.toThrow(/cannot finish/);
+      const legacyResult = await client.query<{ status: string }>('SELECT status FROM run WHERE id = $1', [legacyJob.runId]);
+      expect(legacyResult.rows[0]?.status).toBe('unresolved');
+
       const queued: RunRequest = { runId: 'processor', actor: 'operator', kind: 'build',
         stages: [{ key: 'work', action: 'read', resource: 'fixture' }] };
       await store.requestNew({ runId: queued.runId, kind: queued.kind, actor: queued.actor,
@@ -332,6 +360,28 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
       const finishRaceEvents = await admin.query<{ count: number }>(
         `SELECT count(*)::int AS count FROM ${schema}.event_log WHERE payload->>'runId' = $1`, [finishRace.runId]);
       expect(finishRaceEvents.rows[0]?.count).toBe(0);
+
+      await admin.query(`INSERT INTO ${schema}.run (id, actor, status) VALUES ('legacy-finish-lock', 'operator', 'running')`);
+      await held.query('BEGIN');
+      transactionOpen = true;
+      await held.query("UPDATE run SET cancel_requested_at = now() WHERE id = 'legacy-finish-lock'");
+      const legacyPending = store.finish('legacy-finish-lock', 'succeeded').then(() => null, (error: unknown) => error);
+      let legacyBlocked = false;
+      for (let i = 0; i < 100 && !legacyBlocked; i += 1) {
+        const lock = await admin.query<{ blocked: boolean }>(
+          'SELECT cardinality(pg_blocking_pids($1::integer)) > 0 AS blocked', [workerPid]);
+        legacyBlocked = lock.rows[0]?.blocked === true;
+        if (!legacyBlocked) await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      expect(legacyBlocked).toBe(true);
+      await held.query('COMMIT');
+      transactionOpen = false;
+      const legacyError = await legacyPending;
+      expect(legacyError).toBeInstanceOf(Error);
+      expect((legacyError as Error).message).toMatch(/cannot finish/);
+      const legacyState = await admin.query<{ status: string }>(
+        `SELECT status FROM ${schema}.run WHERE id = 'legacy-finish-lock'`);
+      expect(legacyState.rows[0]?.status).toBe('running');
 
       const request: RunRequest = { runId: 'duplicate', actor: 'operator', kind: 'build',
         stages: [{ key: 'work', action: 'read', resource: 'fixture' }] };

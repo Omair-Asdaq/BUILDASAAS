@@ -359,11 +359,12 @@ export class PostgresRunStore {
   async finish(runId: string, status: TerminalRunStatus, reason?: string): Promise<void> {
     const result = await this.pool.query(
       `UPDATE run SET status = $2, reason = $3, finished_at = now()
-        WHERE id = $1 AND status IN ('pending', 'running')`,
+        WHERE id = $1 AND status IN ('pending', 'running')
+          AND ($2 <> 'succeeded' OR cancel_requested_at IS NULL)`,
       [runId, status, reason ?? null],
     );
     if ((result.rowCount ?? 0) === 0) {
-      throw new Error(`cannot finish run '${runId}': missing or already terminal`);
+      throw new Error(`cannot finish run '${runId}': missing, already terminal or cancellation pending`);
     }
   }
 
