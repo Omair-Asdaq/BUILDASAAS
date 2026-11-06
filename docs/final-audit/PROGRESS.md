@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-07 — orchestrator unknown model pricing
+
+- Base `0cfab98`, branch `final-audit`. FA-138: the orchestrator gateway no longer supplies implicit zero rates when model pricing is absent. A fake provider's first uncached response now reports unknown cost; an explicit configured rate is still used and a cache hit remains zero. This does not enforce a shared budget or establish provider billing.
+- Windows / Node 24.15.0: in `apps/orchestrator`, `node ../../node_modules/vitest/vitest.mjs run src/gateway.test.ts src/workers.test.ts --maxWorkers=1 --minWorkers=1` PASS exit 0, 14 tests, 13.35s. Orchestrator typecheck and targeted lint PASS. `corepack pnpm exec turbo run build --filter=@buildasaas/api --concurrency=2 --force` PASS exit 0, 17 tasks, 54.097s. Fake transports only; no model call, Redis or production service. The prior full offline checkpoint predates this change.
+- FA-054, FA-097, FA-100, FA-131, FA-132, FA-134 and FA-135 remain open; readiness NOT READY. Docker authorization and shared-budget scope remain pending. Next: isolated full migrations and real queue, shared spending and worker ownership.
+
 ## 2026-11-07 — API and orchestrator migration refusal
 
 - Base `565d90e`, branch `final-audit`. With `BUILDASAAS_MIGRATION_BOUNDARY_FIXTURE=1` against isolated PostgreSQL 18 at `127.0.0.1:55435/precision_after`, ran `node ../../node_modules/vitest/vitest.mjs run src/migration-preflight.integration.test.ts --maxWorkers=1 --minWorkers=1` separately in `apps/api` and `apps/orchestrator`: API PASS exit 0, 1 test, 6.71s; orchestrator PASS exit 0, 1 test, 5.23s. Both actual bootstrap functions refused unguarded existing effect tables before Redis/model use and created no migration table. Each test removed its own uniquely generated schema. API/orchestrator typechecks and targeted lint PASS exit 0. Identified PostgreSQL fixture stopped and retained.

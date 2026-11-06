@@ -65,10 +65,19 @@ describe('buildGateway', () => {
     const second = await gateway.complete(request);
 
     expect(first.cacheKind).toBe('none');
+    expect(first.costUsd).toBeNull();
     expect(second.cacheKind).toBe('exact');
     expect(second.costUsd).toBe(0);
     expect(calls).toBe(1);
     expect(gateway.cacheStats()).toMatchObject({ hits: 1, misses: 1, rate: 0.5 });
+  });
+
+  it('uses explicitly configured prices rather than treating every call as unpriced', async () => {
+    const transport: Transport = () => Promise.resolve(
+      jsonResponse({ choices: [{ message: { content: 'hi' } }], usage: { prompt_tokens: 2, completion_tokens: 3 } }),
+    );
+    const gateway = buildGateway(config, { transport, pricePerMillion: { input: 1, output: 2 } });
+    expect((await gateway.complete({ tier: 'M', prompt: 'priced', maxTokens: 8 })).costUsd).toBeCloseTo(0.000008);
   });
 
   it('refuses a budget with no prices, because pricing at zero would never trip it', () => {

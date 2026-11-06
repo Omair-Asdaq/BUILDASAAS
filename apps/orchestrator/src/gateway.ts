@@ -43,8 +43,7 @@ export interface GatewayOptions {
  * second provider is a configuration change and not a code change.
  */
 export function buildGateway(config: ModelConfig, options: GatewayOptions = {}): ModelGateway {
-  // A budget enforced against prices that default to zero would never trip: cost would always be 0.
-  // Refuse the combination rather than installing a ceiling that cannot stop anything.
+  // A budget without configured prices cannot establish the cost of a call.
   if (options.budget !== undefined && options.pricePerMillion === undefined) {
     throw new Error(
       'buildGateway: pricePerMillion is required when a budget is enforced — pricing at zero would never trip it',
@@ -82,12 +81,14 @@ export function buildGateway(config: ModelConfig, options: GatewayOptions = {}):
       : { unknownUsageSink: options.unknownUsageSink }),
     ...(options.budget === undefined ? {} : { budget: options.budget }),
     ...semantic,
-    pricing: [
+    // An absent price is unknown, not an explicit free-model price. An empty table also avoids
+    // silently adopting a built-in rate that may not match this configured endpoint.
+    pricing: options.pricePerMillion === undefined ? [] : [
       {
         provider: config.provider,
         model: config.model,
-        inputPerMillion: options.pricePerMillion?.input ?? 0,
-        outputPerMillion: options.pricePerMillion?.output ?? 0,
+        inputPerMillion: options.pricePerMillion.input,
+        outputPerMillion: options.pricePerMillion.output,
       },
     ],
   });
