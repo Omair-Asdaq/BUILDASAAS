@@ -2,11 +2,12 @@
 
 ## Updates 2026-11-06
 
-The subsequent uncached full offline test command failed 11 benchmark tests because configuration C
+An uncached full offline test command failed 11 benchmark tests because configuration C
 supplied an empty acceptance adapter that the runtime correctly classified as skipped (FA-125). C now
 reruns its configured visible checks and the four affected fake-provider suites pass. The hidden suite
-remains a separate scorer, and the visible recheck adds latency to C. The full offline suite has not
-been rerun after the correction; no current live comparison is established.
+remains a separate scorer, and the visible recheck adds latency to C. A later full offline rerun at
+`4a4799c` completed all 49 tasks with
+1,887 tests passed and 225 skipped. No current live comparison is established.
 
 At `de73c62`, an uncached repository-wide build and typecheck completed all 54 tasks across 27
 packages, and repository-wide lint passed. This is an offline compilation checkpoint, not a full

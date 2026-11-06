@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-06 — full offline test rerun
+
+- Branch `final-audit`, commit `4a4799c`, Windows / Node 24.15.0 / pnpm 12.6.0; service and live-model gates unset. `corepack pnpm exec turbo run test --concurrency=2 --force`: PASS exit 0, 3m37.287s, 49 tasks successful / zero cached. The 27 package test summaries in their `.turbo/turbo-test.log` files total 1,887 passed and 225 skipped; the logs are generated and may be overwritten by future runs. The benchmark reported 348 passed / 8 skipped, and its self-test took 163.7s. This supersedes the previous offline command failure, not the missing service-backed verification.
+- Redis and PostgreSQL integrations, Docker sandbox/deployment cases, and acceptance-image integration were among the skips. No real model or paid API call was made. The separate `pnpm verify` gate was NOT RUN because its isolated services are unavailable. FA-054 shared spending, FA-097 migration coordination, FA-100 durable queue identity and a genuine live end-to-end task remain open. Readiness remains NOT READY.
+- Next: resolve the pending legacy-row decision for FA-100; establish authorized isolated Redis/Docker without affecting unrelated workloads; then run the bounded, real-model engineering demonstration and applicable failure cases.
+
 ## 2026-11-06 — semantic reasoning-effort identity
 
 - Branch `final-audit`, base `726e6b3`. FA-126: the built-in semantic cache omitted reasoning effort from its namespace even though the exact cache used it. Added comparison of low, high and omitted effort with a direct in-memory regression. No pre-fix or real-model test was performed.
