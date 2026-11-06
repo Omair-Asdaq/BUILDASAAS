@@ -121,10 +121,12 @@ describe('a mesh dispatch aborts in flight', () => {
 
   it('hands the worker the same signal, so its model call stops too, and does not retry it', async () => {
     const providerSignals: (AbortSignal | undefined)[] = [];
+    const providerStarted = promiseSignal();
     const adapter: ProviderAdapter = {
       id: 'local',
       complete: (input: ProviderCompletionRequest) => {
         providerSignals.push(input.signal);
+        providerStarted.resolve();
         return hang();
       },
       embed: () => Promise.reject(new Error('no embeddings in this fixture')),
@@ -137,7 +139,6 @@ describe('a mesh dispatch aborts in flight', () => {
 
     const mesh = new AgentMesh(ORCHESTRATOR, undefined, options());
     mesh.register({ card: orchestratorCard, handle: () => Promise.resolve(null) });
-    const providerStarted = promiseSignal();
     mesh.register({
       card: coder,
       handle: async (_skillId, _payload, _task, dispatchOptions) => {
@@ -148,7 +149,6 @@ describe('a mesh dispatch aborts in flight', () => {
         });
         // Expected to reject once the abort fires; handled here so nothing is left unhandled.
         call.catch(() => undefined);
-        providerStarted.resolve();
         return call;
       },
     });

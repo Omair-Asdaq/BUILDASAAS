@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-07 — offline checkpoint and cancellation test correction
+
+- Base `942ddd2`, branch `final-audit`. With integration/Docker/fixture environment gates cleared and `LIVE_MODEL=0`, `corepack pnpm exec turbo run test --concurrency=1 --force -- --maxWorkers=1 --minWorkers=1` initially FAIL exit 1 after 134.7s, 35 successful/39 tasks: agent-runtime's in-flight cancellation test saw zero provider calls. The test announced provider entry before the provider was actually invoked; the later gateway pre-call abort check exposed that ordering. Moved the test signal into the fake adapter's `complete`, so the assertion still requires an actual fake-provider call and the same abort signal. Focused `mesh-abort.test.ts` PASS exit 0, 7 tests; agent-runtime typecheck and lint PASS.
+- Reran the same uncached offline command with the same gates: agent-runtime PASS 120 tests; memory PASS 101 / SKIP 103; benchmark PASS 348 / SKIP 8 in 268.05s. During slow benchmark execution only about 373 MB physical memory was free. The checkpoint was interrupted with Ctrl-C for resource pressure after the benchmark completed and while later packages were still running: overall INCOMPLETE, exit 1, no full-suite verdict. The preserved logs are `.audit-offline-20261107.log` and `.audit-offline-20261107-rerun.log` (local ignored artifacts). No real model, Redis or Docker run was used. Remaining packages in the interrupted run are NOT RUN, not passes.
+- FA-054, FA-097, FA-100, FA-131, FA-132, FA-134 and FA-135 remain open; readiness NOT READY. Explicit Docker-start authorization and shared-budget scope were requested and remain pending. Next: complete the offline gate when resources permit, isolated real queue/bootstrap testing, and shared spending/ownership work.
+
 ## 2026-11-07 — scope-rejection event regression
 
 - Base `3b9bf28`, branch `final-audit`. Source inspection found that `boot.integration.test.ts` still expected the pre-`8120d34` scope-rejection timeline, omitting the new atomic `run.finished` event. Updated the service-test expectation to include a failed terminal event before `run.scope_mismatch`; this is an intended event added by the earlier atomicity change, not a change to the authorization decision.
