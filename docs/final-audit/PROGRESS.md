@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-06 — bounded sandbox client shutdown
+
+- Branch `final-audit`, base `f55eba9`. FA-130: after a timeout/abort, successful container removal could leave the runner waiting forever for a Docker client that never emits `close` or `error`; a synchronous client-kill exception could also skip removal. The runner now bounds the client-exit wait to 15 seconds, reports unknown container state if it expires, and attempts removal after a throwing kill. No pre-fix or real-Docker reproduction was run.
+- `corepack pnpm exec turbo run build typecheck test --filter=@buildasaas/sandbox --concurrency=2 --force`: PASS exit 0, 3.551s, 3 tasks / zero cached; 51 passed / 5 Docker cases skipped. Windows / Node 24.15.0. Targeted lint on the sandbox runner and timeout tests: PASS exit 0. Regression tests used fake processes, not actual Docker.
+- This does not prove process or container termination, avoid the Docker create/remove race, or bound a stalled event loop. FA-100 durable queue identity, FA-054 shared budgets, FA-097 migration coordination and current live end-to-end execution remain open; readiness NOT READY. Next: resolve the pending legacy-run policy, safely establish isolated services, and exercise the real task path.
+
 ## 2026-11-06 — sandbox cleanup failure propagation
 
 - Branch `final-audit`, base `2e3d937`. Changes in `packages/sandbox/src/runner.ts` and `runner-timeout.test.ts` surface cleanup failure even if the Docker client never closes, including a cleanup-client kill that throws. The reported failure means cleanup is unconfirmed; it does not prove the container stopped. No actual Docker daemon was used.

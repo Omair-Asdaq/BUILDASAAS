@@ -66,6 +66,8 @@ export class DockerSandboxRunner implements SandboxRunner {
       let timedOut = false;
       let aborted = false;
       let cleanup: Promise<void> | undefined;
+      let clientStopTimer: ReturnType<typeof setTimeout> | undefined;
+      let killError: Error | undefined;
 
       /**
        * Ends the command and removes its container. One path for both causes: killing the `docker run`
@@ -83,7 +85,12 @@ export class DockerSandboxRunner implements SandboxRunner {
           aborted = true;
         }
         const wording = cause === 'timeout' ? 'sandbox timed out' : 'sandbox was aborted';
-        child.kill('SIGKILL');
+        try {
+          child.kill('SIGKILL');
+        } catch (error) {
+          // A failed client kill must not prevent the separate container-removal attempt.
+          killError = error instanceof Error ? error : new Error('Docker client could not be stopped');
+        }
         // Wait for Docker to remove the container: killing the CLI does not stop the workload, and
         // returning while `docker rm -f` is still running falsely reports that the stop is over.
         cleanup = new Promise<void>((done, fail) => {
@@ -110,6 +117,10 @@ export class DockerSandboxRunner implements SandboxRunner {
           release();
           reject(error instanceof Error ? error : new Error('Docker cleanup failed'));
         });
+        clientStopTimer = setTimeout(() => {
+          release();
+          reject(new Error(`${wording} and Docker client did not exit; container state is unknown`));
+        }, 15_000);
       };
 
       const timer = setTimeout(() => stop('timeout'), timeoutMs);
@@ -118,6 +129,7 @@ export class DockerSandboxRunner implements SandboxRunner {
       /** Removes both ways into `stop`: a settled run leaves no timer and no listener behind. */
       const release = (): void => {
         clearTimeout(timer);
+        if (clientStopTimer !== undefined) clearTimeout(clientStopTimer);
         signal?.removeEventListener('abort', onAbort);
       };
 
@@ -137,6 +149,10 @@ export class DockerSandboxRunner implements SandboxRunner {
       child.on('close', (code) => {
         release();
         const finish = (): void => {
+          if (killError !== undefined) {
+            reject(killError);
+            return;
+          }
           if (aborted) {
             // Nothing is reported about an interrupted command: its exit code says nothing about what it
             // did before it was stopped, and the caller is the reason it stopped.
