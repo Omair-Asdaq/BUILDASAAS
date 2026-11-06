@@ -19,34 +19,41 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
         id text PRIMARY KEY, kind text, actor text, product_id text, status text,
         dispatch_request jsonb, dispatch_options jsonb, dispatch_queue text, dispatch_fingerprint text,
         dispatch_attempted_at timestamptz, attempt integer, started_at timestamptz,
-        cancel_requested_at timestamptz
+        cancel_requested_at timestamptz, finished_at timestamptz, reason text
       )`);
       const store = new PostgresRunStore(client as unknown as ConstructorParameters<typeof PostgresRunStore>[0]);
       const request = { runId: 'bound', actor: 'operator', kind: 'build', params: { longer: 1, a: 2 } };
       await store.requestNew({ runId: request.runId, kind: request.kind, actor: request.actor,
         dispatchRequest: request, dispatchQueue: 'queue-a' });
-      expect(await store.startBound('bound', 'queue-a', { ...request, actor: 'altered' })).toBe(false);
-      expect(await store.startBound('bound', 'queue-b', request)).toBe(false);
+      expect(await store.startBound('bound', 'queue-a', { ...request, actor: 'altered' })).toBe('refused');
+      expect(await store.startBound('bound', 'queue-b', request)).toBe('refused');
       let row = await client.query<{ status: string }>('SELECT status FROM run WHERE id = $1', ['bound']);
       expect(row.rows[0]?.status).toBe('pending');
       const reordered = { kind: 'build', actor: 'operator', params: { a: 2, longer: 1 }, runId: 'bound' };
-      expect(await store.startBound('bound', 'queue-a', reordered, 1)).toBe(true);
-      expect(await store.startBound('bound', 'queue-a', request, 2)).toBe(true);
-      expect(await store.startBound('bound', 'queue-a', { ...request, kind: 'altered' })).toBe(false);
+      expect(await store.startBound('bound', 'queue-a', reordered, 1)).toBe('started');
+      expect(await store.startBound('bound', 'queue-a', request, 2)).toBe('started');
+      expect(await store.startBound('bound', 'queue-a', { ...request, kind: 'altered' })).toBe('refused');
       const running = await client.query<{ status: string; attempt: number; dispatch_request: unknown }>(
         'SELECT status, attempt, dispatch_request FROM run WHERE id = $1', ['bound']);
       expect(running.rows[0]).toMatchObject({ status: 'running', attempt: 2, dispatch_request: request });
+      await client.query("UPDATE run SET cancel_requested_at = now() WHERE id = 'bound'");
+      expect(await store.startBound('bound', 'queue-a', request)).toBe('refused');
+      row = await client.query<{ status: string }>('SELECT status FROM run WHERE id = $1', ['bound']);
+      expect(row.rows[0]?.status).toBe('running');
       await client.query("UPDATE run SET status = 'succeeded' WHERE id = 'bound'");
-      expect(await store.startBound('bound', 'queue-a', request)).toBe(false);
+      expect(await store.startBound('bound', 'queue-a', request)).toBe('refused');
       await client.query("INSERT INTO run (id, status, dispatch_queue) VALUES ('legacy', 'running', 'queue-a')");
-      expect(await store.startBound('legacy', 'queue-a', { runId: 'legacy' })).toBe(false);
+      expect(await store.startBound('legacy', 'queue-a', { runId: 'legacy' })).toBe('refused');
       await store.requestNew({ runId: 'cancelled', kind: 'build', actor: 'operator',
         dispatchRequest: { runId: 'cancelled' }, dispatchQueue: 'queue-a' });
       await client.query("UPDATE run SET cancel_requested_at = now() WHERE id = 'cancelled'");
-      expect(await store.startBound('cancelled', 'queue-a', { runId: 'cancelled' })).toBe(false);
-      row = await client.query<{ status: string }>('SELECT status FROM run WHERE id = $1', ['cancelled']);
-      expect(row.rows[0]?.status).toBe('pending');
-      expect(await store.startBound('missing', 'queue-a', { runId: 'missing' })).toBe(false);
+      expect(await store.startBound('cancelled', 'queue-a', { runId: 'other' })).toBe('refused');
+      expect(await store.startBound('cancelled', 'queue-a', { runId: 'cancelled' })).toBe('canceled');
+      const canceled = await client.query<{ status: string; started_at: Date | null; finished_at: Date | null }>(
+        'SELECT status, started_at, finished_at FROM run WHERE id = $1', ['cancelled']);
+      expect(canceled.rows[0]).toMatchObject({ status: 'canceled', started_at: null });
+      expect(canceled.rows[0]?.finished_at).toBeInstanceOf(Date);
+      expect(await store.startBound('missing', 'queue-a', { runId: 'missing' })).toBe('refused');
     } finally {
       client.release();
       await pool.end();
@@ -65,14 +72,14 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
     const worker = await pool.connect();
     let transactionOpen = false;
     let schemaCreated = false;
-    let pending: Promise<boolean> | undefined;
+    let pending: Promise<'started' | 'canceled' | 'refused'> | undefined;
     try {
       await admin.query(`CREATE SCHEMA ${schema}`);
       schemaCreated = true;
       await admin.query(`CREATE TABLE ${schema}.run (
         id text PRIMARY KEY, status text, dispatch_request jsonb, dispatch_queue text,
         dispatch_attempted_at timestamptz, attempt integer, started_at timestamptz,
-        cancel_requested_at timestamptz
+        cancel_requested_at timestamptz, finished_at timestamptz, reason text
       )`);
       await held.query(`SET search_path TO ${schema}`);
       await worker.query(`SET search_path TO ${schema}`);
@@ -105,14 +112,14 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
         expect(blocked).toBe(true);
         await held.query('COMMIT');
         transactionOpen = false;
-        expect(await pending).toBe(false);
+        expect(await pending).toBe(change === 'cancel' ? 'canceled' : 'refused');
         pending = undefined;
         const row = await admin.query<{ status: string }>(`SELECT status FROM ${schema}.run WHERE id = $1`, [change]);
-        expect(row.rows[0]?.status).toBe('pending');
+        expect(row.rows[0]?.status).toBe(change === 'cancel' ? 'canceled' : 'pending');
       }
     } finally {
       if (transactionOpen) await held.query('ROLLBACK');
-      if (pending !== undefined) await pending.catch(() => false);
+      if (pending !== undefined) await pending.catch(() => 'refused');
       try {
         // Drop only a unique schema whose creation by this test actually succeeded.
         if (schemaCreated) await admin.query(`DROP SCHEMA ${schema} CASCADE`);

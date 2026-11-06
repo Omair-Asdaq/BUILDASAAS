@@ -234,24 +234,33 @@ export class PostgresRunStore {
 
   /**
    * Atomically start only a delivery matching its retained JSONB intent and configured queue.
-   * False is deliberately ambiguous: the run may be missing, terminal, canceled, unverifiable or
-   * mismatched. The caller must not change it based on a refusal. This does not claim a worker lease.
+   * A verified pending cancellation is finalized without starting work. A running cancellation is
+   * refused so a duplicate delivery cannot close a run that another worker may still be executing.
+   * Refusal is deliberately ambiguous: missing, terminal, running-canceled, unverifiable or mismatched.
+   * The caller must not change it based on a refusal. This does not claim a worker lease.
    * The payload remains stored for retry identity and therefore needs an explicit retention policy.
    * This primitive is not yet wired into worker execution or legacy-run recovery.
    */
-  async startBound(runId: string, queue: string, request: unknown, attempt?: number): Promise<boolean> {
+  async startBound(runId: string, queue: string, request: unknown, attempt?: number): Promise<'started' | 'canceled' | 'refused'> {
     const serialized = JSON.stringify(request);
     if (serialized === undefined || queue.trim() === '') {
       throw new Error('bound start requires a serializable request and a non-empty queue');
     }
-    const result = await this.pool.query(
-      `UPDATE run SET status = 'running', started_at = COALESCE(started_at, now()),
-                      attempt = COALESCE($2::integer, attempt), dispatch_attempted_at = NULL
-        WHERE id = $1 AND status IN ('pending', 'running') AND cancel_requested_at IS NULL
-          AND dispatch_queue = $3 AND dispatch_request = $4::jsonb`,
+    const result = await this.pool.query<{ status: 'running' | 'canceled' }>(
+      `UPDATE run SET
+         status = CASE WHEN status = 'pending' AND cancel_requested_at IS NOT NULL THEN 'canceled' ELSE 'running' END,
+         started_at = CASE WHEN status = 'pending' AND cancel_requested_at IS NOT NULL THEN started_at ELSE COALESCE(started_at, now()) END,
+         finished_at = CASE WHEN status = 'pending' AND cancel_requested_at IS NOT NULL THEN now() ELSE finished_at END,
+         reason = CASE WHEN status = 'pending' AND cancel_requested_at IS NOT NULL THEN 'cancellation requested before execution; no stage was attempted' ELSE reason END,
+         attempt = CASE WHEN status = 'pending' AND cancel_requested_at IS NOT NULL THEN attempt ELSE COALESCE($2::integer, attempt) END,
+         dispatch_attempted_at = NULL
+        WHERE id = $1 AND (status = 'pending' OR (status = 'running' AND cancel_requested_at IS NULL))
+          AND dispatch_queue = $3 AND dispatch_request = $4::jsonb
+        RETURNING status`,
       [runId, attempt ?? null, queue, serialized],
     );
-    return (result.rowCount ?? 0) === 1;
+    const status = result.rows[0]?.status;
+    return status === 'running' ? 'started' : status === 'canceled' ? 'canceled' : 'refused';
   }
 
   /** Marks the run as executing, rejecting missing and terminal records before any effects run. */

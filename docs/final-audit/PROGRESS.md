@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-06 — bound pending cancellation
+
+- Branch `final-audit`, base `3e37908`. The unwired `startBound` primitive now returns `started`, `canceled` or `refused`: a matching pending row with cancellation becomes canceled without a start timestamp; a canceled running row is refused and stays running. Payload and queue matching remain mandatory before either transition. The primitive does not append a cancellation event, and the worker still uses the old start path. The legacy-row decision and payload-retention policy remain pending.
+- Windows / Node 24.15.0 / isolated PostgreSQL 18. After rebuilding memory, with `BUILDASAAS_BOUND_START_FIXTURE=1` and `DATABASE_URL=postgres://audit_fixture@127.0.0.1:55435/precision_after`, `node ../../node_modules/vitest/vitest.mjs run src/bound-start.integration.test.ts --maxWorkers=1 --minWorkers=1` in `apps/worker`: PASS exit 0, 2 tests, 0.876s Vitest duration, including the row-lock cancellation race and refusal of a changed request. Memory run-store suite: 15 passed; memory and worker typechecks and targeted lint passed. The identified database fixture was stopped and its data retained. No Redis, Docker or live model was used.
+- FA-100 remains OPEN: the primitive is unwired, identical deliveries can overlap, and event logging, lost response, retention, legacy behavior and mixed-version rollout need solutions and tests. FA-054 shared spending and FA-097 migration coordination remain open; readiness NOT READY. Next: resolve pending policies, integrate identity checking before any executor state change, and validate with isolated Redis and a real worker.
+
 ## 2026-11-06 — bound-start PostgreSQL concurrency
 
 - Branch `final-audit`, base `8693277`. Extended the gated bound-start test with separate PostgreSQL connections. One transaction changed the stored intent or set cancellation while holding a row lock; an observer confirmed the bound start was blocked before the transaction committed. In both cases the waiting start refused the request and left the row pending. The test used a newly created random fixture schema and removed only that schema. The worker does not use `startBound` yet.
