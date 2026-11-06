@@ -318,11 +318,13 @@ export interface RunExecutorDeps {
    * Optional prepared delivery boundary. The implementation must compare the request to durable
    * intent and the configured queue atomically, and record a pending cancellation with its audit
    * event before returning `canceled`. `refused` must not mutate the named run. Absent retains the
-   * legacy start behavior; current worker bootstrap does not configure this hook.
+   * legacy start behavior; worker bootstrap configures it only in experimental strict mode.
    */
   boundStart?: (request: RunRequest, attempt?: number) => Promise<'started' | 'canceled' | 'refused'>;
   /** Optional matching terminal boundary; it must atomically persist the verdict and its terminal event. */
   boundFinish?: (request: RunRequest, status: RunVerdict, reason?: string, attempt?: number) => Promise<void>;
+  /** Optional atomic legacy terminal boundary; it does not authenticate the delivery. */
+  atomicFinish?: (request: RunRequest, status: RunVerdict, reason?: string, attempt?: number, preStart?: boolean) => Promise<void>;
   /**
    * When present, the alert rules get a reader (R39/R40): rules are evaluated at the end of the run
    * and every fired alert is sent here. Advisory — a failing sink never fails the run.

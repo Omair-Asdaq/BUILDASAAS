@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-06 — atomic terminal events for the default worker
+
+- Base `7c8281d`, branch `final-audit`. Added `finishWithEvent` and wired the default worker's executor to use it for normal terminal verdicts, pre-start cancellation, scope refusals and final-attempt infrastructure errors. The update and chained terminal event commit together; failed writes have no fallback to a separate finish. The scope-specific diagnostic still appends separately. This unbound path does not authenticate queued payloads or fence workers. Other runtime users and older workers may retain separate writes; FA-100 and FA-131 remain OPEN.
+- Windows / Node 24.15.0: uncached worker/dependency build PASS exit 0, 15 tasks, 23.041s; runtime executor/idempotency PASS exit 0, 87 tests, 4.59s; worker bound-start/main/processor PASS exit 0, 18 tests, 2.98s; worker typecheck and targeted lint PASS exit 0. With `BUILDASAAS_BOUND_START_FIXTURE=1`, isolated PostgreSQL 18 `127.0.0.1:55435/precision_after`, the worker `bound-start.integration.test.ts` PASS exit 0, 2 tests, 4.57s. A fake-handler processor with an injected terminal-event failure stayed `running`; normal completion and pending cancellation produced terminal events. No Redis, real worker bootstrap or model was used. Identified PostgreSQL fixture stopped; data retained.
+- FA-054, FA-097, FA-100, FA-131 and FA-132 remain open; readiness NOT READY. Next: real queue and mixed-version verification, ownership-aware recovery, shared spending and migration coordination.
+
 ## 2026-11-06 — cancellation guard in default finish
 
 - Base `b1fee55`, branch `final-audit`. The default PostgreSQL `finish` now refuses `succeeded` if cancellation was already committed, matching the experimental strict guard. A fixture injected cancellation before the final-attempt fake processor's finish and observed `unresolved`; two PostgreSQL sessions verified the success update waits behind cancellation and refuses after its commit. This does not make legacy state and event writes atomic, establish worker ownership, or prove real queue recovery.

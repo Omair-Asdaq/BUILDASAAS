@@ -368,6 +368,35 @@ export class PostgresRunStore {
     }
   }
 
+  /** Atomically records an unbound legacy verdict and its terminal event; this does not bind delivery identity. */
+  async finishWithEvent(input: {
+    runId: string; status: TerminalRunStatus; reason?: string; attempt?: number; preStart?: boolean;
+  }): Promise<void> {
+    if (!TERMINAL_RUN_STATUSES.includes(input.status)) throw new Error('invalid terminal status');
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await client.query<{ actor: string }>(
+        `UPDATE run SET status = $2, reason = $3, finished_at = now()
+          WHERE id = $1 AND status IN ('pending', 'running')
+            AND ($2 <> 'succeeded' OR cancel_requested_at IS NULL)
+          RETURNING actor`, [input.runId, input.status, input.reason ?? null]);
+      const actor = result.rows[0]?.actor;
+      if (actor === undefined) throw new Error('atomic finish refused: missing, terminal or cancellation pending');
+      await appendChained(client, { actor, type: input.status === 'canceled' ? 'run.canceled' : 'run.finished',
+        payload: { runId: input.runId, status: input.status,
+          ...(input.reason === undefined ? {} : { reason: input.reason }),
+          ...(input.attempt === undefined ? {} : { attempt: input.attempt }),
+          ...(input.preStart === true ? { stages: [] } : {}) } });
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   /**
    * Records the intent to cancel a run that is still open: three columns and one audit event, in the
    * same transaction, under a row lock. Idempotent — a second request returns the intent already

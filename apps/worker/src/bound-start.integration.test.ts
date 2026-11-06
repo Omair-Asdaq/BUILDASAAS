@@ -145,6 +145,39 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
       const legacyResult = await client.query<{ status: string }>('SELECT status FROM run WHERE id = $1', [legacyJob.runId]);
       expect(legacyResult.rows[0]?.status).toBe('unresolved');
 
+      const atomicJob: RunRequest = { ...legacyJob, runId: 'legacy-atomic-processor' };
+      await store.requestNew({ runId: atomicJob.runId, kind: atomicJob.kind, actor: atomicJob.actor });
+      const atomicSink = new InMemoryEventSink();
+      const atomicExec = new RunExecutor({ tracer: new Tracer(), runs: store, eventLog: atomicSink,
+        policy: { authorize: () => ({ result: 'allow', reason: 'fixture', at: 'now' }) },
+        effects: new InMemoryEffectLedger(), resolveProvenance: NO_PROVENANCE,
+        handlers: { work: { run: () => Promise.resolve({ detail: 'done' }) } },
+        atomicFinish: (request, status, reason, attempt, preStart) => store.finishWithEvent({
+          runId: request.runId, status, ...(reason === undefined ? {} : { reason }),
+          ...(attempt === undefined ? {} : { attempt }), ...(preStart === undefined ? {} : { preStart }) }) });
+      await client.query("ALTER TABLE event_log ADD CONSTRAINT deny_legacy_finish CHECK (type <> 'run.finished') NOT VALID");
+      await expect(buildProcessor(atomicExec)({ runId: atomicJob.runId, request: atomicJob })).rejects.toThrow();
+      const rolledBack = await client.query<{ status: string }>('SELECT status FROM run WHERE id = $1', [atomicJob.runId]);
+      expect(rolledBack.rows[0]?.status).toBe('running');
+      await client.query('ALTER TABLE event_log DROP CONSTRAINT deny_legacy_finish');
+      await store.finishWithEvent({ runId: atomicJob.runId, status: 'unresolved', reason: 'fixture recovery' });
+      const atomicEvents = await client.query<{ payload: { status: string } }>(
+        "SELECT payload FROM event_log WHERE type = 'run.finished' AND payload->>'runId' = $1", [atomicJob.runId]);
+      expect(atomicEvents.rows).toMatchObject([{ payload: { status: 'unresolved' } }]);
+      const atomicSuccess = { ...atomicJob, runId: 'legacy-atomic-success' };
+      await store.requestNew({ runId: atomicSuccess.runId, kind: atomicSuccess.kind, actor: atomicSuccess.actor });
+      await buildProcessor(atomicExec)({ runId: atomicSuccess.runId, request: atomicSuccess });
+      const successEvents = await client.query<{ payload: { status: string } }>(
+        "SELECT payload FROM event_log WHERE type = 'run.finished' AND payload->>'runId' = $1", [atomicSuccess.runId]);
+      expect(successEvents.rows).toMatchObject([{ payload: { status: 'succeeded' } }]);
+      const atomicCancel = { ...atomicJob, runId: 'legacy-atomic-cancel' };
+      await store.requestNew({ runId: atomicCancel.runId, kind: atomicCancel.kind, actor: atomicCancel.actor });
+      await client.query('UPDATE run SET cancel_requested_at = now() WHERE id = $1', [atomicCancel.runId]);
+      await buildProcessor(atomicExec)({ runId: atomicCancel.runId, request: atomicCancel });
+      const preStartEvents = await client.query<{ payload: { status: string; stages: unknown[] } }>(
+        "SELECT payload FROM event_log WHERE type = 'run.canceled' AND payload->>'runId' = $1", [atomicCancel.runId]);
+      expect(preStartEvents.rows).toMatchObject([{ payload: { status: 'canceled', stages: [] } }]);
+
       const queued: RunRequest = { runId: 'processor', actor: 'operator', kind: 'build',
         stages: [{ key: 'work', action: 'read', resource: 'fixture' }] };
       await store.requestNew({ runId: queued.runId, kind: queued.kind, actor: queued.actor,

@@ -6,9 +6,10 @@ An experimental `WORKER_DELIVERY_IDENTITY=strict` opt-in now connects the prepar
 to worker bootstrap. The default remains `legacy`, which is vulnerable to altered queue payloads.
 Strict mode refuses unverifiable existing deliveries and retains request contents without a cleanup
 policy; it has not been exercised with actual Redis and worker bootstrap. FA-100 remains open.
-Strict mode also commits a matching terminal verdict and terminal event together; a PostgreSQL-backed
-processor fixture verified rollback on an injected event-write failure. This does not provide worker
-ownership fencing, and the default legacy path still writes them separately. FA-131 remains open.
+The current worker now uses transactional terminal verdict and event writes in both delivery modes;
+PostgreSQL-backed processor fixtures verified rollback on injected event-write failure. The legacy
+transaction does not authenticate delivery identity, other runtime consumers and old workers can retain
+separate writes, and real worker bootstrap, Redis and ownership fencing remain unverified. FA-131 remains open.
 
 An uncached full offline test command failed 11 benchmark tests because configuration C
 supplied an empty acceptance adapter that the runtime correctly classified as skipped (FA-125). C now

@@ -31,7 +31,7 @@ import { Tracer, describeError } from '@buildasaas/observability';
 import { loadPolicyEngine } from '@buildasaas/policy';
 import { HttpSourceFetcher, PoliteFetcher } from '@buildasaas/research';
 import { RunExecutor } from '@buildasaas/runtime';
-import type { RunRequest, StageHandler, StageSpec } from '@buildasaas/runtime';
+import type { RunRequest, RunVerdict, StageHandler, StageSpec } from '@buildasaas/runtime';
 import { BullMqEngine, WORKFLOW_QUEUE, createWorker, loadRedisUrl } from '@buildasaas/workflow';
 
 import {
@@ -330,6 +330,10 @@ export async function bootstrapWorker(
       runs,
       ...(boundStart === undefined ? {} : { boundStart }),
       ...(boundFinish === undefined ? {} : { boundFinish }),
+      ...(deliveryIdentityMode === 'legacy' ? { atomicFinish: (request: RunRequest, status: RunVerdict,
+        reason?: string, attempt?: number, preStart?: boolean) => runs.finishWithEvent({ runId: request.runId, status,
+          ...(reason === undefined ? {} : { reason }), ...(attempt === undefined ? {} : { attempt }),
+          ...(preStart === undefined ? {} : { preStart }) }) } : {}),
       handlers,
       alerts: alertSink,
       // Resolved, never declared: a stage's `trusted` claim is substantiated against the provenance

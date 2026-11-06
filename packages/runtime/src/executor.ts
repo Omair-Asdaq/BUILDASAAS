@@ -130,6 +130,12 @@ export class RunExecutor {
     if (deps.boundFinish !== undefined && deps.boundStart === undefined) {
       throw new Error('bound finish requires a bound start');
     }
+    if (deps.boundFinish !== undefined && deps.atomicFinish !== undefined) {
+      throw new Error('configure only one terminal boundary');
+    }
+    if (deps.boundStart !== undefined && deps.atomicFinish !== undefined) {
+      throw new Error('bound start cannot use an unbound terminal boundary');
+    }
   }
 
   async execute(request: RunRequest, options: ExecuteOptions = {}): Promise<RunResult> {
@@ -157,6 +163,8 @@ export class RunExecutor {
       try {
         if (this.deps.boundFinish !== undefined) {
           await this.deps.boundFinish(request, 'unresolved', reason, options.attempt);
+        } else if (this.deps.atomicFinish !== undefined) {
+          await this.deps.atomicFinish(request, 'unresolved', reason, options.attempt);
         } else {
           await this.deps.runs.finish(request.runId, 'unresolved', reason);
         }
@@ -194,12 +202,16 @@ export class RunExecutor {
       if (await this.deps.runs.cancelRequested(request.runId)) {
         const reason =
           'cancellation was requested before this run started; no stage was attempted and no claim was taken';
-        await this.deps.runs.finish(request.runId, 'canceled', reason);
-        await this.deps.eventLog.append({
+        if (this.deps.atomicFinish !== undefined) {
+          await this.deps.atomicFinish(request, 'canceled', reason, undefined, true);
+        } else {
+          await this.deps.runs.finish(request.runId, 'canceled', reason);
+          await this.deps.eventLog.append({
           actor: request.actor,
           type: 'run.canceled',
           payload: { runId: request.runId, status: 'canceled', reason, stages: [] },
-        });
+          });
+        }
         return { runId: request.runId, status: 'canceled', stages: [], traceId: trace.traceId };
       }
 
@@ -227,6 +239,8 @@ export class RunExecutor {
     if (scopeRefusal !== undefined) {
       if (this.deps.boundFinish !== undefined) {
         await this.deps.boundFinish(request, 'failed', scopeRefusal.reason, options.attempt);
+      } else if (this.deps.atomicFinish !== undefined) {
+        await this.deps.atomicFinish(request, 'failed', scopeRefusal.reason, options.attempt);
       } else {
         await this.deps.runs.finish(request.runId, 'failed', scopeRefusal.reason);
       }
@@ -737,6 +751,8 @@ export class RunExecutor {
     }
     if (this.deps.boundFinish !== undefined) {
       await this.deps.boundFinish(request, status, reason, options.attempt);
+    } else if (this.deps.atomicFinish !== undefined) {
+      await this.deps.atomicFinish(request, status, reason, options.attempt);
     } else {
       await this.deps.runs.finish(request.runId, status, reason);
       await this.deps.eventLog.append({
