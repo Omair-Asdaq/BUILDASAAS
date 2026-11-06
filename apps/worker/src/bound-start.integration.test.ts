@@ -177,6 +177,18 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
       const preStartEvents = await client.query<{ payload: { status: string; stages: unknown[] } }>(
         "SELECT payload FROM event_log WHERE type = 'run.canceled' AND payload->>'runId' = $1", [atomicCancel.runId]);
       expect(preStartEvents.rows).toMatchObject([{ payload: { status: 'canceled', stages: [] } }]);
+      const alreadyRunning = { ...atomicJob, runId: 'legacy-canceled-running' };
+      await store.requestNew({ runId: alreadyRunning.runId, kind: alreadyRunning.kind, actor: alreadyRunning.actor });
+      await store.start(alreadyRunning.runId);
+      await client.query('UPDATE run SET cancel_requested_at = now() WHERE id = $1', [alreadyRunning.runId]);
+      await expect(buildProcessor(atomicExec)({ runId: alreadyRunning.runId, request: alreadyRunning }))
+        .rejects.toThrow(/atomic finish refused/);
+      const stillRunning = await client.query<{ status: string }>('SELECT status FROM run WHERE id = $1', [alreadyRunning.runId]);
+      expect(stillRunning.rows[0]?.status).toBe('running');
+      const noCancelEvent = await client.query<{ count: number }>(
+        "SELECT count(*)::int AS count FROM event_log WHERE type = 'run.canceled' AND payload->>'runId' = $1",
+        [alreadyRunning.runId]);
+      expect(noCancelEvent.rows[0]?.count).toBe(0);
 
       const queued: RunRequest = { runId: 'processor', actor: 'operator', kind: 'build',
         stages: [{ key: 'work', action: 'read', resource: 'fixture' }] };
@@ -415,6 +427,33 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
       const legacyState = await admin.query<{ status: string }>(
         `SELECT status FROM ${schema}.run WHERE id = 'legacy-finish-lock'`);
       expect(legacyState.rows[0]?.status).toBe('running');
+
+      await admin.query(`INSERT INTO ${schema}.run (id, actor, status, cancel_requested_at)
+        VALUES ('prestart-lock-race', 'operator', 'pending', now())`);
+      await held.query('BEGIN');
+      transactionOpen = true;
+      await held.query("UPDATE run SET status = 'running' WHERE id = 'prestart-lock-race'");
+      const preStartPending = store.finishWithEvent({ runId: 'prestart-lock-race', status: 'canceled',
+        reason: 'no work started', preStart: true }).then(() => null, (error: unknown) => error);
+      let preStartBlocked = false;
+      for (let i = 0; i < 100 && !preStartBlocked; i += 1) {
+        const lock = await admin.query<{ blocked: boolean }>(
+          'SELECT cardinality(pg_blocking_pids($1::integer)) > 0 AS blocked', [workerPid]);
+        preStartBlocked = lock.rows[0]?.blocked === true;
+        if (!preStartBlocked) await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      expect(preStartBlocked).toBe(true);
+      await held.query('COMMIT');
+      transactionOpen = false;
+      const preStartError = await preStartPending;
+      expect(preStartError).toBeInstanceOf(Error);
+      expect((preStartError as Error).message).toMatch(/atomic finish refused/);
+      const preStartState = await admin.query<{ status: string }>(
+        `SELECT status FROM ${schema}.run WHERE id = 'prestart-lock-race'`);
+      expect(preStartState.rows[0]?.status).toBe('running');
+      const preStartEvents = await admin.query<{ count: number }>(
+        `SELECT count(*)::int AS count FROM ${schema}.event_log WHERE payload->>'runId' = 'prestart-lock-race'`);
+      expect(preStartEvents.rows[0]?.count).toBe(0);
 
       const request: RunRequest = { runId: 'duplicate', actor: 'operator', kind: 'build',
         stages: [{ key: 'work', action: 'read', resource: 'fixture' }] };

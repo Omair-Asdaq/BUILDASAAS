@@ -207,9 +207,9 @@ export class RunExecutor {
         } else {
           await this.deps.runs.finish(request.runId, 'canceled', reason);
           await this.deps.eventLog.append({
-          actor: request.actor,
-          type: 'run.canceled',
-          payload: { runId: request.runId, status: 'canceled', reason, stages: [] },
+            actor: request.actor,
+            type: 'run.canceled',
+            payload: { runId: request.runId, status: 'canceled', reason, stages: [] },
           });
         }
         return { runId: request.runId, status: 'canceled', stages: [], traceId: trace.traceId };

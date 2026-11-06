@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-07 — guard pre-start cancellation against running work
+
+- Base `8120d34`, branch `final-audit`. FA-134: the legacy worker's atomic pre-start cancellation now updates only a still-pending row with recorded cancellation; a running row is refused without a terminal event. The pre-start option also requires a canceled verdict. This does not stop in-flight work or authenticate the queued request.
+- Windows / Node 24.15.0: uncached worker/dependency build PASS exit 0, 15 tasks, 24.858s; runtime executor/idempotency PASS exit 0, 87 tests, 2.44s; worker typecheck and targeted lint PASS exit 0. With `BUILDASAAS_BOUND_START_FIXTURE=1` on isolated PostgreSQL 18 at `127.0.0.1:55435/precision_after`, worker `bound-start.integration.test.ts` PASS exit 0, 2 tests, 2.86s. Fake-processor and two-connection fixtures verify that a canceled running row remains running with no cancellation event; pending cancellation still succeeds. No Redis, actual worker bootstrap or live external effect was used.
+- Attempted to stop the identified fixture after tests; automatic approval review did not execute the stop due to a usage limit. At the next check `pg_ctl status -D .audit-isolated-pg18-20261103` reported no server running; its data is retained. The stop's cause was not established. FA-054, FA-097, FA-100, FA-131, FA-132 and FA-134 remain open; readiness NOT READY. Next: real queue and mixed-version testing, shared-spend enforcement, and ownership-aware recovery.
+
 ## 2026-11-06 — atomic terminal events for the default worker
 
 - Base `7c8281d`, branch `final-audit`. Added `finishWithEvent` and wired the default worker's executor to use it for normal terminal verdicts, pre-start cancellation, scope refusals and final-attempt infrastructure errors. The update and chained terminal event commit together; failed writes have no fallback to a separate finish. The scope-specific diagnostic still appends separately. This unbound path does not authenticate queued payloads or fence workers. Other runtime users and older workers may retain separate writes; FA-100 and FA-131 remain OPEN.

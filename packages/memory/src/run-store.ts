@@ -373,6 +373,7 @@ export class PostgresRunStore {
     runId: string; status: TerminalRunStatus; reason?: string; attempt?: number; preStart?: boolean;
   }): Promise<void> {
     if (!TERMINAL_RUN_STATUSES.includes(input.status)) throw new Error('invalid terminal status');
+    if (input.preStart === true && input.status !== 'canceled') throw new Error('pre-start finish must be canceled');
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
@@ -380,7 +381,8 @@ export class PostgresRunStore {
         `UPDATE run SET status = $2, reason = $3, finished_at = now()
           WHERE id = $1 AND status IN ('pending', 'running')
             AND ($2 <> 'succeeded' OR cancel_requested_at IS NULL)
-          RETURNING actor`, [input.runId, input.status, input.reason ?? null]);
+            AND (NOT $4::boolean OR (status = 'pending' AND cancel_requested_at IS NOT NULL))
+          RETURNING actor`, [input.runId, input.status, input.reason ?? null, input.preStart === true]);
       const actor = result.rows[0]?.actor;
       if (actor === undefined) throw new Error('atomic finish refused: missing, terminal or cancellation pending');
       await appendChained(client, { actor, type: input.status === 'canceled' ? 'run.canceled' : 'run.finished',
