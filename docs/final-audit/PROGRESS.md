@@ -1,5 +1,12 @@
 # Audit progress
 
+## 2026-11-06 — strict cancellation concurrency and retry
+
+- Base `691dec0`, branch `final-audit`. An isolated PostgreSQL 18 fixture used separate connections and confirmed that strict success waited behind an uncommitted cancellation, then was refused after cancellation committed; no terminal event was written. The fixture checked the specific refusal, not merely any error.
+- A fake processor test confirmed an unresolved recovery gap: cancellation injected before a non-final finish makes that attempt fail, the subsequent strict delivery is refused, and the row stays `running`. No real Redis/BullMQ retry, production workload or external effect was used; a safe fix must account for another live attempt rather than terminalizing blindly.
+- Windows / Node 24.15.0, `BUILDASAAS_BOUND_START_FIXTURE=1`, dedicated PostgreSQL loopback fixture: `node ../../node_modules/vitest/vitest.mjs run src/bound-start.integration.test.ts --maxWorkers=1 --minWorkers=1` in `apps/worker` PASS exit 0, 2 tests, final run 2.00s. Worker typecheck and targeted lint passed before the final assertion strengthening; the changed assertion was exercised by the final fixture run. Identified PostgreSQL process was stopped and its data retained.
+- FA-132 remains PARTIALLY MITIGATED; legacy behavior, strict retry recovery and worker ownership remain open. Next: design safe ownership and recovery, exercise actual queue behavior in isolated infrastructure, and address FA-054 and FA-097. Readiness NOT READY.
+
 ## 2026-11-06 — strict cancellation and success race
 
 - Base `192158b`, branch `final-audit`. FA-132: strict finish now refuses success if cancellation was committed before its update. On the final-attempt path, the existing handler attempts an atomic unresolved verdict. This does not alter legacy mode or guarantee that already-running effects stop.

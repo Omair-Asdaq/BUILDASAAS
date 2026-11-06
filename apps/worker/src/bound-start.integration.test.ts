@@ -164,6 +164,16 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
       const raceEvents = await client.query<{ payload: { status: string } }>(
         "SELECT payload FROM event_log WHERE type = 'run.finished' AND payload->>'runId' = $1", [raceJob.runId]);
       expect(raceEvents.rows).toMatchObject([{ payload: { status: 'unresolved' } }]);
+      const retryRaceJob = { ...raceJob, runId: 'processor-cancel-retry' };
+      await store.requestNew({ runId: retryRaceJob.runId, kind: retryRaceJob.kind, actor: retryRaceJob.actor,
+        dispatchRequest: retryRaceJob, dispatchQueue: 'queue-a' });
+      const retryProcessor = buildProcessor(raceExec);
+      await expect(retryProcessor({ runId: retryRaceJob.runId, request: retryRaceJob }, undefined, 0, 2))
+        .rejects.toThrow(/bound finish refused/);
+      await expect(retryProcessor({ runId: retryRaceJob.runId, request: retryRaceJob }, undefined, 1, 2))
+        .rejects.toThrow(/delivery refused/);
+      const retryState = await client.query<{ status: string }>('SELECT status FROM run WHERE id = $1', [retryRaceJob.runId]);
+      expect(retryState.rows[0]?.status).toBe('running');
       const canceledJob = { ...queued, runId: 'processor-canceled' };
       await store.requestNew({ runId: canceledJob.runId, kind: canceledJob.kind, actor: canceledJob.actor,
         dispatchRequest: canceledJob, dispatchQueue: 'queue-a' });
@@ -271,6 +281,39 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
         `SELECT type, payload FROM ${schema}.event_log`);
       expect(events.rows).toMatchObject([{ type: 'run.canceled', payload: { runId: 'cancel' } }]);
       expect(events.rows).toHaveLength(1);
+
+      // Hold an uncommitted cancellation in a different session while the finish UPDATE waits.
+      // Once the cancellation commits, PostgreSQL must re-evaluate the success predicate.
+      const finishRace = { runId: 'finish-lock-race', actor: 'operator', kind: 'build' };
+      await admin.query(`INSERT INTO ${schema}.run (id, actor, status, dispatch_request, dispatch_queue)
+        VALUES ($1, 'operator', 'running', $2::jsonb, 'queue-a')`,
+      [finishRace.runId, JSON.stringify(finishRace)]);
+      await held.query('BEGIN');
+      transactionOpen = true;
+      await held.query('UPDATE run SET cancel_requested_at = now() WHERE id = $1', [finishRace.runId]);
+      const finishPending = store.finishBound({ runId: finishRace.runId, queue: 'queue-a',
+        request: finishRace, status: 'succeeded' });
+      // Attach immediately so a timeout or unexpected early rejection cannot become unhandled.
+      const finishResult = finishPending.then(() => null, (error: unknown) => error);
+      let finishBlocked = false;
+      for (let i = 0; i < 100 && !finishBlocked; i += 1) {
+        const lock = await admin.query<{ blocked: boolean }>(
+          'SELECT cardinality(pg_blocking_pids($1::integer)) > 0 AS blocked', [workerPid]);
+        finishBlocked = lock.rows[0]?.blocked === true;
+        if (!finishBlocked) await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      expect(finishBlocked).toBe(true);
+      await held.query('COMMIT');
+      transactionOpen = false;
+      expect(await finishResult).toBeInstanceOf(Error);
+      expect((await finishResult as Error).message).toMatch(/bound finish refused/);
+      const finishRaceState = await admin.query<{ status: string; canceled: boolean }>(
+        `SELECT status, cancel_requested_at IS NOT NULL AS canceled FROM ${schema}.run WHERE id = $1`,
+        [finishRace.runId]);
+      expect(finishRaceState.rows).toEqual([{ status: 'running', canceled: true }]);
+      const finishRaceEvents = await admin.query<{ count: number }>(
+        `SELECT count(*)::int AS count FROM ${schema}.event_log WHERE payload->>'runId' = $1`, [finishRace.runId]);
+      expect(finishRaceEvents.rows[0]?.count).toBe(0);
 
       const request: RunRequest = { runId: 'duplicate', actor: 'operator', kind: 'build',
         stages: [{ key: 'work', action: 'read', resource: 'fixture' }] };
