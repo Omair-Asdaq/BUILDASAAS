@@ -42,12 +42,35 @@ describe.skipIf(!enabled)('effect epoch migration on isolated PostgreSQL', () =>
             release: () => undefined,
           }),
         } as unknown as Parameters<typeof runMigrations>[0];
-        expect(await runMigrations(fixturePool)).toEqual(['0021_stage_effect_epoch_guard']);
+        await expect(runMigrations(fixturePool)).rejects.toThrow(/requires incompatible workers to be drained/);
+        expect((await client.query('SELECT 1 FROM schema_migrations WHERE id = $1', ['0021_stage_effect_epoch_guard'])).rowCount).toBe(0);
+        await client.query("UPDATE stage_effect SET detail = 'still-old' WHERE run_id = 'fixture'");
+        expect(await runMigrations(fixturePool, { effectEpochDrainAcknowledged: true })).toEqual(['0021_stage_effect_epoch_guard']);
         await client.query('SAVEPOINT audit_old_writer');
         await expect(client.query("UPDATE stage_effect SET detail = 'after' WHERE run_id = 'fixture'"))
           .rejects.toThrow(/stage_effect UPDATE refused/);
         await client.query('ROLLBACK TO SAVEPOINT audit_old_writer');
-        expect((await client.query<{ detail: string }>('SELECT detail FROM stage_effect')).rows[0]?.detail).toBe('before');
+        expect((await client.query<{ detail: string }>('SELECT detail FROM stage_effect')).rows[0]?.detail).toBe('still-old');
+        // Once recorded, subsequent services do not need the attestation again.
+        expect(await runMigrations(fixturePool)).toEqual([]);
+        // A schema without an effect table passes the preflight. Mark migrations as applied so this
+        // fixture does not attempt the full pgvector-dependent installation on the retained database.
+        const emptySchema = `audit_${randomUUID().replaceAll('-', '')}`;
+        await client.query(`CREATE SCHEMA ${emptySchema}`);
+        await client.query("SELECT set_config('search_path', $1, true)", [emptySchema]);
+        await client.query('CREATE TABLE schema_migrations (id text PRIMARY KEY, applied_at timestamptz DEFAULT now())');
+        for (const migration of MIGRATIONS) {
+          await client.query('INSERT INTO schema_migrations (id) VALUES ($1)', [migration.id]);
+        }
+        expect(await runMigrations(fixturePool)).toEqual([]);
+        const untrackedSchema = `audit_${randomUUID().replaceAll('-', '')}`;
+        await client.query(`CREATE SCHEMA ${untrackedSchema}`);
+        await client.query("SELECT set_config('search_path', $1, true)", [untrackedSchema]);
+        await client.query('CREATE TABLE stage_effect (run_id text)');
+        await expect(runMigrations(fixturePool)).rejects.toThrow(/requires incompatible workers to be drained/);
+        const migrationTable = await client.query<{ table_name: string | null }>(
+          "SELECT to_regclass('schema_migrations')::text AS table_name");
+        expect(migrationTable.rows[0]?.table_name).toBeNull();
       } finally {
         await client.query('ROLLBACK').catch(() => undefined);
         client.release();

@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-07 — migration 0021 preflight attestation
+
+- Base `7cebaf2`, branch `final-audit`. FA-097 mitigation: the shared migrator refuses before migration DDL when an existing `stage_effect` table lacks recorded `0021`, unless the caller attests incompatible writers have been drained. API, orchestrator and worker supply the explicit `MIGRATION_EFFECT_EPOCH_DRAINED=1` setting. A fresh database with no effect table does not require it; a partial failed installation may. This is operator attestation, not an automatic queue check or fence; old processes and migration runners can bypass it. FA-097 remains OPEN.
+- Windows / Node 24.15.0: `corepack pnpm exec turbo run build --filter=@buildasaas/worker --filter=@buildasaas/api --filter=@buildasaas/orchestrator --concurrency=2 --force` PASS exit 0, 20 tasks, 37.486s. Worker main/drain PASS 22 tests, orchestrator main/config PASS 12 tests; targeted lint and docs check PASS. With `BUILDASAAS_MIGRATION_BOUNDARY_FIXTURE=1` and isolated PostgreSQL 18, worker `migration-boundary.integration.test.ts` PASS exit 0, 1 test, final duration 1.24s. The rolled-back unique schemas tested refusal, attestation, repeat startup, no effect table with migrations premarked, and an untracked effect table. The full fresh migration chain and real mixed-version rollout were NOT RUN. Identified fixture stopped and retained. No Redis, model or production service was used.
+- FA-054, FA-097, FA-100, FA-131, FA-132, FA-134 and FA-135 remain open; readiness NOT READY. Docker authorization and shared-budget scope remain pending. Next: isolated full migration and real queue tests, mixed-version coordination, shared spending and worker ownership.
+
 ## 2026-11-07 — invalid queue drain counts
 
 - Base `4ddb400`, branch `final-audit`. FA-136: `assertQueueDrained` now refuses negative, fractional, non-finite or unsafe counts instead of treating them as an empty queue. Fake-probe tests check both fields and that the epoch is not adopted. This does not address the pre-migration ordering defect (FA-097), late old-worker connections or actual Redis behavior.

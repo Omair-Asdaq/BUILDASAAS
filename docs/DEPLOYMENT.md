@@ -257,6 +257,14 @@ finish. Confirm no other process can apply migrations or restart an old consumer
 transition. This is a manual operational requirement; automatic pre-migration coordination is not
 implemented. A mixed-version rollout has not been verified.
 
+For an existing `stage_effect` table with migration `0021` still pending, current service bootstraps
+now refuse to apply any migrations unless `MIGRATION_EFFECT_EPOCH_DRAINED=1` is set. Set it only after
+the preceding drain has actually been established, and remove it afterward. A fresh database with no
+`stage_effect` table does not require it. This is an operator attestation, not a queue probe or a fence:
+it cannot prevent an old process from restarting, and old migration runners can bypass this guard.
+If a first installation fails after creating `stage_effect` but before recording `0021`, it will also
+require the attestation after verifying no incompatible writers exist.
+
 A worker of this build refuses to start consuming while the queue is not drained
 (`apps/worker/src/drain.ts`): it reads the number of connected consumers and `active` jobs, and
 refuses when either is above zero, naming both counts and what to do. The check is enforced while the

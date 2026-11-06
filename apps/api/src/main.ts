@@ -43,7 +43,7 @@ export async function bootstrapApi(env: NodeJS.ProcessEnv = process.env): Promis
   const pool = createPool(databaseUrl);
   let engine: BullMqEngine<RunRequest> | undefined;
   try {
-    await runMigrations(pool);
+    await runMigrations(pool, { effectEpochDrainAcknowledged: env.MIGRATION_EFFECT_EPOCH_DRAINED === '1' });
     const runs = new PostgresRunStore(pool);
     const events = new PostgresEventLog(pool);
     const effects = new PostgresEffectLedger(pool);

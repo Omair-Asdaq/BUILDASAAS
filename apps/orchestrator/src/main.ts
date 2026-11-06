@@ -67,7 +67,7 @@ export async function bootstrapOrchestrator(
 
   const pool = createPool(databaseUrl);
   try {
-    await runMigrations(pool);
+    await runMigrations(pool, { effectEpochDrainAcknowledged: env.MIGRATION_EFFECT_EPOCH_DRAINED === '1' });
   } catch (error) {
     await pool.end();
     throw error;

@@ -4,9 +4,15 @@ import { MIGRATIONS } from './migrations.js';
 
 /** Advisory lock so concurrent runners apply each migration exactly once. */
 const MIGRATION_LOCK_KEY = 0x6d696700 & 0x7fffffff;
+const EFFECT_GUARD_MIGRATION = '0021_stage_effect_epoch_guard';
+
+export interface MigrationOptions {
+  /** Operator attests incompatible writers have stopped before installing the effect guard. */
+  effectEpochDrainAcknowledged?: boolean;
+}
 
 /** Applies every not-yet-applied migration in order; returns the ids it applied. */
-export async function runMigrations(pool: Pool): Promise<string[]> {
+export async function runMigrations(pool: Pool, options: MigrationOptions = {}): Promise<string[]> {
   const client = await pool.connect();
   try {
     // The advisory lock is waited for without `lock_timeout`: the orchestrator and the worker both
@@ -17,6 +23,19 @@ export async function runMigrations(pool: Pool): Promise<string[]> {
     await client.query("SET statement_timeout = '600s'");
     await client.query('SELECT pg_advisory_lock($1)', [MIGRATION_LOCK_KEY]);
     await client.query("SET lock_timeout = '10s'");
+    // Check before any migration DDL: installing 0021 rejects old ledger writers, and all service
+    // bootstraps can migrate before the worker's queue drain check. A fresh database has no effect
+    // table; existing installations require an operator attestation, not a claim of automatic fencing.
+    const tables = await client.query<{ effects: string | null; migrations: string | null }>(
+      "SELECT to_regclass('stage_effect')::text AS effects, to_regclass('schema_migrations')::text AS migrations",
+    );
+    if (tables.rows[0]?.effects != null) {
+      const applied = tables.rows[0].migrations == null ? false :
+        (await client.query('SELECT 1 FROM schema_migrations WHERE id = $1', [EFFECT_GUARD_MIGRATION])).rowCount === 1;
+      if (!applied && options.effectEpochDrainAcknowledged !== true) {
+        throw new Error('migration 0021 requires incompatible workers to be drained; set MIGRATION_EFFECT_EPOCH_DRAINED=1 only after confirming this');
+      }
+    }
     await client.query(
       'CREATE TABLE IF NOT EXISTS schema_migrations (id text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())',
     );

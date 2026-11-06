@@ -155,7 +155,7 @@ export async function bootstrapWorker(
   // hangs rather than exiting).
   const cleanups: Array<() => Promise<void>> = [() => pool.end()];
   try {
-    await runMigrations(pool);
+    await runMigrations(pool, { effectEpochDrainAcknowledged: env.MIGRATION_EFFECT_EPOCH_DRAINED === '1' });
 
     liveSwitches.attach(new PostgresKillSwitchStore(pool));
     await liveSwitches.refresh();

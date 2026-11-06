@@ -62,8 +62,10 @@ strict-mode request binding is implemented, but rollout and treatment of unverif
 
 API, orchestrator, and worker startup can apply migrations before the worker's drain check (FA-097).
 An isolated, rolled-back PostgreSQL fixture confirmed that migration `0021` rejects an unattested
-old-style writer. A real mixed-version rollout was not tested; manual draining before any new service
-starts remains required. Shared spending limits and a current-code live demonstration also remain open.
+old-style writer. Current bootstraps now require an operator drain attestation when `0021` is pending
+on an existing effect table. That attestation is not automatic fencing; old processes can restart or
+bypass it. A real mixed-version rollout was not tested, and manual draining remains required. Shared
+spending limits and a current-code live demonstration also remain open.
 
 ## Updates 2026-11-03–04
 
