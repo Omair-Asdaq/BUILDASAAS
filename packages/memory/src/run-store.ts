@@ -296,11 +296,12 @@ export class PostgresRunStore {
       const result = await client.query<{ actor: string }>(
         `UPDATE run SET status = $2, reason = $3, finished_at = now()
           WHERE id = $1 AND status = 'running' AND dispatch_queue = $4 AND dispatch_request = $5::jsonb
+            AND ($2 <> 'succeeded' OR cancel_requested_at IS NULL)
           RETURNING actor`,
         [input.runId, input.status, input.reason ?? null, input.queue, serialized],
       );
       const actor = result.rows[0]?.actor;
-      if (actor === undefined) throw new Error('bound finish refused: run missing, terminal or intent mismatch');
+      if (actor === undefined) throw new Error('bound finish refused: run missing, terminal, intent mismatch or cancellation pending');
       await appendChained(client, { actor, type: input.status === 'canceled' ? 'run.canceled' : 'run.finished',
         payload: { runId: input.runId, status: input.status,
           ...(input.reason === undefined ? {} : { reason: input.reason }),

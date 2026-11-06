@@ -101,6 +101,21 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
         "SELECT actor, payload FROM event_log WHERE type = 'run.finished' AND payload->>'runId' = $1", ['finish']);
       expect(finishEvents.rows).toEqual([{ actor: 'operator', payload: { runId: 'finish', status: 'succeeded', attempt: 2 } }]);
 
+      // A cancellation committed after the executor's last read must prevent a success verdict.
+      const racedRequest = { runId: 'finish-cancel-race', actor: 'operator', kind: 'build' };
+      await store.requestNew({ runId: racedRequest.runId, kind: racedRequest.kind, actor: racedRequest.actor,
+        dispatchRequest: racedRequest, dispatchQueue: 'queue-a' });
+      expect(await store.startBound(racedRequest.runId, 'queue-a', racedRequest)).toBe('started');
+      await client.query('UPDATE run SET cancel_requested_at = now() WHERE id = $1', [racedRequest.runId]);
+      const racedFinish = { runId: racedRequest.runId, queue: 'queue-a', request: racedRequest };
+      await expect(store.finishBound({ ...racedFinish, status: 'succeeded' })).rejects.toThrow(/cancellation pending/);
+      const racedRow = await client.query<{ status: string }>('SELECT status FROM run WHERE id = $1', [racedRequest.runId]);
+      expect(racedRow.rows[0]?.status).toBe('running');
+      await store.finishBound({ ...racedFinish, status: 'unresolved', reason: 'cancellation raced completion' });
+      const racedEvents = await client.query<{ payload: { status: string } }>(
+        "SELECT payload FROM event_log WHERE type = 'run.finished' AND payload->>'runId' = $1", [racedRequest.runId]);
+      expect(racedEvents.rows).toMatchObject([{ payload: { status: 'unresolved' } }]);
+
       const queued: RunRequest = { runId: 'processor', actor: 'operator', kind: 'build',
         stages: [{ key: 'work', action: 'read', resource: 'fixture' }] };
       await store.requestNew({ runId: queued.runId, kind: queued.kind, actor: queued.actor,
@@ -128,6 +143,27 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
       const processorEvents = await client.query<{ count: number }>(
         "SELECT count(*)::int AS count FROM event_log WHERE type = 'run.finished' AND payload->>'runId' = $1", [queued.runId]);
       expect(processorEvents.rows[0]?.count).toBe(1);
+      const raceJob = { ...queued, runId: 'processor-cancel-race' };
+      await store.requestNew({ runId: raceJob.runId, kind: raceJob.kind, actor: raceJob.actor,
+        dispatchRequest: raceJob, dispatchQueue: 'queue-a' });
+      const finish = createBoundFinish('strict', store, 'queue-a')!;
+      const raceExec = new RunExecutor({ tracer: new Tracer(), runs: store, eventLog: new InMemoryEventSink(),
+        policy: { authorize: () => ({ result: 'allow', reason: 'fixture', at: 'now' }) },
+        effects: new InMemoryEffectLedger(), resolveProvenance: NO_PROVENANCE,
+        handlers: { work: { run: () => Promise.resolve({ detail: 'done' }) } },
+        boundStart: createBoundStart('strict', store, 'queue-a')!,
+        boundFinish: async (request, status, reason, attempt) => {
+          if (status === 'succeeded') {
+            await client.query('UPDATE run SET cancel_requested_at = now() WHERE id = $1', [request.runId]);
+          }
+          await finish(request, status, reason, attempt);
+        } });
+      await expect(buildProcessor(raceExec)({ runId: raceJob.runId, request: raceJob })).rejects.toThrow(/bound finish refused/);
+      const raceState = await client.query<{ status: string }>('SELECT status FROM run WHERE id = $1', [raceJob.runId]);
+      expect(raceState.rows[0]?.status).toBe('unresolved');
+      const raceEvents = await client.query<{ payload: { status: string } }>(
+        "SELECT payload FROM event_log WHERE type = 'run.finished' AND payload->>'runId' = $1", [raceJob.runId]);
+      expect(raceEvents.rows).toMatchObject([{ payload: { status: 'unresolved' } }]);
       const canceledJob = { ...queued, runId: 'processor-canceled' };
       await store.requestNew({ runId: canceledJob.runId, kind: canceledJob.kind, actor: canceledJob.actor,
         dispatchRequest: canceledJob, dispatchQueue: 'queue-a' });

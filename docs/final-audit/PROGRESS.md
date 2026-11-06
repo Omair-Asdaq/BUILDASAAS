@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-06 — strict cancellation and success race
+
+- Base `192158b`, branch `final-audit`. FA-132: strict finish now refuses success if cancellation was committed before its update. On the final-attempt path, the existing handler attempts an atomic unresolved verdict. This does not alter legacy mode or guarantee that already-running effects stop.
+- Windows, Node 24.15.0: `corepack pnpm exec turbo run build --filter=@buildasaas/worker --concurrency=2 --force` PASS exit 0, 15 tasks, 23.911s; worker typecheck and targeted lint PASS exit 0. With `BUILDASAAS_BOUND_START_FIXTURE=1` and dedicated loopback PostgreSQL 18, `node ../../node_modules/vitest/vitest.mjs run src/bound-start.integration.test.ts --maxWorkers=1 --minWorkers=1` in `apps/worker` PASS exit 0, 2 tests, 3.18s. The fixture injected cancellation via SQL immediately before strict finish; the final-attempt fake processor ended unresolved. It did not use Redis, real worker bootstrap, separate concurrent cancellation or external effects. Identified PostgreSQL fixture stopped; data retained.
+- A recursive search of the workspace, Program Files and ProgramData found no `redis-server.exe`; the search exited 1 and access errors were suppressed, so this is not exhaustive. FA-054, FA-097, FA-100, FA-131 and FA-132 remain open; readiness NOT READY. Next: verify a separate-session cancellation race and real queue retries with isolated services, then address rollout and shared spending.
+
 ## 2026-11-06 — current-state and service availability check
 
 - Base `a0dadae`, branch `final-audit`. The prior turn committed the experimental strict terminal transaction; it did not resolve legacy-mode atomicity, worker fencing or a live queue run. Corrected stale source comments and the readiness report to reflect the strict start and finish integration without changing its verdict.
