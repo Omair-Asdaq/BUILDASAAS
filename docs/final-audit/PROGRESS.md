@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-07 — migration lock release with real PostgreSQL
+
+- Base `8e8463e`, branch `final-audit`. FA-137 follow-up: an isolated fixture injected failure before the real client's advisory unlock. `runMigrations` discarded that pool client and a different PostgreSQL backend acquired the same advisory lock. Temporary tables held premarked migration IDs; no application migration was run. This tests an injected client-layer failure, not a network partition or the full migration chain.
+- Windows / Node 24.15.0, isolated PostgreSQL 18 `127.0.0.1:55435/precision_after`: with `BUILDASAAS_MIGRATION_CLEANUP_FIXTURE=1`, `node ../../node_modules/vitest/vitest.mjs run src/migration-cleanup.integration.test.ts src/migrate.test.ts --maxWorkers=1 --minWorkers=1` in `packages/memory` PASS exit 0, 6 tests, 1.31s. Memory typecheck and targeted lint PASS exit 0. Identified PostgreSQL fixture stopped and data retained. No Redis, Docker, live model or production service used.
+- FA-054, FA-097, FA-100, FA-131, FA-132, FA-134 and FA-135 remain open; readiness NOT READY. Docker authorization and shared-budget scope are pending. Next: isolated full migrations and real queue, shared spending and worker ownership.
+
 ## 2026-11-07 — migration session cleanup
 
 - Base `548dd5e`, branch `final-audit`. FA-137: if advisory unlock or timeout reset fails, the migrator now returns the client with an error so the PostgreSQL pool discards it; all cleanup steps are attempted and the original migration outcome/error is preserved. Fake-pool tests cover each cleanup failure and successful cleanup. No real database fault was induced.
