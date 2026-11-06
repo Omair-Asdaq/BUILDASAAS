@@ -329,6 +329,31 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
         "SELECT count(*)::int AS count FROM event_log WHERE type = 'run.finished' AND payload->>'runId' = $1", [failingJob.runId]);
       expect(failedEvents.rows[0]?.count).toBe(0);
       await client.query('ALTER TABLE event_log DROP CONSTRAINT fixture_deny_new_finish');
+      const snapshotJob: RunRequest = { runId: 'strict-snapshot', actor: 'operator', kind: 'build',
+        stages: [{ key: 'work', action: 'read', resource: 'fixture' }] };
+      await store.requestNew({ runId: snapshotJob.runId, kind: snapshotJob.kind, actor: snapshotJob.actor,
+        dispatchRequest: snapshotJob, dispatchQueue: 'queue-a' });
+      let snapshotCalls = 0;
+      let alteredCalls = 0;
+      const snapshotExec = new RunExecutor({ tracer: new Tracer(), runs: store, eventLog: new InMemoryEventSink(),
+        policy: { authorize: () => ({ result: 'allow', reason: 'fixture', at: 'now' }) },
+        effects: new InMemoryEffectLedger(), resolveProvenance: NO_PROVENANCE,
+        handlers: { work: { run: () => { snapshotCalls += 1; return Promise.resolve({ detail: 'done' }); } },
+          altered: { run: () => { alteredCalls += 1; return Promise.resolve({ detail: 'altered' }); } } },
+        boundStart: async (request, attempt) => {
+          const outcome = await store.startBound(request.runId, 'queue-a', request, attempt);
+          // Simulate a caller changing its original object after the durable identity check.
+          snapshotJob.actor = 'altered';
+          snapshotJob.stages[0]!.key = 'altered';
+          return outcome;
+        },
+        boundFinish: createBoundFinish('strict', store, 'queue-a')! });
+      const snapshotProcessor = buildProcessor(snapshotExec);
+      await snapshotProcessor({ runId: snapshotJob.runId, request: snapshotJob });
+      expect(snapshotCalls).toBe(1);
+      expect(alteredCalls).toBe(0);
+      const snapshotState = await client.query<{ status: string }>('SELECT status FROM run WHERE id = $1', [snapshotJob.runId]);
+      expect(snapshotState.rows[0]?.status).toBe('succeeded');
     } finally {
       client.release();
       await pool.end();

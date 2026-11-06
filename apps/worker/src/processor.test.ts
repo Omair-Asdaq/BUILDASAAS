@@ -68,6 +68,26 @@ describe('worker', () => {
     expect(sink.types()).toEqual([]);
   });
 
+  it('runs the snapshotted request when a hook mutates the original delivery', async () => {
+    const sink = new InMemoryEventSink();
+    const input = request('snapshot');
+    const actors: string[] = [];
+    const exec = new RunExecutor({ tracer: new Tracer(), eventLog: sink,
+      policy: { authorize: (action) => { actors.push(action.actor); return { result: 'allow', reason: 'ok', at: 'now' }; } },
+      effects: new InMemoryEffectLedger(), runs: new InMemoryRunStore(), resolveProvenance: NO_PROVENANCE,
+      handlers: { fixture: { run: () => Promise.resolve({ detail: 'fixture ran' }) } } });
+    const processor = buildProcessor(exec, {}, {
+      beforeRun: () => {
+        input.actor = 'changed';
+        input.stages[0]!.key = 'changed';
+        return Promise.resolve();
+      },
+    });
+    await processor({ runId: input.runId, request: input });
+    expect(actors).toEqual(['worker']);
+    expect(sink.events.find((event) => event.type === 'stage.succeeded')?.payload).toMatchObject({ key: 'fixture' });
+  });
+
   it('records the delivery attempt, so a redelivery is not read as a second run (R57)', async () => {
     const sink = new InMemoryEventSink();
 

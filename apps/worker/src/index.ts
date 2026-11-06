@@ -60,10 +60,12 @@ export function buildProcessor(
       return;
     }
 
-    const request = data.request;
-    if (request === undefined) {
+    if (data.request === undefined) {
       throw new Error(`workflow job '${data.runId}' carries no run request (ADR 0010)`);
     }
+    // Queue data is JSON. Detach the request before any asynchronous hook or identity check so a
+    // caller retaining the delivery object cannot alter the request the executor later runs.
+    const request = JSON.parse(JSON.stringify(data.request)) as RunRequest;
     if (request.runId !== data.runId) {
       throw new Error('workflow job run ID mismatch between envelope and request');
     }

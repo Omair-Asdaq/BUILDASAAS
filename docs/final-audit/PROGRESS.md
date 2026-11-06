@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-07 — snapshot mutable worker delivery requests
+
+- Base `0dddbc0`, branch `final-audit`. FA-140: the processor now snapshots the JSON request before asynchronous hooks and execution. A fake hook changing the caller's original actor/stage cannot change policy inputs or the stage run. In an isolated PostgreSQL fixture, the caller's original object was changed immediately after strict durable identity verification; the original fake handler ran and the altered handler did not. The snapshot does not fence trusted code that mutates the executor's own copy, authenticate legacy deliveries or prove real queue behavior.
+- Windows / Node 24.15.0: worker processor/maintenance tests PASS exit 0, 14 tests, 4.17s; worker typecheck and targeted lint PASS. The first targeted run FAILed one assertion and typecheck because the in-memory sink omits actor; the corrected test observes policy inputs. With `BUILDASAAS_BOUND_START_FIXTURE=1` on isolated PostgreSQL 18, worker `bound-start.integration.test.ts` PASS exit 0, 2 tests, final duration 7.59s. Identified fixture stopped and data retained. No Redis, live model or production service used.
+- FA-054, FA-097, FA-100, FA-131, FA-132, FA-134 and FA-135 remain open; readiness NOT READY. Docker authorization and shared-budget scope remain pending. Next: isolated real queue/bootstrap testing, shared spending and worker ownership.
+
 ## 2026-11-07 — ambiguous maintenance/run envelopes
 
 - Base `7ce72a7`, branch `final-audit`. FA-139: the worker now rejects a queue item that names a registered maintenance job while also carrying a run request, instead of silently choosing maintenance. Fake-processor tests verify neither maintenance nor run hooks execute; ordinary named-job and run cases remain covered. This does not authenticate maintenance jobs or bind legacy run payloads.
