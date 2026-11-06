@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-06 — current-state and service availability check
+
+- Base `a0dadae`, branch `final-audit`. The prior turn committed the experimental strict terminal transaction; it did not resolve legacy-mode atomicity, worker fencing or a live queue run. Corrected stale source comments and the readiness report to reflect the strict start and finish integration without changing its verdict.
+- Read-only host inspection found no `redis-server` or `redis-cli` on PATH and no listener on port 6379. `wsl.exe --list --quiet` initially exited 1 with access denied inside the sandbox; an escalated read-only enumeration exited 0 and listed only `docker-desktop`. No Docker engine or unrelated service was started. These observations do not prove Redis is absent from all locations or that no isolated service can be provisioned.
+- Next: obtain an isolated Redis and migration-compatible PostgreSQL environment, test actual worker/queue bootstrap and failure paths, then address the open migration coordination and shared-spending controls. Retention and legacy migration decisions remain unresolved; readiness remains NOT READY.
+
 ## 2026-11-06 — strict terminal transaction wiring
 
 - Branch `final-audit`, base `6386fef`. The experimental `WORKER_DELIVERY_IDENTITY=strict` path now supplies both bound-start and bound-finish callbacks to the executor. Normal terminal verdicts, scope refusal and final-attempt infrastructure failures use the transactional bound finish; a failure there never falls back to unbound `runs.finish`. The scope-specific diagnostic event still appends separately after the terminal event. Legacy mode remains the default and retains separate terminal writes; FA-131 and FA-100 remain OPEN.

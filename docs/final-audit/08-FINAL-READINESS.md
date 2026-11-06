@@ -6,6 +6,9 @@ An experimental `WORKER_DELIVERY_IDENTITY=strict` opt-in now connects the prepar
 to worker bootstrap. The default remains `legacy`, which is vulnerable to altered queue payloads.
 Strict mode refuses unverifiable existing deliveries and retains request contents without a cleanup
 policy; it has not been exercised with actual Redis and worker bootstrap. FA-100 remains open.
+Strict mode also commits a matching terminal verdict and terminal event together; a PostgreSQL-backed
+processor fixture verified rollback on an injected event-write failure. This does not provide worker
+ownership fencing, and the default legacy path still writes them separately. FA-131 remains open.
 
 An uncached full offline test command failed 11 benchmark tests because configuration C
 supplied an empty acceptance adapter that the runtime correctly classified as skipped (FA-125). C now
@@ -53,8 +56,8 @@ The executor now stops waiting after a 20-second abort cleanup grace and keeps t
 
 The worker's queue-envelope ID check does not authenticate the request. In an isolated PostgreSQL
 temporary-table fixture, an altered same-ID request reached a fake handler and completed a run under
-the stored run ID (FA-100). No Redis, real project, or external effect was involved. Durable request
-binding and the treatment of unverifiable legacy runs remain unresolved.
+the stored run ID (FA-100). No Redis, real project, or external effect was involved. Experimental
+strict-mode request binding is implemented, but rollout and treatment of unverifiable legacy runs remain unresolved.
 
 API, orchestrator, and worker startup can apply migrations before the worker's drain check (FA-097).
 An isolated, rolled-back PostgreSQL fixture confirmed that migration `0021` rejects an unattested

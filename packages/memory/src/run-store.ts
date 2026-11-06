@@ -57,7 +57,7 @@ export interface RequestRunInput {
   kind: string;
   actor: string;
   productId?: string;
-  /** JSON-serializable request; `start` clears it, while the unwired `startBound` retains it. */
+  /** JSON-serializable request; `start` clears it, while strict-mode `startBound` retains it. */
   dispatchRequest?: unknown;
   /** Producer retry settings retained with the request for a recovery dispatch. */
   dispatchOptions?: unknown;
@@ -239,7 +239,7 @@ export class PostgresRunStore {
    * Refusal is deliberately ambiguous: missing, terminal, running-canceled, unverifiable or mismatched.
    * The caller must not change it based on a refusal. This does not claim a worker lease.
    * The payload remains stored for retry identity and therefore needs an explicit retention policy.
-   * This primitive is not yet wired into worker execution or legacy-run recovery.
+   * The experimental strict worker uses this primitive; it does not recover legacy runs.
    */
   async startBound(runId: string, queue: string, request: unknown, attempt?: number): Promise<'started' | 'canceled' | 'refused'> {
     const serialized = JSON.stringify(request);
