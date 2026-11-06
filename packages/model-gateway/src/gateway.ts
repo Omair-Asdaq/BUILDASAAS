@@ -336,7 +336,7 @@ export class DefaultModelGateway implements ModelGateway {
       return hit;
     }
 
-    let embedding: number[] | undefined;
+    let embedding: { vector: number[]; space: string } | undefined;
     if (this.semanticCache !== undefined && request.semanticEligible === true) {
       if (request.beforeProviderAttempt !== undefined) {
         throw new GatewayError('guarded completions cannot use semantic caching: embedding attempts are not guarded');
@@ -345,7 +345,7 @@ export class DefaultModelGateway implements ModelGateway {
       if (embedding !== undefined) {
         // Scoped to the route that would answer this request: a near-duplicate prompt must not serve
         // one model's completion to a request routed to another (Phase 3b).
-        const match = this.semanticCache.lookup(request, embedding, primary);
+        const match = this.semanticCache.lookup(request, embedding.vector, primary, embedding.space);
         if (match !== undefined) {
           const result: CompletionResult = {
             ...match.result,
@@ -428,7 +428,7 @@ export class DefaultModelGateway implements ModelGateway {
     target: RouteTarget,
     adapter: ProviderAdapter,
     estimate: number,
-    embedding: number[] | undefined,
+    embedding: { vector: number[]; space: string } | undefined,
   ): Promise<{ ok: true; result: CompletionResult } | { ok: false; reason: string }> {
     const route = routeKey(target.provider, target.model);
     let reason = 'unknown error';
@@ -573,7 +573,7 @@ export class DefaultModelGateway implements ModelGateway {
     target: RouteTarget,
     estimate: number,
     reservation: number | undefined,
-    embedding: number[] | undefined,
+    embedding: { vector: number[]; space: string } | undefined,
     response: ProviderCompletionResponse,
     latencyMs: number,
   ): { ok: true; result: CompletionResult } {
@@ -634,7 +634,7 @@ export class DefaultModelGateway implements ModelGateway {
     });
     if (embedding !== undefined) {
       this.bestEffort('semanticCache.insert', () => {
-        this.semanticCache?.insert(request, embedding, target, result);
+        this.semanticCache?.insert(request, embedding.vector, target, result, embedding.space);
       });
     }
     this.annotate('none', false, 0, null);
@@ -658,7 +658,7 @@ export class DefaultModelGateway implements ModelGateway {
    * budget or reservation store is active. Cached vectors do not invoke a provider and remain usable.
    */
   async embed(text: string): Promise<number[]> {
-    return this.embedText(text, true);
+    return (await this.embedText(text, true)).vector;
   }
 
   /**
@@ -666,7 +666,7 @@ export class DefaultModelGateway implements ModelGateway {
    * embedding: that call is not caller embedding traffic, so it must not move the hit/miss counters
    * a caller reads (the cache saving is still recorded).
    */
-  private async embedText(text: string, countTraffic: boolean): Promise<number[]> {
+  private async embedText(text: string, countTraffic: boolean): Promise<{ vector: number[]; space: string }> {
     const attempts: { provider: string; reason: string }[] = [];
     let refusedUnaccountedCall = false;
     // A hit/miss is counted once per logical call, not once per provider attempted (H2).
@@ -694,7 +694,7 @@ export class DefaultModelGateway implements ModelGateway {
       if (cached !== undefined) {
         count('hit');
         this.embeddingSavedTokens += estimateTokens({ tier: 'S', prompt: text, maxTokens: 0 });
-        return cached;
+        return { vector: cached, space: cacheModel };
       }
       if (this.budget !== undefined || this.providerCaps !== undefined || this.reservations !== undefined) {
         refusedUnaccountedCall = true;
@@ -704,7 +704,7 @@ export class DefaultModelGateway implements ModelGateway {
         const vector = await adapter.embed(text);
         this.embeddingCache.set(cacheModel, text, vector);
         count('miss');
-        return vector;
+        return { vector, space: cacheModel };
       } catch (error) {
         attempts.push({
           provider,
@@ -1258,7 +1258,7 @@ export class DefaultModelGateway implements ModelGateway {
   }
 
   /** Semantic lookup embeds the prompt; a failure to embed simply skips the semantic cache. */
-  private async tryEmbed(text: string): Promise<number[] | undefined> {
+  private async tryEmbed(text: string): Promise<{ vector: number[]; space: string } | undefined> {
     try {
       // Not caller embedding traffic: the semantic lookup is the gateway's own work.
       return await this.embedText(text, false);

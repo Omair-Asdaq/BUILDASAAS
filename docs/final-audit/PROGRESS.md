@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-06 — semantic embedding-space identity
+
+- Branch `final-audit`, base `e637c32`. FA-124: semantic cache namespace omitted the provider/model that generated the embedding, so a fallback and recovered primary could compare incompatible vectors. Gateway now carries that identity to the built-in semantic cache. Fake-provider tests cover fallback, recovery and a same-space cache hit. No pre-fix or live-provider test was run.
+- `corepack pnpm exec turbo run build typecheck test --filter=@buildasaas/model-gateway --concurrency=2 --force`: PASS exit 0, 6.378s, 4 tasks / zero cached, 200 tests passed. Windows / Node 24.15.0. Targeted ESLint on gateway and semantic-cache files: PASS exit 0. No live model call was made.
+- External semantic-cache implementations must honor the optional embedding-space argument; different endpoints/accounts/revisions under the same provider and model remain indistinguishable. FA-054, FA-100, FA-097 and the live end-to-end demo remain open; readiness NOT READY. Next: resolve the pending legacy-run policy, safely establish isolated Redis/Docker, and validate a bounded real task.
+
 ## 2026-11-06 — embedding provider cache identity
 
 - Branch `final-audit`, base `7135fa9`. FA-123: embedding cache lookup previously used the model name and text without the provider identity; same-named primary and fallback providers could reuse each other's vectors. Qualified the gateway's cache namespace with a structured provider/model key. Existing callers that prepopulate the cache must use `embeddingProviderModelKey`; unqualified entries become misses. No pre-fix test or real provider call was run.

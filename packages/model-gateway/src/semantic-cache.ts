@@ -7,6 +7,7 @@ export const DEFAULT_SIMILARITY_THRESHOLD = 0.97;
 
 export interface SemanticCacheEntry {
   embedding: number[];
+  embeddingSpace: string | null;
   result: CompletionResult;
   tier: ModelTier;
   /** The route that produced the entry. Part of the namespace, exactly as in the exact cache. */
@@ -33,12 +34,14 @@ export interface SemanticMatch {
 }
 
 export interface SemanticCache {
-  lookup(request: CompletionRequest, embedding: readonly number[], target: RouteTarget): SemanticMatch | undefined;
+  /** Implementations must include embeddingSpace in their namespace when it is supplied. */
+  lookup(request: CompletionRequest, embedding: readonly number[], target: RouteTarget, embeddingSpace?: string): SemanticMatch | undefined;
   insert(
     request: CompletionRequest,
     embedding: readonly number[],
     target: RouteTarget,
     result: CompletionResult,
+    embeddingSpace?: string,
   ): void;
   invalidate(predicate: (entry: SemanticCacheEntry) => boolean): number;
   clear(): void;
@@ -131,6 +134,7 @@ export class InMemorySemanticCache implements SemanticCache {
     request: CompletionRequest,
     embedding: readonly number[],
     target: RouteTarget,
+    embeddingSpace?: string,
   ): SemanticMatch | undefined {
     if (!semanticGatesPass(request)) {
       return undefined;
@@ -140,7 +144,7 @@ export class InMemorySemanticCache implements SemanticCache {
     let best: TimedEntry | undefined;
     let bestScore = -1;
     for (const entry of this.entries) {
-      if (!sameNamespace(entry, request, target)) {
+      if (entry.embeddingSpace !== (embeddingSpace ?? null) || !sameNamespace(entry, request, target)) {
         continue;
       }
       const score = cosineSimilarity(embedding, entry.embedding);
@@ -161,11 +165,13 @@ export class InMemorySemanticCache implements SemanticCache {
     embedding: readonly number[],
     target: RouteTarget,
     result: CompletionResult,
+    embeddingSpace?: string,
   ): void {
     this.purgeExpired();
     const at = this.now();
     this.entries.push({
       embedding: [...embedding],
+      embeddingSpace: embeddingSpace ?? null,
       result,
       tier: request.tier,
       provider: target.provider,

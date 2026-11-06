@@ -102,7 +102,33 @@ describe('semantic gates', () => {
   });
 });
 
+describe('semantic embedding source', () => {
+  it('does not reuse a fallback-space answer after the primary embedding provider recovers', async () => {
+    let attempts = 0;
+    const primary: ProviderAdapter = { id: 'anthropic', embedModel: 'shared-name',
+      complete: () => Promise.reject(new Error('not used')),
+      embed: () => { attempts += 1; return attempts === 1
+        ? Promise.reject(new Error('temporary outage')) : Promise.resolve([1, 0]); } };
+    const completion = new FakeAdapter(() => [1, 0]);
+    const gateway = new DefaultModelGateway({ providers: { anthropic: primary, openai: completion },
+      routes: { M: [TARGET] }, embedOrder: ['anthropic', 'openai'], semanticCache: new InMemorySemanticCache() });
+    const first = await gateway.complete({ ...base, prompt: 'first', temperature: 0, semanticEligible: true });
+    const second = await gateway.complete({ ...base, prompt: 'second', temperature: 0, semanticEligible: true });
+    const third = await gateway.complete({ ...base, prompt: 'third', temperature: 0, semanticEligible: true });
+    expect([first.cacheKind, second.cacheKind, third.cacheKind]).toEqual(['none', 'none', 'semantic']);
+    expect(completion.completeCalls).toBe(2);
+  });
+});
+
 describe('InMemorySemanticCache', () => {
+  it('never compares identical coordinates from different embedding spaces', () => {
+    const cache = new InMemorySemanticCache();
+    const request: CompletionRequest = { ...base, prompt: 'x', temperature: 0, semanticEligible: true };
+    cache.insert(request, [1, 0], TARGET, result('a'), 'fallback');
+    expect(cache.lookup({ ...request, prompt: 'y' }, [1, 0], TARGET, 'primary')).toBeUndefined();
+    expect(cache.lookup({ ...request, prompt: 'y' }, [1, 0], TARGET, 'fallback')?.result.text).toBe('a');
+  });
+
   it('never returns a hit when the gates fail, even at identical embeddings', () => {
     const cache = new InMemorySemanticCache();
     cache.insert({ ...base, prompt: 'x', temperature: 0, semanticEligible: true }, [1, 0], TARGET, result('a'));
