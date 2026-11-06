@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-07 — worker bootstrap migration refusal
+
+- Base `3ad6128`, branch `final-audit`. Extended the isolated migration boundary test to call the actual `bootstrapWorker` with a uniquely created schema holding an unguarded effect table and no attestation. Bootstrap refused at the migration preflight before reaching an intentionally unavailable loopback Redis endpoint, and did not create migration history. The test removed only its own uniquely named schema. It does not prove successful bootstrap, API/orchestrator preflight behavior, full migration, actual Redis or mixed-version rollout.
+- Windows / Node 24.15.0, isolated PostgreSQL 18 `127.0.0.1:55435/precision_after`: with `BUILDASAAS_MIGRATION_BOUNDARY_FIXTURE=1`, `node ../../node_modules/vitest/vitest.mjs run src/migration-boundary.integration.test.ts --maxWorkers=1 --minWorkers=1` in `apps/worker` PASS exit 0, 2 tests, 2.63s. Memory build, worker typecheck and targeted lint PASS exit 0. Identified PostgreSQL fixture stopped and data retained. No model or production service used.
+- FA-054, FA-097, FA-100, FA-131, FA-132, FA-134 and FA-135 remain open; readiness NOT READY. Docker authorization and shared-budget scope remain pending. Next: isolated full migrations and successful real queue/bootstrap, shared spending and worker ownership.
+
 ## 2026-11-07 — migration lock release with real PostgreSQL
 
 - Base `8e8463e`, branch `final-audit`. FA-137 follow-up: an isolated fixture injected failure before the real client's advisory unlock. `runMigrations` discarded that pool client and a different PostgreSQL backend acquired the same advisory lock. Temporary tables held premarked migration IDs; no application migration was run. This tests an injected client-layer failure, not a network partition or the full migration chain.

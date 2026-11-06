@@ -1073,6 +1073,8 @@ The API still has a single configured bearer principal per instance, not per-use
 
 **Preflight mitigation at `7cebaf2`:** the shared migrator checks, before applying migrations, whether an existing `stage_effect` table lacks recorded migration `0021`. It refuses unless the caller supplies the drain attestation; current API, orchestrator and worker map `MIGRATION_EFFECT_EPOCH_DRAINED=1` to that option. A rolled-back isolated PostgreSQL fixture tested refusal, attested application, repeated startup, no-effect-table preflight and an effect table without migration history. The full fresh migration chain, actual Redis and mixed-version services were not tested. This is an operator statement, not an automatic drain or fence: an old worker or old migration runner can restart or bypass it, and an incorrect or stale attestation defeats it. A partially initialized fresh database with an effect table can also require attestation. FA-097 remains OPEN.
 
+**Worker bootstrap follow-up at `3ad6128`:** an actual `bootstrapWorker` call against a uniquely created isolated PostgreSQL schema containing an unguarded `stage_effect` table refused with the preflight error before attempting its intentionally unavailable Redis endpoint. It did not create `schema_migrations`; the fixture's own schema was removed. This does not test successful startup, API/orchestrator bootstraps, the full migration chain, actual Redis or a live old worker. FA-097 remains OPEN.
+
 
 ## FA-098 - HIGH: a stalled kill-switch read leaves a permissive snapshot active
 
