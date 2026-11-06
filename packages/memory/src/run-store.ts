@@ -232,6 +232,28 @@ export class PostgresRunStore {
     return rows.rows[0]?.matches === true;
   }
 
+  /**
+   * Atomically start only a delivery matching its retained JSONB intent and configured queue.
+   * False is deliberately ambiguous: the run may be missing, terminal, canceled, unverifiable or
+   * mismatched. The caller must not change it based on a refusal. This does not claim a worker lease.
+   * The payload remains stored for retry identity and therefore needs an explicit retention policy.
+   * This primitive is not yet wired into worker execution or legacy-run recovery.
+   */
+  async startBound(runId: string, queue: string, request: unknown, attempt?: number): Promise<boolean> {
+    const serialized = JSON.stringify(request);
+    if (serialized === undefined || queue.trim() === '') {
+      throw new Error('bound start requires a serializable request and a non-empty queue');
+    }
+    const result = await this.pool.query(
+      `UPDATE run SET status = 'running', started_at = COALESCE(started_at, now()),
+                      attempt = COALESCE($2::integer, attempt), dispatch_attempted_at = NULL
+        WHERE id = $1 AND status IN ('pending', 'running') AND cancel_requested_at IS NULL
+          AND dispatch_queue = $3 AND dispatch_request = $4::jsonb`,
+      [runId, attempt ?? null, queue, serialized],
+    );
+    return (result.rowCount ?? 0) === 1;
+  }
+
   /** Marks the run as executing, rejecting missing and terminal records before any effects run. */
   async start(runId: string, attempt?: number): Promise<void> {
     const result = await this.pool.query(
