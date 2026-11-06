@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-06 — interrupted bound attempt fixture
+
+- Branch `final-audit`, base `033a7ef`. Extended the gated isolated PostgreSQL fixture with a separate local executor process using the opt-in bound callback and real `PostgresEffectLedger`. After its fake handler announced entry following the claim, the test terminated only that fixture process and retried through the processor. The retry emitted `run.deferred`, did not invoke the fake handler, and left the run `running` with an unapplied effect claim. The fixture retains its generated schema if its own child fails to exit; in this run it exited and the schema was removed.
+- Windows / Node 24.15.0 / isolated PostgreSQL 18 at `127.0.0.1:55435/precision_after`: with `BUILDASAAS_BOUND_START_FIXTURE=1`, `node ../../node_modules/vitest/vitest.mjs run src/bound-start.integration.test.ts --maxWorkers=1 --minWorkers=1` in `apps/worker`: PASS exit 0, 2 tests, 1.80s Vitest duration. Worker typecheck and targeted lint passed. The identified database process was stopped and its data retained.
+- This used a minimal effect table without the production epoch trigger, fake policy/events/handler, and no real Redis, BullMQ worker, Docker, model or external side effect. The result is deferral requiring follow-up, not automatic recovery or exactly-once execution. Worker bootstrap still does not enable the bound callback. Legacy/retention policy, FA-100, FA-054, FA-097 and the real end-to-end demo remain open; readiness NOT READY.
+
 ## 2026-11-06 — identical bound delivery overlap
 
 - Branch `final-audit`, base `2cf193f`. Extended the opt-in bound-start PostgreSQL fixture to run two real processors/executors with separate connections and `PostgresEffectLedger`. The first fake stage body was held open; the second delivery reported `run.deferred`, did not run the body, and left the run running. After release, the first finished and the single effect row was applied. The fixture uses a minimal `stage_effect` table without the production epoch trigger, fake policy/event sinks/handler, no Redis or actual worker bootstrap. It proves this controlled overlap, not exactly-once side effects or crash recovery.

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { spawn } from 'node:child_process';
 import { createPool, PostgresEffectLedger, PostgresRunStore } from '@buildasaas/memory';
 import { Tracer } from '@buildasaas/observability';
 import { InMemoryEffectLedger, InMemoryEventSink, NO_PROVENANCE, RunExecutor } from '@buildasaas/runtime';
@@ -119,7 +120,7 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
     }
   }, 20_000);
 
-  it('rechecks locked changes and prevents concurrent identical stage bodies', async () => {
+  it('rechecks locked changes and defers duplicate and crashed attempts', async () => {
     const target = new URL(url);
     if (target.hostname !== '127.0.0.1' || target.port !== '55435' || target.pathname !== '/precision_after') {
       throw new Error('bound-start test requires the dedicated loopback PostgreSQL fixture');
@@ -131,6 +132,7 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
     const worker = await pool.connect();
     let transactionOpen = false;
     let schemaCreated = false;
+    let crashChildClosed = true;
     let pending: Promise<'started' | 'canceled' | 'refused'> | undefined;
     let releaseBody: () => void = () => {};
     let firstRun: Promise<void> | undefined;
@@ -243,6 +245,70 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
       const applied = await admin.query<{ applied: boolean }>(
         `SELECT applied_at IS NOT NULL AS applied FROM ${schema}.stage_effect WHERE run_id = 'duplicate'`);
       expect(applied.rows).toEqual([{ applied: true }]);
+
+      const crashRequest: RunRequest = { runId: 'crash', actor: 'operator', kind: 'build',
+        stages: [{ key: 'work', action: 'read', resource: 'fixture' }] };
+      await admin.query(`INSERT INTO ${schema}.run (id, status, dispatch_request, dispatch_queue)
+        VALUES ('crash', 'pending', $1::jsonb, 'queue-a')`, [JSON.stringify(crashRequest)]);
+      const script = `
+        import { createPool, PostgresEffectLedger, PostgresRunStore } from '@buildasaas/memory';
+        import { Tracer } from '@buildasaas/observability';
+        import { InMemoryEventSink, NO_PROVENANCE, RunExecutor } from '@buildasaas/runtime';
+        const pool = createPool(process.env.DATABASE_URL);
+        const runs = new PostgresRunStore(pool);
+        const executor = new RunExecutor({ tracer: new Tracer(), runs, eventLog: new InMemoryEventSink(),
+          policy: { authorize: () => ({ result: 'allow', reason: 'fixture', at: 'now' }) },
+          effects: new PostgresEffectLedger(pool), resolveProvenance: NO_PROVENANCE,
+          handlers: { work: { run: () => { process.stdout.write('FIXTURE_BODY_ENTERED\\n');
+            return new Promise(() => { setInterval(() => {}, 1000); }); } } },
+          boundStart: (input, attempt) => runs.startBound(input.runId, 'queue-a', input, attempt) });
+        await executor.execute(JSON.parse(process.env.AUDIT_REQUEST));
+      `;
+      const child = spawn(process.execPath, ['--input-type=module', '-e', script], {
+        cwd: process.cwd(), windowsHide: true,
+        env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, DATABASE_URL: url,
+          PGOPTIONS: `-c search_path=${schema}`, AUDIT_REQUEST: JSON.stringify(crashRequest) },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      crashChildClosed = false;
+      const exited = new Promise<void>((resolve) => { child.once('close', () => { crashChildClosed = true; resolve(); }); });
+      const waitForExit = async (): Promise<void> => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([exited, new Promise<void>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('crash fixture process did not exit; schema retained')), 5_000);
+          })]);
+        } finally {
+          if (timer !== undefined) clearTimeout(timer);
+        }
+      };
+      const enteredCrash = new Promise<void>((resolve, reject) => {
+        let output = '';
+        const timer = setTimeout(() => reject(new Error('crash fixture did not enter the stage')), 8_000);
+        child.stdout.on('data', (chunk: Buffer) => {
+          output += chunk.toString('utf8');
+          if (output.includes('FIXTURE_BODY_ENTERED')) { clearTimeout(timer); resolve(); }
+        });
+        child.once('error', (error) => { clearTimeout(timer); reject(error); });
+        child.once('close', (code) => { clearTimeout(timer); reject(new Error(`crash fixture exited before entry (${String(code)})`)); });
+      });
+      try {
+        await enteredCrash;
+        expect(child.kill()).toBe(true);
+        await waitForExit();
+        const retryEvents = new InMemoryEventSink();
+        await makeProcessor(secondPool, retryEvents)({ runId: crashRequest.runId, request: crashRequest });
+        expect(calls).toBe(1);
+        expect(retryEvents.types()).toContain('run.deferred');
+        const crashRow = await admin.query<{ status: string }>(`SELECT status FROM ${schema}.run WHERE id = 'crash'`);
+        const crashEffect = await admin.query<{ applied: boolean }>(
+          `SELECT applied_at IS NOT NULL AS applied FROM ${schema}.stage_effect WHERE run_id = 'crash'`);
+        expect(crashRow.rows[0]?.status).toBe('running');
+        expect(crashEffect.rows).toEqual([{ applied: false }]);
+      } finally {
+        if (child.exitCode === null && child.signalCode === null) child.kill();
+        await waitForExit();
+      }
     } finally {
       if (transactionOpen) await held.query('ROLLBACK');
       if (pending !== undefined) await pending.catch(() => 'refused');
@@ -250,7 +316,7 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
       if (firstRun !== undefined) await firstRun.catch(() => {});
       try {
         // Drop only a unique schema whose creation by this test actually succeeded.
-        if (schemaCreated) await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+        if (schemaCreated && crashChildClosed) await admin.query(`DROP SCHEMA ${schema} CASCADE`);
       } finally {
         worker.release();
         held.release();
@@ -258,5 +324,5 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
         await pool.end();
       }
     }
-  }, 20_000);
+  }, 30_000);
 });
