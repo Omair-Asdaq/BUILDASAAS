@@ -1,5 +1,12 @@
 # Audit progress
 
+## 2026-11-06 — opt-in executor bound-start path
+
+- Branch `final-audit`, base `ea575fd`. `RunExecutor` now accepts an optional bound-start callback before its legacy cancellation read or start; refusal cannot trigger the generic run-finish handler, cancellation is not logged twice, and an accepted run is not started twice. The callback must be wired to a trustworthy atomic boundary. **Worker bootstrap does not configure it**, so FA-100 and current production behavior remain unchanged.
+- Windows / Node 24.15.0. Runtime build passed; `node ../../node_modules/vitest/vitest.mjs run src/executor.test.ts src/idempotency.test.ts --maxWorkers=1 --minWorkers=1` in `packages/runtime`: PASS exit 0, 85 tests, 2.95s Vitest duration. The first worker typecheck failed because a fixture request's `kind` widened to `string`; after adding its `RunRequest` annotation, worker typecheck and targeted ESLint passed.
+- With `BUILDASAAS_BOUND_START_FIXTURE=1` and `DATABASE_URL=postgres://audit_fixture@127.0.0.1:55435/precision_after`, `node ../../node_modules/vitest/vitest.mjs run src/bound-start.integration.test.ts --maxWorkers=1 --minWorkers=1` in `apps/worker`: PASS exit 0, 2 tests, 2.40s Vitest duration. The fixture uses the real processor, executor and PostgreSQL store with fake policy, event sink and handler; it confirms altered, valid and canceled delivery behavior, not Redis or actual worker bootstrap. The identified isolated PostgreSQL process was stopped and its data retained.
+- Next: resolve pending legacy behavior and payload retention, coordinate mixed-version rollout, wire the callback at the actual worker boundary and test isolated Redis, crashes and duplicate effects. FA-100, FA-054, FA-097 and a genuine live demonstration remain open; readiness NOT READY.
+
 ## 2026-11-06 — bound cancellation and event atomicity
 
 - Branch `final-audit`, base `2e7d116`. The unwired `startBound` now appends its verified pending `run.canceled` event in the same PostgreSQL transaction as the state transition. A fixture constraint forces the event insert to fail: the test confirms the row stays pending, then removes the constraint and verifies a retry produces one canceled row and one event. A separate-session cancellation race also produces one event. The existing worker still uses the old start path.

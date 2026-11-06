@@ -103,6 +103,52 @@ const request: RunRequest = {
 };
 
 describe('run executor', () => {
+  it('refuses an unbound delivery before any run read, write, event or handler', async () => {
+    const runs = new InMemoryRunStore();
+    runs.runs.set(request.runId, { status: 'pending' });
+    const start = vi.spyOn(runs, 'start');
+    const finish = vi.spyOn(runs, 'finish');
+    const cancellation = vi.spyOn(runs, 'cancelRequested');
+    const sink = new InMemoryEventSink();
+    const body = vi.fn(() => Promise.resolve({ detail: 'must not run' }));
+    const exec = new RunExecutor({ tracer: new Tracer(), runs, eventLog: sink,
+      policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }), effects: new InMemoryEffectLedger(),
+      handlers: { scaffold: { run: body } }, resolveProvenance: NO_PROVENANCE,
+      boundStart: () => Promise.resolve('refused') });
+    await expect(exec.execute(request)).rejects.toThrow(/delivery refused/);
+    expect({ start: start.mock.calls.length, finish: finish.mock.calls.length,
+      cancellation: cancellation.mock.calls.length, events: sink.types(), body: body.mock.calls.length,
+      status: runs.runs.get(request.runId)?.status }).toEqual({ start: 0, finish: 0, cancellation: 0,
+      events: [], body: 0, status: 'pending' });
+  });
+
+  it('returns a bound pending cancellation without starting or emitting a second event', async () => {
+    const runs = new InMemoryRunStore();
+    const start = vi.spyOn(runs, 'start');
+    const finish = vi.spyOn(runs, 'finish');
+    const sink = new InMemoryEventSink();
+    const exec = new RunExecutor({ tracer: new Tracer(), runs, eventLog: sink,
+      policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }), effects: new InMemoryEffectLedger(),
+      handlers: { scaffold: handler('must not run') }, resolveProvenance: NO_PROVENANCE,
+      boundStart: () => Promise.resolve('canceled') });
+    expect((await exec.execute(request)).status).toBe('canceled');
+    expect({ start: start.mock.calls.length, finish: finish.mock.calls.length, events: sink.types() })
+      .toEqual({ start: 0, finish: 0, events: [] });
+  });
+
+  it('uses the bound start exactly once for an accepted delivery', async () => {
+    const runs = new InMemoryRunStore();
+    const start = vi.spyOn(runs, 'start');
+    const sink = new InMemoryEventSink();
+    const exec = new RunExecutor({ tracer: new Tracer(), runs, eventLog: sink,
+      policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }), effects: new InMemoryEffectLedger(),
+      handlers: { scaffold: handler('done') }, resolveProvenance: NO_PROVENANCE,
+      boundStart: async (input, attempt) => { await runs.start(input.runId, attempt); return 'started'; } });
+    expect((await exec.execute(request, { attempt: 2 })).status).toBe('succeeded');
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(start).toHaveBeenCalledWith(request.runId, 2);
+  });
+
   it('passes previously successful stage keys to the next handler', async () => {
     let prior: readonly string[] | undefined;
     const { executor: exec } = executor({ policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }),

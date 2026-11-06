@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { createPool, PostgresRunStore } from '@buildasaas/memory';
+import { Tracer } from '@buildasaas/observability';
+import { InMemoryEffectLedger, InMemoryEventSink, NO_PROVENANCE, RunExecutor } from '@buildasaas/runtime';
+import type { RunRequest } from '@buildasaas/runtime';
 import { describe, expect, it } from 'vitest';
+
+import { buildProcessor } from './index.js';
 
 // verify-db:requires BUILDASAAS_BOUND_START_FIXTURE=1
 const url = process.env.DATABASE_URL ?? '';
@@ -70,6 +75,44 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
       expect(events.rows).toMatchObject([{ type: 'run.canceled', payload: { runId: 'cancelled' } }]);
       expect(events.rows).toHaveLength(1);
       expect(await store.startBound('missing', 'queue-a', { runId: 'missing' })).toBe('refused');
+
+      const queued: RunRequest = { runId: 'processor', actor: 'operator', kind: 'build',
+        stages: [{ key: 'work', action: 'read', resource: 'fixture' }] };
+      await store.requestNew({ runId: queued.runId, kind: queued.kind, actor: queued.actor,
+        dispatchRequest: queued, dispatchQueue: 'queue-a' });
+      const sink = new InMemoryEventSink();
+      let calls = 0;
+      const exec = new RunExecutor({ tracer: new Tracer(), runs: store, eventLog: sink,
+        policy: { authorize: () => ({ result: 'allow', reason: 'fixture', at: 'now' }) },
+        effects: new InMemoryEffectLedger(), resolveProvenance: NO_PROVENANCE,
+        handlers: { work: { run: () => { calls += 1; return Promise.resolve({ detail: 'done' }); } } },
+        boundStart: (input, attempt) => store.startBound(input.runId, 'queue-a', input, attempt) });
+      const processor = buildProcessor(exec);
+      await expect(processor({ runId: queued.runId, request: { ...queued, actor: 'altered' } }))
+        .rejects.toThrow(/delivery refused/);
+      expect(calls).toBe(0);
+      expect(sink.types()).toEqual([]);
+      const before = await client.query<{ status: string }>('SELECT status FROM run WHERE id = $1', [queued.runId]);
+      expect(before.rows[0]?.status).toBe('pending');
+      await processor({ runId: queued.runId, request: queued });
+      expect(calls).toBe(1);
+      const after = await client.query<{ status: string }>('SELECT status FROM run WHERE id = $1', [queued.runId]);
+      expect(after.rows[0]?.status).toBe('succeeded');
+      expect(sink.types()).toEqual(['run.started', 'stage.succeeded', 'run.finished']);
+      const canceledJob = { ...queued, runId: 'processor-canceled' };
+      await store.requestNew({ runId: canceledJob.runId, kind: canceledJob.kind, actor: canceledJob.actor,
+        dispatchRequest: canceledJob, dispatchQueue: 'queue-a' });
+      await client.query('UPDATE run SET cancel_requested_at = now() WHERE id = $1', [canceledJob.runId]);
+      const countBeforeCancel = sink.types().length;
+      await processor({ runId: canceledJob.runId, request: canceledJob });
+      expect(calls).toBe(1);
+      expect(sink.types()).toHaveLength(countBeforeCancel);
+      const persistedCancel = await client.query<{ status: string }>('SELECT status FROM run WHERE id = $1', [canceledJob.runId]);
+      expect(persistedCancel.rows[0]?.status).toBe('canceled');
+      const cancelEvents = await client.query<{ count: number }>(
+        "SELECT count(*)::int AS count FROM event_log WHERE type = 'run.canceled' AND payload->>'runId' = $1",
+        [canceledJob.runId]);
+      expect(cancelEvents.rows[0]?.count).toBe(1);
     } finally {
       client.release();
       await pool.end();

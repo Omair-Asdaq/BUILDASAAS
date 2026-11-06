@@ -172,25 +172,32 @@ export class RunExecutor {
     runSpan: Span,
     attemptState: { heldByAnotherAttempt: boolean; started: boolean },
   ): Promise<RunResult> {
-    // A run that was queued and then canceled stops here: the operator's intent arrived before any
-    // stage could act, so no claim is taken and no body runs. It is recorded `canceled` rather than
-    // started and immediately stopped. The record is written before the announcement, the same order
-    // every other terminal path uses.
-    if (await this.deps.runs.cancelRequested(request.runId)) {
-      const reason =
-        'cancellation was requested before this run started; no stage was attempted and no claim was taken';
-      await this.deps.runs.finish(request.runId, 'canceled', reason);
-      await this.deps.eventLog.append({
-        actor: request.actor,
-        type: 'run.canceled',
-        payload: { runId: request.runId, status: 'canceled', reason, stages: [] },
-      });
-      return { runId: request.runId, status: 'canceled', stages: [], traceId: trace.traceId };
-    }
+    if (this.deps.boundStart !== undefined) {
+      const outcome = await this.deps.boundStart(request, options.attempt);
+      if (outcome === 'canceled') {
+        // The configured boundary committed the cancellation and its event in the same transaction.
+        return { runId: request.runId, status: 'canceled', stages: [], traceId: trace.traceId };
+      }
+      if (outcome !== 'started') {
+        throw new Error('run delivery refused: durable intent unavailable or does not authorize this start');
+      }
+    } else {
+      // Legacy path: cancellation is read before starting, without binding the queued request.
+      if (await this.deps.runs.cancelRequested(request.runId)) {
+        const reason =
+          'cancellation was requested before this run started; no stage was attempted and no claim was taken';
+        await this.deps.runs.finish(request.runId, 'canceled', reason);
+        await this.deps.eventLog.append({
+          actor: request.actor,
+          type: 'run.canceled',
+          payload: { runId: request.runId, status: 'canceled', reason, stages: [] },
+        });
+        return { runId: request.runId, status: 'canceled', stages: [], traceId: trace.traceId };
+      }
 
-    // The record comes before the announcement, so a run that is visible in the log is also visible in
-    // the run table — which is what makes a run that vanished detectable (R55, R56).
-    await this.deps.runs.start(request.runId, options.attempt);
+      // Record state before announcing the run.
+      await this.deps.runs.start(request.runId, options.attempt);
+    }
     attemptState.started = true;
 
     await this.deps.eventLog.append({

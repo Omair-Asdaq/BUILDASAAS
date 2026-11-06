@@ -315,6 +315,13 @@ export interface RunExecutorDeps {
    */
   runs: RunStore;
   /**
+   * Optional prepared delivery boundary. The implementation must compare the request to durable
+   * intent and the configured queue atomically, and record a pending cancellation with its audit
+   * event before returning `canceled`. `refused` must not mutate the named run. Absent retains the
+   * legacy start behavior; current worker bootstrap does not configure this hook.
+   */
+  boundStart?: (request: RunRequest, attempt?: number) => Promise<'started' | 'canceled' | 'refused'>;
+  /**
    * When present, the alert rules get a reader (R39/R40): rules are evaluated at the end of the run
    * and every fired alert is sent here. Advisory — a failing sink never fails the run.
    */
