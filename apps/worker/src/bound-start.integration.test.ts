@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { createPool, PostgresRunStore } from '@buildasaas/memory';
+import { createPool, PostgresEffectLedger, PostgresRunStore } from '@buildasaas/memory';
 import { Tracer } from '@buildasaas/observability';
 import { InMemoryEffectLedger, InMemoryEventSink, NO_PROVENANCE, RunExecutor } from '@buildasaas/runtime';
 import type { RunRequest } from '@buildasaas/runtime';
@@ -119,7 +119,7 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
     }
   }, 20_000);
 
-  it('rechecks changed intent and cancellation after waiting for a row lock', async () => {
+  it('rechecks locked changes and prevents concurrent identical stage bodies', async () => {
     const target = new URL(url);
     if (target.hostname !== '127.0.0.1' || target.port !== '55435' || target.pathname !== '/precision_after') {
       throw new Error('bound-start test requires the dedicated loopback PostgreSQL fixture');
@@ -132,6 +132,8 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
     let transactionOpen = false;
     let schemaCreated = false;
     let pending: Promise<'started' | 'canceled' | 'refused'> | undefined;
+    let releaseBody: () => void = () => {};
+    let firstRun: Promise<void> | undefined;
     try {
       await admin.query(`CREATE SCHEMA ${schema}`);
       schemaCreated = true;
@@ -145,6 +147,11 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
         prev_hash text NOT NULL, hash text NOT NULL, at timestamptz NOT NULL
       )`);
       await admin.query(`CREATE TABLE ${schema}.event_log_tip (id int PRIMARY KEY, seq bigint, hash text)`);
+      await admin.query(`CREATE TABLE ${schema}.stage_effect (
+        run_id text NOT NULL, stage_key text NOT NULL, effect_key text NOT NULL,
+        detail text, owner_token text, applied_at timestamptz,
+        PRIMARY KEY (run_id, stage_key, effect_key)
+      )`);
       await held.query(`SET search_path TO ${schema}`);
       await worker.query(`SET search_path TO ${schema}`);
       await worker.query("SET statement_timeout = '5s'");
@@ -187,9 +194,60 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
         `SELECT type, payload FROM ${schema}.event_log`);
       expect(events.rows).toMatchObject([{ type: 'run.canceled', payload: { runId: 'cancel' } }]);
       expect(events.rows).toHaveLength(1);
+
+      const request: RunRequest = { runId: 'duplicate', actor: 'operator', kind: 'build',
+        stages: [{ key: 'work', action: 'read', resource: 'fixture' }] };
+      await admin.query(`INSERT INTO ${schema}.run (id, status, dispatch_request, dispatch_queue)
+        VALUES ('duplicate', 'pending', $1::jsonb, 'queue-a')`, [JSON.stringify(request)]);
+      let entered!: () => void;
+      const hasEntered = new Promise<void>((resolve) => { entered = resolve; });
+      const hold = new Promise<void>((resolve) => { releaseBody = resolve; });
+      let calls = 0;
+      const firstPool = { query: held.query.bind(held), connect: () => Promise.resolve({
+        query: held.query.bind(held), release: () => {},
+      }) } as unknown as ConstructorParameters<typeof PostgresRunStore>[0];
+      const secondPool = { query: worker.query.bind(worker), connect: () => Promise.resolve({
+        query: worker.query.bind(worker), release: () => {},
+      }) } as unknown as ConstructorParameters<typeof PostgresRunStore>[0];
+      const makeProcessor = (fixturePool: typeof firstPool, eventsSink: InMemoryEventSink) => {
+        const runs = new PostgresRunStore(fixturePool);
+        return buildProcessor(new RunExecutor({ tracer: new Tracer(), runs, eventLog: eventsSink,
+          policy: { authorize: () => ({ result: 'allow', reason: 'fixture', at: 'now' }) },
+          effects: new PostgresEffectLedger(fixturePool), resolveProvenance: NO_PROVENANCE,
+          handlers: { work: { run: async () => { calls += 1; entered(); await hold; return { detail: 'done' }; } } },
+          boundStart: (input, attempt) => runs.startBound(input.runId, 'queue-a', input, attempt) }));
+      };
+      const firstEvents = new InMemoryEventSink();
+      const secondEvents = new InMemoryEventSink();
+      firstRun = makeProcessor(firstPool, firstEvents)({ runId: request.runId, request });
+      void firstRun.catch(() => {});
+      let entryTimer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([hasEntered, new Promise<void>((_, reject) => {
+          entryTimer = setTimeout(() => reject(new Error('fixture handler did not start')), 5_000);
+        })]);
+      } finally {
+        if (entryTimer !== undefined) clearTimeout(entryTimer);
+      }
+      await makeProcessor(secondPool, secondEvents)({ runId: request.runId, request });
+      expect(calls).toBe(1);
+      expect(secondEvents.types()).toContain('run.deferred');
+      let duplicate = await admin.query<{ status: string }>(`SELECT status FROM ${schema}.run WHERE id = 'duplicate'`);
+      expect(duplicate.rows[0]?.status).toBe('running');
+      releaseBody();
+      releaseBody = () => {};
+      await firstRun;
+      firstRun = undefined;
+      duplicate = await admin.query<{ status: string }>(`SELECT status FROM ${schema}.run WHERE id = 'duplicate'`);
+      expect(duplicate.rows[0]?.status).toBe('succeeded');
+      const applied = await admin.query<{ applied: boolean }>(
+        `SELECT applied_at IS NOT NULL AS applied FROM ${schema}.stage_effect WHERE run_id = 'duplicate'`);
+      expect(applied.rows).toEqual([{ applied: true }]);
     } finally {
       if (transactionOpen) await held.query('ROLLBACK');
       if (pending !== undefined) await pending.catch(() => 'refused');
+      releaseBody();
+      if (firstRun !== undefined) await firstRun.catch(() => {});
       try {
         // Drop only a unique schema whose creation by this test actually succeeded.
         if (schemaCreated) await admin.query(`DROP SCHEMA ${schema} CASCADE`);

@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-06 — identical bound delivery overlap
+
+- Branch `final-audit`, base `2cf193f`. Extended the opt-in bound-start PostgreSQL fixture to run two real processors/executors with separate connections and `PostgresEffectLedger`. The first fake stage body was held open; the second delivery reported `run.deferred`, did not run the body, and left the run running. After release, the first finished and the single effect row was applied. The fixture uses a minimal `stage_effect` table without the production epoch trigger, fake policy/event sinks/handler, no Redis or actual worker bootstrap. It proves this controlled overlap, not exactly-once side effects or crash recovery.
+- Windows / Node 24.15.0 / isolated PostgreSQL 18 at `127.0.0.1:55435/precision_after`: with `BUILDASAAS_BOUND_START_FIXTURE=1`, `node ../../node_modules/vitest/vitest.mjs run src/bound-start.integration.test.ts --maxWorkers=1 --minWorkers=1` in `apps/worker`: PASS exit 0, 2 tests, 1.77s Vitest duration. The first typecheck failed on an optional test callback; after correction and a bounded fixture wait, worker typecheck and targeted lint passed. The uniquely created fixture schema was removed; the identified database process was stopped and its data retained.
+- Worker bootstrap still does not enable the bound callback. Legacy and retention policy, old-worker rollout, actual Redis behavior, crash/side-effect recovery and the live demo remain unresolved. FA-100, FA-054 and FA-097 remain OPEN; readiness NOT READY. Next: resolve the pending policies, integrate the boundary, then test real isolated queue delivery and failure cases.
+
 ## 2026-11-06 — opt-in executor bound-start path
 
 - Branch `final-audit`, base `ea575fd`. `RunExecutor` now accepts an optional bound-start callback before its legacy cancellation read or start; refusal cannot trigger the generic run-finish handler, cancellation is not logged twice, and an accepted run is not started twice. The callback must be wired to a trustworthy atomic boundary. **Worker bootstrap does not configure it**, so FA-100 and current production behavior remain unchanged.
