@@ -278,6 +278,42 @@ export class PostgresRunStore {
     }
   }
 
+  /**
+   * Atomically finish a matching bound run and append its terminal event. This is not wired into the
+   * executor yet, is not an ownership lease, and deliberately retains the request pending a retention
+   * policy. A mismatch or a terminal row cannot be changed through this operation.
+   */
+  async finishBound(input: {
+    runId: string; queue: string; request: unknown; status: TerminalRunStatus; reason?: string; attempt?: number;
+  }): Promise<void> {
+    const serialized = JSON.stringify(input.request);
+    if (serialized === undefined || input.queue.trim() === '' || !TERMINAL_RUN_STATUSES.includes(input.status)) {
+      throw new Error('bound finish requires a serializable request, queue and terminal status');
+    }
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await client.query<{ actor: string }>(
+        `UPDATE run SET status = $2, reason = $3, finished_at = now()
+          WHERE id = $1 AND status = 'running' AND dispatch_queue = $4 AND dispatch_request = $5::jsonb
+          RETURNING actor`,
+        [input.runId, input.status, input.reason ?? null, input.queue, serialized],
+      );
+      const actor = result.rows[0]?.actor;
+      if (actor === undefined) throw new Error('bound finish refused: run missing, terminal or intent mismatch');
+      await appendChained(client, { actor, type: input.status === 'canceled' ? 'run.canceled' : 'run.finished',
+        payload: { runId: input.runId, status: input.status,
+          ...(input.reason === undefined ? {} : { reason: input.reason }),
+          ...(input.attempt === undefined ? {} : { attempt: input.attempt }) } });
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   /** Marks the run as executing, rejecting missing and terminal records before any effects run. */
   async start(runId: string, attempt?: number): Promise<void> {
     const result = await this.pool.query(

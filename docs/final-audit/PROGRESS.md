@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-06 — preparatory bound terminal event transaction
+
+- Branch `final-audit`, base `354ab79`. FA-131: the executor records terminal state before appending the terminal event, so a failed append can leave a terminal run without that event. Added an **unwired** `PostgresRunStore.finishBound` operation that verifies request/queue and commits the terminal state with its chained event. It retains the request and does not provide worker ownership or an effect fence. The production and experimental worker paths still use the old finish behavior.
+- Windows / Node 24.15.0 / isolated PostgreSQL 18 at `127.0.0.1:55435/precision_after`. After memory build, with `BUILDASAAS_BOUND_START_FIXTURE=1`, `node ../../node_modules/vitest/vitest.mjs run src/bound-start.integration.test.ts --maxWorkers=1 --minWorkers=1` in `apps/worker`: PASS exit 0, 2 tests, 2.08s Vitest duration. A fixture constraint forced terminal event insertion to fail and the row remained `running`; after removing it, one event and a terminal row were committed. Wrong queue, altered payload and repeated finish were refused. Fixture tables were temporary or uniquely created; the identified database process was stopped and its data retained.
+- Memory `run-store.test.ts` and `chain.test.ts`: PASS exit 0, 19 tests. Memory build/typecheck, worker typecheck and targeted lint passed. No real Redis, Docker or model call was used. FA-131 and FA-100 remain OPEN; payload retention, ownership, legacy policy, rollout and full worker integration remain unresolved. Readiness NOT READY. Next: integrate and test all terminal paths under the strict opt-in after resolving the outstanding policies.
+
 ## 2026-11-06 — experimental worker identity opt-in
 
 - Branch `final-audit`, base `93bdda1`. Added `WORKER_DELIVERY_IDENTITY=strict` to install the prepared bound-start callback at worker bootstrap, capturing the configured worker queue. `legacy` remains the default and leaves FA-100 open. Invalid mode and an empty strict queue fail before opening services. Strict mode refuses unverifiable legacy or canceled-running deliveries and retains request payloads even after terminal state; retention/cleanup and mixed-version rollout are unresolved. `.env.example` documents these limitations. No existing deployment or database was changed.

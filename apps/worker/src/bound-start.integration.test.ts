@@ -78,6 +78,29 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
       expect(events.rows).toHaveLength(1);
       expect(await store.startBound('missing', 'queue-a', { runId: 'missing' })).toBe('refused');
 
+      const finishRequest = { runId: 'finish', actor: 'operator', kind: 'build' };
+      await store.requestNew({ runId: finishRequest.runId, kind: finishRequest.kind, actor: finishRequest.actor,
+        dispatchRequest: finishRequest, dispatchQueue: 'queue-a' });
+      expect(await store.startBound('finish', 'queue-a', finishRequest)).toBe('started');
+      const finishInput = { runId: 'finish', queue: 'queue-a', request: finishRequest,
+        status: 'succeeded' as const, attempt: 2 };
+      await expect(store.finishBound({ ...finishInput, queue: 'queue-b' })).rejects.toThrow(/bound finish refused/);
+      await expect(store.finishBound({ ...finishInput, request: { ...finishRequest, actor: 'other' } }))
+        .rejects.toThrow(/bound finish refused/);
+      await client.query("ALTER TABLE event_log ADD CONSTRAINT fixture_deny_finish CHECK (type <> 'run.finished')");
+      await expect(store.finishBound(finishInput)).rejects.toThrow();
+      row = await client.query<{ status: string }>('SELECT status FROM run WHERE id = $1', ['finish']);
+      expect(row.rows[0]?.status).toBe('running');
+      await client.query('ALTER TABLE event_log DROP CONSTRAINT fixture_deny_finish');
+      await store.finishBound(finishInput);
+      await expect(store.finishBound(finishInput)).rejects.toThrow(/bound finish refused/);
+      const finished = await client.query<{ status: string; dispatch_request: unknown }>(
+        'SELECT status, dispatch_request FROM run WHERE id = $1', ['finish']);
+      expect(finished.rows[0]).toMatchObject({ status: 'succeeded', dispatch_request: finishRequest });
+      const finishEvents = await client.query<{ actor: string; payload: { runId: string; status: string; attempt: number } }>(
+        "SELECT actor, payload FROM event_log WHERE type = 'run.finished' AND payload->>'runId' = $1", ['finish']);
+      expect(finishEvents.rows).toEqual([{ actor: 'operator', payload: { runId: 'finish', status: 'succeeded', attempt: 2 } }]);
+
       const queued: RunRequest = { runId: 'processor', actor: 'operator', kind: 'build',
         stages: [{ key: 'work', action: 'read', resource: 'fixture' }] };
       await store.requestNew({ runId: queued.runId, kind: queued.kind, actor: queued.actor,
