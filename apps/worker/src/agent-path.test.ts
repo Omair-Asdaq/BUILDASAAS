@@ -401,6 +401,25 @@ describe('the four stages are registered in the worker registry', () => {
    */
   const everyDeclaredAction = ['read', 'write', 'sandbox_exec', 'model_call', 'egress'];
 
+  it('refuses concurrent stages for the same run without replacing its cancellation signal', async () => {
+    let finish!: (value: PathCompletion) => void;
+    let started!: () => void;
+    const entered = new Promise<void>((resolve) => { started = resolve; });
+    const response = new Promise<PathCompletion>((resolve) => { finish = resolve; });
+    let calls = 0;
+    const model: PathModel = { complete: () => { calls += 1; started(); return response; } };
+    const handlers = createAgentPathHandlers(config(), ports({ coder: { family: 'family-a', tier: 'L', model } }));
+    const abort = new AbortController();
+    const first = handlers.plan.run({ ...context('concurrent-session', 'fixture'), stageKey: 'plan', signal: abort.signal });
+    await entered;
+    await expect(handlers.plan.run({ ...context('concurrent-session', 'fixture'), stageKey: 'plan' }))
+      .rejects.toMatchObject({ outcome: 'unresolved' });
+    abort.abort();
+    finish({ text: 'late plan', provider: 'fake', model: 'fake-1', cached: false, finishReason: null });
+    await expect(first).rejects.toMatchObject({ outcome: 'unresolved' });
+    expect(calls).toBe(1);
+  });
+
   it('refuses a late-completing plan whose session was evicted while it ran', async () => {
     let finishSlow!: (value: PathCompletion) => void;
     let announceSlow!: () => void;

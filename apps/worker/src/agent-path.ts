@@ -573,6 +573,9 @@ export function createAgentPathHandlers(
   const pathProjects = new Map<string, string | undefined>();
   const pathSpecs = new Map<string, string>();
   const completedStages = new Map<string, Set<string>>();
+  // Session state and its cancellation signal are shared by a run's stage handlers.
+  // Keep this separate from the evictable path cache while a handler is still in flight.
+  const activeRuns = new Set<string>();
   // The stage each run is in, so a recorded model call says which stage spent it.
   const stages = new Map<string, string>();
   // The runs whose declines are on their log, so a later stage does not append them again.
@@ -708,6 +711,10 @@ export function createAgentPathHandlers(
     context: StageContext,
     handler: () => StageHandler,
   ): Promise<{ detail: string }> => {
+    if (activeRuns.has(context.runId)) {
+      throw new StageOutcome('unresolved', 'agent path: another stage for this run is still in flight');
+    }
+    activeRuns.add(context.runId);
     stages.set(context.runId, context.stageKey);
     try {
       const completed = completedStages.get(context.runId);
@@ -732,7 +739,11 @@ export function createAgentPathHandlers(
       return result;
     } finally {
       // The guard runs before planning, so its declines are known once the first stage settles.
-      await recordDeclines(context.runId);
+      try {
+        await recordDeclines(context.runId);
+      } finally {
+        activeRuns.delete(context.runId);
+      }
     }
   };
 

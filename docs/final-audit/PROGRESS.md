@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-06 — concurrent agent-session guard
+
+- Branch `final-audit`, base `69a508a`. FA-121: the worker's cached agent path shares mutable stage signal and authorization/session context, making concurrent same-run stages unsafe. Added a process-local in-flight guard that stays held until the handler and decline logging settle, including after cache eviction. A fake-model regression holds one plan in flight, refuses another, and checks the first observes its own cancellation. No pre-fix or real multi-worker reproduction was run.
+- `corepack pnpm exec turbo run build typecheck test --filter=@buildasaas/worker --concurrency=2 --force`: PASS exit 0, 55.47s, 17 tasks / zero cached; worker 256 passed / 78 skipped. Windows, Node 24.15.0, no isolated integration gates enabled. `corepack pnpm exec eslint apps/worker/src/agent-path.ts apps/worker/src/agent-path.test.ts`: PASS exit 0. No model call, Redis or Docker integration was performed.
+- The guard is local to this adapter and does not fence other processes or uncooperative external effects; a hung handler can keep it held indefinitely. FA-100 queue intent binding, FA-054 shared route budgets, FA-097 migration coordination, and the live demonstration remain open. Readiness remains NOT READY. Next: resolve the pending legacy-row policy decision for FA-100, safely establish isolated Docker/Redis, then validate the genuine bounded task path.
+
 ## 2026-11-06 — stage identity and session integrity batch
 
 - Branch `final-audit`, base `d61aea1`. FA-119: a pre-fix in-memory run with two identical stage keys and different parameters reported success while calling only the first handler. Added validation before API/internal persistence, pending dispatch and executor state changes. Invalid stored pending intents remain pending and need operator investigation. FA-100 (binding queue payloads to stored intent) remains open.
