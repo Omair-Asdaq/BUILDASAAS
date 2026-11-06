@@ -1,5 +1,12 @@
 # Audit progress
 
+## 2026-11-06 — strict terminal transaction wiring
+
+- Branch `final-audit`, base `6386fef`. The experimental `WORKER_DELIVERY_IDENTITY=strict` path now supplies both bound-start and bound-finish callbacks to the executor. Normal terminal verdicts, scope refusal and final-attempt infrastructure failures use the transactional bound finish; a failure there never falls back to unbound `runs.finish`. The scope-specific diagnostic event still appends separately after the terminal event. Legacy mode remains the default and retains separate terminal writes; FA-131 and FA-100 remain OPEN.
+- Windows / Node 24.15.0. `corepack pnpm exec turbo run build --filter=@buildasaas/worker --concurrency=2 --force`: PASS exit 0, 15 tasks / zero cached, 18.358s. In `packages/runtime`, executor/idempotency tests: PASS exit 0, 87 tests, 2.17s Vitest duration. In `apps/worker`, bound-start/main/processor tests: PASS exit 0, 18 tests, 2.81s Vitest duration. Runtime/worker typechecks and targeted lint passed.
+- With `BUILDASAAS_BOUND_START_FIXTURE=1` on isolated PostgreSQL 18 `127.0.0.1:55435/precision_after`, `node ../../node_modules/vitest/vitest.mjs run src/bound-start.integration.test.ts --maxWorkers=1 --minWorkers=1` in `apps/worker`: PASS exit 0, 2 tests, 1.73s Vitest duration. A forced terminal-event insert failure after a fake handler left the run `running` without a terminal event. The fixture used fake policy, sinks and handlers, not Redis or actual worker bootstrap. The identified PostgreSQL fixture was stopped and its data retained.
+- Strict mode is experimental: matching requests are retained without cleanup, legacy rows may be refused, identical stale workers are not fenced, and lost commit responses, Redis and mixed-version rollout remain unresolved. FA-054, FA-097, FA-100, FA-131 and real end-to-end demonstration remain open; readiness NOT READY. Next: settle retention/legacy policy, test actual queue and bootstrap with isolated services, and assess ownership fencing.
+
 ## 2026-11-06 — preparatory bound terminal event transaction
 
 - Branch `final-audit`, base `354ab79`. FA-131: the executor records terminal state before appending the terminal event, so a failed append can leave a terminal run without that event. Added an **unwired** `PostgresRunStore.finishBound` operation that verifies request/queue and commits the terminal state with its chained event. It retains the request and does not provide worker ownership or an effect fence. The production and experimental worker paths still use the old finish behavior.

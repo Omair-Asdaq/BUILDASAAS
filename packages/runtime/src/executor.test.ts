@@ -149,6 +149,35 @@ describe('run executor', () => {
     expect(start).toHaveBeenCalledWith(request.runId, 2);
   });
 
+  it('uses the bound terminal boundary without separately appending a terminal event', async () => {
+    const runs = new InMemoryRunStore();
+    const sink = new InMemoryEventSink();
+    const boundFinish = vi.fn(async (input: RunRequest, status: 'succeeded' | 'failed' | 'unresolved' | 'canceled', reason?: string) => {
+      await runs.finish(input.runId, status, reason);
+    });
+    const exec = new RunExecutor({ tracer: new Tracer(), runs, eventLog: sink,
+      policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }), effects: new InMemoryEffectLedger(),
+      handlers: { scaffold: handler('done') }, resolveProvenance: NO_PROVENANCE,
+      boundStart: async (input, attempt) => { await runs.start(input.runId, attempt); return 'started'; }, boundFinish });
+    expect((await exec.execute(request, { attempt: 2 })).status).toBe('succeeded');
+    expect(boundFinish).toHaveBeenCalledTimes(1);
+    expect(boundFinish).toHaveBeenCalledWith(request, 'succeeded', undefined, 2);
+    expect(sink.types()).toEqual(['run.started', 'stage.succeeded']);
+  });
+
+  it('does not fall back to an unbound finish when the bound terminal boundary fails', async () => {
+    const runs = new InMemoryRunStore();
+    const unboundFinish = vi.spyOn(runs, 'finish');
+    const exec = new RunExecutor({ tracer: new Tracer(), runs, eventLog: new InMemoryEventSink(),
+      policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }), effects: new InMemoryEffectLedger(),
+      handlers: { scaffold: handler('done') }, resolveProvenance: NO_PROVENANCE,
+      boundStart: async (input, attempt) => { await runs.start(input.runId, attempt); return 'started'; },
+      boundFinish: () => Promise.reject(new Error('fixture audit failure')) });
+    await expect(exec.execute(request)).rejects.toThrow('fixture audit failure');
+    expect(unboundFinish).not.toHaveBeenCalled();
+    expect(runs.runs.get(request.runId)?.status).toBe('running');
+  });
+
   it('passes previously successful stage keys to the next handler', async () => {
     let prior: readonly string[] | undefined;
     const { executor: exec } = executor({ policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }),

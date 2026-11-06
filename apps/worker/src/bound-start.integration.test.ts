@@ -7,7 +7,7 @@ import type { RunRequest } from '@buildasaas/runtime';
 import { describe, expect, it } from 'vitest';
 
 import { buildProcessor } from './index.js';
-import { createBoundStart, loadDeliveryIdentityMode } from './bound-start.js';
+import { createBoundFinish, createBoundStart, loadDeliveryIdentityMode } from './bound-start.js';
 
 // verify-db:requires BUILDASAAS_BOUND_START_FIXTURE=1
 const url = process.env.DATABASE_URL ?? '';
@@ -111,7 +111,8 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
         policy: { authorize: () => ({ result: 'allow', reason: 'fixture', at: 'now' }) },
         effects: new InMemoryEffectLedger(), resolveProvenance: NO_PROVENANCE,
         handlers: { work: { run: () => { calls += 1; return Promise.resolve({ detail: 'done' }); } } },
-        boundStart: createBoundStart(loadDeliveryIdentityMode({ WORKER_DELIVERY_IDENTITY: 'strict' }), store, 'queue-a')! });
+        boundStart: createBoundStart(loadDeliveryIdentityMode({ WORKER_DELIVERY_IDENTITY: 'strict' }), store, 'queue-a')!,
+        boundFinish: createBoundFinish('strict', store, 'queue-a')! });
       const processor = buildProcessor(exec);
       await expect(processor({ runId: queued.runId, request: { ...queued, actor: 'altered' } }))
         .rejects.toThrow(/delivery refused/);
@@ -123,7 +124,10 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
       expect(calls).toBe(1);
       const after = await client.query<{ status: string }>('SELECT status FROM run WHERE id = $1', [queued.runId]);
       expect(after.rows[0]?.status).toBe('succeeded');
-      expect(sink.types()).toEqual(['run.started', 'stage.succeeded', 'run.finished']);
+      expect(sink.types()).toEqual(['run.started', 'stage.succeeded']);
+      const processorEvents = await client.query<{ count: number }>(
+        "SELECT count(*)::int AS count FROM event_log WHERE type = 'run.finished' AND payload->>'runId' = $1", [queued.runId]);
+      expect(processorEvents.rows[0]?.count).toBe(1);
       const canceledJob = { ...queued, runId: 'processor-canceled' };
       await store.requestNew({ runId: canceledJob.runId, kind: canceledJob.kind, actor: canceledJob.actor,
         dispatchRequest: canceledJob, dispatchQueue: 'queue-a' });
@@ -138,6 +142,17 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
         "SELECT count(*)::int AS count FROM event_log WHERE type = 'run.canceled' AND payload->>'runId' = $1",
         [canceledJob.runId]);
       expect(cancelEvents.rows[0]?.count).toBe(1);
+      const failingJob = { ...queued, runId: 'processor-event-failure' };
+      await store.requestNew({ runId: failingJob.runId, kind: failingJob.kind, actor: failingJob.actor,
+        dispatchRequest: failingJob, dispatchQueue: 'queue-a' });
+      await client.query("ALTER TABLE event_log ADD CONSTRAINT fixture_deny_new_finish CHECK (type <> 'run.finished') NOT VALID");
+      await expect(processor({ runId: failingJob.runId, request: failingJob })).rejects.toThrow();
+      const failedWrite = await client.query<{ status: string }>('SELECT status FROM run WHERE id = $1', [failingJob.runId]);
+      expect(failedWrite.rows[0]?.status).toBe('running');
+      const failedEvents = await client.query<{ count: number }>(
+        "SELECT count(*)::int AS count FROM event_log WHERE type = 'run.finished' AND payload->>'runId' = $1", [failingJob.runId]);
+      expect(failedEvents.rows[0]?.count).toBe(0);
+      await client.query('ALTER TABLE event_log DROP CONSTRAINT fixture_deny_new_finish');
     } finally {
       client.release();
       await pool.end();
@@ -164,7 +179,7 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
       await admin.query(`CREATE SCHEMA ${schema}`);
       schemaCreated = true;
       await admin.query(`CREATE TABLE ${schema}.run (
-        id text PRIMARY KEY, status text, dispatch_request jsonb, dispatch_queue text,
+        id text PRIMARY KEY, actor text, status text, dispatch_request jsonb, dispatch_queue text,
         dispatch_attempted_at timestamptz, attempt integer, started_at timestamptz,
         cancel_requested_at timestamptz, finished_at timestamptz, reason text
       )`);
@@ -223,8 +238,8 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
 
       const request: RunRequest = { runId: 'duplicate', actor: 'operator', kind: 'build',
         stages: [{ key: 'work', action: 'read', resource: 'fixture' }] };
-      await admin.query(`INSERT INTO ${schema}.run (id, status, dispatch_request, dispatch_queue)
-        VALUES ('duplicate', 'pending', $1::jsonb, 'queue-a')`, [JSON.stringify(request)]);
+      await admin.query(`INSERT INTO ${schema}.run (id, actor, status, dispatch_request, dispatch_queue)
+        VALUES ('duplicate', 'operator', 'pending', $1::jsonb, 'queue-a')`, [JSON.stringify(request)]);
       let entered!: () => void;
       const hasEntered = new Promise<void>((resolve) => { entered = resolve; });
       const hold = new Promise<void>((resolve) => { releaseBody = resolve; });
@@ -241,7 +256,8 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
           policy: { authorize: () => ({ result: 'allow', reason: 'fixture', at: 'now' }) },
           effects: new PostgresEffectLedger(fixturePool), resolveProvenance: NO_PROVENANCE,
           handlers: { work: { run: async () => { calls += 1; entered(); await hold; return { detail: 'done' }; } } },
-          boundStart: (input, attempt) => runs.startBound(input.runId, 'queue-a', input, attempt) }));
+          boundStart: (input, attempt) => runs.startBound(input.runId, 'queue-a', input, attempt),
+          boundFinish: createBoundFinish('strict', runs, 'queue-a')! }));
       };
       const firstEvents = new InMemoryEventSink();
       const secondEvents = new InMemoryEventSink();

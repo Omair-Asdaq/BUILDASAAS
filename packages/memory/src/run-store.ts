@@ -279,8 +279,8 @@ export class PostgresRunStore {
   }
 
   /**
-   * Atomically finish a matching bound run and append its terminal event. This is not wired into the
-   * executor yet, is not an ownership lease, and deliberately retains the request pending a retention
+   * Atomically finish a matching bound run and append its terminal event. This is not an ownership
+   * lease and deliberately retains the request pending a retention
    * policy. A mismatch or a terminal row cannot be changed through this operation.
    */
   async finishBound(input: {

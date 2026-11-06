@@ -50,7 +50,7 @@ import type { BuildQueue, ResearchWorkerConfig } from './research-path.js';
 import { coveringApproval } from './approval-covers.js';
 import { DEFAULT_APPROVAL_TIMEOUT_MS, DurableApprovalHandoff } from './approval-handoff.js';
 import { buildProcessor, eventLogAlertSink } from './index.js';
-import { createBoundStart, loadDeliveryIdentityMode } from './bound-start.js';
+import { createBoundFinish, createBoundStart, loadDeliveryIdentityMode } from './bound-start.js';
 import { EFFECT_CLAIM_EPOCH, enforceDrain, loadDrainMode } from './drain.js';
 import { WebhookNotifier, breakerTripAlert, loadNotifyConfig, notifyingSink } from './notifier.js';
 import { KILL_SWITCH_REFRESH_MS, KillSwitchSnapshot } from './kill-switches.js';
@@ -321,6 +321,7 @@ export async function bootstrapWorker(
     }
 
     const boundStart = createBoundStart(deliveryIdentityMode, runs, queueName);
+    const boundFinish = createBoundFinish(deliveryIdentityMode, runs, queueName);
     const executor = new RunExecutor({
       tracer: new Tracer(),
       policy,
@@ -328,6 +329,7 @@ export async function bootstrapWorker(
       effects,
       runs,
       ...(boundStart === undefined ? {} : { boundStart }),
+      ...(boundFinish === undefined ? {} : { boundFinish }),
       handlers,
       alerts: alertSink,
       // Resolved, never declared: a stage's `trusted` claim is substantiated against the provenance

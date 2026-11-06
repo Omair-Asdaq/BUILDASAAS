@@ -1,4 +1,4 @@
-import type { RunRequest } from '@buildasaas/runtime';
+import type { RunRequest, RunVerdict } from '@buildasaas/runtime';
 
 export type DeliveryIdentityMode = 'legacy' | 'strict';
 export type BoundStartOutcome = 'started' | 'canceled' | 'refused';
@@ -21,4 +21,17 @@ export function createBoundStart(
   if (mode === 'legacy') return undefined;
   if (queue.trim() === '') throw new Error('bound delivery identity requires a non-empty worker queue');
   return (request, attempt) => runs.startBound(request.runId, queue, request, attempt);
+}
+
+/** Use the same configured queue for the transactional terminal verdict and event. */
+export function createBoundFinish(
+  mode: DeliveryIdentityMode,
+  runs: { finishBound(input: { runId: string; queue: string; request: unknown; status: RunVerdict;
+    reason?: string; attempt?: number }): Promise<void> },
+  queue: string,
+): ((request: RunRequest, status: RunVerdict, reason?: string, attempt?: number) => Promise<void>) | undefined {
+  if (mode === 'legacy') return undefined;
+  if (queue.trim() === '') throw new Error('bound delivery identity requires a non-empty worker queue');
+  return (request, status, reason, attempt) => runs.finishBound({ runId: request.runId, queue, request, status,
+    ...(reason === undefined ? {} : { reason }), ...(attempt === undefined ? {} : { attempt }) });
 }

@@ -126,7 +126,11 @@ export class InMemoryEventSink implements EventSink {
  * mesh (single orchestrator → specialist → independent review) instead of a local handler.
  */
 export class RunExecutor {
-  constructor(private readonly deps: RunExecutorDeps) {}
+  constructor(private readonly deps: RunExecutorDeps) {
+    if (deps.boundFinish !== undefined && deps.boundStart === undefined) {
+      throw new Error('bound finish requires a bound start');
+    }
+  }
 
   async execute(request: RunRequest, options: ExecuteOptions = {}): Promise<RunResult> {
     // Validate before the executor's failure handler can mutate a run named by an unauthenticated job.
@@ -151,7 +155,11 @@ export class RunExecutor {
       }
       const reason = error instanceof Error ? error.message : 'unknown error';
       try {
-        await this.deps.runs.finish(request.runId, 'unresolved', reason);
+        if (this.deps.boundFinish !== undefined) {
+          await this.deps.boundFinish(request, 'unresolved', reason, options.attempt);
+        } else {
+          await this.deps.runs.finish(request.runId, 'unresolved', reason);
+        }
       } catch {
         // The run record is the last resort; if even it cannot be written, there is nothing further to
         // do here and the original failure is the one worth surfacing.
@@ -217,7 +225,11 @@ export class RunExecutor {
     // documented caller-supplied claim, not an authenticated one.
     const scopeRefusal = await this.checkRecordedScope(request);
     if (scopeRefusal !== undefined) {
-      await this.deps.runs.finish(request.runId, 'failed', scopeRefusal.reason);
+      if (this.deps.boundFinish !== undefined) {
+        await this.deps.boundFinish(request, 'failed', scopeRefusal.reason, options.attempt);
+      } else {
+        await this.deps.runs.finish(request.runId, 'failed', scopeRefusal.reason);
+      }
       await this.deps.eventLog.append({
         actor: request.actor,
         type: scopeRefusal.event,
@@ -723,19 +735,22 @@ export class RunExecutor {
       await this.raiseAlerts(trace, request.runId);
       return { runId: request.runId, status, stages, traceId: trace.traceId };
     }
-    await this.deps.runs.finish(request.runId, status, reason);
-    await this.deps.eventLog.append({
-      actor: request.actor,
-      // A canceled verdict has its own type: it says the run stopped because it was asked to, so a
-      // consumer filtering completed work never has to read the status to tell the two apart.
-      type: status === 'canceled' ? 'run.canceled' : 'run.finished',
-      payload: {
-        runId: request.runId,
-        status,
-        ...(reason === undefined ? {} : { reason }),
-        ...(options.attempt === undefined ? {} : { attempt: options.attempt }),
-      },
-    });
+    if (this.deps.boundFinish !== undefined) {
+      await this.deps.boundFinish(request, status, reason, options.attempt);
+    } else {
+      await this.deps.runs.finish(request.runId, status, reason);
+      await this.deps.eventLog.append({
+        actor: request.actor,
+        // A canceled verdict has its own type for consumers filtering completed work.
+        type: status === 'canceled' ? 'run.canceled' : 'run.finished',
+        payload: {
+          runId: request.runId,
+          status,
+          ...(reason === undefined ? {} : { reason }),
+          ...(options.attempt === undefined ? {} : { attempt: options.attempt }),
+        },
+      });
+    }
 
     // Evaluated before the root span ends (the `finally` in `execute` ends it), so the alert rules see
     // the run's spans as they are closed by the loop rather than after the trace is sealed.

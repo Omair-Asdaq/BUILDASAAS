@@ -321,6 +321,8 @@ export interface RunExecutorDeps {
    * legacy start behavior; current worker bootstrap does not configure this hook.
    */
   boundStart?: (request: RunRequest, attempt?: number) => Promise<'started' | 'canceled' | 'refused'>;
+  /** Optional matching terminal boundary; it must atomically persist the verdict and its terminal event. */
+  boundFinish?: (request: RunRequest, status: RunVerdict, reason?: string, attempt?: number) => Promise<void>;
   /**
    * When present, the alert rules get a reader (R39/R40): rules are evaluated at the end of the run
    * and every fired alert is sent here. Advisory — a failing sink never fails the run.
