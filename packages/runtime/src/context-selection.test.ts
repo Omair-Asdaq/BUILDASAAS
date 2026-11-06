@@ -280,7 +280,9 @@ function deps(coder: RoleModel, workspace: Workspace, overrides: Partial<AgentPa
     policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'model_call'] }),
     workspace,
     runner: new Runner(() => OK),
-    acceptance: { results: () => Promise.resolve([]) },
+    // These context-selection cases require the fake acceptance leg to pass; an empty result is
+    // correctly classified as skipped by the execution path and must not authorize acceptance.
+    acceptance: { results: () => Promise.resolve([{ name: 'fixture-acceptance', status: 'passed', detail: 'fixture' }]) },
     config: {
       image: 'node:20',
       checks: [{ name: 'test', command: ['npm', 'test'] }],

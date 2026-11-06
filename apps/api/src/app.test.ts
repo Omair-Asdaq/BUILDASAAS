@@ -93,6 +93,14 @@ describe('authentication', () => {
 });
 
 describe('runs', () => {
+  it('rejects duplicate stage keys before starting a run', async () => {
+    const response = await app.request('/api/runs', { method: 'POST', headers: json,
+      body: JSON.stringify({ kind: 'build', stages: [stage, { ...stage, params: { different: true } }] }),
+    });
+    expect(response.status).toBe(400);
+    expect(plane.started).toHaveLength(0);
+  });
+
   it('starts a run as the operator, never as a caller-named actor', async () => {
     const created = await app.request('/api/runs', {
       method: 'POST',

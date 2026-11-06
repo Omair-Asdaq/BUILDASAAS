@@ -132,6 +132,12 @@ describe('contracts', () => {
     expect(RUN_KINDS).toContain('build');
   });
 
+  it('refuses duplicate stage keys even when their parameters differ', () => {
+    expect(CreateRunBodySchema.safeParse({ kind: 'build', stages: [
+      { ...stage, params: { version: 1 } }, { ...stage, params: { version: 2 } },
+    ] }).success).toBe(false);
+  });
+
   it('requires a rationale to deny, not to approve', () => {
     expect(DecisionBodySchema.safeParse({ outcome: 'approved' }).success).toBe(true);
     expect(DecisionBodySchema.safeParse({ outcome: 'denied' }).success).toBe(false);

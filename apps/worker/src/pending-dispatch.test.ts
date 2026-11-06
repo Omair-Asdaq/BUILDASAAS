@@ -3,11 +3,24 @@ import type { RunRequest } from '@buildasaas/runtime';
 import type { WorkflowEngine } from '@buildasaas/workflow';
 import { describe, expect, it } from 'vitest';
 
-import { dispatchPendingRuns } from './pending-dispatch.js';
+import { dispatchPendingRuns, submitPendingRun } from './pending-dispatch.js';
 
-const request: RunRequest = { runId: 'run-one', actor: 'operator', kind: 'build', stages: [] };
+const request: RunRequest = { runId: 'run-one', actor: 'operator', kind: 'build',
+  stages: [{ key: 'work', action: 'read', resource: 'fixture' }] };
 
 describe('pending dispatch', () => {
+  it('refuses duplicate keys before persisting an internal request', async () => {
+    let writes = 0;
+    const engine: WorkflowEngine<RunRequest> = {
+      start: () => Promise.resolve(), signal: () => Promise.resolve(), status: () => Promise.resolve('pending'),
+    };
+    const runs = { requestNew: () => { writes += 1; return Promise.resolve(true); },
+      matchesDispatchRequest: () => Promise.resolve(false) };
+    await expect(submitPendingRun(runs, engine, { ...request, stages: [request.stages[0]!, request.stages[0]!] }))
+      .rejects.toThrow(/duplicate stage key/);
+    expect(writes).toBe(0);
+  });
+
   it('retries an unconfirmed queue insertion with the same ID and original retry policy', async () => {
     const row: PendingDispatch = { runId: request.runId, request, options: { attempts: 5, backoffMs: 50 } };
     const marked: string[] = [];
@@ -39,6 +52,7 @@ describe('pending dispatch', () => {
     const rows: PendingDispatch[] = [
       { runId: 'wrong', request, options: {} },
       { runId: 'run-one', request, options: { attempts: 0 } },
+      { runId: 'run-one', request: { ...request, stages: [request.stages[0]!, request.stages[0]!] }, options: {} },
     ];
     const marked: string[] = [];
     let sent = 0;
@@ -49,8 +63,8 @@ describe('pending dispatch', () => {
       start: () => { sent++; return Promise.resolve(); },
       signal: () => Promise.resolve(), status: () => Promise.resolve('pending'),
     });
-    expect(report).toEqual({ submitted: 0, invalid: 2, queueUnavailable: false });
+    expect(report).toEqual({ submitted: 0, invalid: 3, queueUnavailable: false });
     expect(sent).toBe(0);
-    expect(marked).toEqual(['wrong', 'run-one']);
+    expect(marked).toEqual(['wrong', 'run-one', 'run-one']);
   });
 });

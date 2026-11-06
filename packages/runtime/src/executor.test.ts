@@ -103,6 +103,56 @@ const request: RunRequest = {
 };
 
 describe('run executor', () => {
+  it('passes previously successful stage keys to the next handler', async () => {
+    let prior: readonly string[] | undefined;
+    const { executor: exec } = executor({ policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }),
+      handlers: { first: handler('done'), second: { run: (context) => {
+        prior = context.completedStageKeys;
+        return Promise.resolve({ detail: 'done' });
+      } } } });
+    const result = await exec.execute({ ...request, stages: [
+      { key: 'first', action: 'sandbox_exec', resource: 'repo:x' },
+      { key: 'second', action: 'sandbox_exec', resource: 'repo:x' },
+    ] });
+    expect(result.status).toBe('succeeded');
+    expect(prior).toEqual(['first']);
+  });
+  it('rejects duplicate stage keys before running either stage', async () => {
+    const calls: unknown[] = [];
+    const { executor: exec } = executor({
+      policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }),
+      handlers: { scaffold: { run: (context) => {
+        calls.push(context.params.version);
+        return Promise.resolve({ detail: 'done' });
+      } } },
+    });
+    const pending = exec.execute({ ...request, stages: [
+      { key: 'scaffold', action: 'sandbox_exec', resource: 'repo:x', params: { version: 1 } },
+      { key: 'scaffold', action: 'sandbox_exec', resource: 'repo:x', params: { version: 2 } },
+    ] });
+    await expect(pending).rejects.toThrow(/duplicate stage key/);
+    expect(calls).toEqual([]);
+  });
+
+  it('rejects an empty run before it writes state or events', async () => {
+    const { executor: exec, sink } = executor({ policy: new PolicyEngine({ allowedActions: [] }), handlers: {} });
+    await expect(exec.execute({ ...request, stages: [] })).rejects.toThrow(/at least one stage/);
+    expect(sink.types()).toEqual([]);
+  });
+
+  it('does not change a stored run when an invalid duplicate delivery names it', async () => {
+    const runs = new InMemoryRunStore();
+    runs.runs.set(request.runId, { status: 'pending' });
+    const sink = new InMemoryEventSink();
+    const exec = new RunExecutor({ tracer: new Tracer(), policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }),
+      eventLog: sink, effects: new InMemoryEffectLedger(), runs, handlers: { scaffold: handler('done') },
+      resolveProvenance: NO_PROVENANCE });
+    await expect(exec.execute({ ...request, stages: [request.stages[0]!, request.stages[0]!] }))
+      .rejects.toThrow(/duplicate stage key/);
+    expect(runs.runs.get(request.runId)?.status).toBe('pending');
+    expect(sink.types()).toEqual([]);
+  });
+
   it('passes the successful claim owner to the handler as its fence token', async () => {
     let fenceToken: string | undefined;
     const stage: StageHandler = {

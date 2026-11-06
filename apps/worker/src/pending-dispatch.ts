@@ -1,4 +1,5 @@
 import type { PendingDispatch } from '@buildasaas/memory';
+import { assertValidRunStages } from '@buildasaas/runtime';
 import type { RunRequest } from '@buildasaas/runtime';
 import { WORKFLOW_QUEUE } from '@buildasaas/workflow';
 import type { WorkflowEngine, WorkflowJobOptions } from '@buildasaas/workflow';
@@ -32,6 +33,7 @@ export async function submitPendingRun(
   request: RunRequest,
 ): Promise<'created' | 'existing'> {
   const snapshot = JSON.parse(JSON.stringify(request)) as RunRequest;
+  assertValidRunStages(snapshot.stages);
   const queue = engine.getQueueName?.() ?? WORKFLOW_QUEUE;
   const created = await runs.requestNew({
     runId: snapshot.runId, kind: snapshot.kind, actor: snapshot.actor,
@@ -54,6 +56,11 @@ function requestFor(row: PendingDispatch): RunRequest | null {
   const request = row.request as Partial<RunRequest>;
   if (request.runId !== row.runId || typeof request.actor !== 'string' ||
       typeof request.kind !== 'string' || !Array.isArray(request.stages)) return null;
+  try {
+    assertValidRunStages(request.stages);
+  } catch {
+    return null;
+  }
   return request as RunRequest;
 }
 

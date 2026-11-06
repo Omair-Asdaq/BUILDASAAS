@@ -3,7 +3,7 @@ import type { AgentMesh, RosterExecutor } from '@buildasaas/agent-runtime';
 import type { MemoryGovernor } from '@buildasaas/memory';
 import { Tracer } from '@buildasaas/observability';
 import { PolicyEngine } from '@buildasaas/policy';
-import { RunExecutor } from '@buildasaas/runtime';
+import { RunExecutor, assertValidRunStages } from '@buildasaas/runtime';
 import type { RunExecutorDeps, RunRequest } from '@buildasaas/runtime';
 import type { RunKind } from '@buildasaas/shared-types';
 import { BullMqEngine, WORKFLOW_QUEUE } from '@buildasaas/workflow';
@@ -94,6 +94,7 @@ export async function startRun(
   // Snapshot what will actually be serialized into the queue; a caller cannot mutate it while the
   // intent write is awaiting PostgreSQL and change the subsequently enqueued request.
   const snapshot = JSON.parse(JSON.stringify(request)) as RunRequest;
+  assertValidRunStages(snapshot.stages);
   const dispatchOptions: WorkflowJobOptions = engine.getJobOptions?.() ?? {};
   const created = await runs.requestNew({
     runId: snapshot.runId,

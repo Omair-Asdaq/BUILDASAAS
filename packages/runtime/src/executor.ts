@@ -9,6 +9,7 @@ import type { EffectKey } from './effects.js';
 import { CancellationMonitoringError, CancellationRequestedError, RunCancellationSource } from './cancellation.js';
 import { declaredInternalActions, internalActionOperations } from './internal-approval.js';
 import { StageOutcome } from './stage-outcome.js';
+import { assertValidRunStages } from './types.js';
 import type {
   EventSink,
   ExecuteOptions,
@@ -128,6 +129,8 @@ export class RunExecutor {
   constructor(private readonly deps: RunExecutorDeps) {}
 
   async execute(request: RunRequest, options: ExecuteOptions = {}): Promise<RunResult> {
+    // Validate before the executor's failure handler can mutate a run named by an unauthenticated job.
+    assertValidRunStages(request.stages);
     const trace = this.deps.tracer.startTrace(request.runId);
     const runSpan = trace.root('workflow', { kind: request.kind, actor: request.actor });
     const attemptState = { heldByAnotherAttempt: false };
@@ -288,6 +291,7 @@ export class RunExecutor {
         stageKey: spec.key,
         ...(request.productId === undefined ? {} : { productId: request.productId }),
         replayedStageKeys: [...replayedStageKeys],
+        completedStageKeys: stages.filter((stage) => stage.status === 'succeeded').map((stage) => stage.key),
         params: spec.params ?? {},
         span: stageSpan,
       };

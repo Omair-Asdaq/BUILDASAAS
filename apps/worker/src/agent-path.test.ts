@@ -24,6 +24,7 @@ import {
   AGENT_PATH_STAGES,
   DEFAULT_AGENT_PATH_MAX_TOKENS,
   GOVERNANCE_DECLINED_EVENT,
+  MAX_TRACKED_AGENT_PATH_RUNS,
   SandboxAcceptance,
   createAgentPathHandlers,
   createPathGateways,
@@ -399,6 +400,61 @@ describe('the four stages are registered in the worker registry', () => {
    * would deny the stage before its body and test something other than what it says it tests.
    */
   const everyDeclaredAction = ['read', 'write', 'sandbox_exec', 'model_call', 'egress'];
+
+  it('refuses a late-completing plan whose session was evicted while it ran', async () => {
+    let finishSlow!: (value: PathCompletion) => void;
+    let announceSlow!: () => void;
+    const slowStarted = new Promise<void>((resolve) => { announceSlow = resolve; });
+    const slow = new Promise<PathCompletion>((resolve) => { finishSlow = resolve; });
+    let calls = 0;
+    const model: PathModel = { complete: () => {
+      calls += 1;
+      if (calls === 1) { announceSlow(); return slow; }
+      return Promise.resolve({ text: 'fixture plan', provider: 'fake', model: 'fake-1', cached: false, finishReason: null });
+    } };
+    const handlers = createAgentPathHandlers(config(), ports({ coder: { family: 'family-a', tier: 'L', model } }));
+    const first = handlers.plan.run({ ...context('slow-evicted', 'fixture'), stageKey: 'plan' });
+    await slowStarted;
+    for (let i = 0; i < MAX_TRACKED_AGENT_PATH_RUNS; i += 1) {
+      await handlers.plan.run({ ...context(`evict-${i}`, 'fixture'), stageKey: 'plan' });
+    }
+    finishSlow({ text: 'late plan', provider: 'fake', model: 'fake-1', cached: false, finishReason: null });
+    await first;
+    const before = calls;
+    await expect(handlers.code.run({ ...context('slow-evicted', 'fixture'), stageKey: 'code', completedStageKeys: ['plan'] }))
+      .rejects.toMatchObject({ outcome: 'unresolved' });
+    expect(calls).toBe(before);
+  });
+
+  it('refuses a later stage when the earlier in-memory session is unavailable', async () => {
+    const coder = new FakeModel(() => patch('fixture'));
+    const handlers = createAgentPathHandlers(config(), ports({
+      coder: { family: 'family-a', tier: 'L', model: coder },
+    }));
+    await expect(handlers.code.run({ ...context('lost-live-session', 'fixture'),
+      stageKey: 'code', completedStageKeys: ['plan'] }))
+      .rejects.toMatchObject({ outcome: 'unresolved' });
+    expect(coder.requests).toHaveLength(0);
+  });
+
+  it('refuses a later stage whose specification differs from the established run', async () => {
+    const coder = new FakeModel(() => patch('fixture'));
+    const handlers = createAgentPathHandlers(config(), ports({
+      coder: { family: 'family-a', tier: 'L', model: coder },
+    }));
+    await handlers.plan.run(context('spec-mismatch', 'original task'));
+    const calls = coder.requests.length;
+    await expect(handlers.code.run(context('spec-mismatch', 'different task')))
+      .rejects.toMatchObject({ outcome: 'failed' });
+    expect(coder.requests).toHaveLength(calls);
+  });
+
+  it('refuses a later stage with a missing specification', async () => {
+    const handlers = createAgentPathHandlers(config(), ports());
+    await handlers.plan.run(context('spec-missing', 'original task'));
+    await expect(handlers.code.run({ ...context('spec-missing'), params: {} }))
+      .rejects.toMatchObject({ outcome: 'failed' });
+  });
 
   it('does not start code after a replayed plan if the in-memory plan was lost', async () => {
     const policy = new PolicyEngine({ allowedActions: everyDeclaredAction });

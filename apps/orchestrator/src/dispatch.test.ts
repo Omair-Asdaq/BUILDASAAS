@@ -5,7 +5,19 @@ import { describe, expect, it } from 'vitest';
 import { startRun } from './index.js';
 import type { RunIntentStore } from './index.js';
 
+const stage = { key: 'work', action: 'read', resource: 'fixture' };
+
 describe('startRun', () => {
+  it('refuses duplicate keys before reserving an intent', async () => {
+    let writes = 0;
+    const engine: WorkflowEngine<RunRequest> = {
+      start: () => Promise.resolve(), signal: () => Promise.resolve(), status: () => Promise.resolve('pending'),
+    };
+    const runs: RunIntentStore = { requestNew: () => { writes += 1; return Promise.resolve(true); } };
+    await expect(startRun(engine, runs, { runId: 'bad', actor: 'tester', kind: 'build', stages: [stage, stage] }))
+      .rejects.toThrow(/duplicate stage key/);
+    expect(writes).toBe(0);
+  });
   it('does not accept a second request when the run ID is already reserved', async () => {
     let enqueued = 0;
     let reserved = false;
@@ -21,7 +33,7 @@ describe('startRun', () => {
         return Promise.resolve(true);
       },
     };
-    const request: RunRequest = { runId: 'same', actor: 'tester', kind: 'build', stages: [] };
+    const request: RunRequest = { runId: 'same', actor: 'tester', kind: 'build', stages: [stage] };
     const outcomes = await Promise.allSettled([
       startRun(engine, runs, request),
       startRun(engine, runs, { ...request, kind: 'research' }),
@@ -52,7 +64,7 @@ describe('startRun', () => {
         return Promise.resolve(true);
       },
     };
-    const request: RunRequest = { runId: 'run-1', actor: 'tester', kind: 'build', stages: [] };
+    const request: RunRequest = { runId: 'run-1', actor: 'tester', kind: 'build', stages: [stage] };
 
     await startRun(engine, runs, request);
 
@@ -71,11 +83,11 @@ describe('startRun', () => {
     const runs: RunIntentStore = {
       requestNew: async (input) => { await gate; recorded = input.dispatchRequest; return true; },
     };
-    const request: RunRequest = { runId: 'run-snapshot', actor: 'tester', kind: 'build', stages: [] };
+    const request: RunRequest = { runId: 'run-snapshot', actor: 'tester', kind: 'build', stages: [stage] };
     const pending = startRun(engine, runs, request);
     request.stages.push({ key: 'changed', action: 'write', resource: 'workspace' });
     release();
     await pending;
-    expect(recorded).toMatchObject({ stages: [] });
+    expect(recorded).toMatchObject({ stages: [stage] });
   });
 });

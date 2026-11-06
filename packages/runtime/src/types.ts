@@ -68,6 +68,22 @@ export interface RunRequest {
   stages: StageSpec[];
 }
 
+/** Stage keys identify ledger effects, so one run must never assign the same key twice. */
+export function assertValidRunStages(stages: unknown): void {
+  if (!Array.isArray(stages) || stages.length === 0 || stages.length > 100) {
+    throw new Error('run must contain at least one stage and no more than 100 stages');
+  }
+  const seen = new Set<string>();
+  for (const stage of stages as readonly unknown[]) {
+    if (stage === null || typeof stage !== 'object' || !('key' in stage) ||
+        typeof stage.key !== 'string' || stage.key.trim() === '' || stage.key.length > 200) {
+      throw new Error('run stage must have a nonempty key of at most 200 characters');
+    }
+    if (seen.has(stage.key)) throw new Error(`run contains duplicate stage key '${stage.key}'`);
+    seen.add(stage.key);
+  }
+}
+
 /**
  * `unresolved` is not a failure: it means the effect was applied and the system could not record
  * that fact. Reporting it as `failed` would assert something the system cannot know, and reporting
@@ -98,6 +114,8 @@ export interface StageContext {
   productId?: string;
   /** Earlier stages skipped in this delivery because their effects were already recorded. */
   replayedStageKeys?: readonly string[];
+  /** Earlier stages that succeeded in this delivery, including replayed effects. */
+  completedStageKeys?: readonly string[];
   params: Record<string, unknown>;
   span: Span;
   /**

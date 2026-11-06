@@ -571,6 +571,7 @@ export function createAgentPathHandlers(
 ): Record<(typeof AGENT_PATH_STAGES)[number], StageHandler> {
   const paths = new Map<string, ReturnType<typeof buildAgentPath>>();
   const pathProjects = new Map<string, string | undefined>();
+  const pathSpecs = new Map<string, string>();
   const completedStages = new Map<string, Set<string>>();
   // The stage each run is in, so a recorded model call says which stage spent it.
   const stages = new Map<string, string>();
@@ -597,6 +598,10 @@ export function createAgentPathHandlers(
 
   const pathFor = (context: StageContext): ReturnType<typeof buildAgentPath> => {
     const { runId, params } = context;
+    const spec = typeof params.spec === 'string' ? params.spec : '';
+    if (spec.trim() === '') {
+      throw new StageOutcome('failed', `agent path: stage params for run '${runId}' must carry a non-empty 'spec'`);
+    }
     const runProduct = context.productId?.trim() || undefined;
     const stageProject = typeof params.projectId === 'string' ? params.projectId.trim() || undefined : undefined;
     if (runProduct !== undefined && stageProject !== undefined && runProduct !== stageProject) {
@@ -605,14 +610,13 @@ export function createAgentPathHandlers(
     const projectId = runProduct ?? stageProject;
     const existing = paths.get(runId);
     if (existing !== undefined) {
+      if (pathSpecs.get(runId) !== spec) {
+        throw new StageOutcome('failed', 'agent path: stage specification differs from the established run specification');
+      }
       if (projectId !== undefined && projectId !== pathProjects.get(runId)) {
         throw new StageOutcome('failed', 'agent path: stage project differs from the established run scope');
       }
       return existing;
-    }
-    const spec = typeof params.spec === 'string' ? params.spec : '';
-    if (spec.trim() === '') {
-      throw new Error(`agent path: stage params for run '${runId}' must carry a non-empty 'spec'`);
     }
     // Injective (see `runWorkspaceSegment`), so two distinct runs never share a workspace.
     const runRoot = join(config.root, 'runs', runWorkspaceSegment(runId));
@@ -657,13 +661,13 @@ export function createAgentPathHandlers(
     });
     // A worker serves an unbounded number of runs, so the per-run cache is bounded rather than
     // growing for the life of the process. The oldest entry is evicted once the cap is reached; a run
-    // whose entry is evicted mid-flight rebuilds a fresh path on its next stage, which is a lost
-    // session rather than a wrong one.
+    // whose entry is evicted mid-flight must be rejected on a later stage if it needs that session.
     if (paths.size >= MAX_TRACKED_AGENT_PATH_RUNS) {
       const oldest = paths.keys().next().value;
       if (oldest !== undefined) {
         paths.delete(oldest);
         pathProjects.delete(oldest);
+        pathSpecs.delete(oldest);
         completedStages.delete(oldest);
         stages.delete(oldest);
         declinesRecorded.delete(oldest);
@@ -671,6 +675,7 @@ export function createAgentPathHandlers(
     }
     paths.set(runId, built);
     pathProjects.set(runId, projectId);
+    pathSpecs.set(runId, spec);
     return built;
   };
 
@@ -706,12 +711,21 @@ export function createAgentPathHandlers(
     stages.set(context.runId, context.stageKey);
     try {
       const completed = completedStages.get(context.runId);
+      const sessionAvailable = paths.has(context.runId);
       const missing = context.replayedStageKeys?.find((key) =>
-        AGENT_PATH_STAGES.some((stage) => stage === key) && completed?.has(key) !== true);
+        AGENT_PATH_STAGES.some((stage) => stage === key) && (!sessionAvailable || completed?.has(key) !== true));
       if (missing !== undefined) {
         throw new StageOutcome('unresolved', `agent path: replayed stage '${missing}' has no available session state`);
       }
+      const missingPrior = context.completedStageKeys?.find((key) =>
+        AGENT_PATH_STAGES.some((stage) => stage === key) && (!sessionAvailable || completed?.has(key) !== true));
+      if (missingPrior !== undefined) {
+        throw new StageOutcome('unresolved', `agent path: prior stage '${missingPrior}' has no available session state`);
+      }
       const result = await handler().run(context);
+      if (context.signal?.aborted === true) {
+        throw new StageOutcome('unresolved', 'agent path: stage was aborted before completion could be recorded');
+      }
       const recorded = completedStages.get(context.runId) ?? new Set<string>();
       recorded.add(context.stageKey);
       completedStages.set(context.runId, recorded);

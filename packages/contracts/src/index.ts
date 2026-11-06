@@ -75,6 +75,16 @@ export const CreateRunBodySchema = z.strictObject({
   kind: RunKindSchema,
   productId: Id.optional(),
   stages: z.array(StageSpecSchema).min(1).max(100),
+}).superRefine((body, ctx) => {
+  const seen = new Set<string>();
+  body.stages.forEach((stage, index) => {
+    if (stage.key.trim() === '') {
+      ctx.addIssue({ code: 'custom', path: ['stages', index, 'key'], message: 'stage key must not be blank' });
+    } else if (seen.has(stage.key)) {
+      ctx.addIssue({ code: 'custom', path: ['stages', index, 'key'], message: 'stage key must be unique within the run' });
+    }
+    seen.add(stage.key);
+  });
 });
 export type CreateRunBody = z.infer<typeof CreateRunBodySchema>;
 

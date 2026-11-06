@@ -12,13 +12,14 @@ function makeExecutor(sink: InMemoryEventSink): RunExecutor {
     eventLog: sink,
     effects: new InMemoryEffectLedger(),
     runs: new InMemoryRunStore(),
-    handlers: {},
+    handlers: { fixture: { run: () => Promise.resolve({ detail: 'fixture ran' }) } },
     resolveProvenance: NO_PROVENANCE,
   });
 }
 
 function request(runId: string): RunRequest {
-  return { runId, actor: 'worker', kind: 'build', stages: [] };
+  return { runId, actor: 'worker', kind: 'build',
+    stages: [{ key: 'fixture', action: 'read', resource: 'fixture' }] };
 }
 
 describe('worker', () => {
@@ -36,13 +37,22 @@ describe('worker', () => {
 
     await buildProcessor(makeExecutor(sink))({ runId: 'run-w', request: request('run-w') });
 
-    expect(sink.types()).toEqual(['run.started', 'run.finished']);
+    expect(sink.types()).toEqual(['run.started', 'stage.succeeded', 'run.finished']);
   });
 
   it('fails loudly when a job carries no run request', async () => {
     const processor = buildProcessor(makeExecutor(new InMemoryEventSink()));
 
     await expect(processor({ runId: 'run-x' })).rejects.toThrow(/carries no run request/);
+  });
+
+  it('refuses a duplicate-stage job without recording a run event', async () => {
+    const sink = new InMemoryEventSink();
+    const input = request('duplicate');
+    input.stages.push({ ...input.stages[0]! });
+    await expect(buildProcessor(makeExecutor(sink))({ runId: input.runId, request: input }))
+      .rejects.toThrow(/duplicate stage key/);
+    expect(sink.types()).toEqual([]);
   });
 
   it('rejects a run whose queue envelope and request identify different runs', async () => {
