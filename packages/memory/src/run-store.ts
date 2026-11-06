@@ -57,7 +57,7 @@ export interface RequestRunInput {
   kind: string;
   actor: string;
   productId?: string;
-  /** JSON-serializable job request retained only until the run starts. */
+  /** JSON-serializable request; `start` clears it, while the unwired `startBound` retains it. */
   dispatchRequest?: unknown;
   /** Producer retry settings retained with the request for a recovery dispatch. */
   dispatchOptions?: unknown;
@@ -234,7 +234,7 @@ export class PostgresRunStore {
 
   /**
    * Atomically start only a delivery matching its retained JSONB intent and configured queue.
-   * A verified pending cancellation is finalized without starting work. A running cancellation is
+   * A verified pending cancellation and its audit event commit together without starting work. A running cancellation is
    * refused so a duplicate delivery cannot close a run that another worker may still be executing.
    * Refusal is deliberately ambiguous: missing, terminal, running-canceled, unverifiable or mismatched.
    * The caller must not change it based on a refusal. This does not claim a worker lease.
@@ -246,7 +246,10 @@ export class PostgresRunStore {
     if (serialized === undefined || queue.trim() === '') {
       throw new Error('bound start requires a serializable request and a non-empty queue');
     }
-    const result = await this.pool.query<{ status: 'running' | 'canceled' }>(
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await client.query<{ status: 'running' | 'canceled' }>(
       `UPDATE run SET
          status = CASE WHEN status = 'pending' AND cancel_requested_at IS NOT NULL THEN 'canceled' ELSE 'running' END,
          started_at = CASE WHEN status = 'pending' AND cancel_requested_at IS NOT NULL THEN started_at ELSE COALESCE(started_at, now()) END,
@@ -259,8 +262,20 @@ export class PostgresRunStore {
         RETURNING status`,
       [runId, attempt ?? null, queue, serialized],
     );
-    const status = result.rows[0]?.status;
-    return status === 'running' ? 'started' : status === 'canceled' ? 'canceled' : 'refused';
+      const status = result.rows[0]?.status;
+      if (status === 'canceled') {
+        await appendChained(client, { actor: 'system', type: 'run.canceled', payload: {
+          runId, status: 'canceled', reason: 'cancellation requested before execution; no stage was attempted', stages: [],
+        } });
+      }
+      await client.query('COMMIT');
+      return status === 'running' ? 'started' : status === 'canceled' ? 'canceled' : 'refused';
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   /** Marks the run as executing, rejecting missing and terminal records before any effects run. */

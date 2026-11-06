@@ -21,7 +21,14 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
         dispatch_attempted_at timestamptz, attempt integer, started_at timestamptz,
         cancel_requested_at timestamptz, finished_at timestamptz, reason text
       )`);
-      const store = new PostgresRunStore(client as unknown as ConstructorParameters<typeof PostgresRunStore>[0]);
+      await client.query(`CREATE TEMP TABLE event_log (
+        seq bigserial PRIMARY KEY, actor text NOT NULL, type text NOT NULL, payload jsonb,
+        prev_hash text NOT NULL, hash text NOT NULL, at timestamptz NOT NULL
+      )`);
+      await client.query('CREATE TEMP TABLE event_log_tip (id int PRIMARY KEY, seq bigint, hash text)');
+      const store = new PostgresRunStore({ query: client.query.bind(client), connect: () => Promise.resolve({
+        query: client.query.bind(client), release: () => {},
+      }) } as unknown as ConstructorParameters<typeof PostgresRunStore>[0]);
       const request = { runId: 'bound', actor: 'operator', kind: 'build', params: { longer: 1, a: 2 } };
       await store.requestNew({ runId: request.runId, kind: request.kind, actor: request.actor,
         dispatchRequest: request, dispatchQueue: 'queue-a' });
@@ -48,11 +55,20 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
         dispatchRequest: { runId: 'cancelled' }, dispatchQueue: 'queue-a' });
       await client.query("UPDATE run SET cancel_requested_at = now() WHERE id = 'cancelled'");
       expect(await store.startBound('cancelled', 'queue-a', { runId: 'other' })).toBe('refused');
+      await client.query("ALTER TABLE event_log ADD CONSTRAINT fixture_deny_cancel CHECK (type <> 'run.canceled')");
+      await expect(store.startBound('cancelled', 'queue-a', { runId: 'cancelled' })).rejects.toThrow();
+      row = await client.query<{ status: string }>('SELECT status FROM run WHERE id = $1', ['cancelled']);
+      expect(row.rows[0]?.status).toBe('pending');
+      await client.query('ALTER TABLE event_log DROP CONSTRAINT fixture_deny_cancel');
       expect(await store.startBound('cancelled', 'queue-a', { runId: 'cancelled' })).toBe('canceled');
       const canceled = await client.query<{ status: string; started_at: Date | null; finished_at: Date | null }>(
         'SELECT status, started_at, finished_at FROM run WHERE id = $1', ['cancelled']);
       expect(canceled.rows[0]).toMatchObject({ status: 'canceled', started_at: null });
       expect(canceled.rows[0]?.finished_at).toBeInstanceOf(Date);
+      expect(await store.startBound('cancelled', 'queue-a', { runId: 'cancelled' })).toBe('refused');
+      const events = await client.query<{ type: string; payload: { runId: string } }>('SELECT type, payload FROM event_log');
+      expect(events.rows).toMatchObject([{ type: 'run.canceled', payload: { runId: 'cancelled' } }]);
+      expect(events.rows).toHaveLength(1);
       expect(await store.startBound('missing', 'queue-a', { runId: 'missing' })).toBe('refused');
     } finally {
       client.release();
@@ -81,13 +97,20 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
         dispatch_attempted_at timestamptz, attempt integer, started_at timestamptz,
         cancel_requested_at timestamptz, finished_at timestamptz, reason text
       )`);
+      await admin.query(`CREATE TABLE ${schema}.event_log (
+        seq bigserial PRIMARY KEY, actor text NOT NULL, type text NOT NULL, payload jsonb,
+        prev_hash text NOT NULL, hash text NOT NULL, at timestamptz NOT NULL
+      )`);
+      await admin.query(`CREATE TABLE ${schema}.event_log_tip (id int PRIMARY KEY, seq bigint, hash text)`);
       await held.query(`SET search_path TO ${schema}`);
       await worker.query(`SET search_path TO ${schema}`);
       await worker.query("SET statement_timeout = '5s'");
       const pid = await worker.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
       const workerPid = pid.rows[0]?.pid;
       expect(workerPid).toBeDefined();
-      const store = new PostgresRunStore(worker as unknown as ConstructorParameters<typeof PostgresRunStore>[0]);
+      const store = new PostgresRunStore({ query: worker.query.bind(worker), connect: () => Promise.resolve({
+        query: worker.query.bind(worker), release: () => {},
+      }) } as unknown as ConstructorParameters<typeof PostgresRunStore>[0]);
       for (const change of ['intent', 'cancel'] as const) {
         const request = { runId: change, actor: 'operator', kind: 'build' };
         await admin.query(`INSERT INTO ${schema}.run (id, status, dispatch_request, dispatch_queue)
@@ -117,6 +140,10 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
         const row = await admin.query<{ status: string }>(`SELECT status FROM ${schema}.run WHERE id = $1`, [change]);
         expect(row.rows[0]?.status).toBe(change === 'cancel' ? 'canceled' : 'pending');
       }
+      const events = await admin.query<{ type: string; payload: { runId: string } }>(
+        `SELECT type, payload FROM ${schema}.event_log`);
+      expect(events.rows).toMatchObject([{ type: 'run.canceled', payload: { runId: 'cancel' } }]);
+      expect(events.rows).toHaveLength(1);
     } finally {
       if (transactionOpen) await held.query('ROLLBACK');
       if (pending !== undefined) await pending.catch(() => 'refused');

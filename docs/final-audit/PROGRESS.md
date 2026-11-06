@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-06 — bound cancellation and event atomicity
+
+- Branch `final-audit`, base `2e7d116`. The unwired `startBound` now appends its verified pending `run.canceled` event in the same PostgreSQL transaction as the state transition. A fixture constraint forces the event insert to fail: the test confirms the row stays pending, then removes the constraint and verifies a retry produces one canceled row and one event. A separate-session cancellation race also produces one event. The existing worker still uses the old start path.
+- Windows / Node 24.15.0 / isolated PostgreSQL 18 at `127.0.0.1:55435/precision_after`. After memory build, with `BUILDASAAS_BOUND_START_FIXTURE=1`, `node ../../node_modules/vitest/vitest.mjs run src/bound-start.integration.test.ts --maxWorkers=1 --minWorkers=1` in `apps/worker`: PASS exit 0, 2 tests, 0.932s Vitest duration. The fixture used a temporary table and a uniquely created and removed schema; the identified database process was stopped and retained. Memory `run-store.test.ts` and `chain.test.ts`: 19 passed. Memory/worker typechecks and targeted lint passed. No real Redis, Docker or model was used.
+- FA-100 remains OPEN: this primitive is not wired, the old pre-start cancellation path is unchanged, and identical delivery fencing, legacy behavior, payload retention and mixed-version rollout remain unresolved. FA-054 and FA-097 remain open; readiness NOT READY. Next: resolve pending policies, integrate and test the full worker boundary with isolated Redis, then validate the real task path.
+
 ## 2026-11-06 — bound pending cancellation
 
 - Branch `final-audit`, base `3e37908`. The unwired `startBound` primitive now returns `started`, `canceled` or `refused`: a matching pending row with cancellation becomes canceled without a start timestamp; a canceled running row is refused and stays running. Payload and queue matching remain mandatory before either transition. The primitive does not append a cancellation event, and the worker still uses the old start path. The legacy-row decision and payload-retention policy remain pending.
