@@ -62,12 +62,12 @@ export async function runMigrations(pool: Pool, options: MigrationOptions = {}):
     }
     return applied;
   } finally {
-    // Likewise the unlock: if the connection already died, its lock is released with it — the unlock
-    // error is noise and must not replace whatever the caller is about to see.
-    await client.query('SELECT pg_advisory_unlock($1)', [MIGRATION_LOCK_KEY]).catch(() => {});
-    // The timeouts were set on a pooled connection; reset them so they do not leak to its next user.
-    await client.query('RESET lock_timeout').catch(() => {});
-    await client.query('RESET statement_timeout').catch(() => {});
-    client.release();
+    // Do not return a connection with a possibly retained session lock or changed timeouts to the
+    // pool. Still attempt every cleanup and preserve the original migration outcome/error.
+    let cleanupFailed = false;
+    await client.query('SELECT pg_advisory_unlock($1)', [MIGRATION_LOCK_KEY]).catch(() => { cleanupFailed = true; });
+    await client.query('RESET lock_timeout').catch(() => { cleanupFailed = true; });
+    await client.query('RESET statement_timeout').catch(() => { cleanupFailed = true; });
+    client.release(cleanupFailed ? new Error('migration session cleanup failed') : undefined);
   }
 }

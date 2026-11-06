@@ -1394,3 +1394,9 @@ The API still has a single configured bearer principal per instance, not per-use
 - Source-confirmed at `4ddb400`: the worker's drain check only rejected counts greater than zero, so a custom or faulty probe returning `NaN`, a negative or a fractional value could be treated as drained. No real Redis response with these values was demonstrated.
 - Fix: reject values that are not non-negative safe integers before considering epoch adoption. Fake-probe tests cover invalid worker and active-job values and assert no epoch is adopted. Worker drain suite PASS 15 tests; worker typecheck and targeted lint PASS.
 - Limitations: the check still occurs after migrations, is not atomic with worker connection or epoch adoption, and cannot rule out old workers reconnecting. No real Redis or mixed-version rollout was tested. FA-097 remains OPEN. Commit: see containing commit.
+
+## FA-137 - MEDIUM: migration cleanup failure can return an unsafe session to the pool
+
+- Source-confirmed at `548dd5e`: the migrator swallowed failures while unlocking its session advisory lock and resetting timeouts, then returned the client normally. If cleanup failed while the connection remained usable, a subsequent borrower could inherit the lock or session settings. No real database cleanup failure was reproduced.
+- Fix: attempt all cleanup operations and release the pooled client with an error if any fails, causing node-postgres to discard it while preserving the original migration result or error. Fake-pool regressions cover each cleanup failure, successful cleanup and preservation of an earlier preflight error. Memory targeted tests PASS 5; typecheck and lint PASS.
+- Limitations: no real PostgreSQL connection fault or full fresh migration chain was exercised. Discarding the session relies on node-postgres pool behavior and does not fix migration rollout ordering or stale operator attestations (FA-097). Commit: see containing commit.

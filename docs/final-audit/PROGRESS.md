@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-07 — migration session cleanup
+
+- Base `548dd5e`, branch `final-audit`. FA-137: if advisory unlock or timeout reset fails, the migrator now returns the client with an error so the PostgreSQL pool discards it; all cleanup steps are attempted and the original migration outcome/error is preserved. Fake-pool tests cover each cleanup failure and successful cleanup. No real database fault was induced.
+- Windows / Node 24.15.0: in `packages/memory`, `node ../../node_modules/vitest/vitest.mjs run src/migrate.test.ts --maxWorkers=1 --minWorkers=1` PASS exit 0, 5 tests, 0.444s; memory typecheck and targeted lint PASS exit 0. The standard PostgreSQL 18 installation did not show `vector.control` or `vector.dll` at its expected paths, so a full fresh pgvector migration chain was NOT RUN; a wider recursive local search was interrupted and is not exhaustive. No Docker, Redis, live model or production database was used.
+- FA-054, FA-097, FA-100, FA-131, FA-132, FA-134 and FA-135 remain open; readiness NOT READY. Docker authorization and shared-budget scope remain pending. Next: isolated full migrations and real queue, shared spending and worker ownership.
+
 ## 2026-11-07 — migration 0021 preflight attestation
 
 - Base `7cebaf2`, branch `final-audit`. FA-097 mitigation: the shared migrator refuses before migration DDL when an existing `stage_effect` table lacks recorded `0021`, unless the caller attests incompatible writers have been drained. API, orchestrator and worker supply the explicit `MIGRATION_EFFECT_EPOCH_DRAINED=1` setting. A fresh database with no effect table does not require it; a partial failed installation may. This is operator attestation, not an automatic queue check or fence; old processes and migration runners can bypass it. FA-097 remains OPEN.
