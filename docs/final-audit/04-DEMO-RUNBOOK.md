@@ -36,3 +36,22 @@ The following captures the observed procedure. A local-clone rehearsal used the 
 8. Stop only the API/worker started for this demonstration and the two specifically named disposable containers. Keep the saved evidence. Do not run `docker compose down -v` against an existing project.
 
 Failures to investigate include provider rate limits or authentication, absent local images, unsupported Docker binds, invalid environment values, missing handler registration, policy denial, failed checks, and non-independent reviewer configuration. See `PROGRESS.md` and `03-DEFECT-REGISTER.md` for unresolved risks, especially incomplete recovery of abandoned work.
+
+## Stuck canceled run: operator recovery
+
+In experimental strict mode, a cancellation racing a non-final successful attempt can leave a run
+`running` after a later delivery is refused (FA-132). The operator-scoped API exposes
+`GET /api/recovery/stalled?runId=<run-id>` to inspect unfinished runs and stalled claims. Its `runId`
+filter applies to claims; the run list is not filtered by that parameter. Inspect all relevant queue
+jobs, worker processes, subprocesses and external effects. A queue failure or an old timestamp alone
+does not prove that work has stopped.
+
+Only after independently establishing that all work has stopped, an authorized operator can submit
+`POST /api/runs/<run-id>/resolution` with JSON fields `status: "unresolved"`, a nonempty `reason`, and
+`evidence: { "workStopped": true, "reference": "<actual evidence reference>" }`. Use the configured
+operator bearer token. Do not copy an attestation without evidence. The store writes a recovery event
+with the verdict and reports the count of unfinished effect claims; it does not delete, replay or
+resolve those claims. A later claim decision needs its own investigation. Project-scoped access does
+not grant this global recovery route. In a PostgreSQL fixture the underlying transaction resolved the
+specific reproduced stuck state and retained an unfinished claim; this exact HTTP flow and real worker
+termination were not tested for this scenario. Automatic recovery and worker fencing remain open.

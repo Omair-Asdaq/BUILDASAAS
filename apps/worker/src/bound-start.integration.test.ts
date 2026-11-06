@@ -33,6 +33,7 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
         prev_hash text NOT NULL, hash text NOT NULL, at timestamptz NOT NULL
       )`);
       await client.query('CREATE TEMP TABLE event_log_tip (id int PRIMARY KEY, seq bigint, hash text)');
+      await client.query('CREATE TEMP TABLE stage_effect (run_id text, applied_at timestamptz)');
       const store = new PostgresRunStore({ query: client.query.bind(client), connect: () => Promise.resolve({
         query: client.query.bind(client), release: () => {},
       }) } as unknown as ConstructorParameters<typeof PostgresRunStore>[0]);
@@ -174,6 +175,23 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
         .rejects.toThrow(/delivery refused/);
       const retryState = await client.query<{ status: string }>('SELECT status FROM run WHERE id = $1', [retryRaceJob.runId]);
       expect(retryState.rows[0]?.status).toBe('running');
+      // The operator recovery API delegates to this store operation. A stopped-work attestation is
+      // required; recording an unresolved verdict must not delete an unfinished effect claim.
+      await client.query('INSERT INTO stage_effect (run_id, applied_at) VALUES ($1, NULL)', [retryRaceJob.runId]);
+      const recovered = await store.resolveStalled(retryRaceJob.runId, {
+        status: 'unresolved', reason: 'fixture work stopped; outcome unknown',
+        evidence: { workStopped: true, reference: 'isolated-fixture' },
+      }, (resolution) => ({ actor: 'operator', type: 'run.recovery_resolved', payload: resolution }));
+      expect(recovered).toMatchObject({ outcome: 'resolved', status: 'unresolved', stalledEffects: 1 });
+      const recoveryState = await client.query<{ status: string }>('SELECT status FROM run WHERE id = $1', [retryRaceJob.runId]);
+      expect(recoveryState.rows[0]?.status).toBe('unresolved');
+      const claims = await client.query<{ count: number }>(
+        'SELECT count(*)::int AS count FROM stage_effect WHERE run_id = $1 AND applied_at IS NULL', [retryRaceJob.runId]);
+      expect(claims.rows[0]?.count).toBe(1);
+      const recoveryEvents = await client.query<{ count: number }>(
+        "SELECT count(*)::int AS count FROM event_log WHERE type = 'run.recovery_resolved' AND payload->>'runId' = $1",
+        [retryRaceJob.runId]);
+      expect(recoveryEvents.rows[0]?.count).toBe(1);
       const canceledJob = { ...queued, runId: 'processor-canceled' };
       await store.requestNew({ runId: canceledJob.runId, kind: canceledJob.kind, actor: canceledJob.actor,
         dispatchRequest: canceledJob, dispatchQueue: 'queue-a' });

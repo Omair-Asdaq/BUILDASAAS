@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-06 — manual recovery of strict cancellation fixture
+
+- Base `219787c`, branch `final-audit`. Extended the isolated fixture to pass the reproduced canceled-running state through the real `PostgresRunStore.resolveStalled` transaction with an operator attestation. It recorded `unresolved`, one recovery event and one unfinished claim, which remained untouched. The API delegates to this store method; the HTTP route and actual worker termination were not exercised in this scenario. Updated the runbook with the manual recovery boundary and explicit evidence requirement; automatic recovery and ownership remain open.
+- Windows / Node 24.15.0, `BUILDASAAS_BOUND_START_FIXTURE=1`, isolated PostgreSQL 18 at `127.0.0.1:55435/precision_after`: `node ../../node_modules/vitest/vitest.mjs run src/bound-start.integration.test.ts --maxWorkers=1 --minWorkers=1` in `apps/worker` PASS exit 0, 2 tests, 5.21s. Worker typecheck and targeted lint PASS exit 0. Identified fixture process stopped and data retained. No Redis, real queue, model, or production service used.
+- FA-132 remains PARTIALLY MITIGATED; FA-054, FA-097, FA-100 and FA-131 remain open. Next: ownership-aware recovery, isolated real queue execution, and a shared spending-control design. Readiness NOT READY.
+
 ## 2026-11-06 — strict cancellation concurrency and retry
 
 - Base `691dec0`, branch `final-audit`. An isolated PostgreSQL 18 fixture used separate connections and confirmed that strict success waited behind an uncommitted cancellation, then was refused after cancellation committed; no terminal event was written. The fixture checked the specific refusal, not merely any error.
