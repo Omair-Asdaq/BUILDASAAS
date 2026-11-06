@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-07 — scope-rejection event regression
+
+- Base `3b9bf28`, branch `final-audit`. Source inspection found that `boot.integration.test.ts` still expected the pre-`8120d34` scope-rejection timeline, omitting the new atomic `run.finished` event. Updated the service-test expectation to include a failed terminal event before `run.scope_mismatch`; this is an intended event added by the earlier atomicity change, not a change to the authorization decision.
+- Windows / Node 24.15.0: worker typecheck and targeted lint PASS exit 0. With `BUILDASAAS_BOUND_START_FIXTURE=1` and isolated PostgreSQL 18, worker `bound-start.integration.test.ts` PASS exit 0, 2 tests, 2.62s. Its fake-handler scope mismatch produced a persisted failed terminal event and did not call the handler; the scope diagnostic was captured by a separate in-memory sink. The real bootstrap integration test was NOT RUN because Redis and isolated full-schema services were unavailable. Identified PostgreSQL fixture stopped and data retained. No model call used.
+- FA-054, FA-097, FA-100, FA-131, FA-132, FA-134 and FA-135 remain open; readiness NOT READY. Docker engine start requires explicit authorization because existing restart-policy containers could start; request pending. Next: isolated real queue/bootstrap validation, shared spending and ownership-aware recovery.
+
 ## 2026-11-07 — recover cancellation racing the default start
 
 - Base `ba6e21c`, branch `final-audit`. After a default start error, the executor tries its atomic pre-start cancellation boundary; that boundary accepts only a pending row with cancellation recorded. When it refuses or fails, the original start error is preserved. An isolated fake-handler processor fixture injected cancellation between the read and start on the final delivery: the row became canceled, one event was recorded, and no stage started. This does not authenticate legacy deliveries, fence active workers, or prove real queue and lost-response behavior.

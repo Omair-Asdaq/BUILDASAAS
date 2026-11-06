@@ -213,7 +213,8 @@ describe.skipIf(!gate.enabled)('worker bootstrap <-> postgres + redis', () => {
     expect(await runtime.runs.statusOf(runId)).toBe('failed');
     expect(sensitiveEffects.length).toBe(before);
     const events = await runtime.eventLog.readByRun(runId);
-    expect(events.map((event) => event.type)).toEqual(['run.started', 'run.scope_mismatch']);
+    expect(events.map((event) => event.type)).toEqual(['run.started', 'run.finished', 'run.scope_mismatch']);
+    expect(events.find((event) => event.type === 'run.finished')?.payload).toMatchObject({ status: 'failed' });
     expect(JSON.stringify(events)).toMatch(/product-b.*product-a/);
   }, 30_000);
 

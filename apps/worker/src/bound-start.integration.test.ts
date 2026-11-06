@@ -170,6 +170,22 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
       const successEvents = await client.query<{ payload: { status: string } }>(
         "SELECT payload FROM event_log WHERE type = 'run.finished' AND payload->>'runId' = $1", [atomicSuccess.runId]);
       expect(successEvents.rows).toMatchObject([{ payload: { status: 'succeeded' } }]);
+      const scopeJob = { ...atomicJob, runId: 'legacy-atomic-scope', productId: 'untrusted-project' };
+      await store.requestNew({ runId: scopeJob.runId, kind: scopeJob.kind, actor: scopeJob.actor });
+      const scopeSink = new InMemoryEventSink();
+      const scopeExec = new RunExecutor({ tracer: new Tracer(), runs: store, eventLog: scopeSink,
+        policy: { authorize: () => ({ result: 'allow', reason: 'fixture', at: 'now' }) },
+        effects: new InMemoryEffectLedger(), resolveProvenance: NO_PROVENANCE,
+        runProductOf: () => Promise.resolve('recorded-project'),
+        handlers: { work: { run: () => Promise.reject(new Error('must not run')) } },
+        atomicFinish: (request, status, reason, attempt, preStart) => store.finishWithEvent({
+          runId: request.runId, status, ...(reason === undefined ? {} : { reason }),
+          ...(attempt === undefined ? {} : { attempt }), ...(preStart === undefined ? {} : { preStart }) }) });
+      await buildProcessor(scopeExec)({ runId: scopeJob.runId, request: scopeJob });
+      expect(scopeSink.types()).toEqual(['run.started', 'run.scope_mismatch']);
+      const scopeEvents = await client.query<{ payload: { status: string } }>(
+        "SELECT payload FROM event_log WHERE type = 'run.finished' AND payload->>'runId' = $1", [scopeJob.runId]);
+      expect(scopeEvents.rows).toMatchObject([{ payload: { status: 'failed' } }]);
       const atomicCancel = { ...atomicJob, runId: 'legacy-atomic-cancel' };
       await store.requestNew({ runId: atomicCancel.runId, kind: atomicCancel.kind, actor: atomicCancel.actor });
       await client.query('UPDATE run SET cancel_requested_at = now() WHERE id = $1', [atomicCancel.runId]);
