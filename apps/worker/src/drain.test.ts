@@ -50,6 +50,17 @@ describe('drain check across the effect-claim epoch', () => {
     await expect(assertQueueDrained(broken, 'q')).rejects.toThrow('redis unavailable');
   });
 
+  it.each([Number.NaN, Infinity, -1, 0.5, Number.MAX_SAFE_INTEGER + 1])(
+    'refuses invalid drain counts (%s) without adopting the epoch', async (invalid) => {
+      for (const [workers, active] of [[invalid, 0], [0, invalid]]) {
+        const fake = epochs(null);
+        await expect(enforceDrain({ mode: 'boundary', probe: probe(workers!, active!),
+          epochs: fake.store, queueName: 'q' })).rejects.toThrow(/invalid.*counts/);
+        expect(fake.adopted).toEqual([]);
+      }
+    },
+  );
+
   it('does not probe at all outside the boundary', async () => {
     const untouched: DrainProbe = {
       countWorkers: () => Promise.reject(new Error('must not be probed')),

@@ -65,6 +65,9 @@ export function loadDrainMode(env: NodeJS.ProcessEnv = process.env): DrainMode {
  */
 export async function assertQueueDrained(probe: DrainProbe, queueName: string): Promise<void> {
   const [workers, active] = await Promise.all([probe.countWorkers(), probe.countActive()]);
+  if (!Number.isSafeInteger(workers) || workers < 0 || !Number.isSafeInteger(active) || active < 0) {
+    throw new Error(`worker: queue '${queueName}' drain check returned invalid worker or active-job counts`);
+  }
   if (workers > 0 || active > 0) {
     throw new Error(
       `worker: queue '${queueName}' is not drained (${String(workers)} live worker connection(s), ` +

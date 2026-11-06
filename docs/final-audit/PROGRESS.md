@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-07 — invalid queue drain counts
+
+- Base `4ddb400`, branch `final-audit`. FA-136: `assertQueueDrained` now refuses negative, fractional, non-finite or unsafe counts instead of treating them as an empty queue. Fake-probe tests check both fields and that the epoch is not adopted. This does not address the pre-migration ordering defect (FA-097), late old-worker connections or actual Redis behavior.
+- Windows / Node 24.15.0: in `apps/worker`, `node ../../node_modules/vitest/vitest.mjs run src/drain.test.ts --maxWorkers=1 --minWorkers=1` PASS exit 0, 15 tests, 0.936s; worker typecheck and targeted lint PASS exit 0. No Redis, database, model or production service was used. The stitched offline checkpoint predates this change; no full suite was rerun.
+- FA-054, FA-097, FA-100, FA-131, FA-132, FA-134 and FA-135 remain open; readiness NOT READY. Docker authorization and shared-budget scope remain pending; next priority remains isolated real queue/bootstrap testing, shared spending and ownership-aware recovery.
+
 ## 2026-11-07 — remaining offline package suites
 
 - Base `aefc575`, branch `final-audit`. Compared every workspace manifest declaring a test script against the completed package summaries in `.audit-offline-20261107-rerun.log`: API and worker were the only two without a summary before interruption. With `LIVE_MODEL=0`, integration/fixture/Docker/DB/Redis gates cleared and `NODE_OPTIONS=--max-old-space-size=512`, ran `node ../../node_modules/vitest/vitest.mjs run --maxWorkers=1 --minWorkers=1` separately in each package on Windows / Node 24.15.0. API PASS exit 0: 63 tests, 7 skipped, 10.90s. Worker PASS exit 0: 261 tests, 80 skipped, 31.99s. Logs: `.audit-offline-api-20261107.log` and `.audit-offline-worker-20261107.log` (local ignored artifacts).
