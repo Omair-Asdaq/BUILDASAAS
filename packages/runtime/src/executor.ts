@@ -6,7 +6,7 @@ import type { AuthorizeRequest, PolicyContext } from '@buildasaas/policy';
 import type { TrustLabel } from '@buildasaas/shared-types';
 
 import type { EffectKey } from './effects.js';
-import { CancellationRequestedError, RunCancellationSource } from './cancellation.js';
+import { CancellationMonitoringError, CancellationRequestedError, RunCancellationSource } from './cancellation.js';
 import { declaredInternalActions, internalActionOperations } from './internal-approval.js';
 import { StageOutcome } from './stage-outcome.js';
 import type {
@@ -500,7 +500,11 @@ export class RunExecutor {
         detail = await this.runStageBody(spec, stageContext, cancellation.signal);
         // A handler may ignore abort and resolve anyway. Once interrupted, its outcome is unknown;
         // do not complete the claim or record a successful stage from that late result.
-        if (cancellation.signal.aborted) throw new CancellationRequestedError(request.runId);
+        if (cancellation.signal.aborted) {
+          throw cancellation.signal.reason instanceof Error
+            ? cancellation.signal.reason
+            : new CancellationRequestedError(request.runId);
+        }
       } catch (error) {
         const reason = error instanceof Error ? error.message : 'unknown error';
         // An abort of this attempt's own source is not evidence about the effect: the call was
@@ -508,6 +512,7 @@ export class RunExecutor {
         // `canceled` verdict is still only written where the attempt can attest it stopped (the boundary
         // rules below), never because a call was cut short.
         const aborted = cancellation.signal.aborted;
+        const monitoringFailed = cancellation.signal.reason instanceof CancellationMonitoringError;
         // A body may declare its outcome (`StageOutcome`) rather than let `retrySafe` infer it: a
         // confirmed failure and an unknown outcome are different facts, and a provider that answered
         // "no" is not the same as one that never answered. Without a declaration the previous rule
@@ -552,8 +557,11 @@ export class RunExecutor {
           // without a declaration takes the `failed` branch above), so only a declaration of
           // `unresolved` reads the reason bare.
           const detail = aborted
-            ? `cancellation was requested while stage '${spec.key}' ran; the in-flight call was aborted ` +
-              `and whether it applied an effect is unknown: ${reason}`
+            ? monitoringFailed
+              ? `cancellation monitoring became unavailable while stage '${spec.key}' ran; an abort signal was issued ` +
+                `and whether it applied an effect is unknown: ${reason}`
+              : `cancellation was requested while stage '${spec.key}' ran; the in-flight call was aborted ` +
+                `and whether it applied an effect is unknown: ${reason}`
             : declared !== undefined
               ? reason
               : `body failed and retry safety was not established: ${reason}`;
@@ -565,7 +573,9 @@ export class RunExecutor {
               key: spec.key,
               reason,
               note: aborted
-                ? 'the body was aborted by the cancellation; whether it applied an effect before it stopped is unknown, so no retry is attempted'
+                ? monitoringFailed
+                  ? 'cancellation monitoring was unavailable; whether the body applied an effect is unknown, so no retry is attempted'
+                  : 'the body was aborted by the cancellation; whether it applied an effect before it stopped is unknown, so no retry is attempted'
                 : 'the body failed; whether it applied an effect is unknown, so no retry is attempted',
             },
           });

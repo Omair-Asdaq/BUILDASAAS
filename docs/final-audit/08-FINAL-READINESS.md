@@ -24,6 +24,9 @@ Later test and review stages now compare visible files against the passing-check
 but the comparison is not atomic and does not cover excluded paths or survive process restart.
 After observed cancellation, late handler success no longer completes its effect claim, and the agent
 path refuses further guarded work (FA-116). Calls that ignore cancellation may still run or hang.
+Cancellation monitoring now aborts after five seconds without a successful state read and reports an
+unresolved monitoring failure rather than inventing an operator cancellation (FA-117). This was tested
+with fakes and a controlled slow PostgreSQL read, not a real network partition.
 
 The worker's queue-envelope ID check does not authenticate the request. In an isolated PostgreSQL
 temporary-table fixture, an altered same-ID request reached a fake handler and completed a run under

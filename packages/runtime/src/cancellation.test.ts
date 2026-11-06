@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { CANCEL_POLL_INTERVAL_MS, CancellationRequestedError, RunCancellationSource } from './index.js';
+import { CANCEL_POLL_INTERVAL_MS, CancellationMonitoringError, CancellationRequestedError, RunCancellationSource } from './index.js';
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -33,6 +33,50 @@ function answering(answers: readonly (boolean | Error)[]): {
 }
 
 describe('the run cancellation source', () => {
+  it('stops work when cancellation monitoring remains stalled', async () => {
+    vi.useFakeTimers();
+    const source = new RunCancellationSource({ cancelRequested: () => new Promise<boolean>(() => {}) }, 'stalled');
+    try {
+      source.start();
+      await vi.advanceTimersByTimeAsync(5_500);
+      expect(source.signal.aborted).toBe(true);
+      expect(source.signal.reason).toBeInstanceOf(CancellationMonitoringError);
+    } finally {
+      source.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops after sustained failed reads without inventing a cancellation request', async () => {
+    vi.useFakeTimers();
+    const errors: unknown[] = [];
+    const source = new RunCancellationSource({ cancelRequested: () => Promise.reject(new Error('offline')) }, 'offline', {
+      onPollError: (error) => errors.push(error),
+    });
+    try {
+      source.start();
+      await vi.advanceTimersByTimeAsync(5_500);
+      expect(source.signal.reason).toBeInstanceOf(CancellationMonitoringError);
+      expect(errors.length).toBeGreaterThan(1);
+    } finally {
+      source.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it('ignores a late poll after monitoring has stopped', async () => {
+    let resolveRead: ((value: boolean) => void) | undefined;
+    const source = new RunCancellationSource({ cancelRequested: () => new Promise<boolean>((resolve) => {
+      resolveRead = resolve;
+    }) }, 'stopped', { intervalMs: 5 });
+    source.start();
+    await waitUntil(() => resolveRead !== undefined);
+    source.stop();
+    resolveRead?.(true);
+    await sleep(10);
+    expect(source.signal.aborted).toBe(false);
+  });
+
   it('aborts its controller when the record says the run was cancelled, and stops polling', async () => {
     const { store, reads } = answering([false, false, true]);
     const source = new RunCancellationSource(store, 'run-1', { intervalMs: 5 });
@@ -113,9 +157,8 @@ describe('the run cancellation source', () => {
     expect(reads()).toBe(abortedAt);
   });
 
-  it('documents its poll interval as the bound a cancellation is felt within', () => {
-    // Named, not implied: the abort reaches a call in flight within roughly one interval of the intent
-    // being committed, plus the transport's own unwinding.
+  it('uses the configured nominal poll interval', () => {
+    // The interval does not bound database latency, event-loop delay or transport unwinding.
     expect(CANCEL_POLL_INTERVAL_MS).toBeGreaterThanOrEqual(100);
     expect(CANCEL_POLL_INTERVAL_MS).toBeLessThanOrEqual(500);
   });

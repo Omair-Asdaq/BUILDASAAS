@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { InMemoryKnowledgeStore, MemoryGovernor } from '@buildasaas/memory';
 import { PolicyEngine } from '@buildasaas/policy';
 import { Tracer } from '@buildasaas/observability';
@@ -1344,6 +1344,43 @@ describe('a cancellation aborts the call that is running, without touching its c
     expect(await effects.claim({ runId: request.runId, stageKey: 'first', effectKey: 'first' }, 'write', 'later'))
       .toBe('stalled');
   }, 10_000);
+
+  it('records monitoring loss as unresolved without claiming an operator canceled', async () => {
+    vi.useFakeTimers();
+    let entered = false;
+    class OfflineDuringBody extends InMemoryRunStore {
+      override cancelRequested(runId: string): Promise<boolean> {
+        return entered ? Promise.reject(new Error('fixture offline')) : super.cancelRequested(runId);
+      }
+    }
+    const request = inFlightRun('monitor-offline');
+    const records = new OfflineDuringBody();
+    const effects = new InMemoryEffectLedger();
+    const sink = new InMemoryEventSink();
+    const exec = new RunExecutor({
+      tracer: new Tracer(), policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }),
+      eventLog: sink, effects, runs: records, resolveProvenance: NO_PROVENANCE,
+      handlers: { first: { run: (context) => new Promise((_resolve, reject) => {
+        entered = true;
+        context.signal?.addEventListener('abort', () => reject(new Error('interrupted')), { once: true });
+      }) }, second: { run: () => Promise.resolve({ detail: 'never' }) } },
+    });
+    try {
+      const pending = exec.execute(request);
+      for (let i = 0; i < 100 && !entered; i += 1) await Promise.resolve();
+      expect(entered).toBe(true);
+      await vi.advanceTimersByTimeAsync(5_500);
+      const result = await pending;
+      expect(result.status).toBe('unresolved');
+      expect(result.stages[0]?.detail).toContain('monitoring became unavailable');
+      expect(result.stages[0]?.detail).not.toContain('cancellation was requested');
+      expect(sink.types()).not.toContain('stage.succeeded');
+      expect(await effects.claim({ runId: request.runId, stageKey: 'first', effectKey: 'first' }, 'write', 'later'))
+        .toBe('stalled');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it('aborts the body within the poll bound, and the stage stays unresolved with its claim held', async () => {
     const request = inFlightRun('run-inflight');
