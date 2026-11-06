@@ -2,6 +2,12 @@ import { createHash } from 'node:crypto';
 
 import { TtlLruCache } from './cache.js';
 import type { CacheStats, TtlLruCacheOptions } from './cache.js';
+import type { ProviderId } from './types.js';
+
+/** Distinguish providers that advertise identical embedding model names. */
+export function embeddingProviderModelKey(provider: ProviderId, model: string): string {
+  return JSON.stringify([provider, model]);
+}
 
 export interface EmbeddingCache {
   get(model: string, text: string): number[] | undefined;
@@ -9,9 +15,8 @@ export interface EmbeddingCache {
 }
 
 /**
- * Key is `hash(model | text)` — no scope, because a vector contains no cross-tenant answer and is
- * deterministic for a fixed model (§2.6). A repeated `embed(text)` therefore performs no provider
- * call.
+ * Key is `hash(model | text)`. The gateway passes a provider-qualified model key; callers providing
+ * or sharing a cache must use the same namespace. This is not a tenant or endpoint isolation boundary.
  */
 export function embeddingCacheKey(model: string, text: string): string {
   return createHash('sha256').update(`${model}\u0000${text}`).digest('hex');

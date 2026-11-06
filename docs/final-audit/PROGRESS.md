@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-06 — embedding provider cache identity
+
+- Branch `final-audit`, base `7135fa9`. FA-123: embedding cache lookup previously used the model name and text without the provider identity; same-named primary and fallback providers could reuse each other's vectors. Qualified the gateway's cache namespace with a structured provider/model key. Existing callers that prepopulate the cache must use `embeddingProviderModelKey`; unqualified entries become misses. No pre-fix test or real provider call was run.
+- `corepack pnpm exec turbo run build typecheck test --filter=@buildasaas/model-gateway --concurrency=2 --force`: PASS exit 0, 6.499s, 4 tasks / zero cached; 198 tests passed. Windows / Node 24.15.0; fake provider regression checks fallback then recovery. Targeted ESLint on `packages/model-gateway/src/embedding-cache.ts`, `embedding-cache.test.ts`, and `gateway.ts`: PASS exit 0. No live model or paid call was made.
+- This isolates provider IDs, not endpoint, account, model version or tenant when a cache is shared. FA-054 shared/restart-safe budgets, FA-100 durable queue identity, FA-097 migration coordination, and a live demonstration remain open; readiness NOT READY. Next: resolve the pending legacy-row decision, establish authorized isolated Redis/Docker, then validate a bounded real task.
+
 ## 2026-11-06 — pre-start failure handling
 
 - Branch `final-audit`, base `f296d5a`. FA-122: the executor's generic catch could call `finish(..., unresolved)` after a failed cancellation lookup or rejected start, despite never confirming a start. It now does so only after `runs.start` returns successfully. Fake-store regressions cover both pre-start failures and the existing post-start unresolved behavior remains tested. No pre-fix test, real queue or database reproduction was run.

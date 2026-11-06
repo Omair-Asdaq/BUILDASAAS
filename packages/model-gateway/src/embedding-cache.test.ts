@@ -8,6 +8,7 @@ import {
   ProviderCostCaps,
   TokenBudget,
   embeddingCacheKey,
+  embeddingProviderModelKey,
 } from './index.js';
 import type { HttpResponse, ProviderAdapter, Transport } from './index.js';
 
@@ -61,7 +62,7 @@ describe('gateway embedding cache', () => {
     let calls = 0;
     const transport: Transport = () => { calls += 1; return Promise.reject(new Error('must not call provider')); };
     const cache = new InMemoryEmbeddingCache();
-    cache.set('text-embedding-3-small', 'cached', [0.25]);
+    cache.set(embeddingProviderModelKey('openai', 'text-embedding-3-small'), 'cached', [0.25]);
     const gateway = new DefaultModelGateway({ providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport }) },
       routes: {}, budget: new TokenBudget(0), embeddingCache: cache });
     await expect(gateway.embed('cached')).resolves.toEqual([0.25]);
@@ -115,6 +116,24 @@ describe('gateway embedding cache', () => {
 });
 
 describe('embedding cache accounting (H2)', () => {
+  it('does not serve a fallback provider vector as the primary provider vector', async () => {
+    let primaryCalls = 0;
+    let fallbackCalls = 0;
+    const primary: ProviderAdapter = { id: 'anthropic', embedModel: 'shared-name',
+      complete: () => Promise.reject(new Error('not used')),
+      embed: () => { primaryCalls += 1; return primaryCalls === 1
+        ? Promise.reject(new Error('temporary outage')) : Promise.resolve([1]); } };
+    const fallback: ProviderAdapter = { id: 'openai', embedModel: 'shared-name',
+      complete: () => Promise.reject(new Error('not used')),
+      embed: () => { fallbackCalls += 1; return Promise.resolve([2]); } };
+    const gateway = new DefaultModelGateway({ providers: { anthropic: primary, openai: fallback },
+      routes: {}, embedOrder: ['anthropic', 'openai'] });
+    await expect(gateway.embed('same text')).resolves.toEqual([2]);
+    await expect(gateway.embed('same text')).resolves.toEqual([1]);
+    await expect(gateway.embed('same text')).resolves.toEqual([1]);
+    expect({ primaryCalls, fallbackCalls }).toEqual({ primaryCalls: 2, fallbackCalls: 1 });
+  });
+
   it('counts one logical lookup per call, not one per provider attempted', async () => {
     const transport: Transport = (url) => {
       if (url.includes('/v1/embeddings')) {

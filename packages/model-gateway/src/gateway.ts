@@ -9,7 +9,7 @@ import {
 import type { ProviderUsage } from './errors.js';
 import { InMemoryCompletionCache, completionCacheKey } from './cache.js';
 import type { CompletionCache } from './cache.js';
-import { InMemoryEmbeddingCache } from './embedding-cache.js';
+import { embeddingProviderModelKey, InMemoryEmbeddingCache } from './embedding-cache.js';
 import type { EmbeddingCache } from './embedding-cache.js';
 import { InMemoryCostLedger, cachedFromKind } from './ledger.js';
 import type { CostLedger } from './ledger.js';
@@ -689,7 +689,8 @@ export class DefaultModelGateway implements ModelGateway {
         continue;
       }
       const model = adapter.embedModel ?? provider;
-      const cached = this.embeddingCache.get(model, text);
+      const cacheModel = embeddingProviderModelKey(provider, model);
+      const cached = this.embeddingCache.get(cacheModel, text);
       if (cached !== undefined) {
         count('hit');
         this.embeddingSavedTokens += estimateTokens({ tier: 'S', prompt: text, maxTokens: 0 });
@@ -701,7 +702,7 @@ export class DefaultModelGateway implements ModelGateway {
       }
       try {
         const vector = await adapter.embed(text);
-        this.embeddingCache.set(model, text, vector);
+        this.embeddingCache.set(cacheModel, text, vector);
         count('miss');
         return vector;
       } catch (error) {
