@@ -323,11 +323,11 @@ export class PostgresRunStore {
       `UPDATE run SET status = 'running', started_at = COALESCE(started_at, now()),
                       attempt = COALESCE($2::integer, attempt),
                       dispatch_request = NULL, dispatch_options = NULL, dispatch_attempted_at = NULL
-        WHERE id = $1 AND status IN ('pending', 'running')`,
+        WHERE id = $1 AND status IN ('pending', 'running') AND cancel_requested_at IS NULL`,
       [runId, attempt ?? null],
     );
     if ((result.rowCount ?? 0) === 0) {
-      throw new Error(`cannot start run '${runId}': missing or already terminal`);
+      throw new Error(`cannot start run '${runId}': missing, already terminal or cancellation pending`);
     }
   }
 

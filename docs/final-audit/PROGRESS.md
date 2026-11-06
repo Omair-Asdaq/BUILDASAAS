@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-07 — guard default start against cancellation
+
+- Base `5f5dad2`, branch `final-audit`. FA-135: `PostgresRunStore.start` now refuses a row with cancellation already recorded. An isolated two-session fixture observed start waiting behind a cancellation transaction, then refusing it and leaving the run pending. A last delivery may leave that pending run for operator recovery; this does not stop work that already started or authenticate the delivery.
+- Windows / Node 24.15.0: uncached worker/dependency build PASS exit 0, 15 tasks, 59.984s; memory `run-store.test.ts` PASS exit 0, 15 tests; worker typecheck and targeted lint PASS exit 0. With `BUILDASAAS_BOUND_START_FIXTURE=1` and isolated PostgreSQL 18 loopback fixture, worker `bound-start.integration.test.ts` initially FAIL exit 1 because the minimal schema lacked `dispatch_options`; after adding that column, PASS exit 0, 2 tests, 5.60s. No Redis, real API/worker or model was used.
+- Correction to prior entry: an unprivileged `pg_ctl status` reported no server, but an escalated process inspection on this turn found the prior identified fixture PID 18152 still running. The attempted start did not replace it; after testing, that exact identified fixture was stopped successfully and its data retained. FA-054, FA-097, FA-100, FA-131, FA-132, FA-134 and FA-135 remain open; readiness NOT READY. Next: actual queue validation, shared spending, worker ownership and recovery.
+
 ## 2026-11-07 — guard pre-start cancellation against running work
 
 - Base `8120d34`, branch `final-audit`. FA-134: the legacy worker's atomic pre-start cancellation now updates only a still-pending row with recorded cancellation; a running row is refused without a terminal event. The pre-start option also requires a canceled verdict. This does not stop in-flight work or authenticate the queued request.

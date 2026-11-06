@@ -316,7 +316,7 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
       await admin.query(`CREATE SCHEMA ${schema}`);
       schemaCreated = true;
       await admin.query(`CREATE TABLE ${schema}.run (
-        id text PRIMARY KEY, actor text, status text, dispatch_request jsonb, dispatch_queue text,
+        id text PRIMARY KEY, actor text, status text, dispatch_request jsonb, dispatch_options jsonb, dispatch_queue text,
         dispatch_attempted_at timestamptz, attempt integer, started_at timestamptz,
         cancel_requested_at timestamptz, finished_at timestamptz, reason text
       )`);
@@ -372,6 +372,28 @@ describe.skipIf(!enabled)('bound run start with isolated PostgreSQL', () => {
         `SELECT type, payload FROM ${schema}.event_log`);
       expect(events.rows).toMatchObject([{ type: 'run.canceled', payload: { runId: 'cancel' } }]);
       expect(events.rows).toHaveLength(1);
+
+      await admin.query(`INSERT INTO ${schema}.run (id, actor, status) VALUES ('legacy-start-race', 'operator', 'pending')`);
+      await held.query('BEGIN');
+      transactionOpen = true;
+      await held.query("UPDATE run SET cancel_requested_at = now() WHERE id = 'legacy-start-race'");
+      const legacyStartPending = store.start('legacy-start-race').then(() => null, (error: unknown) => error);
+      let legacyStartBlocked = false;
+      for (let i = 0; i < 100 && !legacyStartBlocked; i += 1) {
+        const lock = await admin.query<{ blocked: boolean }>(
+          'SELECT cardinality(pg_blocking_pids($1::integer)) > 0 AS blocked', [workerPid]);
+        legacyStartBlocked = lock.rows[0]?.blocked === true;
+        if (!legacyStartBlocked) await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      expect(legacyStartBlocked).toBe(true);
+      await held.query('COMMIT');
+      transactionOpen = false;
+      const legacyStartError = await legacyStartPending;
+      expect(legacyStartError).toBeInstanceOf(Error);
+      expect((legacyStartError as Error).message).toMatch(/cannot start/);
+      const legacyStartState = await admin.query<{ status: string; started_at: Date | null }>(
+        `SELECT status, started_at FROM ${schema}.run WHERE id = 'legacy-start-race'`);
+      expect(legacyStartState.rows).toEqual([{ status: 'pending', started_at: null }]);
 
       // Hold an uncommitted cancellation in a different session while the finish UPDATE waits.
       // Once the cancellation commits, PostgreSQL must re-evaluate the success predicate.
