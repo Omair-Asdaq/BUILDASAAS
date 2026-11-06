@@ -1,5 +1,11 @@
 # Audit progress
 
+## 2026-11-06 — queue-identity implementation boundary
+
+- Branch `final-audit`, base `b65aaff`. Rechecked `PostgresRunStore`, the worker processor and executor start/cancellation ordering against FA-100. Recorded a concrete proposed atomic binding boundary, rollout constraints, legacy alternatives and service-backed test requirements in DECISIONS. This is a proposal, not an implemented fix or a decision on unverifiable historical rows.
+- `docker info --format '{{.ServerVersion}}'`: BLOCKED, exit 1; Docker Desktop's Linux engine pipe was absent. This was a read-only check and did not start Docker. No application code or service state was changed. The most recent full offline test evidence is the preceding 1,887 passed / 225 skipped checkpoint; it was not rerun for this documentation-only update.
+- FA-100, FA-054, FA-097, isolated Redis/Docker and a current real-model end-to-end run remain open. Next: obtain the pending legacy-row policy, implement and test the atomic boundary, and establish isolated service-backed verification. Readiness remains NOT READY.
+
 ## 2026-11-06 — semantic threshold validation
 
 - Branch `final-audit`, base `b22a254`. FA-127: built-in semantic cache accepted non-finite or non-positive similarity thresholds; with `NaN`, the threshold comparison could accept a best candidate without a meaningful similarity bound. It now refuses values outside `(0, 1]`. Tests cover invalid values and the upper boundary. This intentionally changes behavior for users who set zero or negative thresholds; no pre-fix or real-provider test was run.
