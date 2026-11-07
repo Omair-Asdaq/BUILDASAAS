@@ -1912,7 +1912,8 @@ describe('configuration E', () => {
     });
     expect(seen.filter((request) => request.body.includes('You are the final auditor'))).toHaveLength(1);
     // One coding agent: no reviewer prompt is ever sent.
-    expect(seen.some((request) => request.body.includes('You are the reviewer'))).toBe(false);    const historyPath = join(
+    expect(seen.some((request) => request.body.includes('You are the reviewer'))).toBe(false);
+    const historyPath = join(
       workspaceFor(settings.root, task.manifest.id, 'E', 0),
       '..',
       AUDIT_HISTORY_FILE,

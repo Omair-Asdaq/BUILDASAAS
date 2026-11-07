@@ -335,7 +335,8 @@ export async function runSingleAgentWithFinalAudit(
         }
         authorize('write', `workspace:${file.path}`);
         await deps.workspace.write(file.path, file.content);
-      }      const testStarted = now();
+      }
+      const testStarted = now();
       checks = [];
       for (const check of deps.config.checks) {
         authorize('sandbox_exec', `sandbox:${check.name}`);
@@ -380,7 +381,8 @@ export async function runSingleAgentWithFinalAudit(
         attempt,
         strategy: null,
         detail: `${candidate.summary} - ${String(checks.filter((check) => check.passed).length)} of ${String(checks.length)} check(s) passed`,
-      });      if (!allPassed) {
+      });
+      if (!allPassed) {
         failedAttempts += 1;
         findings =
           checks.length === 0
@@ -402,7 +404,8 @@ export async function runSingleAgentWithFinalAudit(
           detail: 'checks did not pass and the coder did not declare done',
         });
         continue;
-      }      const baseEvidence: Omit<DeterministicAuditEvidence, 'evidenceRefs'> = {
+      }
+      const baseEvidence: Omit<DeterministicAuditEvidence, 'evidenceRefs'> = {
         acceptanceCriteria,
         changedFiles: changed,
         diff,
@@ -425,7 +428,8 @@ export async function runSingleAgentWithFinalAudit(
         evidence,
         attempt,
       });
-      audits += 1;      const entry: AuditHistoryEntry = {
+      audits += 1;
+      const entry: AuditHistoryEntry = {
         attempt,
         at: new Date(now()).toISOString(),
         verdict: audit.decision.verdict,

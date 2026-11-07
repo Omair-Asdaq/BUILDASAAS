@@ -529,7 +529,9 @@ Implemented:
   command is policy-authorised; checks run after the last write; an audit runs when the coder declares
   `done` **and** whenever checks pass, so every completion path is gated.
 - `benchmark/src/configurations.ts`, `types.ts` — E resolves as one agent, `test-execution`, governance
-  gate on, `finalAudit: true`, no ablations. `stagesFor(E)` is plan/code/test.- `benchmark/src/live-executor.ts` — E uses the guarded gateway, the configured authorizer, the sandbox
+  gate on, `finalAudit: true`, no ablations. `stagesFor(E)` is plan/code/test.
+
+- `benchmark/src/live-executor.ts` — E uses the guarded gateway, the configured authorizer, the sandbox
   runner and the run trace; the auditor uses the `REVIEW_MODEL_*` route and `routesPerRun(E)` is 2.
   Each audit is appended to `audit-history.jsonl`; the record carries a `finalAudit` summary and
   `audit.eventsRecorded/eventsExpected`.
