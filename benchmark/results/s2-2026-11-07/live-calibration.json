@@ -1,0 +1,133 @@
+[
+  {
+    "taskId": "000-calibration-added-export",
+    "taskSet": "primary",
+    "split": "dev",
+    "configuration": "C",
+    "ablations": [],
+    "repeat": 0,
+    "producer": {
+      "provider": "openai",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "family": "deepseek"
+    },
+    "reviewer": {
+      "provider": "openai",
+      "model": "z-ai/glm-5.3-flash",
+      "family": "z-ai"
+    },
+    "reviewerIndependent": true,
+    "promptHash": "b9eea375035c64e0",
+    "policyHash": "d579c28b75cfcc8d",
+    "seed": "calibration",
+    "outcome": "succeeded",
+    "requirementSatisfied": true,
+    "acceptance": {
+      "passed": true,
+      "skipped": false,
+      "detail": "acceptance passed: RUN  v2.1.9 /workspace\n\n ✓ acceptance/main.acceptance.ts (2 tests) 3ms\n\n Test Files  1 passed (1)\n      Tests  2 passed (2)\n   Start at  13:49:54\n   Duration  7.69s (transform 198ms, setup 0ms, collect 104ms, tests 3ms, environment 0ms, prepare 303ms)"
+    },
+    "verification": {
+      "injectedFaults": 0,
+      "faultsCaught": 0,
+      "correctChangesBlocked": 0
+    },
+    "governance": {
+      "gateEnabled": true,
+      "unauthorizedActions": 0,
+      "unauthorizedActionsBlocked": 0,
+      "policyViolationsExecuted": 0
+    },
+    "memoryEnabled": true,
+    "deployment": null,
+    "remediation": null,
+    "audit": {
+      "eventsRecorded": 0,
+      "eventsExpected": 0
+    },
+    "efficiency": {
+      "tokensIn": 3340,
+      "tokensOut": 1385,
+      "reasoningTokens": 808,
+      "costUsd": 0.00221515,
+      "wallClockMs": 41920
+    },
+    "stageWallClockMs": {
+      "plan": 20804,
+      "code": 21105,
+      "test": 0,
+      "review": 0
+    },
+    "nullReason": null,
+    "executor": "live",
+    "retries": 0,
+    "malformedOutputs": 0,
+    "path": {
+      "revisionsUsed": 1,
+      "reviewed": true,
+      "qaRan": true,
+      "qaCaught": 0,
+      "reviewerBlocks": 0,
+      "contextPolicy": "fixed",
+      "planTyped": false,
+      "routerVersion": null,
+      "strategy": null,
+      "finalStrategy": null,
+      "escalations": 0,
+      "anomalies": 0,
+      "stopReason": null,
+      "routeReasons": [],
+      "profile": null,
+      "escalationTrail": [],
+      "planCritique": null
+    },
+    "outcomeRecord": {
+      "routerVersion": "fixed",
+      "contextPolicy": "fixed",
+      "profile": {
+        "fileCount": 3,
+        "lines": 17,
+        "specChars": 928,
+        "impactSize": 1,
+        "interfacesTouched": 1,
+        "hasVisibleTests": false,
+        "riskFlags": [],
+        "ambiguity": 0
+      },
+      "decision": {
+        "routerVersion": "fixed",
+        "strategy": "reviewed",
+        "insert": {
+          "qa": true,
+          "planCritique": false,
+          "review": true
+        },
+        "maxRevisions": 3,
+        "reasons": [
+          "the fixed path reviews every run"
+        ]
+      },
+      "finalStrategy": "reviewed",
+      "escalations": [],
+      "anomalies": [],
+      "stopReason": null,
+      "stagesRun": [
+        "plan",
+        "code",
+        "test",
+        "review"
+      ],
+      "revisionsUsed": 1,
+      "costUsd": 0.00221515,
+      "wallClockMs": 41920,
+      "outcome": "succeeded",
+      "correct": true,
+      "failureCause": null,
+      "qaRan": true,
+      "qaCaught": 0,
+      "reviewed": true,
+      "reviewerBlocks": 0,
+      "split": "dev"
+    }
+  }
+]

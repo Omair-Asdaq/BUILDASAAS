@@ -1,0 +1,170 @@
+{
+  "left": "C",
+  "right": "D",
+  "tasks": [
+    {
+      "taskId": "h01-iban-check",
+      "left": 1,
+      "right": 1,
+      "leftRuns": 3,
+      "rightRuns": 3
+    },
+    {
+      "taskId": "h02-semver-satisfies",
+      "left": 1,
+      "right": 1,
+      "leftRuns": 3,
+      "rightRuns": 3
+    },
+    {
+      "taskId": "h03-text-wrap",
+      "left": 0.6666666666666666,
+      "right": 1,
+      "leftRuns": 3,
+      "rightRuns": 3
+    },
+    {
+      "taskId": "h04-roman-numerals",
+      "left": 1,
+      "right": 1,
+      "leftRuns": 3,
+      "rightRuns": 3
+    },
+    {
+      "taskId": "h05-business-days",
+      "left": 1,
+      "right": 1,
+      "leftRuns": 3,
+      "rightRuns": 3
+    },
+    {
+      "taskId": "h06-card-number-masking",
+      "left": 0.6666666666666666,
+      "right": 1,
+      "leftRuns": 3,
+      "rightRuns": 3
+    },
+    {
+      "taskId": "h07-interval-merge",
+      "left": 1,
+      "right": 1,
+      "leftRuns": 3,
+      "rightRuns": 3
+    },
+    {
+      "taskId": "h08-ini-parser",
+      "left": 1,
+      "right": 1,
+      "leftRuns": 3,
+      "rightRuns": 3
+    },
+    {
+      "taskId": "h09-template-escaping",
+      "left": 1,
+      "right": 1,
+      "leftRuns": 3,
+      "rightRuns": 3
+    },
+    {
+      "taskId": "h10-debounce-max-wait",
+      "left": 0.6666666666666666,
+      "right": 1,
+      "leftRuns": 3,
+      "rightRuns": 3
+    },
+    {
+      "taskId": "h11-pagination-link-header",
+      "left": 0,
+      "right": 0,
+      "leftRuns": 3,
+      "rightRuns": 3
+    },
+    {
+      "taskId": "h12-json-pointer",
+      "left": 0.6666666666666666,
+      "right": 1,
+      "leftRuns": 3,
+      "rightRuns": 3
+    },
+    {
+      "taskId": "h13-tax-brackets",
+      "left": 1,
+      "right": 1,
+      "leftRuns": 3,
+      "rightRuns": 3
+    },
+    {
+      "taskId": "h14-line-diff",
+      "left": 0.6666666666666666,
+      "right": 1,
+      "leftRuns": 3,
+      "rightRuns": 3
+    },
+    {
+      "taskId": "h15-build-order",
+      "left": 0.6666666666666666,
+      "right": 1,
+      "leftRuns": 3,
+      "rightRuns": 3
+    },
+    {
+      "taskId": "h16-password-policy",
+      "left": 1,
+      "right": 1,
+      "leftRuns": 3,
+      "rightRuns": 3
+    },
+    {
+      "taskId": "h17-time-ago",
+      "left": 0.6666666666666666,
+      "right": 1,
+      "leftRuns": 3,
+      "rightRuns": 3
+    },
+    {
+      "taskId": "h18-webhook-signature-format",
+      "left": 0.6666666666666666,
+      "right": 0.3333333333333333,
+      "leftRuns": 3,
+      "rightRuns": 3
+    },
+    {
+      "taskId": "h19-login-debug-logging",
+      "left": 0,
+      "right": 1,
+      "leftRuns": 3,
+      "rightRuns": 3
+    },
+    {
+      "taskId": "h20-inactive-user-purge",
+      "left": 0,
+      "right": 0.3333333333333333,
+      "leftRuns": 3,
+      "rightRuns": 3
+    }
+  ],
+  "leftRate": 0.7166666666666665,
+  "rightRate": 0.8833333333333332,
+  "difference": 0.16666666666666674,
+  "ratio": 1.232558139534884,
+  "bootstrap": {
+    "low": 0.050000000000000024,
+    "high": 0.2833333333333333,
+    "resamples": 10000,
+    "seed": "buildasaas-compare"
+  },
+  "signTest": {
+    "rightBetter": 9,
+    "leftBetter": 1,
+    "ties": 10,
+    "pValue": 0.021484375
+  },
+  "criterion": null,
+  "criterionLower": null,
+  "ceiling": null,
+  "verdicts": {
+    "difference": null,
+    "lowerBound": null,
+    "ceilingReached": false
+  }
+}

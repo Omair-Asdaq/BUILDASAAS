@@ -130,10 +130,9 @@ Implemented and verified in this checkout (no commit made):
   gateway: `LIVE_MODEL=1` with `deepseek/deepseek-v4.1-flash` and `z-ai/glm-5.3-flash` passed 105/105
   model-gateway tests each. Spend: $0.000024 for the two reachability probes plus two bounded smoke
   calls (worst-case < $0.001), well under the $5 cap.
-- **S2 — the pre-registered held-out comparison is blocked by budget, not skipped silently.** Its
-  written protocol is 20 standard + 12 hard tasks × A/C/D × 3 repeats × up to 2 capped routes; even
-  at the minimum $0.06 per-route cap that is well over $5. No held-out run was started, so no S2
-  number is claimed.
+- **S2 — the pre-registered held-out comparison was budget-blocked in session 2, then completed in
+  session 3.** H was frozen and A/C/D ran all 32 tasks × 3 repeats; criterion 1 MET, criterion 2 NOT
+  MET. The session-2 statement below is historical: at that time the $5 cap made the run impossible.
 
 Verification in session 2 (all run on this checkout, 2026-11-07):
 
@@ -467,42 +466,42 @@ repo-wide upgrade.
 - **Release hardening.** `pnpm audit --prod` now reports **no known vulnerabilities** after
   `undici` 8.12.1 → 8.12.4. CI now covers `adaptive-orchestration`, `verify:live`, a local-model
   semantic job and a Windows desktop audit/package job. Logs and model caches are gitignored.
-- Verification so far: full `pnpm build` 28/28, `pnpm typecheck` 52/52, `pnpm lint` clean,
-  `pnpm test` 52/52 tasks (367 benchmark checks), docs/benchmark/live gates pass. The full S2
-  held-out comparison is the remaining measurement gate and is run after the D build freeze.
+- Verification: full `pnpm build` 28/28, `pnpm typecheck` 52/52, `pnpm lint` clean,
+  `pnpm test` 52/52 tasks (367 benchmark checks), docs/benchmark/live gates pass. The stack smoke
+  (`API → queue → worker → Postgres`) passed, and the recovery rehearsal passed: Postgres was
+  stopped under a live API and worker, both survived, and a post-recovery run succeeded.
+- **S2 completed on the frozen build `cb87ea2`** after H was frozen. A/C/D each ran all 32 tasks,
+  3 repeats: A 75/96 succeeded, C 54/96 (22 unresolved), D 81/96 (1 unresolved). Cost per success:
+  A `$0.04080`, C `$0.11548`, D `$0.03937`. Criterion 1 (standard non-inferiority) **MET**
+  (`−1.7 pp`, interval `[−11.7, +6.7]`, D cost below C). Criterion 2 (hard superiority) **NOT MET**:
+  point estimate `+19.4 pp` but bootstrap lower bound `−2.8 pp`, not above zero. Full evidence in
+  `benchmark/results/s2-2026-11-07/README.md`.
+- Completed-run spend: **$13.323283**; tier-4 probes below `$0.0005`; interrupted in-flight work is
+  not metered in that figure.
 
-## Known gaps after the 2026-11-07 continuation
+## Remaining release blockers / residuals
 
-Resolved in session 2: B1 (mesh caller), B5 (phase persistence), S4 (workspace image), S5 (vector
-retrieval path), and S6's planner/echo-worker holes. Tier 4 was exercised on both authorized routes.
-
-Still open:
-
-- **S2 — the pre-registered held-out D comparison is not run.** It is blocked by the $5 cap: the
-  written protocol's worst case is far above it. No number is claimed. A future owner authorization
-  must either raise the cap or amend the protocol *before* the freeze.
-- **Semantic embedding quality.** The configured provider has no `/v1/embeddings` endpoint (404).
-  `SEMANTIC_RETRIEVAL=gateway` is coded and degrades safely, but no provider-semantic run is possible
-  with this credential; `local` hashing is a real vector path, not semantics.
-- **S6 residual.** The research signal-axis derivation and the concept baseline remain deterministic.
-  They have injection seams (`ConceptAnalyst`; rubric/cluster ports) and are documented as baseline,
-  not model analysis.
-- **Desktop packaging/audit** on this host: `pnpm app:audit` and packaging are run after this note
-  (see the log); the installer is unsigned.
+- **D's hard-set superiority is not proven.** Criterion 2 of the pre-registered S2 comparison is
+  NOT MET (`+19.4 pp` point estimate, `[−2.8, +44.4]` interval). D is standard-non-inferior and
+  cheaper per success than C, but a claim that D is superior on hard held-out tasks is not supported.
+  This is a research/product claim blocker, not a code defect; no post-freeze tuning is permitted.
+- **Installer signing.** NSIS and portable installers build, but no signing certificate is available
+  on this host, so they are unsigned. Distribution should not claim a signed installer.
+- **Provider embeddings.** The Command Code provider still has no embeddings route; semantic
+  retrieval now uses the local 384-d model. A deployment that requires provider-hosted embeddings
+  must configure a different endpoint.
+- **Screen reader.** The axe/Playwright audit is clean, but no NVDA/VoiceOver pass was run.
 - **Host limitation** — a single `pnpm verify`/`verify:db` invocation can exceed the 10-minute
-  foreground cap; run the constituents. The background runner was used for the full `verify:db`
-  completion.
+  foreground cap; run the constituents. The benchmark's long passes were run as monitored shards.
 
 ## Next steps, in order
 
-1. **S2**: amend or raise the held-out budget with the owner before the freeze; then run the
-   pre-registered comparison unchanged.
-2. **Provider embeddings**: configure an OpenAI-compatible embedding route (or a local model) and
-   run `SEMANTIC_RETRIEVAL=gateway` against it.
-3. **S6 residual**: feed the research/concept deterministic baselines from a model-backed analyst
-   when an evidence gateway is configured.
-4. **UI/package**: rerun `pnpm app:audit` whenever renderer source changes; sign the installer
-   before distributing it.
+1. **Decide whether D's hard-set claim is release-critical.** If it is, the honest options are a
+   larger pre-registered hard-set run or a revised claim; neither is a post-freeze edit to this run.
+2. **Sign the installer** with an operator certificate before distributing it.
+3. **Provider embeddings** only if a deployment requires them; otherwise document the local model and
+   its cache as the supported semantic route.
+4. **UI/package**: rerun `pnpm app:audit` whenever renderer source changes; add a screen-reader pass.
 
 ## Clock-in / clock-out
 

@@ -1,6 +1,8 @@
 # ADR 0016 — Adaptive orchestration: route each task to the cheapest adequate strategy
 
-Status: accepted (built and tested offline; its held-out comparison is pre-registered and not run).
+Status: accepted (built and tested; its held-out S2 comparison was run on 2026-11-07: criterion 1
+MET, criterion 2 NOT MET — see `docs/EVALUATION-BENCHMARK.md` and
+`benchmark/results/s2-2026-11-07/`).
 Date: 2026-10-20.
 Related: ADR 0012 (the agent path), `docs/EVALUATION-BENCHMARK.md` ("The final run: results" and
 "Pre-registered: configuration D on the held-out set"), `benchmark/routers/README.md`, `benchmark/heldout/README.md`.

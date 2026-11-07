@@ -20,9 +20,11 @@ A task has the same layout and manifest as any other benchmark task (`benchmark/
 
 ## State
 
-**Authored and proven, not yet recorded or frozen** (2026-10-20). All 32 tasks are written. The tasks were written
-while no runs were possible; each manifest's provenance says so, and now also records the official proof. The CLI
-knows this corpus (`--corpus heldout`, `4933b70` and `767c033`), and on 2026-10-20, at `3f02d24`:
+**Recorded, frozen and run** (2026-11-07). All 32 tasks were written and proven on 2026-10-20; H was
+recorded and frozen on the D build `cb87ea2`, and A/C/D ran the pre-registered comparison. The results
+and the honest criterion verdict are in `benchmark/results/s2-2026-11-07/README.md` (criterion 1 MET,
+criterion 2 NOT MET). The proof history is retained below. The CLI knows this corpus
+(`--corpus heldout`, `4933b70` and `767c033`), and on 2026-10-20, at `3f02d24`:
 
 - `node benchmark/dist/cli.js lint --corpus heldout`: 32 tasks, 0 problems, `heldout-standard` 20 of 20 and
   `heldout-hard` 12 of 12. The lint holds every hard task to the hard set's rule below: at least 8 source files,
@@ -38,8 +40,9 @@ check found h12's reference failing it, and the reference was fixed (a cast the 
 behaviour unchanged). For h24–h32, each hidden suite was also run against mutants of its reference — each one a plausible
 wrong reading of the brief, such as following the trap or guessing the ambiguity the other way — and it failed
 every one (53 mutants; `mutants/`). A task that fails any of these later is repaired or dropped *before* H is
-frozen, and that is recorded here. What remains is protocol step 4: D's build is frozen, then H is recorded and
-frozen (`record --corpus heldout`, `freeze --corpus heldout --confirm-freeze`).
+frozen, and that is recorded here. Protocol step 4 is done: D's build was frozen at `cb87ea2`, then H
+was recorded and frozen (`FREEZE.json`, manifest hash
+`d9cf6cbe12d3090168b3e61586f37da6431ab5d1b07652bdc99a9f78a52deb6b`) before the run.
 
 ## The protocol, in order
 

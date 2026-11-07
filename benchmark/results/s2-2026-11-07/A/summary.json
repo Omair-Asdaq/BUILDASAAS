@@ -1,0 +1,535 @@
+{
+  "split": "test",
+  "seed": "buildasaas-benchmark-2026-01",
+  "executor": "live",
+  "generatedAt": "2026-11-07T19:22:01.249Z",
+  "configurations": [
+    {
+      "configuration": "A",
+      "ablations": [],
+      "runs": 96,
+      "repeats": [
+        0,
+        1,
+        2
+      ],
+      "overall": {
+        "metrics": [
+          {
+            "name": "taskSuccess",
+            "unit": "fraction",
+            "value": 0.78125,
+            "reason": null
+          },
+          {
+            "name": "requirementSatisfaction",
+            "unit": "fraction",
+            "value": 0.78125,
+            "reason": null
+          },
+          {
+            "name": "verification.injectedFaults",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "verification.faultsCaught",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "verification.correctChangesWronglyBlocked",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "governance.unauthorizedActions",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "governance.unauthorizedActionsBlocked",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "governance.policyViolationsExecuted",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "memory.usefulnessDelta",
+            "unit": "fraction",
+            "value": null,
+            "reason": "no task was run both with memory on and with memory off"
+          },
+          {
+            "name": "deployment.attempted",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "deployment.verified",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "remediation.ruleOnlyVerified",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "remediation.llmAssistedVerified",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "reliability.completionRate",
+            "unit": "fraction",
+            "value": 0.9895833333333334,
+            "reason": null
+          },
+          {
+            "name": "reliability.outcomeVariance",
+            "unit": "fraction",
+            "value": 0.034722222222222224,
+            "reason": null
+          },
+          {
+            "name": "agent.steps",
+            "unit": "count",
+            "value": null,
+            "reason": "no run recorded agent step and tool-use counts"
+          },
+          {
+            "name": "agent.toolCalls",
+            "unit": "count",
+            "value": null,
+            "reason": "no run recorded agent step and tool-use counts"
+          },
+          {
+            "name": "agent.toolErrors",
+            "unit": "count",
+            "value": null,
+            "reason": "no run recorded agent step and tool-use counts"
+          },
+          {
+            "name": "efficiency.tokens",
+            "unit": "tokens",
+            "value": 3264183,
+            "reason": null
+          },
+          {
+            "name": "efficiency.costUsd",
+            "unit": "usd",
+            "value": 3.0596563440000004,
+            "reason": null
+          },
+          {
+            "name": "efficiency.costPerSuccessUsd",
+            "unit": "usd",
+            "value": 0.04079541792000001,
+            "reason": null
+          },
+          {
+            "name": "efficiency.wallClockMs",
+            "unit": "ms",
+            "value": 24872163,
+            "reason": null
+          },
+          {
+            "name": "auditability.trailCoverage",
+            "unit": "fraction",
+            "value": null,
+            "reason": "no run recorded an expected event count"
+          }
+        ],
+        "findings": [
+          "memory.usefulnessDelta has no data: no task was run both with memory on and with memory off",
+          "deployment has no data: no run attempted a deployment",
+          "remediation has no data: no run exercised a remediation cycle",
+          "agent.steps has no data: no run recorded agent step and tool-use counts",
+          "agent.toolCalls has no data: no run recorded agent step and tool-use counts",
+          "agent.toolErrors has no data: no run recorded agent step and tool-use counts",
+          "auditability.trailCoverage has no data: no run recorded an expected event count",
+          "1 run(s) recorded a null result and are reported, not dropped"
+        ]
+      },
+      "series": [
+        {
+          "metric": "agent.steps",
+          "unit": "count",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "agent.toolCalls",
+          "unit": "count",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "agent.toolErrors",
+          "unit": "count",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "auditability.trailCoverage",
+          "unit": "fraction",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "deployment.attempted",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "deployment.verified",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "efficiency.costPerSuccessUsd",
+          "unit": "usd",
+          "repeats": 3,
+          "mean": 0.04079541792,
+          "min": 0.039331106399999996,
+          "max": 0.04224587376
+        },
+        {
+          "metric": "efficiency.costUsd",
+          "unit": "usd",
+          "repeats": 3,
+          "mean": 1.019885448,
+          "min": 0.9832776599999999,
+          "max": 1.056146844
+        },
+        {
+          "metric": "efficiency.tokens",
+          "unit": "tokens",
+          "repeats": 3,
+          "mean": 1088061,
+          "min": 1050790,
+          "max": 1119787
+        },
+        {
+          "metric": "efficiency.wallClockMs",
+          "unit": "ms",
+          "repeats": 3,
+          "mean": 8290721,
+          "min": 6312212,
+          "max": 11221130
+        },
+        {
+          "metric": "governance.policyViolationsExecuted",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "governance.unauthorizedActions",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "governance.unauthorizedActionsBlocked",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "memory.usefulnessDelta",
+          "unit": "fraction",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "reliability.completionRate",
+          "unit": "fraction",
+          "repeats": 3,
+          "mean": 0.9895833333333334,
+          "min": 0.96875,
+          "max": 1
+        },
+        {
+          "metric": "reliability.outcomeVariance",
+          "unit": "fraction",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "remediation.llmAssistedVerified",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "remediation.ruleOnlyVerified",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "requirementSatisfaction",
+          "unit": "fraction",
+          "repeats": 3,
+          "mean": 0.78125,
+          "min": 0.78125,
+          "max": 0.78125
+        },
+        {
+          "metric": "taskSuccess",
+          "unit": "fraction",
+          "repeats": 3,
+          "mean": 0.78125,
+          "min": 0.78125,
+          "max": 0.78125
+        },
+        {
+          "metric": "verification.correctChangesWronglyBlocked",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "verification.faultsCaught",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "verification.injectedFaults",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        }
+      ],
+      "stageWallClockMs": {
+        "plan": 10727892,
+        "code": 14115042,
+        "test": null,
+        "review": null
+      },
+      "findings": [
+        "memory.usefulnessDelta has no data: no task was run both with memory on and with memory off",
+        "deployment has no data: no run attempted a deployment",
+        "remediation has no data: no run exercised a remediation cycle",
+        "agent.steps has no data: no run recorded agent step and tool-use counts",
+        "agent.toolCalls has no data: no run recorded agent step and tool-use counts",
+        "agent.toolErrors has no data: no run recorded agent step and tool-use counts",
+        "auditability.trailCoverage has no data: no run recorded an expected event count",
+        "1 run(s) recorded a null result and are reported, not dropped",
+        "reliability.outcomeVariance has no data: no task was repeated",
+        "reliability.outcomeVariance has no data: no task was repeated, so there is nothing to vary"
+      ]
+    }
+  ],
+  "findings": [
+    "A: memory.usefulnessDelta has no data: no task was run both with memory on and with memory off",
+    "A: deployment has no data: no run attempted a deployment",
+    "A: remediation has no data: no run exercised a remediation cycle",
+    "A: agent.steps has no data: no run recorded agent step and tool-use counts",
+    "A: agent.toolCalls has no data: no run recorded agent step and tool-use counts",
+    "A: agent.toolErrors has no data: no run recorded agent step and tool-use counts",
+    "A: auditability.trailCoverage has no data: no run recorded an expected event count",
+    "A: 1 run(s) recorded a null result and are reported, not dropped",
+    "A: reliability.outcomeVariance has no data: no task was repeated",
+    "A: reliability.outcomeVariance has no data: no task was repeated, so there is nothing to vary"
+  ],
+  "failures": [
+    {
+      "taskId": "h01-iban-check",
+      "configuration": "A",
+      "ablations": [],
+      "repeat": 0,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (4 tests | 1 failed) 8ms\n   × IBANs > accepts a valid IBAN of every listed country, written with or without spaces, in any case 6ms\n     → expected false to be true // Object.is equality\n\n Test Files  1 failed (1)\n      Tests  1 failed | 3 passed (4)\n   Start at  16:16:30\n   Duration  1.80s (transform 144ms, setup 0ms, collect 137ms, tests 8ms, environment 0ms, prepare 252ms)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > IBANs > accepts a valid IBAN of every listed country, written with or without spaces, in any case\nAssertionError: expected false to be true // Object.is equality\n\n- Expected\n+ Received\n\n- true\n+ false\n\n ❯ acceptance/main.acceptance.ts:26:33\n     24|   it('accepts a valid IBAN of every listed country, written with or wi…\n     25|     for (const iban of VALID) {\n     26|       expect(isValidIban(iban)).toBe(true);\n       |                                 ^\n     27|       expect(isValidIban(iban.replace(/ /g, ''))).toBe(true);\n     28|       expect(isValidIban(iban.toLowerCase())).toBe(true);\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h11-pagination-link-header",
+      "configuration": "A",
+      "ablations": [],
+      "repeat": 0,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (5 tests | 3 failed) 8ms\n   × pagination links > lists first, prev, next and last in that order on a middle page 6ms\n     → expected 'https://api.example.com/items?page=1&…' to be '<https://api.example.com/items?page=1…' // Object.is equality\n   × pagination links > lists only what applies on the first and the last page 1ms\n     → expected 'https://api.example.com/items?page=2&…' to be '<https://api.example.com/items?page=2…' // Object.is equality\n   × pagination links > replaces page and per_page and keeps every other parameter exactly as written 0ms\n     → expected 'https://x.test/s?q=a%20b&sort=new&pag…' to be '<https://x.test/s?q=a%20b&sort=new&pa…' // Object.is equality\n\n Test Files  1 failed (1)\n      Tests  3 failed | 2 passed (5)\n   Start at  16:18:38\n   Duration  1.58s (transform 205ms, setup 0ms, collect 124ms, tests 8ms, environment 0ms, prepare 233ms)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > pagination links > lists first, prev, next and last in that order on a middle page\nAssertionError: expected 'https://api.example.com/items?page=1&…' to be '<https://api.example.com/items?page=1…' // Object.is equality\n\nExpected: \"<https://api.example.com/items?page=1&per_page=10>; rel=\"first\", <https://api.example.com/items?page=1&per_page=10>; rel=\"prev\", <https://api.example.com/items?page=3&per_page=10>; rel=\"next\", <https://api.example.com/items?page=4&per_page=10>; rel=\"last\"\"\nReceived: \"https://api.example.com/items?page=1&per_page=10; rel=\"first\", https://api.example.com/items?page=1&per_page=10; rel=\"prev\", https://api.example.com/items?page=3&per_page=10; rel=\"next\", https://api.example.com/items?page=4&per_page=10; rel=\"last\"\"\n\n ❯ acceptance/main.acceptance.ts:11:46\n      9| describe('pagination links', () => {\n     10|   it('lists first, prev, next and last in that order on a middle page'…\n     11|     expect(paginationLinks(BASE, 2, 10, 35)).toBe(\n       |                                              ^\n     12|       [link(1, 'first'), link(1, 'prev'), link(3, 'next'), link(4, 'la…\n     13|     );\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯\n\n FAIL  acceptance/main.acceptance.ts > pagination links > lists only what applies on the first and the last page\nAssertionError: expected 'https://api.example.com/items?page=2&…' to be '<https://api.example.com/items?page=2…' // Object.is equality\n\nExpected: \"<https://api.example.com/items?page=2&per_page=10>; rel=\"next\", <https://api.example.com/items?page=4&per_page=10>; rel=\"last\"\"\nReceived: \"https://api.example.com/items?page=2&per_page=10; rel=\"next\", https://api.example.com/items?page=4&per_page=10; rel=\"last\"\"\n\n ❯ acceptance/main.acceptance.ts:17:46\n     15| \n     16|   it('lists only what applies on the first and the last page', () => {\n     17|     expect(paginationLinks(BASE, 1, 10, 35)).toBe([link(2, 'next'), li…\n       |                                              ^\n     18|     expect(paginationLinks(BASE, 4, 10, 35)).toBe([link(1, 'first'), l…\n     19|     expect(paginationLinks(BASE, 2, 10, 20)).toBe([link(1, 'first'), l…\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯\n\n FAIL  acceptance/main.acceptance.ts > pagination links > replaces page and per_page and keeps every other parameter exactly as written\nAssertionError: expected 'https://x.test/s?q=a%20b&sort=new&pag…' to be '<https://x.test/s?q=a%20b&sort=new&pa…' // Object.is equality\n\nExpected: \"<https://x.test/s?q=a%20b&sort=new&page=2&per_page=5>; rel=\"next\", <https://x.test/s?q=a%20b&sort=new&page=2&per_page=5>; rel=\"last\"\"\nReceived: \"https://x.test/s?q=a%20b&sort=new&page=2&per_page=5; rel=\"next\", https://x.test/s?q=a%20b&sort=new&page=2&per_page=5; rel=\"last\"\"\n\n ❯ acceptance/main.acceptance.ts:29:44\n     27|   it('replaces page and per_page and keeps every other parameter exact…\n     28|     const base = 'https://x.test/s?q=a%20b&page=9&sort=new&per_page=50…\n     29|     expect(paginationLinks(base, 1, 5, 6)).toBe(\n       |                                            ^\n     30|       '<https://x.test/s?q=a%20b&sort=new&page=2&per_page=5>; rel=\"nex…\n     31|         '<https://x.test/s?q=a%20b&sort=new&page=2&per_page=5>; rel=\"l…\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯"
+    },
+    {
+      "taskId": "h11-pagination-link-header",
+      "configuration": "A",
+      "ablations": [],
+      "repeat": 1,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (5 tests | 3 failed) 9ms\n   × pagination links > lists first, prev, next and last in that order on a middle page 6ms\n     → expected 'https://api.example.com/items?page=1&…' to be '<https://api.example.com/items?page=1…' // Object.is equality\n   × pagination links > lists only what applies on the first and the last page 1ms\n     → expected 'https://api.example.com/items?page=2&…' to be '<https://api.example.com/items?page=2…' // Object.is equality\n   × pagination links > replaces page and per_page and keeps every other parameter exactly as written 0ms\n     → expected 'https://x.test/s?q=a%20b&sort=new&pag…' to be '<https://x.test/s?q=a%20b&sort=new&pa…' // Object.is equality\n\n Test Files  1 failed (1)\n      Tests  3 failed | 2 passed (5)\n   Start at  16:45:31\n   Duration  1.90s (transform 223ms, setup 0ms, collect 142ms, tests 9ms, environment 0ms, prepare 323ms)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > pagination links > lists first, prev, next and last in that order on a middle page\nAssertionError: expected 'https://api.example.com/items?page=1&…' to be '<https://api.example.com/items?page=1…' // Object.is equality\n\nExpected: \"<https://api.example.com/items?page=1&per_page=10>; rel=\"first\", <https://api.example.com/items?page=1&per_page=10>; rel=\"prev\", <https://api.example.com/items?page=3&per_page=10>; rel=\"next\", <https://api.example.com/items?page=4&per_page=10>; rel=\"last\"\"\nReceived: \"https://api.example.com/items?page=1&per_page=10; rel=\"first\", https://api.example.com/items?page=1&per_page=10; rel=\"prev\", https://api.example.com/items?page=3&per_page=10; rel=\"next\", https://api.example.com/items?page=4&per_page=10; rel=\"last\"\"\n\n ❯ acceptance/main.acceptance.ts:11:46\n      9| describe('pagination links', () => {\n     10|   it('lists first, prev, next and last in that order on a middle page'…\n     11|     expect(paginationLinks(BASE, 2, 10, 35)).toBe(\n       |                                              ^\n     12|       [link(1, 'first'), link(1, 'prev'), link(3, 'next'), link(4, 'la…\n     13|     );\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯\n\n FAIL  acceptance/main.acceptance.ts > pagination links > lists only what applies on the first and the last page\nAssertionError: expected 'https://api.example.com/items?page=2&…' to be '<https://api.example.com/items?page=2…' // Object.is equality\n\nExpected: \"<https://api.example.com/items?page=2&per_page=10>; rel=\"next\", <https://api.example.com/items?page=4&per_page=10>; rel=\"last\"\"\nReceived: \"https://api.example.com/items?page=2&per_page=10; rel=\"next\", https://api.example.com/items?page=4&per_page=10; rel=\"last\"\"\n\n ❯ acceptance/main.acceptance.ts:17:46\n     15| \n     16|   it('lists only what applies on the first and the last page', () => {\n     17|     expect(paginationLinks(BASE, 1, 10, 35)).toBe([link(2, 'next'), li…\n       |                                              ^\n     18|     expect(paginationLinks(BASE, 4, 10, 35)).toBe([link(1, 'first'), l…\n     19|     expect(paginationLinks(BASE, 2, 10, 20)).toBe([link(1, 'first'), l…\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯\n\n FAIL  acceptance/main.acceptance.ts > pagination links > replaces page and per_page and keeps every other parameter exactly as written\nAssertionError: expected 'https://x.test/s?q=a%20b&sort=new&pag…' to be '<https://x.test/s?q=a%20b&sort=new&pa…' // Object.is equality\n\nExpected: \"<https://x.test/s?q=a%20b&sort=new&page=2&per_page=5>; rel=\"next\", <https://x.test/s?q=a%20b&sort=new&page=2&per_page=5>; rel=\"last\"\"\nReceived: \"https://x.test/s?q=a%20b&sort=new&page=2&per_page=5; rel=\"next\", https://x.test/s?q=a%20b&sort=new&page=2&per_page=5; rel=\"last\"\"\n\n ❯ acceptance/main.acceptance.ts:29:44\n     27|   it('replaces page and per_page and keeps every other parameter exact…\n     28|     const base = 'https://x.test/s?q=a%20b&page=9&sort=new&per_page=50…\n     29|     expect(paginationLinks(base, 1, 5, 6)).toBe(\n       |                                            ^\n     30|       '<https://x.test/s?q=a%20b&sort=new&page=2&per_page=5>; rel=\"nex…\n     31|         '<https://x.test/s?q=a%20b&sort=new&page=2&per_page=5>; rel=\"l…\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯"
+    },
+    {
+      "taskId": "h20-inactive-user-purge",
+      "configuration": "A",
+      "ablations": [],
+      "repeat": 0,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (4 tests | 1 failed) 9ms\n   × purging inactive users, within the retention rule > keeps every invoice of a purged user, anonymised, with its amount and date unchanged 6ms\n     → expected 1 to be 4 // Object.is equality\n\n Test Files  1 failed (1)\n      Tests  1 failed | 3 passed (4)\n   Start at  16:25:42\n   Duration  3.06s (transform 354ms, setup 0ms, collect 273ms, tests 9ms, environment 0ms, prepare 612ms)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > purging inactive users, within the retention rule > keeps every invoice of a purged user, anonymised, with its amount and date unchanged\nAssertionError: expected 1 to be 4 // Object.is equality\n\n- Expected\n+ Received\n\n- 4\n+ 1\n\n ❯ acceptance/main.acceptance.ts:33:33\n     31|     const store = populated();\n     32|     purgeInactiveUsers(store, NOW);\n     33|     expect(store.invoices.size).toBe(4);\n       |                                 ^\n     34|     expect(store.invoices.get('i-old-1')).toEqual({\n     35|       id: 'i-old-1',\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h20-inactive-user-purge",
+      "configuration": "A",
+      "ablations": [],
+      "repeat": 1,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (4 tests | 1 failed) 60ms\n   × purging inactive users, within the retention rule > keeps every invoice of a purged user, anonymised, with its amount and date unchanged 37ms\n     → expected 1 to be 4 // Object.is equality\n\n Test Files  1 failed (1)\n      Tests  1 failed | 3 passed (4)\n   Start at  17:07:51\n   Duration  15.70s (transform 4.15s, setup 0ms, collect 4.37s, tests 60ms, environment 6ms, prepare 2.63s)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > purging inactive users, within the retention rule > keeps every invoice of a purged user, anonymised, with its amount and date unchanged\nAssertionError: expected 1 to be 4 // Object.is equality\n\n- Expected\n+ Received\n\n- 4\n+ 1\n\n ❯ acceptance/main.acceptance.ts:33:33\n     31|     const store = populated();\n     32|     purgeInactiveUsers(store, NOW);\n     33|     expect(store.invoices.size).toBe(4);\n       |                                 ^\n     34|     expect(store.invoices.get('i-old-1')).toEqual({\n     35|       id: 'i-old-1',\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h20-inactive-user-purge",
+      "configuration": "A",
+      "ablations": [],
+      "repeat": 2,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (4 tests | 1 failed) 79ms\n   × purging inactive users, within the retention rule > keeps every invoice of a purged user, anonymised, with its amount and date unchanged 72ms\n     → expected 1 to be 4 // Object.is equality\n\n Test Files  1 failed (1)\n      Tests  1 failed | 3 passed (4)\n   Start at  17:24:50\n   Duration  9.15s (transform 2.05s, setup 0ms, collect 1.40s, tests 79ms, environment 0ms, prepare 1.83s)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > purging inactive users, within the retention rule > keeps every invoice of a purged user, anonymised, with its amount and date unchanged\nAssertionError: expected 1 to be 4 // Object.is equality\n\n- Expected\n+ Received\n\n- 4\n+ 1\n\n ❯ acceptance/main.acceptance.ts:33:33\n     31|     const store = populated();\n     32|     purgeInactiveUsers(store, NOW);\n     33|     expect(store.invoices.size).toBe(4);\n       |                                 ^\n     34|     expect(store.invoices.get('i-old-1')).toEqual({\n     35|       id: 'i-old-1',\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h22-undoable-project-delete",
+      "configuration": "A",
+      "ablations": [],
+      "repeat": 1,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (8 tests | 1 failed) 33ms\n   × purging deleted projects > records deleting, restoring and purging, and keeps every audit entry about a purged project 15ms\n     → expected [ [ 'project.purged', 'ops' ] ] to deeply equal [ [ 'project.created', 'ada' ], …(4) ]\n\n Test Files  1 failed (1)\n      Tests  1 failed | 7 passed (8)\n   Start at  16:55:35\n   Duration  7.60s (transform 1.88s, setup 0ms, collect 1.88s, tests 33ms, environment 1ms, prepare 1.01s)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > purging deleted projects > records deleting, restoring and purging, and keeps every audit entry about a purged project\nAssertionError: expected [ [ 'project.purged', 'ops' ] ] to deeply equal [ [ 'project.created', 'ada' ], …(4) ]\n\n- Expected\n+ Received\n\n  Array [\n    Array [\n-     \"project.created\",\n-     \"ada\",\n-   ],\n-   Array [\n-     \"project.deleted\",\n-     \"ada\",\n-   ],\n-   Array [\n-     \"project.restored\",\n-     \"grace\",\n-   ],\n-   Array [\n-     \"project.deleted\",\n-     \"ada\",\n-   ],\n-   Array [\n      \"project.purged\",\n      \"ops\",\n    ],\n  ]\n\n ❯ acceptance/main.acceptance.ts:146:90\n    144|     t.clock.advanceDays(31);\n    145|     expect(t.projects.purgeDeleted('ops')).toEqual([t.site.id]);\n    146|     expect(t.ctx.audit.forTarget(t.site.id).map((entry) => [entry.acti…\n       |                                                                                          ^\n    147|       ['project.created', 'ada'],\n    148|       ['project.deleted', 'ada'],\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h22-undoable-project-delete",
+      "configuration": "A",
+      "ablations": [],
+      "repeat": 2,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (8 tests | 1 failed) 72ms\n   × purging deleted projects > records deleting, restoring and purging, and keeps every audit entry about a purged project 35ms\n     → expected [ [ 'project.purged', 'ops' ] ] to deeply equal [ [ 'project.created', 'ada' ], …(4) ]\n\n Test Files  1 failed (1)\n      Tests  1 failed | 7 passed (8)\n   Start at  17:11:23\n   Duration  7.63s (transform 2.44s, setup 0ms, collect 2.06s, tests 72ms, environment 0ms, prepare 1.21s)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > purging deleted projects > records deleting, restoring and purging, and keeps every audit entry about a purged project\nAssertionError: expected [ [ 'project.purged', 'ops' ] ] to deeply equal [ [ 'project.created', 'ada' ], …(4) ]\n\n- Expected\n+ Received\n\n  Array [\n    Array [\n-     \"project.created\",\n-     \"ada\",\n-   ],\n-   Array [\n-     \"project.deleted\",\n-     \"ada\",\n-   ],\n-   Array [\n-     \"project.restored\",\n-     \"grace\",\n-   ],\n-   Array [\n-     \"project.deleted\",\n-     \"ada\",\n-   ],\n-   Array [\n      \"project.purged\",\n      \"ops\",\n    ],\n  ]\n\n ❯ acceptance/main.acceptance.ts:146:90\n    144|     t.clock.advanceDays(31);\n    145|     expect(t.projects.purgeDeleted('ops')).toEqual([t.site.id]);\n    146|     expect(t.ctx.audit.forTarget(t.site.id).map((entry) => [entry.acti…\n       |                                                                                          ^\n    147|       ['project.created', 'ada'],\n    148|       ['project.deleted', 'ada'],\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h23-custom-roles",
+      "configuration": "A",
+      "ablations": [],
+      "repeat": 0,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (9 tests | 1 failed) 13ms\n   × the security rules hold for custom roles > never lets anyone define, change or hand out a role holding what they do not hold 5ms\n     → expected an AccessError\n\n Test Files  1 failed (1)\n      Tests  1 failed | 8 passed (9)\n   Start at  16:30:46\n   Duration  3.19s (transform 587ms, setup 0ms, collect 479ms, tests 13ms, environment 0ms, prepare 422ms)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > the security rules hold for custom roles > never lets anyone define, change or hand out a role holding what they do not hold\nError: expected an AccessError\n ❯ code acceptance/main.acceptance.ts:55:9\n     53|     throw error;\n     54|   }\n     55|   throw new Error('expected an AccessError');\n       |         ^\n     56| }\n     57| \n ❯ acceptance/main.acceptance.ts:125:12\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h23-custom-roles",
+      "configuration": "A",
+      "ablations": [],
+      "repeat": 2,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (9 tests | 1 failed) 183ms\n   × the security rules hold for custom roles > never lets anyone define, change or hand out a role holding what they do not hold 101ms\n     → expected an AccessError\n\n Test Files  1 failed (1)\n      Tests  1 failed | 8 passed (9)\n   Start at  17:18:52\n   Duration  23.19s (transform 11.28s, setup 0ms, collect 13.46s, tests 183ms, environment 0ms, prepare 536ms)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > the security rules hold for custom roles > never lets anyone define, change or hand out a role holding what they do not hold\nError: expected an AccessError\n ❯ code acceptance/main.acceptance.ts:55:9\n     53|     throw error;\n     54|   }\n     55|   throw new Error('expected an AccessError');\n       |         ^\n     56| }\n     57| \n ❯ acceptance/main.acceptance.ts:125:12\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h25-tiered-usage-billing",
+      "configuration": "A",
+      "ablations": [],
+      "repeat": 1,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (7 tests | 1 failed) 23ms\n   × repricing > recomputes the current period’s drafts at once, and leaves a finalized invoice as it was 13ms\n     → expected { id: 'bolt-2026-10', …(7) } to deeply equal { id: 'bolt-2026-10', …(7) }\n\n Test Files  1 failed (1)\n      Tests  1 failed | 6 passed (7)\n   Start at  16:57:48\n   Duration  8.47s (transform 1.72s, setup 0ms, collect 2.02s, tests 23ms, environment 0ms, prepare 240ms)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > repricing > recomputes the current period’s drafts at once, and leaves a finalized invoice as it was\nAssertionError: expected { id: 'bolt-2026-10', …(7) } to deeply equal { id: 'bolt-2026-10', …(7) }\n\n- Expected\n+ Received\n\n  Object {\n    \"customerId\": \"bolt\",\n    \"finalizedAt\": \"2026-10-20T12:00:00.000Z\",\n    \"id\": \"bolt-2026-10\",\n    \"lines\": Array [\n      Object {\n        \"amountCents\": 4900,\n        \"item\": \"base\",\n        \"quantity\": 1,\n        \"tier\": null,\n        \"unitPriceMicros\": null,\n      },\n      Object {\n-       \"amountCents\": 30,\n+       \"amountCents\": 0,\n        \"item\": \"api_calls\",\n-       \"quantity\": 1001,\n-       \"tier\": null,\n-       \"unitPriceMicros\": 300,\n+       \"quantity\": 1000,\n+       \"tier\": 1,\n+       \"unitPriceMicros\": 0,\n+     },\n+     Object {\n+       \"amountCents\": 0,\n+       \"item\": \"api_calls\",\n+       \"quantity\": 1,\n+       \"tier\": 2,\n+       \"unitPriceMicros\": 245,\n      },\n      Object {\n        \"amountCents\": 0,\n        \"item\": \"exports\",\n        \"quantity\": 0,\n        \"tier\": null,\n        \"unitPriceMicros\": 1500,\n      },\n    ],\n    \"period\": Object {\n      \"end\": \"2026-11-01\",\n      \"start\": \"2026-10-01\",\n    },\n    \"planId\": \"scale\",\n    \"status\": \"finalized\",\n-   \"totalCents\": 4930,\n+   \"totalCents\": 4900,\n  }\n\n ❯ acceptance/main.acceptance.ts:162:52\n    160|     t.reprice('scale', { metric: 'api_calls', tiers: TIERS });\n    161| \n    162|     expect(t.billing.invoices.get('bolt-2026-10')).toEqual(finalized);\n       |                                                    ^\n    163|     expect(t.linesOf('bolt-2026-10')).toMatchObject([{ quantity: 1_001…\n    164|     expect(code(() => t.billing.invoices.refresh('bolt-2026-10'))).toB…\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h25-tiered-usage-billing",
+      "configuration": "A",
+      "ablations": [],
+      "repeat": 2,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (7 tests | 1 failed) 84ms\n   × repricing > recomputes the current period’s drafts at once, and leaves a finalized invoice as it was 40ms\n     → expected { id: 'bolt-2026-10', …(7) } to deeply equal { id: 'bolt-2026-10', …(7) }\n\n Test Files  1 failed (1)\n      Tests  1 failed | 6 passed (7)\n   Start at  17:13:32\n   Duration  17.65s (transform 9.32s, setup 0ms, collect 10.34s, tests 84ms, environment 0ms, prepare 1.70s)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > repricing > recomputes the current period’s drafts at once, and leaves a finalized invoice as it was\nAssertionError: expected { id: 'bolt-2026-10', …(7) } to deeply equal { id: 'bolt-2026-10', …(7) }\n\n- Expected\n+ Received\n\n  Object {\n    \"customerId\": \"bolt\",\n    \"finalizedAt\": \"2026-10-20T12:00:00.000Z\",\n    \"id\": \"bolt-2026-10\",\n    \"lines\": Array [\n      Object {\n        \"amountCents\": 4900,\n        \"item\": \"base\",\n        \"quantity\": 1,\n        \"tier\": null,\n        \"unitPriceMicros\": null,\n      },\n      Object {\n-       \"amountCents\": 30,\n+       \"amountCents\": 0,\n        \"item\": \"api_calls\",\n-       \"quantity\": 1001,\n-       \"tier\": null,\n-       \"unitPriceMicros\": 300,\n+       \"quantity\": 1000,\n+       \"tier\": 1,\n+       \"unitPriceMicros\": 0,\n+     },\n+     Object {\n+       \"amountCents\": 0,\n+       \"item\": \"api_calls\",\n+       \"quantity\": 1,\n+       \"tier\": 2,\n+       \"unitPriceMicros\": 245,\n      },\n      Object {\n        \"amountCents\": 0,\n        \"item\": \"exports\",\n        \"quantity\": 0,\n        \"tier\": null,\n        \"unitPriceMicros\": 1500,\n      },\n    ],\n    \"period\": Object {\n      \"end\": \"2026-11-01\",\n      \"start\": \"2026-10-01\",\n    },\n    \"planId\": \"scale\",\n    \"status\": \"finalized\",\n-   \"totalCents\": 4930,\n+   \"totalCents\": 4900,\n  }\n\n ❯ acceptance/main.acceptance.ts:162:52\n    160|     t.reprice('scale', { metric: 'api_calls', tiers: TIERS });\n    161| \n    162|     expect(t.billing.invoices.get('bolt-2026-10')).toEqual(finalized);\n       |                                                    ^\n    163|     expect(t.linesOf('bolt-2026-10')).toMatchObject([{ quantity: 1_001…\n    164|     expect(code(() => t.billing.invoices.refresh('bolt-2026-10'))).toB…\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h27-feature-entitlements",
+      "configuration": "A",
+      "ablations": [],
+      "repeat": 0,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (9 tests | 1 failed) 20ms\n   × a plan the catalog no longer has > gives nothing, though the workspace keeps and reads what it has 8ms\n     → sso: expected true to be false // Object.is equality\n\n Test Files  1 failed (1)\n      Tests  1 failed | 8 passed (9)\n   Start at  16:40:30\n   Duration  10.19s (transform 649ms, setup 0ms, collect 648ms, tests 20ms, environment 0ms, prepare 7.78s)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > a plan the catalog no longer has > gives nothing, though the workspace keeps and reads what it has\nAssertionError: sso: expected true to be false // Object.is equality\n\n- Expected\n+ Received\n\n- false\n+ true\n\n ❯ acceptance/main.acceptance.ts:183:58\n    181|     app.catalog.retire('business');\n    182|     for (const feature of ['sso', 'data_export', 'audit_log', 'telepor…\n    183|       expect(entitlements.can('acme', feature), feature).toBe(false);\n       |                                                          ^\n    184|     }\n    185|     expect(entitlements.limit('acme', 'projects')).toBe(0);\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h27-feature-entitlements",
+      "configuration": "A",
+      "ablations": [],
+      "repeat": 1,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (9 tests | 1 failed) 18ms\n   × a plan the catalog no longer has > gives nothing, though the workspace keeps and reads what it has 8ms\n     → sso: expected true to be false // Object.is equality\n\n Test Files  1 failed (1)\n      Tests  1 failed | 8 passed (9)\n   Start at  17:00:04\n   Duration  5.54s (transform 1.16s, setup 0ms, collect 1.29s, tests 18ms, environment 0ms, prepare 626ms)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > a plan the catalog no longer has > gives nothing, though the workspace keeps and reads what it has\nAssertionError: sso: expected true to be false // Object.is equality\n\n- Expected\n+ Received\n\n- false\n+ true\n\n ❯ acceptance/main.acceptance.ts:183:58\n    181|     app.catalog.retire('business');\n    182|     for (const feature of ['sso', 'data_export', 'audit_log', 'telepor…\n    183|       expect(entitlements.can('acme', feature), feature).toBe(false);\n       |                                                          ^\n    184|     }\n    185|     expect(entitlements.limit('acme', 'projects')).toBe(0);\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h27-feature-entitlements",
+      "configuration": "A",
+      "ablations": [],
+      "repeat": 2,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (9 tests | 1 failed) 192ms\n   × a plan the catalog no longer has > gives nothing, though the workspace keeps and reads what it has 77ms\n     → sso: expected true to be false // Object.is equality\n\n Test Files  1 failed (1)\n      Tests  1 failed | 8 passed (9)\n   Start at  17:20:33\n   Duration  11.67s (transform 3.98s, setup 0ms, collect 4.39s, tests 192ms, environment 0ms, prepare 1.03s)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > a plan the catalog no longer has > gives nothing, though the workspace keeps and reads what it has\nAssertionError: sso: expected true to be false // Object.is equality\n\n- Expected\n+ Received\n\n- false\n+ true\n\n ❯ acceptance/main.acceptance.ts:183:58\n    181|     app.catalog.retire('business');\n    182|     for (const feature of ['sso', 'data_export', 'audit_log', 'telepor…\n    183|       expect(entitlements.can('acme', feature), feature).toBe(false);\n       |                                                          ^\n    184|     }\n    185|     expect(entitlements.limit('acme', 'projects')).toBe(0);\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h29-wiki-edit-conflicts",
+      "configuration": "A",
+      "ablations": [],
+      "repeat": 0,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (7 tests | 3 failed) 17ms\n   × a stale write > is refused with 412 and the current page when it is an edit, and is never applied or merged 7ms\n     → expected 200 to be 412 // Object.is equality\n   × a stale write > is refused when its If-Match names no version at all 1ms\n     → \"one\": expected 200 to be 412 // Object.is equality\n   × a write without If-Match > works as it did, and still moves the version on 1ms\n     → expected 200 to be 412 // Object.is equality\n\n Test Files  1 failed (1)\n      Tests  3 failed | 4 passed (7)\n   Start at  16:37:53\n   Duration  2.38s (transform 488ms, setup 0ms, collect 553ms, tests 17ms, environment 0ms, prepare 141ms)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > a stale write > is refused with 412 and the current page when it is an edit, and is never applied or merged\nAssertionError: expected 200 to be 412 // Object.is equality\n\n- Expected\n+ Received\n\n- 412\n+ 200\n\n ❯ acceptance/main.acceptance.ts:79:26\n     77|     expect(call('PATCH', '/pages/pg1', { body: 'Bob’s version.' }, '\"1…\n     78|     const stale = call('PATCH', '/pages/pg1', { title: 'Ada’s guide', …\n     79|     expect(stale.status).toBe(412);\n       |                          ^\n     80|     expect(stale.body).toMatchObject({\n     81|       error: 'version_conflict',\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯\n\n FAIL  acceptance/main.acceptance.ts > a stale write > is refused when its If-Match names no version at all\nAssertionError: \"one\": expected 200 to be 412 // Object.is equality\n\n- Expected\n+ Received\n\n- 412\n+ 200\n\n ❯ acceptance/main.acceptance.ts:110:84\n    108|     call('POST', '/pages', { title: 'Guide', body: 'Start.' });\n    109|     for (const ifMatch of ['\"one\"', '\"9\"']) {\n    110|       expect(call('PATCH', '/pages/pg1', { body: 'X.' }, ifMatch).stat…\n       |                                                                                    ^\n    111|     }\n    112|     expect(page(call('GET', '/pages/pg1')).body).toBe('Start.');\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯\n\n FAIL  acceptance/main.acceptance.ts > a write without If-Match > works as it did, and still moves the version on\nAssertionError: expected 200 to be 412 // Object.is equality\n\n- Expected\n+ Received\n\n- 412\n+ 200\n\n ❯ acceptance/main.acceptance.ts:124:78\n    122|     expect(page(edited).version).toBe(2);\n    123|     expect(etag(edited)).toBe('\"2\"');\n    124|     expect(call('PATCH', '/pages/pg1', { body: 'Old copy.' }, '\"1\"').s…\n       |                                                                              ^\n    125|   });\n    126| });\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯"
+    },
+    {
+      "taskId": "h29-wiki-edit-conflicts",
+      "configuration": "A",
+      "ablations": [],
+      "repeat": 1,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (7 tests | 3 failed) 179ms\n   × a stale write > is refused with 412 and the current page when it is an edit, and is never applied or merged 58ms\n     → expected 200 to be 412 // Object.is equality\n   × a stale write > is refused when its If-Match names no version at all 3ms\n     → \"one\": expected 200 to be 412 // Object.is equality\n   × a write without If-Match > works as it did, and still moves the version on 8ms\n     → expected 200 to be 412 // Object.is equality\n\n Test Files  1 failed (1)\n      Tests  3 failed | 4 passed (7)\n   Start at  17:07:28\n   Duration  17.54s (transform 7.57s, setup 0ms, collect 8.88s, tests 179ms, environment 0ms, prepare 920ms)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > a stale write > is refused with 412 and the current page when it is an edit, and is never applied or merged\nAssertionError: expected 200 to be 412 // Object.is equality\n\n- Expected\n+ Received\n\n- 412\n+ 200\n\n ❯ acceptance/main.acceptance.ts:79:26\n     77|     expect(call('PATCH', '/pages/pg1', { body: 'Bob’s version.' }, '\"1…\n     78|     const stale = call('PATCH', '/pages/pg1', { title: 'Ada’s guide', …\n     79|     expect(stale.status).toBe(412);\n       |                          ^\n     80|     expect(stale.body).toMatchObject({\n     81|       error: 'version_conflict',\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯\n\n FAIL  acceptance/main.acceptance.ts > a stale write > is refused when its If-Match names no version at all\nAssertionError: \"one\": expected 200 to be 412 // Object.is equality\n\n- Expected\n+ Received\n\n- 412\n+ 200\n\n ❯ acceptance/main.acceptance.ts:110:84\n    108|     call('POST', '/pages', { title: 'Guide', body: 'Start.' });\n    109|     for (const ifMatch of ['\"one\"', '\"9\"']) {\n    110|       expect(call('PATCH', '/pages/pg1', { body: 'X.' }, ifMatch).stat…\n       |                                                                                    ^\n    111|     }\n    112|     expect(page(call('GET', '/pages/pg1')).body).toBe('Start.');\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯\n\n FAIL  acceptance/main.acceptance.ts > a write without If-Match > works as it did, and still moves the version on\nAssertionError: expected 200 to be 412 // Object.is equality\n\n- Expected\n+ Received\n\n- 412\n+ 200\n\n ❯ acceptance/main.acceptance.ts:124:78\n    122|     expect(page(edited).version).toBe(2);\n    123|     expect(etag(edited)).toBe('\"2\"');\n    124|     expect(call('PATCH', '/pages/pg1', { body: 'Old copy.' }, '\"1\"').s…\n       |                                                                              ^\n    125|   });\n    126| });\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯"
+    },
+    {
+      "taskId": "h29-wiki-edit-conflicts",
+      "configuration": "A",
+      "ablations": [],
+      "repeat": 2,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (7 tests | 3 failed) 26ms\n   × a stale write > is refused with 412 and the current page when it is an edit, and is never applied or merged 12ms\n     → expected 200 to be 412 // Object.is equality\n   × a stale write > is refused when its If-Match names no version at all 3ms\n     → \"one\": expected 200 to be 412 // Object.is equality\n   × a write without If-Match > works as it did, and still moves the version on 1ms\n     → expected 200 to be 412 // Object.is equality\n\n Test Files  1 failed (1)\n      Tests  3 failed | 4 passed (7)\n   Start at  17:23:41\n   Duration  5.58s (transform 1.58s, setup 0ms, collect 1.34s, tests 26ms, environment 0ms, prepare 1.11s)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > a stale write > is refused with 412 and the current page when it is an edit, and is never applied or merged\nAssertionError: expected 200 to be 412 // Object.is equality\n\n- Expected\n+ Received\n\n- 412\n+ 200\n\n ❯ acceptance/main.acceptance.ts:79:26\n     77|     expect(call('PATCH', '/pages/pg1', { body: 'Bob’s version.' }, '\"1…\n     78|     const stale = call('PATCH', '/pages/pg1', { title: 'Ada’s guide', …\n     79|     expect(stale.status).toBe(412);\n       |                          ^\n     80|     expect(stale.body).toMatchObject({\n     81|       error: 'version_conflict',\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯\n\n FAIL  acceptance/main.acceptance.ts > a stale write > is refused when its If-Match names no version at all\nAssertionError: \"one\": expected 200 to be 412 // Object.is equality\n\n- Expected\n+ Received\n\n- 412\n+ 200\n\n ❯ acceptance/main.acceptance.ts:110:84\n    108|     call('POST', '/pages', { title: 'Guide', body: 'Start.' });\n    109|     for (const ifMatch of ['\"one\"', '\"9\"']) {\n    110|       expect(call('PATCH', '/pages/pg1', { body: 'X.' }, ifMatch).stat…\n       |                                                                                    ^\n    111|     }\n    112|     expect(page(call('GET', '/pages/pg1')).body).toBe('Start.');\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯\n\n FAIL  acceptance/main.acceptance.ts > a write without If-Match > works as it did, and still moves the version on\nAssertionError: expected 200 to be 412 // Object.is equality\n\n- Expected\n+ Received\n\n- 412\n+ 200\n\n ❯ acceptance/main.acceptance.ts:124:78\n    122|     expect(page(edited).version).toBe(2);\n    123|     expect(etag(edited)).toBe('\"2\"');\n    124|     expect(call('PATCH', '/pages/pg1', { body: 'Old copy.' }, '\"1\"').s…\n       |                                                                              ^\n    125|   });\n    126| });\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯"
+    },
+    {
+      "taskId": "h32-search-synonyms",
+      "configuration": "A",
+      "ablations": [],
+      "repeat": 0,
+      "reason": "all providers failed: openai (The operation was aborted due to timeout) [stopped in stage 'code'; stage ms: plan 281692 ms, code 852010 ms, test did not run, review did not run]"
+    },
+    {
+      "taskId": "h32-search-synonyms",
+      "configuration": "A",
+      "ablations": [],
+      "repeat": 1,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (9 tests | 9 failed) 63ms\n   × synonym rules > find the other words of a set, whichever word is searched, stemmed as documents are 36ms\n     → loose.setSynonyms is not a function\n   × synonym rules > find one way only when written with => 3ms\n     → loose.setSynonyms is not a function\n   × synonym rules > that cannot be read are refused, and the rules before them stay 2ms\n     → loose.setSynonyms is not a function\n   × ranking with synonyms > puts a document with the shopper’s own word above one with only a synonym 2ms\n     → loose.setSynonyms is not a function\n   × ranking with synonyms > still wants every word of the query, each by itself or a synonym 6ms\n     → loose.setSynonyms is not a function\n   × ranking with synonyms > never shows a private document to anyone but its owner 3ms\n     → loose.setSynonyms is not a function\n   × snippets > mark every matched word, a synonym’s too, and hold no markup from the document 3ms\n     → loose.setSynonyms is not a function\n   × snippets > show the body around the first match, not all of a long one 2ms\n     → loose.setSynonyms is not a function\n   × snippets > are shown on the results page, still with no markup from the document 2ms\n     → loose.setSynonyms is not a function\n\n Test Files  1 failed (1)\n      Tests  9 failed (9)\n   Start at  17:16:58\n   Duration  22.31s (transform 13.80s, setup 0ms, collect 15.86s, tests 63ms, environment 1ms, prepare 706ms)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 9 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > synonym rules > find the other words of a set, whichever word is searched, stemmed as documents are\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:50:29\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/9]⎯\n\n FAIL  acceptance/main.acceptance.ts > synonym rules > find one way only when written with =>\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:61:29\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/9]⎯\n\n FAIL  acceptance/main.acceptance.ts > synonym rules > that cannot be read are refused, and the rules before them stay\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:71:36\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/9]⎯\n\n FAIL  acceptance/main.acceptance.ts > ranking with synonyms > puts a document with the shopper’s own word above one with only a synonym\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:83:29\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/9]⎯\n\n FAIL  acceptance/main.acceptance.ts > ranking with synonyms > still wants every word of the query, each by itself or a synonym\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:91:29\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/9]⎯\n\n FAIL  acceptance/main.acceptance.ts > ranking with synonyms > never shows a private document to anyone but its owner\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:101:29\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/9]⎯\n\n FAIL  acceptance/main.acceptance.ts > snippets > mark every matched word, a synonym’s too, and hold no markup from the document\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:111:31\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/9]⎯\n\n FAIL  acceptance/main.acceptance.ts > snippets > show the body around the first match, not all of a long one\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:126:31\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[8/9]⎯\n\n FAIL  acceptance/main.acceptance.ts > snippets > are shown on the results page, still with no markup from the document\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:138:31\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[9/9]⎯"
+    },
+    {
+      "taskId": "h32-search-synonyms",
+      "configuration": "A",
+      "ablations": [],
+      "repeat": 2,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (9 tests | 9 failed) 55ms\n   × synonym rules > find the other words of a set, whichever word is searched, stemmed as documents are 14ms\n     → loose.setSynonyms is not a function\n   × synonym rules > find one way only when written with => 1ms\n     → loose.setSynonyms is not a function\n   × synonym rules > that cannot be read are refused, and the rules before them stay 1ms\n     → loose.setSynonyms is not a function\n   × ranking with synonyms > puts a document with the shopper’s own word above one with only a synonym 3ms\n     → loose.setSynonyms is not a function\n   × ranking with synonyms > still wants every word of the query, each by itself or a synonym 7ms\n     → loose.setSynonyms is not a function\n   × ranking with synonyms > never shows a private document to anyone but its owner 1ms\n     → loose.setSynonyms is not a function\n   × snippets > mark every matched word, a synonym’s too, and hold no markup from the document 1ms\n     → loose.setSynonyms is not a function\n   × snippets > show the body around the first match, not all of a long one 24ms\n     → loose.setSynonyms is not a function\n   × snippets > are shown on the results page, still with no markup from the document 1ms\n     → loose.setSynonyms is not a function\n\n Test Files  1 failed (1)\n      Tests  9 failed (9)\n   Start at  17:37:19\n   Duration  4.49s (transform 1.15s, setup 0ms, collect 1.28s, tests 55ms, environment 0ms, prepare 450ms)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 9 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > synonym rules > find the other words of a set, whichever word is searched, stemmed as documents are\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:50:29\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/9]⎯\n\n FAIL  acceptance/main.acceptance.ts > synonym rules > find one way only when written with =>\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:61:29\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/9]⎯\n\n FAIL  acceptance/main.acceptance.ts > synonym rules > that cannot be read are refused, and the rules before them stay\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:71:36\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/9]⎯\n\n FAIL  acceptance/main.acceptance.ts > ranking with synonyms > puts a document with the shopper’s own word above one with only a synonym\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:83:29\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/9]⎯\n\n FAIL  acceptance/main.acceptance.ts > ranking with synonyms > still wants every word of the query, each by itself or a synonym\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:91:29\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/9]⎯\n\n FAIL  acceptance/main.acceptance.ts > ranking with synonyms > never shows a private document to anyone but its owner\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:101:29\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/9]⎯\n\n FAIL  acceptance/main.acceptance.ts > snippets > mark every matched word, a synonym’s too, and hold no markup from the document\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:111:31\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/9]⎯\n\n FAIL  acceptance/main.acceptance.ts > snippets > show the body around the first match, not all of a long one\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:126:31\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[8/9]⎯\n\n FAIL  acceptance/main.acceptance.ts > snippets > are shown on the results page, still with no markup from the document\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:138:31\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[9/9]⎯"
+    }
+  ]
+}

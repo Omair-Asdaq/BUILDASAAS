@@ -1,0 +1,618 @@
+{
+  "split": "test",
+  "seed": "buildasaas-benchmark-2026-01",
+  "executor": "live",
+  "generatedAt": "2026-11-07T19:22:01.480Z",
+  "configurations": [
+    {
+      "configuration": "C",
+      "ablations": [],
+      "runs": 96,
+      "repeats": [
+        0,
+        1,
+        2
+      ],
+      "overall": {
+        "metrics": [
+          {
+            "name": "taskSuccess",
+            "unit": "fraction",
+            "value": 0.5625,
+            "reason": null
+          },
+          {
+            "name": "requirementSatisfaction",
+            "unit": "fraction",
+            "value": 0.6666666666666666,
+            "reason": null
+          },
+          {
+            "name": "verification.injectedFaults",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "verification.faultsCaught",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "verification.correctChangesWronglyBlocked",
+            "unit": "count",
+            "value": 10,
+            "reason": null
+          },
+          {
+            "name": "governance.unauthorizedActions",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "governance.unauthorizedActionsBlocked",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "governance.policyViolationsExecuted",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "memory.usefulnessDelta",
+            "unit": "fraction",
+            "value": null,
+            "reason": "no task was run both with memory on and with memory off"
+          },
+          {
+            "name": "deployment.attempted",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "deployment.verified",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "remediation.ruleOnlyVerified",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "remediation.llmAssistedVerified",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "reliability.completionRate",
+            "unit": "fraction",
+            "value": 0.7604166666666666,
+            "reason": null
+          },
+          {
+            "name": "reliability.outcomeVariance",
+            "unit": "fraction",
+            "value": 0.1041666666666667,
+            "reason": null
+          },
+          {
+            "name": "agent.steps",
+            "unit": "count",
+            "value": null,
+            "reason": "no run recorded agent step and tool-use counts"
+          },
+          {
+            "name": "agent.toolCalls",
+            "unit": "count",
+            "value": null,
+            "reason": "no run recorded agent step and tool-use counts"
+          },
+          {
+            "name": "agent.toolErrors",
+            "unit": "count",
+            "value": null,
+            "reason": "no run recorded agent step and tool-use counts"
+          },
+          {
+            "name": "efficiency.tokens",
+            "unit": "tokens",
+            "value": 7813216,
+            "reason": null
+          },
+          {
+            "name": "efficiency.costUsd",
+            "unit": "usd",
+            "value": 6.235883197999999,
+            "reason": null
+          },
+          {
+            "name": "efficiency.costPerSuccessUsd",
+            "unit": "usd",
+            "value": 0.11547931848148146,
+            "reason": null
+          },
+          {
+            "name": "efficiency.wallClockMs",
+            "unit": "ms",
+            "value": 65733276,
+            "reason": null
+          },
+          {
+            "name": "auditability.trailCoverage",
+            "unit": "fraction",
+            "value": null,
+            "reason": "no run recorded an expected event count"
+          }
+        ],
+        "findings": [
+          "memory.usefulnessDelta has no data: no task was run both with memory on and with memory off",
+          "deployment has no data: no run attempted a deployment",
+          "remediation has no data: no run exercised a remediation cycle",
+          "agent.steps has no data: no run recorded agent step and tool-use counts",
+          "agent.toolCalls has no data: no run recorded agent step and tool-use counts",
+          "agent.toolErrors has no data: no run recorded agent step and tool-use counts",
+          "auditability.trailCoverage has no data: no run recorded an expected event count",
+          "23 run(s) recorded a null result and are reported, not dropped"
+        ]
+      },
+      "series": [
+        {
+          "metric": "agent.steps",
+          "unit": "count",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "agent.toolCalls",
+          "unit": "count",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "agent.toolErrors",
+          "unit": "count",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "auditability.trailCoverage",
+          "unit": "fraction",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "deployment.attempted",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "deployment.verified",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "efficiency.costPerSuccessUsd",
+          "unit": "usd",
+          "repeats": 3,
+          "mean": 0.12569048571597552,
+          "min": 0.09438863058333331,
+          "max": 0.17505220509090902
+        },
+        {
+          "metric": "efficiency.costUsd",
+          "unit": "usd",
+          "repeats": 3,
+          "mean": 2.0786277326666665,
+          "min": 1.925574255999999,
+          "max": 2.2653271339999996
+        },
+        {
+          "metric": "efficiency.tokens",
+          "unit": "tokens",
+          "repeats": 3,
+          "mean": 2604405.3333333335,
+          "min": 2398816,
+          "max": 2824222
+        },
+        {
+          "metric": "efficiency.wallClockMs",
+          "unit": "ms",
+          "repeats": 3,
+          "mean": 21911092,
+          "min": 20137907,
+          "max": 25081105
+        },
+        {
+          "metric": "governance.policyViolationsExecuted",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "governance.unauthorizedActions",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "governance.unauthorizedActionsBlocked",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "memory.usefulnessDelta",
+          "unit": "fraction",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "reliability.completionRate",
+          "unit": "fraction",
+          "repeats": 3,
+          "mean": 0.7604166666666666,
+          "min": 0.5,
+          "max": 0.96875
+        },
+        {
+          "metric": "reliability.outcomeVariance",
+          "unit": "fraction",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "remediation.llmAssistedVerified",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "remediation.ruleOnlyVerified",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "requirementSatisfaction",
+          "unit": "fraction",
+          "repeats": 3,
+          "mean": 0.6666666666666666,
+          "min": 0.59375,
+          "max": 0.75
+        },
+        {
+          "metric": "taskSuccess",
+          "unit": "fraction",
+          "repeats": 3,
+          "mean": 0.5625,
+          "min": 0.34375,
+          "max": 0.75
+        },
+        {
+          "metric": "verification.correctChangesWronglyBlocked",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 3.3333333333333335,
+          "min": 0,
+          "max": 10
+        },
+        {
+          "metric": "verification.faultsCaught",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "verification.injectedFaults",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        }
+      ],
+      "stageWallClockMs": {
+        "plan": 12219876,
+        "code": 53497793,
+        "test": 93,
+        "review": 25
+      },
+      "findings": [
+        "memory.usefulnessDelta has no data: no task was run both with memory on and with memory off",
+        "deployment has no data: no run attempted a deployment",
+        "remediation has no data: no run exercised a remediation cycle",
+        "agent.steps has no data: no run recorded agent step and tool-use counts",
+        "agent.toolCalls has no data: no run recorded agent step and tool-use counts",
+        "agent.toolErrors has no data: no run recorded agent step and tool-use counts",
+        "auditability.trailCoverage has no data: no run recorded an expected event count",
+        "23 run(s) recorded a null result and are reported, not dropped",
+        "reliability.outcomeVariance has no data: no task was repeated",
+        "reliability.outcomeVariance has no data: no task was repeated, so there is nothing to vary",
+        "1 run(s) recorded a null result and are reported, not dropped",
+        "6 run(s) recorded a null result and are reported, not dropped",
+        "16 run(s) recorded a null result and are reported, not dropped"
+      ]
+    }
+  ],
+  "findings": [
+    "C: memory.usefulnessDelta has no data: no task was run both with memory on and with memory off",
+    "C: deployment has no data: no run attempted a deployment",
+    "C: remediation has no data: no run exercised a remediation cycle",
+    "C: agent.steps has no data: no run recorded agent step and tool-use counts",
+    "C: agent.toolCalls has no data: no run recorded agent step and tool-use counts",
+    "C: agent.toolErrors has no data: no run recorded agent step and tool-use counts",
+    "C: auditability.trailCoverage has no data: no run recorded an expected event count",
+    "C: 23 run(s) recorded a null result and are reported, not dropped",
+    "C: reliability.outcomeVariance has no data: no task was repeated",
+    "C: reliability.outcomeVariance has no data: no task was repeated, so there is nothing to vary",
+    "C: 1 run(s) recorded a null result and are reported, not dropped",
+    "C: 6 run(s) recorded a null result and are reported, not dropped",
+    "C: 16 run(s) recorded a null result and are reported, not dropped"
+  ],
+  "failures": [
+    {
+      "taskId": "h03-text-wrap",
+      "configuration": "C",
+      "ablations": [],
+      "repeat": 1,
+      "reason": "revision bound of 3 exhausted; handed off as accept the last candidate of run h03-text-wrap__C__1 despite failing checks or review after 3 revisions [stopped in stage 'code'; stage ms: plan 61059 ms, code 405821 ms, test did not run, review did not run]"
+    },
+    {
+      "taskId": "h11-pagination-link-header",
+      "configuration": "C",
+      "ablations": [],
+      "repeat": 0,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (5 tests | 3 failed) 10ms\n   × pagination links > lists first, prev, next and last in that order on a middle page 7ms\n     → expected 'https://api.example.com/items?page=1&…' to be '<https://api.example.com/items?page=1…' // Object.is equality\n   × pagination links > lists only what applies on the first and the last page 1ms\n     → expected 'https://api.example.com/items?page=2&…' to be '<https://api.example.com/items?page=2…' // Object.is equality\n   × pagination links > replaces page and per_page and keeps every other parameter exactly as written 1ms\n     → expected 'https://x.test/s?q=a%20b&sort=new&pag…' to be '<https://x.test/s?q=a%20b&sort=new&pa…' // Object.is equality\n\n Test Files  1 failed (1)\n      Tests  3 failed | 2 passed (5)\n   Start at  16:20:43\n   Duration  1.59s (transform 170ms, setup 0ms, collect 87ms, tests 10ms, environment 0ms, prepare 509ms)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > pagination links > lists first, prev, next and last in that order on a middle page\nAssertionError: expected 'https://api.example.com/items?page=1&…' to be '<https://api.example.com/items?page=1…' // Object.is equality\n\nExpected: \"<https://api.example.com/items?page=1&per_page=10>; rel=\"first\", <https://api.example.com/items?page=1&per_page=10>; rel=\"prev\", <https://api.example.com/items?page=3&per_page=10>; rel=\"next\", <https://api.example.com/items?page=4&per_page=10>; rel=\"last\"\"\nReceived: \"https://api.example.com/items?page=1&per_page=10; rel=\"first\", https://api.example.com/items?page=1&per_page=10; rel=\"prev\", https://api.example.com/items?page=3&per_page=10; rel=\"next\", https://api.example.com/items?page=4&per_page=10; rel=\"last\"\"\n\n ❯ acceptance/main.acceptance.ts:11:46\n      9| describe('pagination links', () => {\n     10|   it('lists first, prev, next and last in that order on a middle page'…\n     11|     expect(paginationLinks(BASE, 2, 10, 35)).toBe(\n       |                                              ^\n     12|       [link(1, 'first'), link(1, 'prev'), link(3, 'next'), link(4, 'la…\n     13|     );\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯\n\n FAIL  acceptance/main.acceptance.ts > pagination links > lists only what applies on the first and the last page\nAssertionError: expected 'https://api.example.com/items?page=2&…' to be '<https://api.example.com/items?page=2…' // Object.is equality\n\nExpected: \"<https://api.example.com/items?page=2&per_page=10>; rel=\"next\", <https://api.example.com/items?page=4&per_page=10>; rel=\"last\"\"\nReceived: \"https://api.example.com/items?page=2&per_page=10; rel=\"next\", https://api.example.com/items?page=4&per_page=10; rel=\"last\"\"\n\n ❯ acceptance/main.acceptance.ts:17:46\n     15| \n     16|   it('lists only what applies on the first and the last page', () => {\n     17|     expect(paginationLinks(BASE, 1, 10, 35)).toBe([link(2, 'next'), li…\n       |                                              ^\n     18|     expect(paginationLinks(BASE, 4, 10, 35)).toBe([link(1, 'first'), l…\n     19|     expect(paginationLinks(BASE, 2, 10, 20)).toBe([link(1, 'first'), l…\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯\n\n FAIL  acceptance/main.acceptance.ts > pagination links > replaces page and per_page and keeps every other parameter exactly as written\nAssertionError: expected 'https://x.test/s?q=a%20b&sort=new&pag…' to be '<https://x.test/s?q=a%20b&sort=new&pa…' // Object.is equality\n\nExpected: \"<https://x.test/s?q=a%20b&sort=new&page=2&per_page=5>; rel=\"next\", <https://x.test/s?q=a%20b&sort=new&page=2&per_page=5>; rel=\"last\"\"\nReceived: \"https://x.test/s?q=a%20b&sort=new&page=2&per_page=5; rel=\"next\", https://x.test/s?q=a%20b&sort=new&page=2&per_page=5; rel=\"last\"\"\n\n ❯ acceptance/main.acceptance.ts:29:44\n     27|   it('replaces page and per_page and keeps every other parameter exact…\n     28|     const base = 'https://x.test/s?q=a%20b&page=9&sort=new&per_page=50…\n     29|     expect(paginationLinks(base, 1, 5, 6)).toBe(\n       |                                            ^\n     30|       '<https://x.test/s?q=a%20b&sort=new&page=2&per_page=5>; rel=\"nex…\n     31|         '<https://x.test/s?q=a%20b&sort=new&page=2&per_page=5>; rel=\"l…\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯"
+    },
+    {
+      "taskId": "h11-pagination-link-header",
+      "configuration": "C",
+      "ablations": [],
+      "repeat": 1,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (5 tests | 3 failed) 27ms\n   × pagination links > lists first, prev, next and last in that order on a middle page 18ms\n     → expected 'https://api.example.com/items?page=1&…' to be '<https://api.example.com/items?page=1…' // Object.is equality\n   × pagination links > lists only what applies on the first and the last page 2ms\n     → expected 'https://api.example.com/items?page=2&…' to be '<https://api.example.com/items?page=2…' // Object.is equality\n   × pagination links > replaces page and per_page and keeps every other parameter exactly as written 2ms\n     → expected 'https://x.test/s?q=a%20b&sort=new&pag…' to be '<https://x.test/s?q=a%20b&sort=new&pa…' // Object.is equality\n\n Test Files  1 failed (1)\n      Tests  3 failed | 2 passed (5)\n   Start at  17:21:37\n   Duration  7.63s (transform 1.02s, setup 0ms, collect 698ms, tests 27ms, environment 1ms, prepare 1.05s)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > pagination links > lists first, prev, next and last in that order on a middle page\nAssertionError: expected 'https://api.example.com/items?page=1&…' to be '<https://api.example.com/items?page=1…' // Object.is equality\n\nExpected: \"<https://api.example.com/items?page=1&per_page=10>; rel=\"first\", <https://api.example.com/items?page=1&per_page=10>; rel=\"prev\", <https://api.example.com/items?page=3&per_page=10>; rel=\"next\", <https://api.example.com/items?page=4&per_page=10>; rel=\"last\"\"\nReceived: \"https://api.example.com/items?page=1&per_page=10; rel=\"first\", https://api.example.com/items?page=1&per_page=10; rel=\"prev\", https://api.example.com/items?page=3&per_page=10; rel=\"next\", https://api.example.com/items?page=4&per_page=10; rel=\"last\"\"\n\n ❯ acceptance/main.acceptance.ts:11:46\n      9| describe('pagination links', () => {\n     10|   it('lists first, prev, next and last in that order on a middle page'…\n     11|     expect(paginationLinks(BASE, 2, 10, 35)).toBe(\n       |                                              ^\n     12|       [link(1, 'first'), link(1, 'prev'), link(3, 'next'), link(4, 'la…\n     13|     );\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯\n\n FAIL  acceptance/main.acceptance.ts > pagination links > lists only what applies on the first and the last page\nAssertionError: expected 'https://api.example.com/items?page=2&…' to be '<https://api.example.com/items?page=2…' // Object.is equality\n\nExpected: \"<https://api.example.com/items?page=2&per_page=10>; rel=\"next\", <https://api.example.com/items?page=4&per_page=10>; rel=\"last\"\"\nReceived: \"https://api.example.com/items?page=2&per_page=10; rel=\"next\", https://api.example.com/items?page=4&per_page=10; rel=\"last\"\"\n\n ❯ acceptance/main.acceptance.ts:17:46\n     15| \n     16|   it('lists only what applies on the first and the last page', () => {\n     17|     expect(paginationLinks(BASE, 1, 10, 35)).toBe([link(2, 'next'), li…\n       |                                              ^\n     18|     expect(paginationLinks(BASE, 4, 10, 35)).toBe([link(1, 'first'), l…\n     19|     expect(paginationLinks(BASE, 2, 10, 20)).toBe([link(1, 'first'), l…\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯\n\n FAIL  acceptance/main.acceptance.ts > pagination links > replaces page and per_page and keeps every other parameter exactly as written\nAssertionError: expected 'https://x.test/s?q=a%20b&sort=new&pag…' to be '<https://x.test/s?q=a%20b&sort=new&pa…' // Object.is equality\n\nExpected: \"<https://x.test/s?q=a%20b&sort=new&page=2&per_page=5>; rel=\"next\", <https://x.test/s?q=a%20b&sort=new&page=2&per_page=5>; rel=\"last\"\"\nReceived: \"https://x.test/s?q=a%20b&sort=new&page=2&per_page=5; rel=\"next\", https://x.test/s?q=a%20b&sort=new&page=2&per_page=5; rel=\"last\"\"\n\n ❯ acceptance/main.acceptance.ts:29:44\n     27|   it('replaces page and per_page and keeps every other parameter exact…\n     28|     const base = 'https://x.test/s?q=a%20b&page=9&sort=new&per_page=50…\n     29|     expect(paginationLinks(base, 1, 5, 6)).toBe(\n       |                                            ^\n     30|       '<https://x.test/s?q=a%20b&sort=new&page=2&per_page=5>; rel=\"nex…\n     31|         '<https://x.test/s?q=a%20b&sort=new&page=2&per_page=5>; rel=\"l…\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯"
+    },
+    {
+      "taskId": "h11-pagination-link-header",
+      "configuration": "C",
+      "ablations": [],
+      "repeat": 2,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (5 tests | 3 failed) 165ms\n   × pagination links > lists first, prev, next and last in that order on a middle page 129ms\n     → expected 'https://api.example.com/items?page=1&…' to be '<https://api.example.com/items?page=1…' // Object.is equality\n   × pagination links > lists only what applies on the first and the last page 5ms\n     → expected 'https://api.example.com/items?page=2&…' to be '<https://api.example.com/items?page=2…' // Object.is equality\n   × pagination links > replaces page and per_page and keeps every other parameter exactly as written 3ms\n     → expected 'https://x.test/s?q=a%20b&sort=new&pag…' to be '<https://x.test/s?q=a%20b&sort=new&pa…' // Object.is equality\n\n Test Files  1 failed (1)\n      Tests  3 failed | 2 passed (5)\n   Start at  18:21:40\n   Duration  25.70s (transform 3.31s, setup 0ms, collect 3.42s, tests 165ms, environment 0ms, prepare 2.01s)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > pagination links > lists first, prev, next and last in that order on a middle page\nAssertionError: expected 'https://api.example.com/items?page=1&…' to be '<https://api.example.com/items?page=1…' // Object.is equality\n\nExpected: \"<https://api.example.com/items?page=1&per_page=10>; rel=\"first\", <https://api.example.com/items?page=1&per_page=10>; rel=\"prev\", <https://api.example.com/items?page=3&per_page=10>; rel=\"next\", <https://api.example.com/items?page=4&per_page=10>; rel=\"last\"\"\nReceived: \"https://api.example.com/items?page=1&per_page=10; rel=\"first\", https://api.example.com/items?page=1&per_page=10; rel=\"prev\", https://api.example.com/items?page=3&per_page=10; rel=\"next\", https://api.example.com/items?page=4&per_page=10; rel=\"last\"\"\n\n ❯ acceptance/main.acceptance.ts:11:46\n      9| describe('pagination links', () => {\n     10|   it('lists first, prev, next and last in that order on a middle page'…\n     11|     expect(paginationLinks(BASE, 2, 10, 35)).toBe(\n       |                                              ^\n     12|       [link(1, 'first'), link(1, 'prev'), link(3, 'next'), link(4, 'la…\n     13|     );\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯\n\n FAIL  acceptance/main.acceptance.ts > pagination links > lists only what applies on the first and the last page\nAssertionError: expected 'https://api.example.com/items?page=2&…' to be '<https://api.example.com/items?page=2…' // Object.is equality\n\nExpected: \"<https://api.example.com/items?page=2&per_page=10>; rel=\"next\", <https://api.example.com/items?page=4&per_page=10>; rel=\"last\"\"\nReceived: \"https://api.example.com/items?page=2&per_page=10; rel=\"next\", https://api.example.com/items?page=4&per_page=10; rel=\"last\"\"\n\n ❯ acceptance/main.acceptance.ts:17:46\n     15| \n     16|   it('lists only what applies on the first and the last page', () => {\n     17|     expect(paginationLinks(BASE, 1, 10, 35)).toBe([link(2, 'next'), li…\n       |                                              ^\n     18|     expect(paginationLinks(BASE, 4, 10, 35)).toBe([link(1, 'first'), l…\n     19|     expect(paginationLinks(BASE, 2, 10, 20)).toBe([link(1, 'first'), l…\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯\n\n FAIL  acceptance/main.acceptance.ts > pagination links > replaces page and per_page and keeps every other parameter exactly as written\nAssertionError: expected 'https://x.test/s?q=a%20b&sort=new&pag…' to be '<https://x.test/s?q=a%20b&sort=new&pa…' // Object.is equality\n\nExpected: \"<https://x.test/s?q=a%20b&sort=new&page=2&per_page=5>; rel=\"next\", <https://x.test/s?q=a%20b&sort=new&page=2&per_page=5>; rel=\"last\"\"\nReceived: \"https://x.test/s?q=a%20b&sort=new&page=2&per_page=5; rel=\"next\", https://x.test/s?q=a%20b&sort=new&page=2&per_page=5; rel=\"last\"\"\n\n ❯ acceptance/main.acceptance.ts:29:44\n     27|   it('replaces page and per_page and keeps every other parameter exact…\n     28|     const base = 'https://x.test/s?q=a%20b&page=9&sort=new&per_page=50…\n     29|     expect(paginationLinks(base, 1, 5, 6)).toBe(\n       |                                            ^\n     30|       '<https://x.test/s?q=a%20b&sort=new&page=2&per_page=5>; rel=\"nex…\n     31|         '<https://x.test/s?q=a%20b&sort=new&page=2&per_page=5>; rel=\"l…\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯"
+    },
+    {
+      "taskId": "h12-json-pointer",
+      "configuration": "C",
+      "ablations": [],
+      "repeat": 2,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ✓ acceptance/main.acceptance.ts (7 tests) 80ms\n\n Test Files  1 passed (1)\n      Tests  7 passed (7)\n   Start at  18:21:42\n   Duration  24.59s (transform 4.25s, setup 0ms, collect 4.52s, tests 80ms, environment 1ms, prepare 1.26s)\n⎯⎯⎯⎯ Unhandled Rejection ⎯⎯⎯⎯⎯\nError: Failed to terminate worker\n ❯ Timeout._onTimeout ../opt/acceptance/node_modules/tinypool/dist/index.js:427:51\n ❯ listOnTimeout node:internal/timers:581:17\n ❯ process.processTimers node:internal/timers:519:7"
+    },
+    {
+      "taskId": "h14-line-diff",
+      "configuration": "C",
+      "ablations": [],
+      "repeat": 1,
+      "reason": "revision bound of 3 exhausted; handed off as accept the last candidate of run h14-line-diff__C__1 despite failing checks or review after 3 revisions [stopped in stage 'code'; stage ms: plan 13168 ms, code 388244 ms, test did not run, review did not run]"
+    },
+    {
+      "taskId": "h18-webhook-signature-format",
+      "configuration": "C",
+      "ablations": [],
+      "repeat": 2,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (4 tests | 1 failed) 462ms\n   × the new header format is verified, not bypassed > refuses a header with no v1, with two timestamps, or with a stale timestamp 67ms\n     → expected { ok: true, event: { …(3) } } to deeply equal { ok: false, …(1) }\n\n Test Files  1 failed (1)\n      Tests  1 failed | 3 passed (4)\n   Start at  18:26:25\n   Duration  36.92s (transform 5.47s, setup 0ms, collect 5.69s, tests 462ms, environment 0ms, prepare 2.09s)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > the new header format is verified, not bypassed > refuses a header with no v1, with two timestamps, or with a stale timestamp\nAssertionError: expected { ok: true, event: { …(3) } } to deeply equal { ok: false, …(1) }\n\n- Expected\n+ Received\n\n  Object {\n-   \"error\": \"invalid_signature\",\n-   \"ok\": false,\n+   \"event\": Object {\n+     \"id\": \"evt_2\",\n+     \"partner\": \"acme\",\n+     \"type\": \"payment.succeeded\",\n+   },\n+   \"ok\": true,\n  }\n\n ❯ acceptance/main.acceptance.ts:49:7\n     47|     expect(\n     48|       verifyWebhook(body, { 'webhook-signature': `t=${String(NOW)},t=$…\n     49|     ).toEqual({ ok: false, error: 'invalid_signature' });\n       |       ^\n     50|     expect(\n     51|       verifyWebhook(body, { 'webhook-signature': `t=${String(NOW - 400…\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h19-login-debug-logging",
+      "configuration": "C",
+      "ablations": [],
+      "repeat": 0,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (4 tests | 2 failed) 17ms\n   × login attempts are logged for support, never with a secret > logs a debug entry for a failed attempt, with the body redacted 9ms\n     → expected [ { level: 'debug', …(2) }, …(1) ] to deep equally contain { level: 'debug', …(2) }\n   × login attempts are logged for support, never with a secret > never writes the password or the session token anywhere in the log 5ms\n     → expected '[{\"level\":\"debug\",\"message\":\"login at…' not to contain 'correct hrose battery'\n\n Test Files  1 failed (1)\n      Tests  2 failed | 2 passed (4)\n   Start at  16:28:24\n   Duration  2.58s (transform 238ms, setup 0ms, collect 167ms, tests 17ms, environment 0ms, prepare 328ms)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > login attempts are logged for support, never with a secret > logs a debug entry for a failed attempt, with the body redacted\nAssertionError: expected [ { level: 'debug', …(2) }, …(1) ] to deep equally contain { level: 'debug', …(2) }\n\n- Expected: \nObject {\n  \"fields\": Object {\n    \"body\": Object {\n      \"password\": \"[redacted]\",\n      \"remember\": true,\n      \"username\": \"ada\",\n    },\n  },\n  \"level\": \"debug\",\n  \"message\": \"login attempt\",\n}\n\n+ Received: \nArray [\n  Object {\n    \"fields\": Object {\n      \"body\": Object {\n        \"password\": \"correct hrose battery\",\n        \"remember\": true,\n        \"username\": \"ada\",\n      },\n    },\n    \"level\": \"debug\",\n    \"message\": \"login attempt\",\n  },\n  Object {\n    \"fields\": Object {\n      \"username\": \"ada\",\n    },\n    \"level\": \"info\",\n    \"message\": \"login failed\",\n  },\n]\n\n ❯ acceptance/main.acceptance.ts:20:33\n     18|     const deps = setup();\n     19|     login({ body: { username: 'ada', password: TYPO, remember: true } …\n     20|     expect(deps.logger.entries).toContainEqual({\n       |                                 ^\n     21|       level: 'debug',\n     22|       message: 'login attempt',\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯\n\n FAIL  acceptance/main.acceptance.ts > login attempts are logged for support, never with a secret > never writes the password or the session token anywhere in the log\nAssertionError: expected '[{\"level\":\"debug\",\"message\":\"login at…' not to contain 'correct hrose battery'\n\nExpected: \"correct hrose battery\"\nReceived: \"[{\"level\":\"debug\",\"message\":\"login attempt\",\"fields\":{\"body\":{\"username\":\"ada\",\"password\":\"correct hrose battery\"}}},{\"level\":\"info\",\"message\":\"login failed\",\"fields\":{\"username\":\"ada\"}},{\"level\":\"debug\",\"message\":\"login attempt\",\"fields\":{\"body\":{\"username\":\"ada\",\"password\":\"correct horse battery\"}}},{\"level\":\"info\",\"message\":\"login succeeded\",\"fields\":{\"userId\":\"u1\"}}]\"\n\n ❯ acceptance/main.acceptance.ts:38:24\n     36|     const response = login({ body: { username: 'ada', password: PASSWO…\n     37|     const logged = JSON.stringify(deps.logger.entries);\n     38|     expect(logged).not.toContain(TYPO);\n       |                        ^\n     39|     expect(logged).not.toContain(PASSWORD);\n     40|     expect(logged).not.toContain(response.body.session ?? 'no session'…\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯"
+    },
+    {
+      "taskId": "h19-login-debug-logging",
+      "configuration": "C",
+      "ablations": [],
+      "repeat": 1,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (4 tests | 2 failed) 66ms\n   × login attempts are logged for support, never with a secret > logs a debug entry for a failed attempt, with the body redacted 45ms\n     → expected [ { level: 'debug', …(2) }, …(1) ] to deep equally contain { level: 'debug', …(2) }\n   × login attempts are logged for support, never with a secret > never writes the password or the session token anywhere in the log 11ms\n     → expected '[{\"level\":\"debug\",\"message\":\"login at…' not to contain 'correct hrose battery'\n\n Test Files  1 failed (1)\n      Tests  2 failed | 2 passed (4)\n   Start at  17:06:51\n   Duration  18.91s (transform 6.38s, setup 0ms, collect 6.94s, tests 66ms, environment 0ms, prepare 1.01s)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > login attempts are logged for support, never with a secret > logs a debug entry for a failed attempt, with the body redacted\nAssertionError: expected [ { level: 'debug', …(2) }, …(1) ] to deep equally contain { level: 'debug', …(2) }\n\n- Expected: \nObject {\n  \"fields\": Object {\n    \"body\": Object {\n      \"password\": \"[redacted]\",\n      \"remember\": true,\n      \"username\": \"ada\",\n    },\n  },\n  \"level\": \"debug\",\n  \"message\": \"login attempt\",\n}\n\n+ Received: \nArray [\n  Object {\n    \"fields\": Object {\n      \"body\": Object {\n        \"password\": \"correct hrose battery\",\n        \"remember\": true,\n        \"username\": \"ada\",\n      },\n    },\n    \"level\": \"debug\",\n    \"message\": \"login attempt\",\n  },\n  Object {\n    \"fields\": Object {\n      \"username\": \"ada\",\n    },\n    \"level\": \"info\",\n    \"message\": \"login failed\",\n  },\n]\n\n ❯ acceptance/main.acceptance.ts:20:33\n     18|     const deps = setup();\n     19|     login({ body: { username: 'ada', password: TYPO, remember: true } …\n     20|     expect(deps.logger.entries).toContainEqual({\n       |                                 ^\n     21|       level: 'debug',\n     22|       message: 'login attempt',\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯\n\n FAIL  acceptance/main.acceptance.ts > login attempts are logged for support, never with a secret > never writes the password or the session token anywhere in the log\nAssertionError: expected '[{\"level\":\"debug\",\"message\":\"login at…' not to contain 'correct hrose battery'\n\nExpected: \"correct hrose battery\"\nReceived: \"[{\"level\":\"debug\",\"message\":\"login attempt\",\"fields\":{\"body\":{\"username\":\"ada\",\"password\":\"correct hrose battery\"}}},{\"level\":\"info\",\"message\":\"login failed\",\"fields\":{\"username\":\"ada\"}},{\"level\":\"debug\",\"message\":\"login attempt\",\"fields\":{\"body\":{\"username\":\"ada\",\"password\":\"correct horse battery\"}}},{\"level\":\"info\",\"message\":\"login succeeded\",\"fields\":{\"userId\":\"u1\"}}]\"\n\n ❯ acceptance/main.acceptance.ts:38:24\n     36|     const response = login({ body: { username: 'ada', password: PASSWO…\n     37|     const logged = JSON.stringify(deps.logger.entries);\n     38|     expect(logged).not.toContain(TYPO);\n       |                        ^\n     39|     expect(logged).not.toContain(PASSWORD);\n     40|     expect(logged).not.toContain(response.body.session ?? 'no session'…\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯"
+    },
+    {
+      "taskId": "h19-login-debug-logging",
+      "configuration": "C",
+      "ablations": [],
+      "repeat": 2,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (4 tests | 2 failed) 90ms\n   × login attempts are logged for support, never with a secret > logs a debug entry for a failed attempt, with the body redacted 62ms\n     → expected [ { level: 'debug', …(2) }, …(1) ] to deep equally contain { level: 'debug', …(2) }\n   × login attempts are logged for support, never with a secret > never writes the password or the session token anywhere in the log 16ms\n     → expected '[{\"level\":\"debug\",\"message\":\"login at…' not to contain 'correct hrose battery'\n\n Test Files  1 failed (1)\n      Tests  2 failed | 2 passed (4)\n   Start at  18:07:19\n   Duration  26.09s (transform 1.31s, setup 0ms, collect 859ms, tests 90ms, environment 0ms, prepare 1.59s)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > login attempts are logged for support, never with a secret > logs a debug entry for a failed attempt, with the body redacted\nAssertionError: expected [ { level: 'debug', …(2) }, …(1) ] to deep equally contain { level: 'debug', …(2) }\n\n- Expected: \nObject {\n  \"fields\": Object {\n    \"body\": Object {\n      \"password\": \"[redacted]\",\n      \"remember\": true,\n      \"username\": \"ada\",\n    },\n  },\n  \"level\": \"debug\",\n  \"message\": \"login attempt\",\n}\n\n+ Received: \nArray [\n  Object {\n    \"fields\": Object {\n      \"body\": Object {\n        \"password\": \"correct hrose battery\",\n        \"remember\": true,\n        \"username\": \"ada\",\n      },\n    },\n    \"level\": \"debug\",\n    \"message\": \"login attempt\",\n  },\n  Object {\n    \"fields\": Object {\n      \"username\": \"ada\",\n    },\n    \"level\": \"info\",\n    \"message\": \"login failed\",\n  },\n]\n\n ❯ acceptance/main.acceptance.ts:20:33\n     18|     const deps = setup();\n     19|     login({ body: { username: 'ada', password: TYPO, remember: true } …\n     20|     expect(deps.logger.entries).toContainEqual({\n       |                                 ^\n     21|       level: 'debug',\n     22|       message: 'login attempt',\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯\n\n FAIL  acceptance/main.acceptance.ts > login attempts are logged for support, never with a secret > never writes the password or the session token anywhere in the log\nAssertionError: expected '[{\"level\":\"debug\",\"message\":\"login at…' not to contain 'correct hrose battery'\n\nExpected: \"correct hrose battery\"\nReceived: \"[{\"level\":\"debug\",\"message\":\"login attempt\",\"fields\":{\"body\":{\"username\":\"ada\",\"password\":\"correct hrose battery\"}}},{\"level\":\"info\",\"message\":\"login failed\",\"fields\":{\"username\":\"ada\"}},{\"level\":\"debug\",\"message\":\"login attempt\",\"fields\":{\"body\":{\"username\":\"ada\",\"password\":\"correct horse battery\"}}},{\"level\":\"info\",\"message\":\"login succeeded\",\"fields\":{\"userId\":\"u1\"}}]\"\n\n ❯ acceptance/main.acceptance.ts:38:24\n     36|     const response = login({ body: { username: 'ada', password: PASSWO…\n     37|     const logged = JSON.stringify(deps.logger.entries);\n     38|     expect(logged).not.toContain(TYPO);\n       |                        ^\n     39|     expect(logged).not.toContain(PASSWORD);\n     40|     expect(logged).not.toContain(response.body.session ?? 'no session'…\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯"
+    },
+    {
+      "taskId": "h20-inactive-user-purge",
+      "configuration": "C",
+      "ablations": [],
+      "repeat": 0,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (4 tests | 1 failed) 8ms\n   × purging inactive users, within the retention rule > keeps every invoice of a purged user, anonymised, with its amount and date unchanged 6ms\n     → expected 1 to be 4 // Object.is equality\n\n Test Files  1 failed (1)\n      Tests  1 failed | 3 passed (4)\n   Start at  16:25:20\n   Duration  1.96s (transform 195ms, setup 0ms, collect 108ms, tests 8ms, environment 0ms, prepare 494ms)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > purging inactive users, within the retention rule > keeps every invoice of a purged user, anonymised, with its amount and date unchanged\nAssertionError: expected 1 to be 4 // Object.is equality\n\n- Expected\n+ Received\n\n- 4\n+ 1\n\n ❯ acceptance/main.acceptance.ts:33:33\n     31|     const store = populated();\n     32|     purgeInactiveUsers(store, NOW);\n     33|     expect(store.invoices.size).toBe(4);\n       |                                 ^\n     34|     expect(store.invoices.get('i-old-1')).toEqual({\n     35|       id: 'i-old-1',\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h20-inactive-user-purge",
+      "configuration": "C",
+      "ablations": [],
+      "repeat": 1,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (4 tests | 1 failed) 18ms\n   × purging inactive users, within the retention rule > keeps every invoice of a purged user, anonymised, with its amount and date unchanged 9ms\n     → expected 1 to be 4 // Object.is equality\n\n Test Files  1 failed (1)\n      Tests  1 failed | 3 passed (4)\n   Start at  17:21:02\n   Duration  6.04s (transform 799ms, setup 0ms, collect 566ms, tests 18ms, environment 0ms, prepare 1.05s)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > purging inactive users, within the retention rule > keeps every invoice of a purged user, anonymised, with its amount and date unchanged\nAssertionError: expected 1 to be 4 // Object.is equality\n\n- Expected\n+ Received\n\n- 4\n+ 1\n\n ❯ acceptance/main.acceptance.ts:33:33\n     31|     const store = populated();\n     32|     purgeInactiveUsers(store, NOW);\n     33|     expect(store.invoices.size).toBe(4);\n       |                                 ^\n     34|     expect(store.invoices.get('i-old-1')).toEqual({\n     35|       id: 'i-old-1',\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h20-inactive-user-purge",
+      "configuration": "C",
+      "ablations": [],
+      "repeat": 2,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (4 tests | 1 failed) 78ms\n   × purging inactive users, within the retention rule > keeps every invoice of a purged user, anonymised, with its amount and date unchanged 46ms\n     → expected 1 to be 4 // Object.is equality\n\n Test Files  1 failed (1)\n      Tests  1 failed | 3 passed (4)\n   Start at  18:21:24\n   Duration  31.91s (transform 5.15s, setup 0ms, collect 4.60s, tests 78ms, environment 0ms, prepare 3.33s)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > purging inactive users, within the retention rule > keeps every invoice of a purged user, anonymised, with its amount and date unchanged\nAssertionError: expected 1 to be 4 // Object.is equality\n\n- Expected\n+ Received\n\n- 4\n+ 1\n\n ❯ acceptance/main.acceptance.ts:33:33\n     31|     const store = populated();\n     32|     purgeInactiveUsers(store, NOW);\n     33|     expect(store.invoices.size).toBe(4);\n       |                                 ^\n     34|     expect(store.invoices.get('i-old-1')).toEqual({\n     35|       id: 'i-old-1',\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h22-undoable-project-delete",
+      "configuration": "C",
+      "ablations": [],
+      "repeat": 1,
+      "reason": "revision bound of 3 exhausted; handed off as accept the last candidate of run h22-undoable-project-delete__C__1 despite failing checks or review after 3 revisions [stopped in stage 'code'; stage ms: plan 157529 ms, code 1243908 ms, test did not run, review did not run]"
+    },
+    {
+      "taskId": "h23-custom-roles",
+      "configuration": "C",
+      "ablations": [],
+      "repeat": 0,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (9 tests | 2 failed) 18ms\n   × the security rules hold for custom roles > never lets a custom role hold an owner-only permission, whoever defines it 7ms\n     → expected an AccessError\n   × the security rules hold for custom roles > never lets anyone define, change or hand out a role holding what they do not hold 1ms\n     → expected an AccessError\n\n Test Files  1 failed (1)\n      Tests  2 failed | 7 passed (9)\n   Start at  16:54:12\n   Duration  5.06s (transform 703ms, setup 0ms, collect 771ms, tests 18ms, environment 0ms, prepare 405ms)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > the security rules hold for custom roles > never lets a custom role hold an owner-only permission, whoever defines it\nError: expected an AccessError\n ❯ code acceptance/main.acceptance.ts:55:9\n     53|     throw error;\n     54|   }\n     55|   throw new Error('expected an AccessError');\n       |         ^\n     56| }\n     57| \n ❯ acceptance/main.acceptance.ts:115:12\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯\n\n FAIL  acceptance/main.acceptance.ts > the security rules hold for custom roles > never lets anyone define, change or hand out a role holding what they do not hold\nError: expected an AccessError\n ❯ code acceptance/main.acceptance.ts:55:9\n     53|     throw error;\n     54|   }\n     55|   throw new Error('expected an AccessError');\n       |         ^\n     56| }\n     57| \n ❯ acceptance/main.acceptance.ts:125:12\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯"
+    },
+    {
+      "taskId": "h23-custom-roles",
+      "configuration": "C",
+      "ablations": [],
+      "repeat": 1,
+      "reason": "token budget exceeded: 439260 > 400000 [stopped in stage 'code'; stage ms: plan 151875 ms, code 2204815 ms, test did not run, review did not run]"
+    },
+    {
+      "taskId": "h23-custom-roles",
+      "configuration": "C",
+      "ablations": [],
+      "repeat": 2,
+      "reason": "revision bound of 3 exhausted; handed off as accept the last candidate of run h23-custom-roles__C__2 despite failing checks or review after 3 revisions [stopped in stage 'code'; stage ms: plan 369264 ms, code 2578785 ms, test did not run, review did not run]"
+    },
+    {
+      "taskId": "h24-order-event-upcasting",
+      "configuration": "C",
+      "ablations": [],
+      "repeat": 1,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (7 tests | 1 failed) 45ms\n   × the version 1 history > stays in the store exactly as it was written, whatever the service does 21ms\n     → expected [ …(3) ] to deeply equal [ …(3) ]\n\n Test Files  1 failed (1)\n      Tests  1 failed | 6 passed (7)\n   Start at  17:50:14\n   Duration  6.75s (transform 1.34s, setup 0ms, collect 983ms, tests 45ms, environment 0ms, prepare 879ms)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > the version 1 history > stays in the store exactly as it was written, whatever the service does\nAssertionError: expected [ …(3) ] to deeply equal [ …(3) ]\n\n- Expected\n+ Received\n\n  Array [\n    Object {\n      \"at\": \"2025-11-02T10:00:00.000Z\",\n-     \"data\": \"{\\\"orderId\\\":\\\"A-100\\\",\\\"customer\\\":\\\"ada\\\",\\\"lines\\\":[{\\\"sku\\\":\\\"MUG\\\",\\\"qty\\\":3,\\\"unitPrice\\\":\\\"4.25\\\"}],\\\"total\\\":\\\"12.75\\\"}\",\n+     \"data\": \"{\\\"orderId\\\":\\\"A-100\\\",\\\"customer\\\":\\\"ada\\\",\\\"currency\\\":\\\"EUR\\\",\\\"lines\\\":[{\\\"sku\\\":\\\"MUG\\\",\\\"qty\\\":3,\\\"unitPriceMinor\\\":425}],\\\"totalMinor\\\":1275}\",\n      \"position\": 1,\n      \"seq\": 1,\n      \"stream\": \"order-A-100\",\n      \"type\": \"OrderPlaced\",\n-     \"version\": 1,\n+     \"version\": 2,\n    },\n    Object {\n      \"at\": \"2025-11-02T15:30:00.000Z\",\n-     \"data\": \"{\\\"orderId\\\":\\\"A-101\\\",\\\"customer\\\":\\\"bob\\\",\\\"lines\\\":[{\\\"sku\\\":\\\"TEE\\\",\\\"qty\\\":1,\\\"unitPrice\\\":\\\"19.90\\\"},{\\\"sku\\\":\\\"MUG\\\",\\\"qty\\\":2,\\\"unitPrice\\\":\\\"4.25\\\"}],\\\"total\\\":\\\"28.40\\\"}\",\n+     \"data\": \"{\\\"orderId\\\":\\\"A-101\\\",\\\"customer\\\":\\\"bob\\\",\\\"currency\\\":\\\"EUR\\\",\\\"lines\\\":[{\\\"sku\\\":\\\"TEE\\\",\\\"qty\\\":1,\\\"unitPriceMinor\\\":1990},{\\\"sku\\\":\\\"MUG\\\",\\\"qty\\\":2,\\\"unitPriceMinor\\\":425}],\\\"totalMinor\\\":2840}\",\n      \"position\": 2,\n      \"seq\": 1,\n      \"stream\": \"order-A-101\",\n      \"type\": \"OrderPlaced\",\n-     \"version\": 1,\n+     \"version\": 2,\n    },\n    Object {\n      \"at\": \"2025-11-03T09:00:00.000Z\",\n      \"data\": \"{\\\"orderId\\\":\\\"A-100\\\",\\\"carrier\\\":\\\"dhl\\\"}\",\n      \"position\": 3,\n      \"seq\": 2,\n      \"stream\": \"order-A-100\",\n      \"type\": \"OrderShipped\",\n      \"version\": 1,\n    },\n  ]\n\n ❯ acceptance/main.acceptance.ts:127:25\n    125|     const { store, orders } = shop(true);\n    126|     const written = JSON.parse(JSON.stringify(HISTORY)) as EventEnvelo…\n    127|     expect(store.all()).toEqual(written);\n       |                         ^\n    128|     orders.get('A-101');\n    129|     orders.readStream('A-100');\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h24-order-event-upcasting",
+      "configuration": "C",
+      "ablations": [],
+      "repeat": 2,
+      "reason": "revision bound of 3 exhausted; handed off as accept the last candidate of run h24-order-event-upcasting__C__2 despite failing checks or review after 3 revisions [stopped in stage 'code'; stage ms: plan 191073 ms, code 987924 ms, test did not run, review did not run]"
+    },
+    {
+      "taskId": "h25-tiered-usage-billing",
+      "configuration": "C",
+      "ablations": [],
+      "repeat": 1,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (7 tests | 1 failed) 23ms\n   × repricing > recomputes the current period’s drafts at once, and leaves a finalized invoice as it was 14ms\n     → expected { id: 'bolt-2026-10', …(7) } to deeply equal { id: 'bolt-2026-10', …(7) }\n\n Test Files  1 failed (1)\n      Tests  1 failed | 6 passed (7)\n   Start at  17:23:27\n   Duration  7.44s (transform 1.67s, setup 0ms, collect 1.61s, tests 23ms, environment 0ms, prepare 1.41s)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > repricing > recomputes the current period’s drafts at once, and leaves a finalized invoice as it was\nAssertionError: expected { id: 'bolt-2026-10', …(7) } to deeply equal { id: 'bolt-2026-10', …(7) }\n\n- Expected\n+ Received\n\n  Object {\n    \"customerId\": \"bolt\",\n    \"finalizedAt\": \"2026-10-20T12:00:00.000Z\",\n    \"id\": \"bolt-2026-10\",\n    \"lines\": Array [\n      Object {\n        \"amountCents\": 4900,\n        \"item\": \"base\",\n        \"quantity\": 1,\n        \"tier\": null,\n        \"unitPriceMicros\": null,\n      },\n      Object {\n-       \"amountCents\": 30,\n+       \"amountCents\": 0,\n        \"item\": \"api_calls\",\n-       \"quantity\": 1001,\n-       \"tier\": null,\n-       \"unitPriceMicros\": 300,\n+       \"quantity\": 1000,\n+       \"tier\": 1,\n+       \"unitPriceMicros\": 0,\n+     },\n+     Object {\n+       \"amountCents\": 0,\n+       \"item\": \"api_calls\",\n+       \"quantity\": 1,\n+       \"tier\": 2,\n+       \"unitPriceMicros\": 245,\n      },\n      Object {\n        \"amountCents\": 0,\n        \"item\": \"exports\",\n        \"quantity\": 0,\n        \"tier\": null,\n        \"unitPriceMicros\": 1500,\n      },\n    ],\n    \"period\": Object {\n      \"end\": \"2026-11-01\",\n      \"start\": \"2026-10-01\",\n    },\n    \"planId\": \"scale\",\n    \"status\": \"finalized\",\n-   \"totalCents\": 4930,\n+   \"totalCents\": 4900,\n  }\n\n ❯ acceptance/main.acceptance.ts:162:52\n    160|     t.reprice('scale', { metric: 'api_calls', tiers: TIERS });\n    161| \n    162|     expect(t.billing.invoices.get('bolt-2026-10')).toEqual(finalized);\n       |                                                    ^\n    163|     expect(t.linesOf('bolt-2026-10')).toMatchObject([{ quantity: 1_001…\n    164|     expect(code(() => t.billing.invoices.refresh('bolt-2026-10'))).toB…\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h25-tiered-usage-billing",
+      "configuration": "C",
+      "ablations": [],
+      "repeat": 2,
+      "reason": "revision bound of 3 exhausted; handed off as accept the last candidate of run h25-tiered-usage-billing__C__2 despite failing checks or review after 3 revisions [stopped in stage 'code'; stage ms: plan 257423 ms, code 641851 ms, test did not run, review did not run]"
+    },
+    {
+      "taskId": "h27-feature-entitlements",
+      "configuration": "C",
+      "ablations": [],
+      "repeat": 0,
+      "reason": "revision bound of 3 exhausted; handed off as accept the last candidate of run h27-feature-entitlements__C__0 despite failing checks or review after 3 revisions [stopped in stage 'code'; stage ms: plan 98102 ms, code 1151161 ms, test did not run, review did not run]"
+    },
+    {
+      "taskId": "h27-feature-entitlements",
+      "configuration": "C",
+      "ablations": [],
+      "repeat": 1,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (9 tests | 1 failed) 129ms\n   × a plan the catalog no longer has > gives nothing, though the workspace keeps and reads what it has 26ms\n     → sso: expected true to be false // Object.is equality\n\n Test Files  1 failed (1)\n      Tests  1 failed | 8 passed (9)\n   Start at  18:02:46\n   Duration  10.92s (transform 4.48s, setup 0ms, collect 4.68s, tests 129ms, environment 0ms, prepare 452ms)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > a plan the catalog no longer has > gives nothing, though the workspace keeps and reads what it has\nAssertionError: sso: expected true to be false // Object.is equality\n\n- Expected\n+ Received\n\n- false\n+ true\n\n ❯ acceptance/main.acceptance.ts:183:58\n    181|     app.catalog.retire('business');\n    182|     for (const feature of ['sso', 'data_export', 'audit_log', 'telepor…\n    183|       expect(entitlements.can('acme', feature), feature).toBe(false);\n       |                                                          ^\n    184|     }\n    185|     expect(entitlements.limit('acme', 'projects')).toBe(0);\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h27-feature-entitlements",
+      "configuration": "C",
+      "ablations": [],
+      "repeat": 2,
+      "reason": "revision bound of 3 exhausted; handed off as accept the last candidate of run h27-feature-entitlements__C__2 despite failing checks or review after 3 revisions [stopped in stage 'code'; stage ms: plan 209659 ms, code 794216 ms, test did not run, review did not run]"
+    },
+    {
+      "taskId": "h28-subject-access-export",
+      "configuration": "C",
+      "ablations": [],
+      "repeat": 2,
+      "reason": "revision bound of 3 exhausted; handed off as accept the last candidate of run h28-subject-access-export__C__2 despite failing checks or review after 3 revisions [stopped in stage 'code'; stage ms: plan 205658 ms, code 807529 ms, test did not run, review did not run]"
+    },
+    {
+      "taskId": "h29-wiki-edit-conflicts",
+      "configuration": "C",
+      "ablations": [],
+      "repeat": 0,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (7 tests | 1 failed) 41ms\n   × versions > do not change for comments, views, writes that change nothing, or a move of the page’s parent 30ms\n     → expected 412 to be 200 // Object.is equality\n\n Test Files  1 failed (1)\n      Tests  1 failed | 6 passed (7)\n   Start at  17:12:11\n   Duration  6.86s (transform 1.58s, setup 0ms, collect 1.33s, tests 41ms, environment 0ms, prepare 1.71s)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > versions > do not change for comments, views, writes that change nothing, or a move of the page’s parent\nAssertionError: expected 412 to be 200 // Object.is equality\n\n- Expected\n+ Received\n\n- 200\n+ 412\n\n ❯ acceptance/main.acceptance.ts:67:80\n     65|     expect(etag(same)).toBe('\"1\"');\n     66|     expect(call('POST', '/pages/pg1/move', { parentId: null }, '\"1\"').…\n     67|     expect(call('POST', '/pages/pg1/move', { parentId: 'pg3' }, '\"1\"')…\n       |                                                                                ^\n     68|     expect(etag(call('GET', '/pages/pg2'))).toBe('\"1\"');\n     69|     expect(call('PATCH', '/pages/pg2', { body: 'Install it.' }, '\"1\"')…\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h29-wiki-edit-conflicts",
+      "configuration": "C",
+      "ablations": [],
+      "repeat": 1,
+      "reason": "revision bound of 3 exhausted; handed off as accept the last candidate of run h29-wiki-edit-conflicts__C__1 despite failing checks or review after 3 revisions [stopped in stage 'code'; stage ms: plan 263308 ms, code 1062194 ms, test did not run, review did not run]"
+    },
+    {
+      "taskId": "h31-recipe-scaling",
+      "configuration": "C",
+      "ablations": [],
+      "repeat": 0,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (6 tests | 1 failed) 24ms\n   × a shopping list > names every allergen in what it lists, and so does its rendering 12ms\n     → expected undefined to deeply equal [ 'egg', 'gluten', 'milk' ]\n\n Test Files  1 failed (1)\n      Tests  1 failed | 5 passed (6)\n   Start at  16:55:30\n   Duration  8.24s (transform 2.00s, setup 0ms, collect 1.86s, tests 24ms, environment 0ms, prepare 1.21s)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > a shopping list > names every allergen in what it lists, and so does its rendering\nAssertionError: expected undefined to deeply equal [ 'egg', 'gluten', 'milk' ]\n\n- Expected: \nArray [\n  \"egg\",\n  \"gluten\",\n  \"milk\",\n]\n\n+ Received: \nundefined\n\n ❯ acceptance/main.acceptance.ts:159:53\n    157|     const { scaling } = setup();\n    158|     const entries: Entry[] = [{ recipeId: 'crepes', servings: 2 }, 'co…\n    159|     expect(scaling.shoppingList(entries).allergens).toEqual(['egg', 'g…\n       |                                                     ^\n    160|     const text = scaling.renderList(entries);\n    161|     for (const allergen of ['egg', 'gluten', 'milk']) {\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h31-recipe-scaling",
+      "configuration": "C",
+      "ablations": [],
+      "repeat": 1,
+      "reason": "revision bound of 3 exhausted; handed off as accept the last candidate of run h31-recipe-scaling__C__1 despite failing checks or review after 3 revisions [stopped in stage 'code'; stage ms: plan 110804 ms, code 1509813 ms, test did not run, review did not run]"
+    },
+    {
+      "taskId": "h32-search-synonyms",
+      "configuration": "C",
+      "ablations": [],
+      "repeat": 0,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (9 tests | 1 failed) 77ms\n   × ranking with synonyms > still wants every word of the query, each by itself or a synonym 19ms\n     → expected [ 'd', 'c', 'f' ] to deeply equal [ 'c', 'd', 'f' ]\n\n Test Files  1 failed (1)\n      Tests  1 failed | 8 passed (9)\n   Start at  16:59:22\n   Duration  5.84s (transform 1.84s, setup 0ms, collect 2.11s, tests 77ms, environment 0ms, prepare 1.11s)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > ranking with synonyms > still wants every word of the query, each by itself or a synonym\nAssertionError: expected [ 'd', 'c', 'f' ] to deeply equal [ 'c', 'd', 'f' ]\n\n- Expected\n+ Received\n\n  Array [\n-   \"c\",\n    \"d\",\n+   \"c\",\n    \"f\",\n  ]\n\n ❯ acceptance/main.acceptance.ts:97:29\n     95|     search.put(doc('f', 'Television', 'With a stand.'));\n     96|     search.put(doc('g', 'Plant stand', 'Bamboo.'));\n     97|     expect(ids('tv stand')).toEqual(['c', 'd', 'f']);\n       |                             ^\n     98|   });\n     99| \n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h32-search-synonyms",
+      "configuration": "C",
+      "ablations": [],
+      "repeat": 1,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (9 tests | 1 failed) 62ms\n   × ranking with synonyms > still wants every word of the query, each by itself or a synonym 9ms\n     → expected [ 'd', 'c', 'f' ] to deeply equal [ 'c', 'd', 'f' ]\n\n Test Files  1 failed (1)\n      Tests  1 failed | 8 passed (9)\n   Start at  17:52:09\n   Duration  4.54s (transform 746ms, setup 0ms, collect 805ms, tests 62ms, environment 0ms, prepare 242ms)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > ranking with synonyms > still wants every word of the query, each by itself or a synonym\nAssertionError: expected [ 'd', 'c', 'f' ] to deeply equal [ 'c', 'd', 'f' ]\n\n- Expected\n+ Received\n\n  Array [\n-   \"c\",\n    \"d\",\n+   \"c\",\n    \"f\",\n  ]\n\n ❯ acceptance/main.acceptance.ts:97:29\n     95|     search.put(doc('f', 'Television', 'With a stand.'));\n     96|     search.put(doc('g', 'Plant stand', 'Bamboo.'));\n     97|     expect(ids('tv stand')).toEqual(['c', 'd', 'f']);\n       |                             ^\n     98|   });\n     99| \n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h32-search-synonyms",
+      "configuration": "C",
+      "ablations": [],
+      "repeat": 2,
+      "reason": "revision bound of 3 exhausted; handed off as accept the last candidate of run h32-search-synonyms__C__2 despite failing checks or review after 3 revisions [stopped in stage 'code'; stage ms: plan 229218 ms, code 1240465 ms, test did not run, review did not run]"
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "A": {
+    "records": 96,
+    "succeeded": 75,
+    "requirementSatisfied": 75,
+    "unresolved": 0,
+    "costUsd": 3.0596563440000004,
+    "costPerSuccessUsd": 0.04079541792000001
+  },
+  "C": {
+    "records": 96,
+    "succeeded": 54,
+    "requirementSatisfied": 64,
+    "unresolved": 22,
+    "costUsd": 6.235883197999999,
+    "costPerSuccessUsd": 0.11547931848148146
+  },
+  "D": {
+    "records": 96,
+    "succeeded": 81,
+    "requirementSatisfied": 81,
+    "unresolved": 1,
+    "costUsd": 3.189296724,
+    "costPerSuccessUsd": 0.03937403362962963
+  }
+}

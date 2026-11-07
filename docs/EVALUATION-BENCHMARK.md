@@ -1281,8 +1281,18 @@ strategy each run took, its escalations and the revisions it used, from its outc
 table is fitted from dev records only (`outcomes --in <dev results> --fit <table.json>`, read through
 `LIVE_LEARNED_ROUTER`); the command refuses any test or held-out record.
 
-**Fixed for the run:**
+**Fixed for the run (session 3, 2026-11-07):**
 
+- **D's build is frozen at commit `cb87ea2`** (`feat: complete production readiness hardening`).
+- **The per-route cap is `$0.51`**, computed by the written rule from the clean dev C pass on this
+  build: 17 runs, total `$0.836231434`, p95 `$0.339106980`, `1.5 × p95 = $0.508660470` rounded up to
+  the cent. The cap is one route; C and D use two independently capped routes.
+- **No provider-failure rule was added.** Every recorded run counts. If the provider is unavailable
+  for a material part of the pass, the whole pass is restarted from clean output directories; a
+  selective retry of failed runs is never used.
+- **Execution topology:** tasks are sharded across concurrent processes. Each held-out task/repeat
+  runs exactly once under the same configuration, models, cap, token ceiling and timeout. Sharding is
+  scheduling, not a change to the corpus, criteria or repeats.
 - **Same for A, C and D:** the coder route, the per-route cap, the token ceiling and request timeout, the
   shared prompt builders, the tasks and the 3 repeats. C and D share the reviewer route. The values are written
   here at freeze time, as they were for the final run.
@@ -1298,14 +1308,28 @@ table is fitted from dev records only (`outcomes --in <dev results> --fit <table
   freeze; none is assumed.
 - **No tuning after the freeze.** H's checksums and freeze marker are verified before each invocation.
 
-**Done (2026-10-20):** the CLI acts on the held-out corpus (`tasks`, `record`, `check`, `freeze`, `lint`,
-`discriminate` and `run` take `--corpus heldout`; `767c033`). Through those commands, at `3f02d24`,
-`discriminate --corpus heldout` found all 32 suites discriminating and `lint --corpus heldout` was clean
-(`968314c`, `benchmark/heldout/README.md`, "State"). **Still to do before the run:** the owner's two rules
-above (the per-route cap and any provider-failure rule), then freezing D's build, `record --corpus heldout`
-and `freeze --corpus heldout`.
+**Done (2026-11-07):** the corpus was recorded and frozen on the frozen D build `cb87ea2`; the freeze
+marker is `23cc9dfcda4b1a83f449e09004dfec2ecb74d2a0f21a164af85051c7928877ed` over checksum manifest
+`d9cf6cbe12d3090168b3e61586f37da6431ab5d1b07652bdc99a9f78a52deb6b`. A, C and D each ran all 32
+tasks three times under the cap and routes recorded above. The evidence is in
+`benchmark/results/s2-2026-11-07/` (README, per-configuration results, comparisons and the clean dev
+pass).
 
-**Results: not run.** No D run on H exists, and no number in this document about D on H is a measurement.
+**Results (2026-11-07):** A 75/96 succeeded (0.781), C 54/96 (0.5625, 22 unresolved), D 81/96 (0.844,
+1 unresolved); cost per success A `$0.04080`, C `$0.11548`, D `$0.03937`.
+
+- **Criterion 1 (standard non-inferiority, D − A ≥ −3.0 pp): MET.** Measured `−1.7 pp`, bootstrap
+  95% interval `[−11.7, +6.7]`; D's cost per success is below C's.
+- **Criterion 2 (hard superiority, D − A ≥ +10.0 pp and lower bound > 0): NOT MET.** The point
+  estimate is `+19.4 pp` (D 0.778 vs A 0.583) and the `+10 pp` condition is met, but the bootstrap
+  95% interval is `[−2.8, +44.4]`, so the lower-bound condition is not met.
+- **Descriptive only:** D vs C is `+16.7 pp` on standard (`[+5.0, +28.3]`, p=0.0215) and `+47.2 pp`
+  on hard (`[+27.8, +69.4]`, p=0.0039). These are not additional pre-registered criteria.
+- **C's failures** are mostly the fixed path exhausting its three-revision bound in the code stage
+  (one token-budget stop); they are recorded, not dropped. No result was selectively retried.
+- **Spend:** completed-run spend across S2, the clean dev pass and calibration was `$13.323283`;
+  the pass ledger measured `$0.240227492` over 27 CLI-invoked runs. Tier-4 probes were below
+  `$0.0005`. Interrupted in-flight work is not metered in that figure.
 
 ## Dev smokes of D on free models (2026-10-19 and 2026-10-20)
 

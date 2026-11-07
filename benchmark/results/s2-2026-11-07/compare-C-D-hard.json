@@ -1,0 +1,114 @@
+{
+  "left": "C",
+  "right": "D",
+  "tasks": [
+    {
+      "taskId": "h21-cross-currency-entries",
+      "left": 0.6666666666666666,
+      "right": 1,
+      "leftRuns": 3,
+      "rightRuns": 3
+    },
+    {
+      "taskId": "h22-undoable-project-delete",
+      "left": 0.3333333333333333,
+      "right": 0.6666666666666666,
+      "leftRuns": 3,
+      "rightRuns": 3
+    },
+    {
+      "taskId": "h23-custom-roles",
+      "left": 0,
+      "right": 0,
+      "leftRuns": 3,
+      "rightRuns": 3
+    },
+    {
+      "taskId": "h24-order-event-upcasting",
+      "left": 0.3333333333333333,
+      "right": 1,
+      "leftRuns": 3,
+      "rightRuns": 3
+    },
+    {
+      "taskId": "h25-tiered-usage-billing",
+      "left": 0.3333333333333333,
+      "right": 1,
+      "leftRuns": 3,
+      "rightRuns": 3
+    },
+    {
+      "taskId": "h26-scoped-api-tokens",
+      "left": 0.6666666666666666,
+      "right": 1,
+      "leftRuns": 3,
+      "rightRuns": 3
+    },
+    {
+      "taskId": "h27-feature-entitlements",
+      "left": 0,
+      "right": 1,
+      "leftRuns": 3,
+      "rightRuns": 3
+    },
+    {
+      "taskId": "h28-subject-access-export",
+      "left": 0.6666666666666666,
+      "right": 0.6666666666666666,
+      "leftRuns": 3,
+      "rightRuns": 3
+    },
+    {
+      "taskId": "h29-wiki-edit-conflicts",
+      "left": 0,
+      "right": 1,
+      "leftRuns": 3,
+      "rightRuns": 3
+    },
+    {
+      "taskId": "h30-tenant-read-cache",
+      "left": 0.6666666666666666,
+      "right": 1,
+      "leftRuns": 3,
+      "rightRuns": 3
+    },
+    {
+      "taskId": "h31-recipe-scaling",
+      "left": 0,
+      "right": 1,
+      "leftRuns": 3,
+      "rightRuns": 3
+    },
+    {
+      "taskId": "h32-search-synonyms",
+      "left": 0,
+      "right": 0,
+      "leftRuns": 3,
+      "rightRuns": 3
+    }
+  ],
+  "leftRate": 0.3055555555555555,
+  "rightRate": 0.7777777777777777,
+  "difference": 0.47222222222222215,
+  "ratio": 2.5454545454545454,
+  "bootstrap": {
+    "low": 0.2777777777777778,
+    "high": 0.6944444444444443,
+    "resamples": 10000,
+    "seed": "buildasaas-compare"
+  },
+  "signTest": {
+    "rightBetter": 9,
+    "leftBetter": 0,
+    "ties": 3,
+    "pValue": 0.00390625
+  },
+  "criterion": null,
+  "criterionLower": null,
+  "ceiling": null,
+  "verdicts": {
+    "difference": null,
+    "lowerBound": null,
+    "ceilingReached": false
+  }
+}

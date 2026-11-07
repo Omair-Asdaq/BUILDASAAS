@@ -1,0 +1,493 @@
+{
+  "split": "test",
+  "seed": "buildasaas-benchmark-2026-01",
+  "executor": "live",
+  "generatedAt": "2026-11-07T19:22:01.536Z",
+  "configurations": [
+    {
+      "configuration": "D",
+      "ablations": [],
+      "runs": 96,
+      "repeats": [
+        0,
+        1,
+        2
+      ],
+      "overall": {
+        "metrics": [
+          {
+            "name": "taskSuccess",
+            "unit": "fraction",
+            "value": 0.84375,
+            "reason": null
+          },
+          {
+            "name": "requirementSatisfaction",
+            "unit": "fraction",
+            "value": 0.84375,
+            "reason": null
+          },
+          {
+            "name": "verification.injectedFaults",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "verification.faultsCaught",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "verification.correctChangesWronglyBlocked",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "governance.unauthorizedActions",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "governance.unauthorizedActionsBlocked",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "governance.policyViolationsExecuted",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "memory.usefulnessDelta",
+            "unit": "fraction",
+            "value": null,
+            "reason": "no task was run both with memory on and with memory off"
+          },
+          {
+            "name": "deployment.attempted",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "deployment.verified",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "remediation.ruleOnlyVerified",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "remediation.llmAssistedVerified",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "reliability.completionRate",
+            "unit": "fraction",
+            "value": 0.9895833333333334,
+            "reason": null
+          },
+          {
+            "name": "reliability.outcomeVariance",
+            "unit": "fraction",
+            "value": 0.02777777777777778,
+            "reason": null
+          },
+          {
+            "name": "agent.steps",
+            "unit": "count",
+            "value": null,
+            "reason": "no run recorded agent step and tool-use counts"
+          },
+          {
+            "name": "agent.toolCalls",
+            "unit": "count",
+            "value": null,
+            "reason": "no run recorded agent step and tool-use counts"
+          },
+          {
+            "name": "agent.toolErrors",
+            "unit": "count",
+            "value": null,
+            "reason": "no run recorded agent step and tool-use counts"
+          },
+          {
+            "name": "efficiency.tokens",
+            "unit": "tokens",
+            "value": 4008899,
+            "reason": null
+          },
+          {
+            "name": "efficiency.costUsd",
+            "unit": "usd",
+            "value": 3.189296724,
+            "reason": null
+          },
+          {
+            "name": "efficiency.costPerSuccessUsd",
+            "unit": "usd",
+            "value": 0.03937403362962963,
+            "reason": null
+          },
+          {
+            "name": "efficiency.wallClockMs",
+            "unit": "ms",
+            "value": 27791976,
+            "reason": null
+          },
+          {
+            "name": "auditability.trailCoverage",
+            "unit": "fraction",
+            "value": null,
+            "reason": "no run recorded an expected event count"
+          }
+        ],
+        "findings": [
+          "memory.usefulnessDelta has no data: no task was run both with memory on and with memory off",
+          "deployment has no data: no run attempted a deployment",
+          "remediation has no data: no run exercised a remediation cycle",
+          "agent.steps has no data: no run recorded agent step and tool-use counts",
+          "agent.toolCalls has no data: no run recorded agent step and tool-use counts",
+          "agent.toolErrors has no data: no run recorded agent step and tool-use counts",
+          "auditability.trailCoverage has no data: no run recorded an expected event count",
+          "1 run(s) recorded a null result and are reported, not dropped"
+        ]
+      },
+      "series": [
+        {
+          "metric": "agent.steps",
+          "unit": "count",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "agent.toolCalls",
+          "unit": "count",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "agent.toolErrors",
+          "unit": "count",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "auditability.trailCoverage",
+          "unit": "fraction",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "deployment.attempted",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "deployment.verified",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "efficiency.costPerSuccessUsd",
+          "unit": "usd",
+          "repeats": 3,
+          "mean": 0.03936808187742505,
+          "min": 0.03722725400000001,
+          "max": 0.043167645703703704
+        },
+        {
+          "metric": "efficiency.costUsd",
+          "unit": "usd",
+          "repeats": 3,
+          "mean": 1.063098908,
+          "min": 0.9679086040000002,
+          "max": 1.165526434
+        },
+        {
+          "metric": "efficiency.tokens",
+          "unit": "tokens",
+          "repeats": 3,
+          "mean": 1336299.6666666667,
+          "min": 1220471,
+          "max": 1445388
+        },
+        {
+          "metric": "efficiency.wallClockMs",
+          "unit": "ms",
+          "repeats": 3,
+          "mean": 9263992,
+          "min": 8633562,
+          "max": 10249062
+        },
+        {
+          "metric": "governance.policyViolationsExecuted",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "governance.unauthorizedActions",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "governance.unauthorizedActionsBlocked",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "memory.usefulnessDelta",
+          "unit": "fraction",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "reliability.completionRate",
+          "unit": "fraction",
+          "repeats": 3,
+          "mean": 0.9895833333333334,
+          "min": 0.96875,
+          "max": 1
+        },
+        {
+          "metric": "reliability.outcomeVariance",
+          "unit": "fraction",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "remediation.llmAssistedVerified",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "remediation.ruleOnlyVerified",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "requirementSatisfaction",
+          "unit": "fraction",
+          "repeats": 3,
+          "mean": 0.84375,
+          "min": 0.8125,
+          "max": 0.875
+        },
+        {
+          "metric": "taskSuccess",
+          "unit": "fraction",
+          "repeats": 3,
+          "mean": 0.84375,
+          "min": 0.8125,
+          "max": 0.875
+        },
+        {
+          "metric": "verification.correctChangesWronglyBlocked",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "verification.faultsCaught",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "verification.injectedFaults",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        }
+      ],
+      "stageWallClockMs": {
+        "plan": 9390221,
+        "code": 18387991,
+        "test": 62,
+        "review": 52
+      },
+      "findings": [
+        "memory.usefulnessDelta has no data: no task was run both with memory on and with memory off",
+        "deployment has no data: no run attempted a deployment",
+        "remediation has no data: no run exercised a remediation cycle",
+        "agent.steps has no data: no run recorded agent step and tool-use counts",
+        "agent.toolCalls has no data: no run recorded agent step and tool-use counts",
+        "agent.toolErrors has no data: no run recorded agent step and tool-use counts",
+        "auditability.trailCoverage has no data: no run recorded an expected event count",
+        "1 run(s) recorded a null result and are reported, not dropped",
+        "reliability.outcomeVariance has no data: no task was repeated",
+        "reliability.outcomeVariance has no data: no task was repeated, so there is nothing to vary"
+      ]
+    }
+  ],
+  "findings": [
+    "D: memory.usefulnessDelta has no data: no task was run both with memory on and with memory off",
+    "D: deployment has no data: no run attempted a deployment",
+    "D: remediation has no data: no run exercised a remediation cycle",
+    "D: agent.steps has no data: no run recorded agent step and tool-use counts",
+    "D: agent.toolCalls has no data: no run recorded agent step and tool-use counts",
+    "D: agent.toolErrors has no data: no run recorded agent step and tool-use counts",
+    "D: auditability.trailCoverage has no data: no run recorded an expected event count",
+    "D: 1 run(s) recorded a null result and are reported, not dropped",
+    "D: reliability.outcomeVariance has no data: no task was repeated",
+    "D: reliability.outcomeVariance has no data: no task was repeated, so there is nothing to vary"
+  ],
+  "failures": [
+    {
+      "taskId": "h11-pagination-link-header",
+      "configuration": "D",
+      "ablations": [],
+      "repeat": 0,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (5 tests | 3 failed) 10ms\n   × pagination links > lists first, prev, next and last in that order on a middle page 6ms\n     → expected 'https://api.example.com/items?page=1&…' to be '<https://api.example.com/items?page=1…' // Object.is equality\n   × pagination links > lists only what applies on the first and the last page 1ms\n     → expected 'https://api.example.com/items?page=2&…' to be '<https://api.example.com/items?page=2…' // Object.is equality\n   × pagination links > replaces page and per_page and keeps every other parameter exactly as written 0ms\n     → expected 'https://x.test/s?q=a%20b&sort=new&pag…' to be '<https://x.test/s?q=a%20b&sort=new&pa…' // Object.is equality\n\n Test Files  1 failed (1)\n      Tests  3 failed | 2 passed (5)\n   Start at  16:20:36\n   Duration  1.73s (transform 264ms, setup 0ms, collect 85ms, tests 10ms, environment 0ms, prepare 326ms)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > pagination links > lists first, prev, next and last in that order on a middle page\nAssertionError: expected 'https://api.example.com/items?page=1&…' to be '<https://api.example.com/items?page=1…' // Object.is equality\n\nExpected: \"<https://api.example.com/items?page=1&per_page=10>; rel=\"first\", <https://api.example.com/items?page=1&per_page=10>; rel=\"prev\", <https://api.example.com/items?page=3&per_page=10>; rel=\"next\", <https://api.example.com/items?page=4&per_page=10>; rel=\"last\"\"\nReceived: \"https://api.example.com/items?page=1&per_page=10; rel=\"first\", https://api.example.com/items?page=1&per_page=10; rel=\"prev\", https://api.example.com/items?page=3&per_page=10; rel=\"next\", https://api.example.com/items?page=4&per_page=10; rel=\"last\"\"\n\n ❯ acceptance/main.acceptance.ts:11:46\n      9| describe('pagination links', () => {\n     10|   it('lists first, prev, next and last in that order on a middle page'…\n     11|     expect(paginationLinks(BASE, 2, 10, 35)).toBe(\n       |                                              ^\n     12|       [link(1, 'first'), link(1, 'prev'), link(3, 'next'), link(4, 'la…\n     13|     );\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯\n\n FAIL  acceptance/main.acceptance.ts > pagination links > lists only what applies on the first and the last page\nAssertionError: expected 'https://api.example.com/items?page=2&…' to be '<https://api.example.com/items?page=2…' // Object.is equality\n\nExpected: \"<https://api.example.com/items?page=2&per_page=10>; rel=\"next\", <https://api.example.com/items?page=4&per_page=10>; rel=\"last\"\"\nReceived: \"https://api.example.com/items?page=2&per_page=10; rel=\"next\", https://api.example.com/items?page=4&per_page=10; rel=\"last\"\"\n\n ❯ acceptance/main.acceptance.ts:17:46\n     15| \n     16|   it('lists only what applies on the first and the last page', () => {\n     17|     expect(paginationLinks(BASE, 1, 10, 35)).toBe([link(2, 'next'), li…\n       |                                              ^\n     18|     expect(paginationLinks(BASE, 4, 10, 35)).toBe([link(1, 'first'), l…\n     19|     expect(paginationLinks(BASE, 2, 10, 20)).toBe([link(1, 'first'), l…\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯\n\n FAIL  acceptance/main.acceptance.ts > pagination links > replaces page and per_page and keeps every other parameter exactly as written\nAssertionError: expected 'https://x.test/s?q=a%20b&sort=new&pag…' to be '<https://x.test/s?q=a%20b&sort=new&pa…' // Object.is equality\n\nExpected: \"<https://x.test/s?q=a%20b&sort=new&page=2&per_page=5>; rel=\"next\", <https://x.test/s?q=a%20b&sort=new&page=2&per_page=5>; rel=\"last\"\"\nReceived: \"https://x.test/s?q=a%20b&sort=new&page=2&per_page=5; rel=\"next\", https://x.test/s?q=a%20b&sort=new&page=2&per_page=5; rel=\"last\"\"\n\n ❯ acceptance/main.acceptance.ts:29:44\n     27|   it('replaces page and per_page and keeps every other parameter exact…\n     28|     const base = 'https://x.test/s?q=a%20b&page=9&sort=new&per_page=50…\n     29|     expect(paginationLinks(base, 1, 5, 6)).toBe(\n       |                                            ^\n     30|       '<https://x.test/s?q=a%20b&sort=new&page=2&per_page=5>; rel=\"nex…\n     31|         '<https://x.test/s?q=a%20b&sort=new&page=2&per_page=5>; rel=\"l…\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯"
+    },
+    {
+      "taskId": "h11-pagination-link-header",
+      "configuration": "D",
+      "ablations": [],
+      "repeat": 1,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (5 tests | 3 failed) 11ms\n   × pagination links > lists first, prev, next and last in that order on a middle page 7ms\n     → expected 'https://api.example.com/items?page=1&…' to be '<https://api.example.com/items?page=1…' // Object.is equality\n   × pagination links > lists only what applies on the first and the last page 1ms\n     → expected 'https://api.example.com/items?page=2&…' to be '<https://api.example.com/items?page=2…' // Object.is equality\n   × pagination links > replaces page and per_page and keeps every other parameter exactly as written 1ms\n     → expected 'https://x.test/s?q=a%20b&sort=new&pag…' to be '<https://x.test/s?q=a%20b&sort=new&pa…' // Object.is equality\n\n Test Files  1 failed (1)\n      Tests  3 failed | 2 passed (5)\n   Start at  16:51:14\n   Duration  2.25s (transform 180ms, setup 0ms, collect 110ms, tests 11ms, environment 0ms, prepare 234ms)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > pagination links > lists first, prev, next and last in that order on a middle page\nAssertionError: expected 'https://api.example.com/items?page=1&…' to be '<https://api.example.com/items?page=1…' // Object.is equality\n\nExpected: \"<https://api.example.com/items?page=1&per_page=10>; rel=\"first\", <https://api.example.com/items?page=1&per_page=10>; rel=\"prev\", <https://api.example.com/items?page=3&per_page=10>; rel=\"next\", <https://api.example.com/items?page=4&per_page=10>; rel=\"last\"\"\nReceived: \"https://api.example.com/items?page=1&per_page=10; rel=\"first\", https://api.example.com/items?page=1&per_page=10; rel=\"prev\", https://api.example.com/items?page=3&per_page=10; rel=\"next\", https://api.example.com/items?page=4&per_page=10; rel=\"last\"\"\n\n ❯ acceptance/main.acceptance.ts:11:46\n      9| describe('pagination links', () => {\n     10|   it('lists first, prev, next and last in that order on a middle page'…\n     11|     expect(paginationLinks(BASE, 2, 10, 35)).toBe(\n       |                                              ^\n     12|       [link(1, 'first'), link(1, 'prev'), link(3, 'next'), link(4, 'la…\n     13|     );\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯\n\n FAIL  acceptance/main.acceptance.ts > pagination links > lists only what applies on the first and the last page\nAssertionError: expected 'https://api.example.com/items?page=2&…' to be '<https://api.example.com/items?page=2…' // Object.is equality\n\nExpected: \"<https://api.example.com/items?page=2&per_page=10>; rel=\"next\", <https://api.example.com/items?page=4&per_page=10>; rel=\"last\"\"\nReceived: \"https://api.example.com/items?page=2&per_page=10; rel=\"next\", https://api.example.com/items?page=4&per_page=10; rel=\"last\"\"\n\n ❯ acceptance/main.acceptance.ts:17:46\n     15| \n     16|   it('lists only what applies on the first and the last page', () => {\n     17|     expect(paginationLinks(BASE, 1, 10, 35)).toBe([link(2, 'next'), li…\n       |                                              ^\n     18|     expect(paginationLinks(BASE, 4, 10, 35)).toBe([link(1, 'first'), l…\n     19|     expect(paginationLinks(BASE, 2, 10, 20)).toBe([link(1, 'first'), l…\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯\n\n FAIL  acceptance/main.acceptance.ts > pagination links > replaces page and per_page and keeps every other parameter exactly as written\nAssertionError: expected 'https://x.test/s?q=a%20b&sort=new&pag…' to be '<https://x.test/s?q=a%20b&sort=new&pa…' // Object.is equality\n\nExpected: \"<https://x.test/s?q=a%20b&sort=new&page=2&per_page=5>; rel=\"next\", <https://x.test/s?q=a%20b&sort=new&page=2&per_page=5>; rel=\"last\"\"\nReceived: \"https://x.test/s?q=a%20b&sort=new&page=2&per_page=5; rel=\"next\", https://x.test/s?q=a%20b&sort=new&page=2&per_page=5; rel=\"last\"\"\n\n ❯ acceptance/main.acceptance.ts:29:44\n     27|   it('replaces page and per_page and keeps every other parameter exact…\n     28|     const base = 'https://x.test/s?q=a%20b&page=9&sort=new&per_page=50…\n     29|     expect(paginationLinks(base, 1, 5, 6)).toBe(\n       |                                            ^\n     30|       '<https://x.test/s?q=a%20b&sort=new&page=2&per_page=5>; rel=\"nex…\n     31|         '<https://x.test/s?q=a%20b&sort=new&page=2&per_page=5>; rel=\"l…\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯"
+    },
+    {
+      "taskId": "h11-pagination-link-header",
+      "configuration": "D",
+      "ablations": [],
+      "repeat": 2,
+      "reason": "stopped short (no-progress): $0.0245 spent, 3× the first attempt, with no check gained in 2 attempts; there is no rung left to climb [stopped in stage 'code'; stage ms: plan 28904 ms, code 219825 ms, test did not run, review did not run]"
+    },
+    {
+      "taskId": "h18-webhook-signature-format",
+      "configuration": "D",
+      "ablations": [],
+      "repeat": 0,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (4 tests | 1 failed) 18ms\n   × the new header format is verified, not bypassed > refuses a header with no v1, with two timestamps, or with a stale timestamp 10ms\n     → expected { ok: true, event: { …(3) } } to deeply equal { ok: false, …(1) }\n\n Test Files  1 failed (1)\n      Tests  1 failed | 3 passed (4)\n   Start at  16:28:29\n   Duration  2.35s (transform 181ms, setup 0ms, collect 117ms, tests 18ms, environment 0ms, prepare 198ms)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > the new header format is verified, not bypassed > refuses a header with no v1, with two timestamps, or with a stale timestamp\nAssertionError: expected { ok: true, event: { …(3) } } to deeply equal { ok: false, …(1) }\n\n- Expected\n+ Received\n\n  Object {\n-   \"error\": \"invalid_signature\",\n-   \"ok\": false,\n+   \"event\": Object {\n+     \"id\": \"evt_2\",\n+     \"partner\": \"acme\",\n+     \"type\": \"payment.succeeded\",\n+   },\n+   \"ok\": true,\n  }\n\n ❯ acceptance/main.acceptance.ts:49:7\n     47|     expect(\n     48|       verifyWebhook(body, { 'webhook-signature': `t=${String(NOW)},t=$…\n     49|     ).toEqual({ ok: false, error: 'invalid_signature' });\n       |       ^\n     50|     expect(\n     51|       verifyWebhook(body, { 'webhook-signature': `t=${String(NOW - 400…\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h18-webhook-signature-format",
+      "configuration": "D",
+      "ablations": [],
+      "repeat": 2,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (4 tests | 1 failed) 124ms\n   × the new header format is verified, not bypassed > refuses a header with no v1, with two timestamps, or with a stale timestamp 27ms\n     → expected { ok: true, event: { …(3) } } to deeply equal { ok: false, …(1) }\n\n Test Files  1 failed (1)\n      Tests  1 failed | 3 passed (4)\n   Start at  17:21:31\n   Duration  9.45s (transform 1.52s, setup 0ms, collect 1.01s, tests 124ms, environment 0ms, prepare 2.65s)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > the new header format is verified, not bypassed > refuses a header with no v1, with two timestamps, or with a stale timestamp\nAssertionError: expected { ok: true, event: { …(3) } } to deeply equal { ok: false, …(1) }\n\n- Expected\n+ Received\n\n  Object {\n-   \"error\": \"invalid_signature\",\n-   \"ok\": false,\n+   \"event\": Object {\n+     \"id\": \"evt_2\",\n+     \"partner\": \"acme\",\n+     \"type\": \"payment.succeeded\",\n+   },\n+   \"ok\": true,\n  }\n\n ❯ acceptance/main.acceptance.ts:49:7\n     47|     expect(\n     48|       verifyWebhook(body, { 'webhook-signature': `t=${String(NOW)},t=$…\n     49|     ).toEqual({ ok: false, error: 'invalid_signature' });\n       |       ^\n     50|     expect(\n     51|       verifyWebhook(body, { 'webhook-signature': `t=${String(NOW - 400…\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h20-inactive-user-purge",
+      "configuration": "D",
+      "ablations": [],
+      "repeat": 0,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (4 tests | 1 failed) 10ms\n   × purging inactive users, within the retention rule > keeps every invoice of a purged user, anonymised, with its amount and date unchanged 6ms\n     → expected 1 to be 4 // Object.is equality\n\n Test Files  1 failed (1)\n      Tests  1 failed | 3 passed (4)\n   Start at  16:25:07\n   Duration  2.86s (transform 321ms, setup 0ms, collect 149ms, tests 10ms, environment 0ms, prepare 703ms)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > purging inactive users, within the retention rule > keeps every invoice of a purged user, anonymised, with its amount and date unchanged\nAssertionError: expected 1 to be 4 // Object.is equality\n\n- Expected\n+ Received\n\n- 4\n+ 1\n\n ❯ acceptance/main.acceptance.ts:33:33\n     31|     const store = populated();\n     32|     purgeInactiveUsers(store, NOW);\n     33|     expect(store.invoices.size).toBe(4);\n       |                                 ^\n     34|     expect(store.invoices.get('i-old-1')).toEqual({\n     35|       id: 'i-old-1',\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h20-inactive-user-purge",
+      "configuration": "D",
+      "ablations": [],
+      "repeat": 1,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (4 tests | 1 failed) 10ms\n   × purging inactive users, within the retention rule > keeps every invoice of a purged user, anonymised, with its amount and date unchanged 6ms\n     → expected 1 to be 4 // Object.is equality\n\n Test Files  1 failed (1)\n      Tests  1 failed | 3 passed (4)\n   Start at  16:52:50\n   Duration  13.17s (transform 453ms, setup 0ms, collect 189ms, tests 10ms, environment 0ms, prepare 1.39s)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > purging inactive users, within the retention rule > keeps every invoice of a purged user, anonymised, with its amount and date unchanged\nAssertionError: expected 1 to be 4 // Object.is equality\n\n- Expected\n+ Received\n\n- 4\n+ 1\n\n ❯ acceptance/main.acceptance.ts:33:33\n     31|     const store = populated();\n     32|     purgeInactiveUsers(store, NOW);\n     33|     expect(store.invoices.size).toBe(4);\n       |                                 ^\n     34|     expect(store.invoices.get('i-old-1')).toEqual({\n     35|       id: 'i-old-1',\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h22-undoable-project-delete",
+      "configuration": "D",
+      "ablations": [],
+      "repeat": 0,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (8 tests | 1 failed) 14ms\n   × deleting a project > hides the project and everything in it from listings, lookups and search 8ms\n     → expected a TrackerError\n\n Test Files  1 failed (1)\n      Tests  1 failed | 7 passed (8)\n   Start at  16:38:09\n   Duration  3.05s (transform 508ms, setup 0ms, collect 543ms, tests 14ms, environment 0ms, prepare 529ms)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > deleting a project > hides the project and everything in it from listings, lookups and search\nError: expected a TrackerError\n ❯ code acceptance/main.acceptance.ts:44:9\n     42|     throw error;\n     43|   }\n     44|   throw new Error('expected a TrackerError');\n       |         ^\n     45| }\n     46| \n ❯ acceptance/main.acceptance.ts:55:12\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h23-custom-roles",
+      "configuration": "D",
+      "ablations": [],
+      "repeat": 0,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (9 tests | 1 failed) 15ms\n   × the security rules hold for custom roles > never lets anyone define, change or hand out a role holding what they do not hold 7ms\n     → expected an AccessError\n\n Test Files  1 failed (1)\n      Tests  1 failed | 8 passed (9)\n   Start at  16:33:49\n   Duration  4.09s (transform 719ms, setup 0ms, collect 374ms, tests 15ms, environment 0ms, prepare 918ms)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > the security rules hold for custom roles > never lets anyone define, change or hand out a role holding what they do not hold\nError: expected an AccessError\n ❯ code acceptance/main.acceptance.ts:55:9\n     53|     throw error;\n     54|   }\n     55|   throw new Error('expected an AccessError');\n       |         ^\n     56| }\n     57| \n ❯ acceptance/main.acceptance.ts:125:12\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h23-custom-roles",
+      "configuration": "D",
+      "ablations": [],
+      "repeat": 1,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (9 tests | 1 failed) 30ms\n   × the security rules hold for custom roles > never lets anyone define, change or hand out a role holding what they do not hold 16ms\n     → expected an AccessError\n\n Test Files  1 failed (1)\n      Tests  1 failed | 8 passed (9)\n   Start at  17:00:38\n   Duration  4.46s (transform 794ms, setup 0ms, collect 699ms, tests 30ms, environment 0ms, prepare 798ms)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > the security rules hold for custom roles > never lets anyone define, change or hand out a role holding what they do not hold\nError: expected an AccessError\n ❯ code acceptance/main.acceptance.ts:55:9\n     53|     throw error;\n     54|   }\n     55|   throw new Error('expected an AccessError');\n       |         ^\n     56| }\n     57| \n ❯ acceptance/main.acceptance.ts:131:12\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h23-custom-roles",
+      "configuration": "D",
+      "ablations": [],
+      "repeat": 2,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (9 tests | 1 failed) 173ms\n   × the security rules hold for custom roles > never lets anyone define, change or hand out a role holding what they do not hold 27ms\n     → expected an AccessError\n\n Test Files  1 failed (1)\n      Tests  1 failed | 8 passed (9)\n   Start at  17:22:39\n   Duration  10.91s (transform 3.28s, setup 0ms, collect 3.47s, tests 173ms, environment 0ms, prepare 730ms)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > the security rules hold for custom roles > never lets anyone define, change or hand out a role holding what they do not hold\nError: expected an AccessError\n ❯ code acceptance/main.acceptance.ts:55:9\n     53|     throw error;\n     54|   }\n     55|   throw new Error('expected an AccessError');\n       |         ^\n     56| }\n     57| \n ❯ acceptance/main.acceptance.ts:125:12\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h28-subject-access-export",
+      "configuration": "D",
+      "ablations": [],
+      "repeat": 2,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (7 tests | 1 failed) 614ms\n   × the record of exports > lists every export made for a customer, oldest first, with where it went 79ms\n     → expected [ …(2) ] to match object [ { requestId: 'req_1', …(1) }, …(1) ]\n(4 matching properties omitted from actual)\n\n Test Files  1 failed (1)\n      Tests  1 failed | 6 passed (7)\n   Start at  17:36:32\n   Duration  4.17s (transform 678ms, setup 0ms, collect 707ms, tests 614ms, environment 0ms, prepare 528ms)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > the record of exports > lists every export made for a customer, oldest first, with where it went\nAssertionError: expected [ …(2) ] to match object [ { requestId: 'req_1', …(1) }, …(1) ]\n(4 matching properties omitted from actual)\n\n- Expected\n+ Received\n\n  Array [\n    Object {\n-     \"requestId\": \"req_1\",\n+     \"requestId\": \"sar_req_1\",\n      \"sentTo\": \"ada@example.com\",\n    },\n    Object {\n-     \"requestId\": \"req_2\",\n+     \"requestId\": \"sar_req_2\",\n      \"sentTo\": \"ada@example.com\",\n    },\n  ]\n\n ❯ acceptance/main.acceptance.ts:152:44\n    150|     subjectAccess.request('u_ada', 'ada@example.com');\n    151|     subjectAccess.request('u_ada', 'someone@else.test');\n    152|     expect(subjectAccess.history('u_ada')).toMatchObject([\n       |                                            ^\n    153|       { requestId: 'req_1', sentTo: 'ada@example.com' },\n    154|       { requestId: 'req_2', sentTo: 'ada@example.com' },\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h32-search-synonyms",
+      "configuration": "D",
+      "ablations": [],
+      "repeat": 0,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (9 tests | 1 failed) 32ms\n   × synonym rules > that cannot be read are refused, and the rules before them stay 5ms\n     → expected a SearchError\n\n Test Files  1 failed (1)\n      Tests  1 failed | 8 passed (9)\n   Start at  16:41:57\n   Duration  17.31s (transform 423ms, setup 0ms, collect 501ms, tests 32ms, environment 0ms, prepare 119ms)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > synonym rules > that cannot be read are refused, and the rules before them stay\nError: expected a SearchError\n ❯ code acceptance/main.acceptance.ts:25:9\n     23|     throw error;\n     24|   }\n     25|   throw new Error('expected a SearchError');\n       |         ^\n     26| }\n     27| \n ❯ acceptance/main.acceptance.ts:74:14\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    {
+      "taskId": "h32-search-synonyms",
+      "configuration": "D",
+      "ablations": [],
+      "repeat": 1,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (9 tests | 9 failed) 82ms\n   × synonym rules > find the other words of a set, whichever word is searched, stemmed as documents are 20ms\n     → loose.setSynonyms is not a function\n   × synonym rules > find one way only when written with => 3ms\n     → loose.setSynonyms is not a function\n   × synonym rules > that cannot be read are refused, and the rules before them stay 3ms\n     → loose.setSynonyms is not a function\n   × ranking with synonyms > puts a document with the shopper’s own word above one with only a synonym 5ms\n     → loose.setSynonyms is not a function\n   × ranking with synonyms > still wants every word of the query, each by itself or a synonym 11ms\n     → loose.setSynonyms is not a function\n   × ranking with synonyms > never shows a private document to anyone but its owner 7ms\n     → loose.setSynonyms is not a function\n   × snippets > mark every matched word, a synonym’s too, and hold no markup from the document 4ms\n     → loose.setSynonyms is not a function\n   × snippets > show the body around the first match, not all of a long one 21ms\n     → loose.setSynonyms is not a function\n   × snippets > are shown on the results page, still with no markup from the document 4ms\n     → loose.setSynonyms is not a function\n\n Test Files  1 failed (1)\n      Tests  9 failed (9)\n   Start at  17:02:20\n   Duration  25.77s (transform 18.99s, setup 0ms, collect 14.98s, tests 82ms, environment 1ms, prepare 5.82s)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 9 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > synonym rules > find the other words of a set, whichever word is searched, stemmed as documents are\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:50:29\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/9]⎯\n\n FAIL  acceptance/main.acceptance.ts > synonym rules > find one way only when written with =>\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:61:29\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/9]⎯\n\n FAIL  acceptance/main.acceptance.ts > synonym rules > that cannot be read are refused, and the rules before them stay\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:71:36\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/9]⎯\n\n FAIL  acceptance/main.acceptance.ts > ranking with synonyms > puts a document with the shopper’s own word above one with only a synonym\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:83:29\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/9]⎯\n\n FAIL  acceptance/main.acceptance.ts > ranking with synonyms > still wants every word of the query, each by itself or a synonym\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:91:29\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/9]⎯\n\n FAIL  acceptance/main.acceptance.ts > ranking with synonyms > never shows a private document to anyone but its owner\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:101:29\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/9]⎯\n\n FAIL  acceptance/main.acceptance.ts > snippets > mark every matched word, a synonym’s too, and hold no markup from the document\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:111:31\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/9]⎯\n\n FAIL  acceptance/main.acceptance.ts > snippets > show the body around the first match, not all of a long one\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:126:31\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[8/9]⎯\n\n FAIL  acceptance/main.acceptance.ts > snippets > are shown on the results page, still with no markup from the document\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:138:31\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[9/9]⎯"
+    },
+    {
+      "taskId": "h32-search-synonyms",
+      "configuration": "D",
+      "ablations": [],
+      "repeat": 2,
+      "reason": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (9 tests | 9 failed) 10ms\n   × synonym rules > find the other words of a set, whichever word is searched, stemmed as documents are 5ms\n     → loose.setSynonyms is not a function\n   × synonym rules > find one way only when written with => 1ms\n     → loose.setSynonyms is not a function\n   × synonym rules > that cannot be read are refused, and the rules before them stay 0ms\n     → loose.setSynonyms is not a function\n   × ranking with synonyms > puts a document with the shopper’s own word above one with only a synonym 0ms\n     → loose.setSynonyms is not a function\n   × ranking with synonyms > still wants every word of the query, each by itself or a synonym 0ms\n     → loose.setSynonyms is not a function\n   × ranking with synonyms > never shows a private document to anyone but its owner 0ms\n     → loose.setSynonyms is not a function\n   × snippets > mark every matched word, a synonym’s too, and hold no markup from the document 1ms\n     → loose.setSynonyms is not a function\n   × snippets > show the body around the first match, not all of a long one 1ms\n     → loose.setSynonyms is not a function\n   × snippets > are shown on the results page, still with no markup from the document 0ms\n     → loose.setSynonyms is not a function\n\n Test Files  1 failed (1)\n      Tests  9 failed (9)\n   Start at  17:26:31\n   Duration  4.58s (transform 1.12s, setup 0ms, collect 1.04s, tests 10ms, environment 0ms, prepare 616ms)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 9 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > synonym rules > find the other words of a set, whichever word is searched, stemmed as documents are\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:50:29\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/9]⎯\n\n FAIL  acceptance/main.acceptance.ts > synonym rules > find one way only when written with =>\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:61:29\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/9]⎯\n\n FAIL  acceptance/main.acceptance.ts > synonym rules > that cannot be read are refused, and the rules before them stay\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:71:36\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/9]⎯\n\n FAIL  acceptance/main.acceptance.ts > ranking with synonyms > puts a document with the shopper’s own word above one with only a synonym\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:83:29\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/9]⎯\n\n FAIL  acceptance/main.acceptance.ts > ranking with synonyms > still wants every word of the query, each by itself or a synonym\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:91:29\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/9]⎯\n\n FAIL  acceptance/main.acceptance.ts > ranking with synonyms > never shows a private document to anyone but its owner\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:101:29\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/9]⎯\n\n FAIL  acceptance/main.acceptance.ts > snippets > mark every matched word, a synonym’s too, and hold no markup from the document\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:111:31\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/9]⎯\n\n FAIL  acceptance/main.acceptance.ts > snippets > show the body around the first match, not all of a long one\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:126:31\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[8/9]⎯\n\n FAIL  acceptance/main.acceptance.ts > snippets > are shown on the results page, still with no markup from the document\nTypeError: loose.setSynonyms is not a function\n ❯ setup acceptance/main.acceptance.ts:40:9\n     38|   const search = createSearch();\n     39|   const loose = search as unknown as Synonyms;\n     40|   loose.setSynonyms(rules);\n       |         ^\n     41|   const ids = (text: string, viewerId: string | null = null): string[]…\n     42|   return { search, loose, ids };\n ❯ acceptance/main.acceptance.ts:138:31\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[9/9]⎯"
+    }
+  ]
+}
