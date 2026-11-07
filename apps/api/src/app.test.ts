@@ -105,6 +105,8 @@ describe('runs', () => {
   it('answers 404 for an unknown run, never a synthesized pending', async () => {
     expect((await app.request('/api/runs/nope', { headers: auth })).status).toBe(404);
     expect((await app.request('/api/runs/nope/events', { headers: auth })).status).toBe(404);
+    // An empty approvals list would be an affirmative claim about a run that does not exist.
+    expect((await app.request('/api/runs/nope/approvals', { headers: auth })).status).toBe(404);
   });
 
   it('refuses malformed bodies and filters', async () => {

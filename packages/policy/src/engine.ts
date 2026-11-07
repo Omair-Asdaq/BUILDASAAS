@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 import type { PolicyDecision, PolicyResult } from '@buildasaas/shared-types';
 
@@ -63,6 +63,12 @@ export class PolicyEngine {
   private readonly budget: BudgetPolicy | undefined;
   private readonly sink: DecisionSink | undefined;
   private readonly now: () => string;
+  /**
+   * What this engine decides by, hashed: every action set, the static kill switches, the breakers and
+   * the budget. Live kill switches are not in it; a decision they force names the switch in its reason.
+   * Two engines with one hash decide every request alike, so a recorded decision says which rules made it.
+   */
+  readonly policyHash: string;
 
   constructor(options: PolicyEngineOptions = {}) {
     this.allowed = new Set(options.allowedActions ?? DEFAULTS.allowedActions);
@@ -80,6 +86,17 @@ export class PolicyEngine {
     this.sink = options.sink;
     this.liveKillSwitches = options.liveKillSwitches;
     this.now = options.now ?? ((): string => new Date().toISOString());
+    this.policyHash = hashPolicy({
+      allowed: [...this.allowed],
+      irreversible: [...this.irreversible],
+      sensitive: [...this.sensitive],
+      readOnly: [...this.readOnly],
+      spend: [...this.spend],
+      deploy: [...this.deploy],
+      killSwitches: this.killSwitches,
+      breakers: this.breakers ?? null,
+      budget: this.budget ?? null,
+    });
   }
 
   authorize(request: AuthorizeRequest): PolicyDecision {
@@ -95,6 +112,7 @@ export class PolicyEngine {
       reason,
       context: request.context === undefined ? null : { ...request.context },
       at,
+      policyHash: this.policyHash,
     });
     return decision;
   }
@@ -240,4 +258,23 @@ export class PolicyEngine {
     }
     return undefined;
   }
+}
+
+/** The order a set was configured in decides nothing, so sets are sorted; object keys are sorted too. */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) {
+    const items = value.map((entry) => canonical(entry));
+    return `[${(value.every((entry) => typeof entry === 'string') ? items.sort() : items).join(',')}]`;
+  }
+  if (value !== null && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, entry]) => entry !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${canonical(entry)}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+function hashPolicy(policy: Record<string, unknown>): string {
+  return `policy@1:${createHash('sha256').update(canonical(policy), 'utf8').digest('hex').slice(0, 16)}`;
 }

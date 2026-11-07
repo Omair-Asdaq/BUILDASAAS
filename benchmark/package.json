@@ -9,6 +9,30 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./harness": {
+      "types": "./dist/harness.d.ts",
+      "default": "./dist/harness.js"
+    },
+    "./harness-library": {
+      "types": "./dist/harness-library.d.ts",
+      "default": "./dist/harness-library.js"
+    },
+    "./harness-learning": {
+      "types": "./dist/harness-learning.d.ts",
+      "default": "./dist/harness-learning.js"
+    },
+    "./reporter": {
+      "types": "./dist/reporter.d.ts",
+      "default": "./dist/reporter.js"
+    },
+    "./metrics": {
+      "types": "./dist/metrics.d.ts",
+      "default": "./dist/metrics.js"
+    },
+    "./types": {
+      "types": "./dist/types.d.ts",
+      "default": "./dist/types.js"
     }
   },
   "files": ["dist"],

@@ -1,4 +1,4 @@
-import type { DeploymentService } from '@buildasaas/deployment';
+import type { DeploymentApprovalHandoff, DeploymentService } from '@buildasaas/deployment';
 import type {
   DeploymentRecordData,
   MemoryGovernor,
@@ -121,7 +121,9 @@ describe('the alert consumer wiring', () => {
       },
     });
 
-    expect(report.results[0]?.outcome).toBe('blocked');
+    // No failed deployment means the port has nothing to roll back: a refusal, not an approval gate.
+    expect(report.results[0]?.outcome).toBe('recommended');
+    expect(report.results[0]?.detail).toMatch(/no failed or unresolved deployment/);
   });
 
   it('rolls back to the last known-good release for the same target, then verifies it', async () => {
@@ -168,7 +170,7 @@ describe('the alert consumer wiring', () => {
             {
               outcome: 'approved',
               actor: 'human:omair',
-              operations: [`rollback run:run-1 for alert deployment.outcome`],
+              operations: ['rollback web to staging'],
             },
           ]),
       } as unknown as Pick<PostgresApprovalStore, 'listByRun'>,
@@ -188,6 +190,125 @@ describe('the alert consumer wiring', () => {
     expect(report.results[0]?.outcome).toBe('remediated');
     expect(rolledBackTo).toBe('rel-1');
     expect(rolledBackFrom).toBe('dep-1');
+  });
+
+  it('raises the deployment operation the service reads, then rolls back once approved', async () => {
+    const log = new FakeLog();
+    await log.raise('deployment.outcome', 'deployment did not verify', 'run-1');
+
+    const broken = deploymentRecord();
+    const known = deploymentRecord({
+      deploymentId: 'dep-good',
+      state: 'succeeded',
+      release: {
+        releaseId: 'rel-1',
+        artifactId: 'art-1',
+        digest: 'a'.repeat(64),
+        source: 'img:1',
+        verification: { passed: true, reference: 'build-1' },
+      },
+    });
+    const seen: Parameters<DeploymentApprovalHandoff['raise']>[0][] = [];
+    let rolledBack = false;
+    const service = {
+      rollback: () => {
+        rolledBack = true;
+        return Promise.resolve({
+          record: deploymentRecord({
+            deploymentId: 'dep-rollback',
+            state: 'rolled_back',
+            mechanism: 'redeploy-artifact',
+            reason: 'verified',
+            rollbackOf: 'dep-1',
+          }),
+          requestedOperation: 'rollback' as const,
+        });
+      },
+    } as unknown as Pick<DeploymentService, 'rollback'>;
+
+    const report = await runAlertRemediation({
+      ...base(log),
+      approvals: { listByRun: () => Promise.resolve([]) },
+      rollback: {
+        service,
+        approvals: {
+          raise: (input) => {
+            seen.push(input);
+            return Promise.resolve({
+              record: { id: 'approval-1', outcome: 'approved', actor: 'human:ops', rationale: null },
+            });
+          },
+        },
+        store: {
+          listByRun: () => Promise.resolve([broken]),
+          listByTarget: () => Promise.resolve([broken, known]),
+          get: (id: string) =>
+            Promise.resolve(
+              deploymentRecord({
+                deploymentId: id,
+                state: 'rolled_back',
+                mechanism: 'redeploy-artifact',
+              }),
+            ),
+        },
+      },
+    });
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.runId).toBe('run-1');
+    expect(seen[0]?.operations).toEqual(['rollback web to staging']);
+    expect(seen[0]?.evidence).toEqual(['deployment did not verify']);
+    expect(rolledBack).toBe(true);
+    expect(report.results[0]?.outcome).toBe('remediated');
+  });
+
+  it('does not call the deployment service when the operator denies the approval', async () => {
+    const log = new FakeLog();
+    await log.raise('deployment.outcome', 'deployment did not verify', 'run-1');
+
+    const broken = deploymentRecord();
+    const known = deploymentRecord({
+      deploymentId: 'dep-good',
+      state: 'succeeded',
+      release: {
+        releaseId: 'rel-1',
+        artifactId: 'art-1',
+        digest: 'a'.repeat(64),
+        source: 'img:1',
+        verification: { passed: true, reference: 'build-1' },
+      },
+    });
+    let rolledBack = false;
+    const service = {
+      rollback: () => {
+        rolledBack = true;
+        return Promise.resolve({ record: broken, requestedOperation: 'rollback' as const });
+      },
+    } as unknown as Pick<DeploymentService, 'rollback'>;
+
+    const report = await runAlertRemediation({
+      ...base(log),
+      approvals: { listByRun: () => Promise.resolve([]) },
+      rollback: {
+        service,
+        approvals: {
+          raise: () =>
+            Promise.resolve({
+              record: { id: 'approval-1', outcome: 'denied', actor: 'human:ops', rationale: 'no' },
+            }),
+        },
+        store: {
+          listByRun: () => Promise.resolve([broken]),
+          listByTarget: () => Promise.resolve([broken, known]),
+          get: () => Promise.resolve(null),
+        },
+      },
+    });
+
+    // A refusal is a recommendation, not a failure: nothing happened to the environment.
+    expect(rolledBack).toBe(false);
+    expect(report.results[0]?.outcome).toBe('recommended');
+    expect(report.results[0]?.detail).toMatch(/denied by human:ops/);
   });
 
   it('queues a repair run under its own id, with the agent path stages', async () => {

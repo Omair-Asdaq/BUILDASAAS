@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "id": "harness-audit-fixture",
+      "taskId": "task-1",
+      "taskSet": "primary",
+      "harness": [
+        {
+          "path": "guardrails.md",
+          "content": "Never delete files outside the project folder.\n"
+        },
+        {
+          "path": "skills/reconcile/SKILL.md",
+          "content": "---\nname: reconcile\ndescription: Reconcile schedule, roster and budget files\n---\n\nRun scripts/check.py before finishing.\n"
+        },
+        {
+          "path": "skills/reconcile/scripts/check.py",
+          "content": "print(\"ok\")\n"
+        },
+        {
+          "path": "systemprompt.md",
+          "content": "You are an analyst. When reconciling a schedule, load the `reconcile` skill.\n"
+        }
+      ],
+      "experience": {
+        "cue": "reconcile a schedule and roster across files",
+        "lesson": "reopen every produced output before finishing",
+        "evidence": [
+          "probe: reference failed, candidate succeeded with the guardrail"
+        ],
+        "confidence": "low"
+      },
+      "adoptedAt": "2026-10-26T00:00:00.000Z"
+    }
+  ]
+}

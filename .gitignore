@@ -6,6 +6,25 @@ coverage/
 
 # benchmark run output: results, summaries and training artefacts (never source)
 .out/
+# The desktop audit fixture is the exception: it is deterministic test data, not a real run.
+!apps/harness-desktop/audit/fixture/benchmark/.out/
+!apps/harness-desktop/audit/fixture/benchmark/.out/**
+!apps/harness-desktop/audit/fixture/benchmark/dist/
+!apps/harness-desktop/audit/fixture/benchmark/dist/**
+
+# BUILDASAAS desktop build artefacts
+apps/harness-desktop/release/
+apps/harness-desktop/test-results/
+apps/harness-desktop/playwright-report/
+
+# living project notes (kept locally, never published)
+context.md
+important_details.md
+
+# local logs and model caches are not source
+audit-run.txt
+dres.txt
+.cache/
 
 # books — never commit or publish (kept outside version control)
 Books/

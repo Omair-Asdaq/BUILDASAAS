@@ -44,6 +44,20 @@ const NOW = Date.parse('2026-06-01T00:00:00.000Z');
 /** Rule 11 is applied at read time, so tier assertions pin the clock. */
 const tierOfAt = (candidate: KnowledgeItem): number => tierOf(candidate, NOW);
 
+describe('hybrid relevance', () => {
+  it('uses a vector when present, and keeps the lexical ranking byte-identical without one', () => {
+    const lexical = item({ id: 'lex', statement: 'alpha beta', topic: 't' });
+    const semantic = item({ id: 'sem', statement: 'gamma delta', topic: 't' });
+    const withoutVectors = buildRetrievalContext({ task: 'alpha' }, [lexical, semantic], NOW);
+    expect(withoutVectors.items[0]?.item.id).toBe('lex');
+
+    const withVectors = buildRetrievalContext({ task: 'alpha' }, [lexical, semantic], NOW, {
+      cosine: (candidate) => (candidate.id === 'sem' ? 1 : 0),
+    });
+    expect(withVectors.items[0]?.item.id).toBe('sem');
+  });
+});
+
 describe('nine-tier priority', () => {
   it('ranks current task, constraints and decisions ahead of weaker knowledge', () => {
     expect(tierOfAt(item({ scope: 'task' }))).toBe(1);

@@ -22,7 +22,7 @@ import type {
   RouteKey,
   Transport,
 } from '@buildasaas/model-gateway';
-import { isEgressAllowed } from '@buildasaas/sandbox';
+import { assertInsideRoot, isEgressAllowed } from '@buildasaas/sandbox';
 import type { DockerRunnerConfig, SandboxRunner } from '@buildasaas/sandbox';
 import {
   FileWorkspace,
@@ -32,11 +32,13 @@ import {
   checkFailureReason,
   outcomeRecord,
   parseRouterRules,
+  validateAgentPathSkills,
 } from '@buildasaas/runtime';
 import type {
   AcceptancePort,
   AgentPathCheck,
   AgentPathInstall,
+  AgentPathSkill,
   ApprovalHandoff,
   Authorizer,
   CheckResult,
@@ -53,6 +55,7 @@ import type { ModelTier } from '@buildasaas/shared-types';
 import type { ScopeResolver } from './adopted-scope.js';
 import { ARTIFACTS_FILE, FileArtifactStore } from './artifact-file.js';
 import { WorkspaceOwnedRunner } from './sandbox-owner.js';
+import { createRetrievalEmbedder, loadSemanticRetrievalConfig } from './retrieval-embedder.js';
 
 /**
  * Wiring the agent path into the worker's stage-handler registry.
@@ -76,6 +79,8 @@ export const AGENT_PATH_STAGES = ['plan', 'code', 'test', 'review'] as const;
 export interface AgentPathWorkerConfig {
   /** The guard root; each run's workspace and snapshot live under `<root>/runs/<runId>/`. */
   root: string;
+  /** Trusted operator configuration: resolve workspaces by the run's recorded project. */
+  projectRoots?: Readonly<Record<string, string>>;
   /** The image every check runs in. */
   image: string;
   /** Build, typecheck, lint, … — each runs in the sandbox and must exit zero. */
@@ -87,7 +92,11 @@ export interface AgentPathWorkerConfig {
   install?: AgentPathInstall;
   /** The sandbox's egress proxy (`SANDBOX_EGRESS_*`); required by anything granted network access. */
   egress?: SandboxEgressConfig;
+  /** On-demand procedures (`AGENT_PATH_SKILLS`): shown only when the specification matches a trigger. */
+  skills?: readonly AgentPathSkill[];
   maxRevisions: number;
+  /** A per-run USD ceiling (`AGENT_PATH_BUDGET_USD`); unset means unbounded. */
+  budgetUsd?: number;
   /** The `max_tokens` of every completion; defaults to {@link DEFAULT_AGENT_PATH_MAX_TOKENS}. */
   maxTokens?: number;
   coderFamily: string;
@@ -252,6 +261,18 @@ function readInt(env: NodeJS.ProcessEnv, name: string, fallback: number, min: nu
   return value;
 }
 
+function readUsd(env: NodeJS.ProcessEnv, name: string): number | undefined {
+  const raw = (env[name] ?? '').trim();
+  if (raw === '') {
+    return undefined;
+  }
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new Error(`${name} must be a positive number of USD (got '${raw}')`);
+  }
+  return value;
+}
+
 function required(env: NodeJS.ProcessEnv, name: string): string {
   const value = (env[name] ?? '').trim();
   if (value === '') {
@@ -363,6 +384,52 @@ function parseCommand(raw: string | undefined, name: string): string[] | undefin
 }
 
 /**
+ * `AGENT_PATH_SKILLS`: a JSON array of `{"name","triggers","content"}`. A malformed entry, a skill with
+ * no trigger, or a duplicate name is refused at boot: an unnamed skill is never opened, and a skill
+ * that silently disappeared would be worse than one that fails loudly. The path validates the same
+ * rules again when it is built, so a caller that constructs `AgentPathConfig` directly cannot skip them.
+ */
+function parseSkills(raw: string | undefined, name: string): AgentPathSkill[] {
+  const text = (raw ?? '').trim();
+  if (text === '') {
+    return [];
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error(
+      `${name} must be a JSON array of {"name","triggers","content"} (got '${text}')`,
+    );
+  }
+  if (!Array.isArray(parsed)) {
+    throw new Error(`${name} must be a JSON array of {"name","triggers","content"}`);
+  }
+  const skills = parsed.map((entry, index) => {
+    if (typeof entry !== 'object' || entry === null) {
+      throw new Error(`${name}[${String(index)}] is not an object`);
+    }
+    const skill = entry as { name?: unknown; triggers?: unknown; content?: unknown };
+    if (typeof skill.name !== 'string') {
+      throw new Error(`${name}[${String(index)}] has no name`);
+    }
+    if (
+      !Array.isArray(skill.triggers) ||
+      skill.triggers.length === 0 ||
+      !skill.triggers.every((trigger) => typeof trigger === 'string' && trigger.trim() !== '')
+    ) {
+      throw new Error(`${name}[${String(index)}] (${skill.name}) needs a non-empty triggers array of phrases`);
+    }
+    if (typeof skill.content !== 'string' || skill.content.trim() === '') {
+      throw new Error(`${name}[${String(index)}] (${skill.name}) has no content`);
+    }
+    return { name: skill.name, triggers: skill.triggers as string[], content: skill.content };
+  });
+  validateAgentPathSkills(skills);
+  return skills;
+}
+
+/**
  * `SANDBOX_EGRESS_NETWORK`, `SANDBOX_EGRESS_PROXY` and `SANDBOX_EGRESS_HOSTS` as a group: all three or
  * none. A half-configured proxy is refused at boot rather than discovered by the first install.
  */
@@ -420,6 +487,7 @@ export function loadAgentPathWorkerConfig(
       'AGENT_PATH_CHECKS must name at least one check: a path whose only checks are skipped can never pass',
     );
   }
+  const skills = parseSkills(env.AGENT_PATH_SKILLS, 'AGENT_PATH_SKILLS');
   const egress = loadSandboxEgress(env);
   const egressAllowlist = readList(env.AGENT_PATH_EGRESS);
   assertGranted(egressAllowlist, egress, 'AGENT_PATH_EGRESS');
@@ -443,8 +511,19 @@ export function loadAgentPathWorkerConfig(
       `AGENT_PATH_INSTALL_ALLOWLIST names what is not a package: ${badNames.join(', ')}`,
     );
   }
+  const budgetUsd = readUsd(env, 'AGENT_PATH_BUDGET_USD');
+  let projectRoots: Record<string, string> | undefined;
+  if (env.AGENT_PATH_PROJECT_ROOTS !== undefined) {
+    const parsed: unknown = JSON.parse(env.AGENT_PATH_PROJECT_ROOTS);
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed) ||
+        Object.values(parsed).some((value) => typeof value !== 'string' || value.trim() === '')) {
+      throw new Error('AGENT_PATH_PROJECT_ROOTS must map project IDs to non-empty roots');
+    }
+    projectRoots = Object.fromEntries(Object.entries(parsed).map(([id, path]) => [id, resolve(path as string)]));
+  }
   return {
     root: resolve(root),
+    ...(projectRoots === undefined ? {} : { projectRoots }),
     image,
     checks,
     acceptance: parseChecks(env.AGENT_PATH_ACCEPTANCE, 'AGENT_PATH_ACCEPTANCE'),
@@ -461,7 +540,9 @@ export function loadAgentPathWorkerConfig(
           },
         }),
     ...(egress === undefined ? {} : { egress }),
+    ...(skills.length === 0 ? {} : { skills }),
     maxRevisions: readInt(env, 'AGENT_PATH_MAX_REVISIONS', DEFAULT_AGENT_PATH_MAX_REVISIONS, 1),
+    ...(budgetUsd === undefined ? {} : { budgetUsd }),
     maxTokens: readInt(env, 'AGENT_PATH_MAX_TOKENS', DEFAULT_AGENT_PATH_MAX_TOKENS, 1),
     // Declared configuration, never inferred from the provider, the base URL or the model name.
     coderFamily: required(env, 'AGENT_PATH_CODER_FAMILY'),
@@ -590,15 +671,25 @@ export function createAgentPathHandlers(
   const pathFor = async (
     runId: string,
     params: Record<string, unknown>,
+    recordedProjectId?: string,
   ): Promise<ReturnType<typeof buildAgentPath>> => {
     const existing = paths.get(runId);
     if (existing !== undefined) {
+      // Refresh recency: `Map` preserves insertion order and eviction takes the first key, so without
+      // this an active run could be evicted at the cap merely because 256 other runs started later.
+      paths.delete(runId);
+      paths.set(runId, existing);
       return existing;
     }
     const spec = await specFor(runId, params);
-    const projectId = typeof params.projectId === 'string' ? params.projectId : undefined;
+    const projectId = recordedProjectId ?? (config.projectRoots === undefined && typeof params.projectId === 'string' ? params.projectId : undefined);
+    const root = config.projectRoots === undefined ? config.root
+      : projectId === undefined || !Object.hasOwn(config.projectRoots, projectId) ? undefined : config.projectRoots[projectId];
+    if (root === undefined) {
+      throw new StageOutcome('failed', `agent path: no registered workspace root for project '${projectId ?? ''}'`);
+    }
     // Injective (see `runWorkspaceSegment`), so two distinct runs never share a workspace.
-    const runRoot = join(config.root, 'runs', runWorkspaceSegment(runId));
+    const runRoot = join(root, 'runs', runWorkspaceSegment(runId));
     const workspaceDir = join(runRoot, 'workspace');
     // The path snapshots the workspace before its first write, and a snapshot of a directory that
     // does not exist is an error rather than an empty baseline — so the directory is created here.
@@ -607,7 +698,7 @@ export function createAgentPathHandlers(
       coder: slotFor(ports.coder, runId, 'coder'),
       reviewer: slotFor(ports.reviewer, runId, 'reviewer'),
       policy: ports.policy,
-      workspace: new FileWorkspace(workspaceDir, join(runRoot, 'snapshot'), { root: config.root }),
+      workspace: new FileWorkspace(workspaceDir, join(runRoot, 'snapshot'), { root }),
       runner: ports.runner,
       acceptance: ports.acceptance(workspaceDir),
       config: {
@@ -617,7 +708,9 @@ export function createAgentPathHandlers(
         workspacePath: workspaceDir,
         ...(config.egressAllowlist.length === 0 ? {} : { egressAllowlist: config.egressAllowlist }),
         ...(config.install === undefined ? {} : { install: config.install }),
+        ...(config.skills === undefined ? {} : { skills: config.skills }),
         maxRevisions: config.maxRevisions,
+        ...(config.budgetUsd === undefined ? {} : { budgetUsd: config.budgetUsd }),
         // Configuration D: routed, with the context the task points at and a typed plan (ADR 0016).
         ...(config.adaptive === undefined
           ? {}
@@ -634,15 +727,14 @@ export function createAgentPathHandlers(
       ...(projectId === undefined ? {} : { projectId }),
       ...(ports.memory === undefined ? {} : { memory: ports.memory }),
       ...(ports.approvals === undefined ? {} : { approvals: ports.approvals }),
-      // D's typed handoffs are recorded beside the workspace, so a run whose session is lost resumes them.
-      ...(config.adaptive === undefined
-        ? {}
-        : { artifacts: new FileArtifactStore(join(runRoot, ARTIFACTS_FILE), runId) }),
+      // Every run records its plan/build/verification beside the workspace, so a lost session can
+      // resume and an operator can read what the mesh produced. The store is not adaptive-only.
+      artifacts: new FileArtifactStore(join(runRoot, ARTIFACTS_FILE), runId),
     });
     // A worker serves an unbounded number of runs, so the per-run cache is bounded rather than
-    // growing for the life of the process. The oldest entry is evicted once the cap is reached; a run
-    // whose entry is evicted mid-flight rebuilds a fresh path on its next stage, which is a lost
-    // session rather than a wrong one.
+    // growing for the life of the process. The least recently used entry is evicted once the cap is
+    // reached (a hit refreshes recency above); a run whose entry is evicted mid-flight rebuilds a
+    // fresh path on its next stage, which is a lost session rather than a wrong one.
     if (paths.size >= MAX_TRACKED_AGENT_PATH_RUNS) {
       const oldest = paths.keys().next().value;
       if (oldest !== undefined) {
@@ -699,7 +791,7 @@ export function createAgentPathHandlers(
     stage: (typeof AGENT_PATH_STAGES)[number],
   ): Promise<{ detail: string }> => {
     stages.set(context.runId, context.stageKey);
-    const path = await pathFor(context.runId, context.params);
+    const path = await pathFor(context.runId, context.params, context.productId);
     ranStages.set(context.runId, [...(ranStages.get(context.runId) ?? []), stage]);
     let result: { detail: string };
     try {
@@ -1049,6 +1141,15 @@ export function createWorkerModelGateways(
  * would otherwise let a coder model pass the path's independence check and review itself; forcing the
  * family makes the path report "not independent", so the degraded case cannot pass.
  */
+export function agentPathRunnerConfig(config: AgentPathWorkerConfig, workspace?: string): DockerRunnerConfig {
+  const roots = config.projectRoots === undefined ? [config.root] : Object.values(config.projectRoots);
+  const root = workspace === undefined ? config.root : roots.find((candidate) => {
+    try { assertInsideRoot(workspace, candidate, 'agent workspace'); return true; } catch { return false; }
+  });
+  if (root === undefined) throw new Error('agent workspace has no registered project root');
+  return { workspaceRoot: root, ...egressRunnerConfig(config.egress) };
+}
+
 export function defaultAgentPathPorts(
   env: NodeJS.ProcessEnv,
   deps: AgentPathRuntimeDeps,
@@ -1056,6 +1157,8 @@ export function defaultAgentPathPorts(
   gateways: WorkerModelGateways = createWorkerModelGateways(env, config.maxTokens),
 ): AgentPathPorts {
   const tier = gateways.tier;
+  const semantic = loadSemanticRetrievalConfig(env);
+  const embedder = semantic === undefined ? undefined : createRetrievalEmbedder(semantic, gateways);
   // No `REVIEW_MODEL_*` means the reviewer *is* the coder: the family must say so, or the path's
   // independence check is satisfied by configuration the run does not follow.
   const reviewerFamily = gateways.reviewerConfigured ? config.reviewerFamily : config.coderFamily;
@@ -1066,24 +1169,24 @@ export function defaultAgentPathPorts(
     policy: deps.policy,
     // The guard root, so a check's workspace (under `<root>/runs/<runId>/workspace`) can be mounted;
     // without it every request that carries a workspace is refused before a container starts.
-    runner: new WorkspaceOwnedRunner({
-      workspaceRoot: config.root,
-      ...egressRunnerConfig(config.egress),
-    }),
+    runner: { run: (request) => new WorkspaceOwnedRunner(agentPathRunnerConfig(config, request.workspace)).run(request) },
     // One leg per run, each in that run's own tree. A single shared instance was the residual defect:
     // it ran every case with no workspace *and* its runner had no guard root, so a workspace could not
     // even have been mounted on it.
     acceptance: (workspaceDir: string) =>
       new SandboxAcceptance(
-        new WorkspaceOwnedRunner({
-          workspaceRoot: config.root,
-          ...egressRunnerConfig(config.egress),
-        }),
+        new WorkspaceOwnedRunner(agentPathRunnerConfig(config, workspaceDir)),
         config.image,
         config.acceptance,
         workspaceDir,
         config.egressAllowlist,
       ),
-    memory: new MemoryGovernor({ store: new PostgresKnowledgeStore(deps.pool) }),
+    memory: new MemoryGovernor({
+      store: new PostgresKnowledgeStore(deps.pool, {
+        ...(embedder === undefined ? {} : { embedder }),
+      }),
+      ...(embedder === undefined ? {} : { embedder }),
+      ...(semantic === undefined ? {} : { embedTimeoutMs: semantic.timeoutMs }),
+    }),
   };
 }

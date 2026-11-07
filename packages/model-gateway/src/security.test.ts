@@ -69,12 +69,19 @@ describe('outbound request guard (SSRF defense)', () => {
     });
     await new Promise<void>((resolve) => server.listen(0, 'localhost', resolve));
     const { port } = server.address() as AddressInfo;
-    const transport = guardedTransport({ allowInsecureLocalhost: true, timeoutMs: 500 });
+    // Two budgets on purpose. The fast request proves the guard does not abort a healthy answer; a
+    // 500 ms budget for it was itself a flake under a fully parallel `pnpm verify`, where the event
+    // loop can stall past it. The abort case still uses a short budget, well under the 1.5 s delay.
+    const fastTransport = guardedTransport({ allowInsecureLocalhost: true, timeoutMs: 10_000 });
+    const abortingTransport = guardedTransport({ allowInsecureLocalhost: true, timeoutMs: 250 });
     try {
-      const fast = await transport(`http://localhost:${String(port)}/fast`, { method: 'GET', headers: {} });
+      const fast = await fastTransport(`http://localhost:${String(port)}/fast`, {
+        method: 'GET',
+        headers: {},
+      });
       expect([fast.status, await fast.json()]).toEqual([200, { ok: true }]);
       await expect(
-        transport(`http://localhost:${String(port)}/slow`, { method: 'GET', headers: {} }),
+        abortingTransport(`http://localhost:${String(port)}/slow`, { method: 'GET', headers: {} }),
       ).rejects.toThrow(/aborted|timeout/i);
     } finally {
       server.closeAllConnections();

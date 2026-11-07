@@ -27,7 +27,7 @@ describe('a worker must be able to execute something', () => {
 
   it('refuses a worker with no stage from any source, naming every way to supply one', () => {
     expect(() => assertWorkerHasStages({}, {})).toThrow(
-      /AGENT_PATH_ROOT.*RESEARCH_PATH=1.*DEPLOYMENT_PROVIDER.*WORKER_HANDLERS/,
+      /AGENT_PATH_ROOT.*RESEARCH_PATH=1.*AGENT_MESH=1.*PHASE_PATH=1.*IMAGE_BUILD_ROOT.*DEPLOYMENT_PROVIDER.*WORKER_HANDLERS/,
     );
     expect(() => assertWorkerHasStages({ RESEARCH_PATH: '0' }, {})).toThrow(/no stage handlers/);
   });

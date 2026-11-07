@@ -103,44 +103,119 @@ export const SOURCE_CATEGORIES = [
   'job',
 ] as const;
 
-/** A research request: what to find out, about which market, from which pages. */
-export const ResearchRequestSchema = z.strictObject({
-  goal: z.string().trim().min(5).max(500),
-  market: z.string().trim().min(2).max(200),
-  geography: z.array(z.string().trim().min(1).max(100)).max(20).optional(),
-  sources: z
-    .array(
-      z.strictObject({
-        url: z
-          .string()
-          .trim()
-          .max(2_000)
-          .regex(/^https:\/\/\S+$/, 'an https url'),
-        category: z.enum(SOURCE_CATEGORIES),
-      }),
-    )
-    .min(1)
-    .max(25),
-});
-export type ResearchRequest = z.infer<typeof ResearchRequestSchema>;
+/** The most sources one research run may fetch — the same cap the worker enforces. */
+export const RESEARCH_MAX_SOURCES = 25;
+
+/** How a run gets its sources: find them itself, use the operator's list, or both. */
+export const RESEARCH_SOURCE_MODES = ['auto', 'supplied', 'mixed'] as const;
+export const ResearchSourceModeSchema = z.enum(RESEARCH_SOURCE_MODES);
+export type ResearchSourceMode = z.infer<typeof ResearchSourceModeSchema>;
+
+/** Which search provider a run uses; `auto` prefers a configured keyed provider, else DuckDuckGo. */
+export const RESEARCH_SEARCH_PROVIDERS = ['auto', 'duckduckgo', 'brave', 'tavily'] as const;
+export const ResearchSearchProviderSchema = z.enum(RESEARCH_SEARCH_PROVIDERS);
+export type ResearchSearchProvider = z.infer<typeof ResearchSearchProviderSchema>;
+
+const DomainSchema = z
+  .string()
+  .trim()
+  .min(3)
+  .max(200)
+  .regex(
+    /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i,
+    'a domain such as example.com',
+  );
 
 /**
- * The four research stages (scope → collect → normalize → score) for one request, as a worker with
- * `RESEARCH_PATH=1` executes them. Every stage carries the whole request, so any stage can rebuild what
- * it needs on a redelivered job. `collect` is authorised as `web_fetch`, the deny-by-default action an
- * operator grants to let the system read the web.
+ * How a research run finds its sources. Omitted, the run uses the list it was given (`supplied` when
+ * there is one, `auto` otherwise). DuckDuckGo needs no key; Brave and Tavily are optional.
+ */
+export const ResearchDiscoverySchema = z.strictObject({
+  mode: ResearchSourceModeSchema.optional(),
+  provider: ResearchSearchProviderSchema.optional(),
+  maxSources: z.number().int().min(1).max(RESEARCH_MAX_SOURCES).optional(),
+  /** e.g. `30d`, `90d`, `1y`; mapped per provider. */
+  timeframe: z.string().trim().min(1).max(40).optional(),
+  includeDomains: z.array(DomainSchema).max(20).optional(),
+  excludeDomains: z.array(DomainSchema).max(20).optional(),
+});
+export type ResearchDiscovery = z.infer<typeof ResearchDiscoverySchema>;
+
+/** The mode a request resolves to: stated, or `supplied` when it carries sources, else `auto`. */
+export function resolvedResearchMode(body: {
+  sources?: readonly unknown[] | undefined;
+  discovery?: { mode?: ResearchSourceMode | undefined } | undefined;
+}): ResearchSourceMode {
+  return (
+    body.discovery?.mode ?? ((body.sources?.length ?? 0) > 0 ? 'supplied' : 'auto')
+  );
+}
+
+/**
+ * A research request: what to find out, about which market, from which pages. `sources` may be absent
+ * when the agent is allowed to find them (`discovery.mode` `auto` or `mixed`), and `supplied` mode
+ * still requires at least one — cross-checked below so a request cannot ask for neither.
+ */
+export const ResearchRequestSchema = z
+  .strictObject({
+    goal: z.string().trim().min(5).max(500),
+    market: z.string().trim().min(2).max(200),
+    geography: z.array(z.string().trim().min(1).max(100)).max(20).optional(),
+    /** Recency window the provider maps; absent means the provider's default. */
+    timeframe: z.string().trim().min(1).max(40).optional(),
+    sources: z
+      .array(
+        z.strictObject({
+          url: z
+            .string()
+            .trim()
+            .max(2_000)
+            .regex(/^https:\/\/\S+$/, 'an https url'),
+          category: z.enum(SOURCE_CATEGORIES),
+        }),
+      )
+      .max(RESEARCH_MAX_SOURCES)
+      .optional()
+      .default([]),
+    discovery: ResearchDiscoverySchema.optional(),
+  })
+  .refine((body) => resolvedResearchMode(body) !== 'supplied' || body.sources.length > 0, {
+    message: 'mode "supplied" needs at least one source',
+    path: ['sources'],
+  });
+export type ResearchRequest = z.infer<typeof ResearchRequestSchema>;
+/** What a caller sends: `sources` may be omitted, and the parse fills it in. */
+export type ResearchRequestInput = z.input<typeof ResearchRequestSchema>;
+
+/**
+ * The research stages (scope → discover → collect → normalize → score) for one request, as a worker
+ * with `RESEARCH_PATH=1` executes them. Every stage carries the whole request, so any stage can rebuild
+ * what it needs on a redelivered job.
  *
- * With `draftSpec`, a fifth stage, `specify`, drafts a build brief from the top ranked problem — every
+ * `discover` plans the queries and finds the sources when the run may search, and is authorised as
+ * `web_search`; a supplied-only run never searches, so its `discover` is a `read` that records the list
+ * the operator gave. `collect` is authorised as `web_fetch`, the deny-by-default action an operator
+ * grants to let the system read the web.
+ *
+ * With `draftSpec`, a further stage, `specify`, drafts a build brief from the top ranked problem — every
  * requirement citing the quotes it rests on — and waits for an operator to approve it as a scope. It is
  * retry-safe: a redelivered job resumes the pending approval rather than raising a second one.
  */
 export function researchStages(
-  request: ResearchRequest,
+  request: ResearchRequestInput,
   options: { draftSpec?: boolean } = {},
 ): z.infer<typeof StageSpecSchema>[] {
   const params = ResearchRequestSchema.parse(request);
+  const discovers = resolvedResearchMode(params) !== 'supplied';
   return [
     { key: 'scope', action: 'read', resource: 'research:scope', retrySafe: true, params },
+    {
+      key: 'discover',
+      action: discovers ? 'web_search' : 'read',
+      resource: 'research:discovery',
+      retrySafe: true,
+      params,
+    },
     { key: 'collect', action: 'web_fetch', resource: 'research:sources', retrySafe: true, params },
     { key: 'normalize', action: 'read', resource: 'model:extractor', retrySafe: true, params },
     { key: 'score', action: 'read', resource: 'research:score', retrySafe: true, params },
@@ -180,7 +255,7 @@ export function adoptedScopeStages(scopeRun?: string): z.infer<typeof StageSpecS
  * succeeds, and `specify` succeeds only on an approval, so a declined or timed-out scope ends the run
  * before anything is written.
  */
-export function productStages(request: ResearchRequest): z.infer<typeof StageSpecSchema>[] {
+export function productStages(request: ResearchRequestInput): z.infer<typeof StageSpecSchema>[] {
   return [...researchStages(request, { draftSpec: true }), ...adoptedScopeStages()];
 }
 

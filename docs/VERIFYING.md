@@ -46,7 +46,7 @@ It runs inside `pnpm verify`, so it needs nothing extra.
 ## The benchmark harness self-test (`pnpm verify:benchmark`)
 
 The benchmark harness has the same obligation as any other gate: a check nobody has seen fail is not
-evidence. Its self-test (43 checks as of the pass ceiling) drives the harness's
+evidence. Its self-test (61 checks as of the pass ceiling) drives the harness's
 safety properties with fixtures and exits non-zero on a broken one — split determinism, the refusals of
 the test-split guard, the ablation switches changing behaviour and being logged, the metrics computing
 to known values, the loader refusing a malformed task, the live executor's refusals (no `LIVE_MODEL`, no
@@ -104,9 +104,9 @@ over a global count.
 | Job | Steps | Verified locally? |
 |---|---|---|
 | `verify` | `install --frozen-lockfile`, build, typecheck, lint, test, `verify:db`, the db self-test, `verify:docs`, the docs self-test, `verify:benchmark` — with Postgres and Redis as service containers | **Yes** — every step has been run here against the same images and credentials the workflow declares |
-| `sandbox` | install, `pnpm test:pkg @buildasaas/sandbox` and `pnpm test:pkg @buildasaas/runtime` with `SANDBOX_DOCKER=1` | **Yes** — and running the sandbox suite found a real defect (R61) that had been invisible precisely because nothing ran it. 21 and 51 tests passed locally |
-| `deployment` | install, `pnpm test:pkg @buildasaas/deployment` with `DEPLOYMENT_DOCKER=1` | **Yes** — 58 passed locally, including the three Compose tests that bring an image up and observe it by digest |
-| `acceptance` | install, `pnpm --filter @buildasaas/benchmark acceptance:image`, then `pnpm test:pkg @buildasaas/benchmark` with `LIVE_ACCEPTANCE_DOCKER=1` | **Yes** — the image builds and the gated suite scores a real seed task with the real runner. Without this job no tier would run that suite: `pnpm verify:db` walks only `packages/*` and `apps/*` |
+| `sandbox` | install, `pnpm test:pkg @buildasaas/sandbox` and `pnpm test:pkg @buildasaas/runtime` with `SANDBOX_DOCKER=1` | **Yes** — sandbox 36 passed (plus its deliberate gated-off marker), runtime 195 passed including the three Docker agent-path tests |
+| `deployment` | install, `pnpm test:pkg @buildasaas/deployment` with `DEPLOYMENT_DOCKER=1` | **Yes** — 86 passed locally, including the three Compose tests that bring an image up and observe it by digest |
+| `acceptance` | install, `pnpm --filter @buildasaas/benchmark acceptance:image`, then `pnpm test:pkg @buildasaas/benchmark` with `LIVE_ACCEPTANCE_DOCKER=1` | **Yes** — the image builds and the gated suite scores a real seed task with the real runner; the benchmark suite reports 375 passed, including the eight Docker acceptance tests. Without this job no tier would run that suite: `pnpm verify:db` walks only `packages/*` and `apps/*` |
 
 `LIVE_ACCEPTANCE_DOCKER` is in `turbo.json`'s `globalEnv` for the same reason `DEPLOYMENT_DOCKER` is: a
 cached test result must not be replayed as if the gate had run.
@@ -187,12 +187,18 @@ When that variable is unset the suite is reported as `GATED OFF  docker.integrat
 SANDBOX_DOCKER=1` and does not fail the run — a deliberate gate is named, never silently passed. When
 the variable *is* set, the suite must run.
 
-Current coverage (measured 2026-10-09): **22 gated suites executed** across 6 packages (deployment,
-memory, runtime, sandbox, workflow, worker), with **3 further suites named GATED OFF** —
-`docker.integration.test.ts` and `agent-path-sandbox.integration.test.ts` (needs `SANDBOX_DOCKER=1`)
-and `docker-compose.integration.test.ts` (needs `DEPLOYMENT_DOCKER=1`), each of which the matching CI
-job runs. The header counts the suites that *ran*, never the files discovered — count the `RAN` and
-`GATED OFF` lines, not the headline number.
+Current coverage (measured 2026-11-07, session 2): **27 gated suites executed** across 7 packages
+(deployment, memory, pipeline, runtime, sandbox, workflow, worker), with **5 further suites named
+GATED OFF** — `docker.integration.test.ts` and `agent-path-sandbox.integration.test.ts` (need
+`SANDBOX_DOCKER=1`), `docker-compose.integration.test.ts` and `image-builder.integration.test.ts`
+(need `DEPLOYMENT_DOCKER=1`), and `local-embedder.integration.test.ts` (needs `LOCAL_EMBEDDING=1`,
+which downloads the pinned ONNX model). Each is run by its matching CI job or the semantic job. The
+two Redis suites are `RAN`:
+the runner sets `REDIS_INTEGRATION=1` for the child and
+consults the same environment when classifying the report. (Before 2026-11-07 it classified against
+its own `process.env`, so a suite that ran could still be printed as `GATED OFF`; the classification
+now uses the child's environment.) The header counts the suites that *ran*, never the files
+discovered — count the `RAN` and `GATED OFF` lines, not the headline number.
 
 **Prove the gate can fail** — because a gate nobody has seen fail is not evidence:
 

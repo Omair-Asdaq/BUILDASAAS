@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import type { Pool } from 'pg';
 
 import type { Concept, ConceptScore, Dissent } from '@buildasaas/concepts';
+import type { Queryable } from './queryable.js';
 
 export interface RankedConcept {
   conceptId: string;
@@ -11,7 +11,7 @@ export interface RankedConcept {
 
 /** Persists Phase 2 outputs (`docs/DATA-MODEL.md` §3): concepts, 13-axis scores, dissent. */
 export class PostgresConceptStore {
-  constructor(private readonly pool: Pool) {}
+  constructor(private readonly pool: Queryable) {}
 
   async saveConcept(concept: Concept): Promise<void> {
     await this.pool.query(
@@ -32,20 +32,24 @@ export class PostgresConceptStore {
     );
   }
 
-  async saveScore(score: ConceptScore): Promise<void> {
+  async saveScore(score: ConceptScore, id: string = randomUUID()): Promise<void> {
     await this.pool.query(
       `INSERT INTO concept_score (id, concept_id, axes, total, weights_version)
-       VALUES ($1,$2,$3,$4,$5)`,
-      [randomUUID(), score.conceptId, JSON.stringify(score.axes), score.total, score.weightsVersion],
+       VALUES ($1,$2,$3,$4,$5)
+       ON CONFLICT (id) DO UPDATE SET axes = EXCLUDED.axes, total = EXCLUDED.total`,
+      [id, score.conceptId, JSON.stringify(score.axes), score.total, score.weightsVersion],
     );
   }
 
-  async saveDissent(dissent: Dissent): Promise<void> {
+  async saveDissent(dissent: Dissent, id: string = randomUUID()): Promise<void> {
     await this.pool.query(
       `INSERT INTO dissent (id, concept_id, critic, failure_modes, kill_criteria, disconfirming_evidence)
-       VALUES ($1,$2,$3,$4,$5,$6)`,
+       VALUES ($1,$2,$3,$4,$5,$6)
+       ON CONFLICT (id) DO UPDATE SET failure_modes = EXCLUDED.failure_modes,
+         kill_criteria = EXCLUDED.kill_criteria,
+         disconfirming_evidence = EXCLUDED.disconfirming_evidence`,
       [
-        randomUUID(),
+        id,
         dissent.conceptId,
         dissent.critic,
         JSON.stringify(dissent.failureModes),

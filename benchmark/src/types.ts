@@ -190,7 +190,16 @@ export interface ModelRoute {
   model: string;
   /** Declared in validated configuration and never inferred (ADR 0013). */
   family: string;
+  /**
+   * The reasoning effort the route sent every request at that named none (`<prefix>REASONING_EFFORT`);
+   * absent when the route set none. It changes what the model does, so a record names it.
+   */
+  reasoningEffort?: ReasoningEffort;
 }
+
+/** A reasoning model's effort, as `<prefix>REASONING_EFFORT` names it and the OpenAI wire sends it. */
+export const REASONING_EFFORTS = ['low', 'medium', 'high'] as const;
+export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
 
 export interface VerificationEvidence {
   injectedFaults: number;
@@ -221,6 +230,19 @@ export interface Efficiency {
 }
 
 export type RunOutcome = 'succeeded' | 'failed' | 'unresolved';
+
+/**
+ * What the agent did while it worked, in the terms Harness2's tool-use analysis uses. Optional because
+ * A and B's reduced path does not report it: absent is an absence, and the metrics say so, never zero.
+ */
+export interface AgentExecution {
+  /** Model turns in the run's session. */
+  steps: number;
+  /** Tool calls the harness executed on the model's behalf. */
+  toolCalls: number;
+  /** Tool calls that returned an error, or a call the model wrote as text and never ran. */
+  toolErrors: number;
+}
 
 /** The stages a run can pass through, in order. The reduced path (A/B) stops before `review`. */
 export const RUN_STAGES = ['plan', 'code', 'test', 'review'] as const;
@@ -268,6 +290,8 @@ export interface TaskRunRecord {
   remediation: { mode: 'rule-only' | 'llm-assisted'; attempted: boolean; verified: boolean } | null;
   audit: { eventsRecorded: number; eventsExpected: number };
   efficiency: Efficiency;
+  /** The agent's own step and tool-use counts; absent when the executor did not report them. */
+  agent?: AgentExecution;
   /** Per-stage wall-clock, so a run that stopped says where its time went. See `StageWallClock`. */
   stageWallClockMs: StageWallClock;
   /** Set when the run produced no usable result. Reported as a finding, never dropped. */
@@ -351,6 +375,9 @@ export const METRIC_NAMES = [
   'remediation.llmAssistedVerified',
   'reliability.completionRate',
   'reliability.outcomeVariance',
+  'agent.steps',
+  'agent.toolCalls',
+  'agent.toolErrors',
   'efficiency.tokens',
   'efficiency.costUsd',
   'efficiency.costPerSuccessUsd',

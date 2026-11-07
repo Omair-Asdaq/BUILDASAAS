@@ -13,6 +13,7 @@ export default tseslint.config(
       'eslint.config.js',
       // Standalone Node ops scripts live outside the typed workspace projects.
       'scripts/**',
+      'apps/harness-desktop/scripts/**',
       // Benchmark task material (briefs, workspace snapshots, hidden acceptance fixtures) is data
       // the harness loads, not workspace code, so it belongs to no tsconfig.
       'benchmark/tasks/**',
@@ -47,6 +48,31 @@ export default tseslint.config(
         'error',
         { argsIgnorePattern: '^_', varsIgnorePattern: '^_' },
       ],
+    },
+  },
+  {
+    files: ['apps/harness-desktop/electron/**/*.ts', 'apps/harness-desktop/electron/**/*.cts'],
+    languageOptions: {
+      parserOptions: {
+        projectService: false,
+        project: ['./apps/harness-desktop/tsconfig.lint.json'],
+        tsconfigRootDir: import.meta.dirname,
+      },
+    },
+  },
+  {
+    files: [
+      'apps/harness-desktop/src/test/**/*.ts',
+      'apps/harness-desktop/src/test/**/*.tsx',
+      'apps/harness-desktop/**/*.test.ts',
+      'apps/harness-desktop/**/*.test.tsx',
+    ],
+    rules: {
+      '@typescript-eslint/require-await': 'off',
+      '@typescript-eslint/no-unsafe-assignment': 'off',
+      '@typescript-eslint/no-unsafe-member-access': 'off',
+      '@typescript-eslint/unbound-method': 'off',
+      '@typescript-eslint/no-unnecessary-type-assertion': 'off',
     },
   },
 );

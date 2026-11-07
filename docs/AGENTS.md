@@ -167,6 +167,16 @@ three are.
   never saw the file it must change guesses a new one instead (measured: the benchmark's soft-delete
   pair). The prompts are built by `agentPathPlanPrompt`/`agentPathCodePrompt`, which the benchmark's
   reduced path (A and B) uses too, so a comparison never measures a prompt difference.
+- **Procedures load on demand.** `AGENT_PATH_SKILLS` names reusable procedures as
+  `{name, triggers: [phrase], content}`. Only a skill whose trigger appears in the specification is
+  rendered, as fenced advisory data; a task that matches none gets exactly the prompt it had before.
+  A skill with no trigger or a duplicate name is refused at boot (`validateAgentPathSkills`), because
+  an unnamed skill is never opened and a skill that silently disappeared would be worse than a
+  refused one.
+- **Middleware can add advice, never fail a run.** The optional `AgentPathConfig.middleware` hook
+  `afterEvidence` runs after each attempt's checks, outside the model's discretion; the bounded lines
+  it returns are appended to the findings the next attempt sees. A hook that throws is ignored, so a
+  broken observer cannot turn a working run into a failed one.
 - **QA writes the tests first.** When configured (`AgentPathConfig.qa`), the QA specialist — on the
   reviewer's model, so independent of the coder — derives one test file from the spec before any code is
   written. It is part of the baseline (the coder sees it; a restored revision keeps it) and the coder may
@@ -207,9 +217,11 @@ three are.
   repository's rules (`agentPathPlanCritiquePrompt`). With `context: 'adaptive'`, each stage sees the files the
   task reaches rather than every file. With `typedPlan`, the plan is a versioned artifact that a lost session
   resumes from. The worker runs the fixed path described above unless `AGENT_PATH_ORCHESTRATION=adaptive`,
-  which gives it all three, routed by router@1 or by the rules file `AGENT_PATH_ROUTER_RULES` names, and
-  keeps each run's artifacts in `artifacts.jsonl` beside its workspace, so a restarted worker resumes the
-  run's plan and build (`apps/worker/src/artifact-file.ts`). When the path decides an adaptive run (its review
+  which gives it all three, routed by router@1 or by the rules file `AGENT_PATH_ROUTER_RULES` names.
+  Every agent-path run keeps its plan/build/verification artifacts in `artifacts.jsonl` beside its
+  workspace, so a restarted worker resumes the run's plan and build
+  (`apps/worker/src/artifact-file.ts`); an adaptive run also records the planner/coder/QA context
+  manifests on those artifacts, and `AGENT_PATH_BUDGET_USD` bounds a run's spend. When the path decides an adaptive run (its review
   passes, or a stage declares it failed or unresolved), the run's outcome record is appended to its event log
   as an `orchestration.outcome` event. See `docs/adr/0016-adaptive-orchestration.md`.
 

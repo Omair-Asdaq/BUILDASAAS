@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ConceptPipeline } from './index.js';
+import { ConceptPipeline, DEFAULT_CONCEPT_RUBRIC } from './index.js';
 import type { Opportunity } from '@buildasaas/research';
 import type { Concept } from './index.js';
 
@@ -22,6 +22,32 @@ function pipeline(config?: { minConcepts?: number }): ConceptPipeline {
     : new ConceptPipeline(estimateTam, { config });
 }
 
+describe('phase 2 analyst injection', () => {
+  it('uses an injected analyst instead of the deterministic baseline', async () => {
+    const analystPipeline = new ConceptPipeline(() => 5_000_000, {
+      analyst: () => ({
+        market_size: 0.9,
+        competition: 0.9,
+        differentiation: 0.9,
+        feasibility: 0.9,
+        complexity: 0.9,
+        dev_cost: 0.9,
+        infra: 0.9,
+        monetization: 0.9,
+        cac_difficulty: 0.9,
+        retention: 0.9,
+        ops_risk: 0.9,
+        legal: 0.9,
+        scalability: 0.9,
+      }),
+    });
+    const result = await analystPipeline.run([opportunity('opp-1', 'invoice export', ['p1'])]);
+    const total =
+      Object.values(DEFAULT_CONCEPT_RUBRIC.weights).reduce((sum, weight) => sum + weight, 0) * 0.9;
+    expect(result.scores[0]?.total).toBeCloseTo(total, 10);
+  });
+});
+
 function concept(overrides: Partial<Concept> & { id: string }): Concept {
   return {
     opportunityId: 'o1',
@@ -37,8 +63,8 @@ function concept(overrides: Partial<Concept> & { id: string }): Concept {
 }
 
 describe('concept pipeline', () => {
-  it('reports the surviving set in the gate, not the candidates', () => {
-    const result = pipeline().run(opportunities);
+  it('reports the surviving set in the gate, not the candidates', async () => {
+    const result = await pipeline().run(opportunities);
 
     // Three candidates were generated, but the blocked market is filtered out: the ≥N floor is
     // measured on the two survivors, so it is genuinely unmet here.
@@ -52,18 +78,18 @@ describe('concept pipeline', () => {
     expect(result.dissent).toHaveLength(result.shortlist.length);
   });
 
-  it('meets the concept floor when enough concepts survive', () => {
-    const result = pipeline({ minConcepts: 2 }).run(opportunities);
+  it('meets the concept floor when enough concepts survive', async () => {
+    const result = await pipeline({ minConcepts: 2 }).run(opportunities);
     expect(result.gate.survivingConcepts).toBe(2);
     expect(result.gate.minConceptsMet).toBe(true);
   });
 
-  it('cannot pass the gate with zero surviving concepts', () => {
+  it('cannot pass the gate with zero surviving concepts', async () => {
     const allBlocked = opportunities.map((entry) => ({
       ...entry,
       title: `gambling ${entry.title}`,
     }));
-    const result = pipeline().run(allBlocked);
+    const result = await pipeline().run(allBlocked);
 
     expect(result.gate.survivingConcepts).toBe(0);
     expect(result.gate.minConceptsMet).toBe(false);
@@ -73,16 +99,16 @@ describe('concept pipeline', () => {
     expect(result.shortlist).toEqual([]);
   });
 
-  it('records every disagreement as dissent with a kill path', () => {
-    const result = pipeline().run(opportunities);
+  it('records every disagreement as dissent with a kill path', async () => {
+    const result = await pipeline().run(opportunities);
     for (const dissent of result.dissent) {
       expect(dissent.killCriteria.length).toBeGreaterThan(0);
       expect(dissent.disconfirmingEvidence.length).toBeGreaterThan(0);
     }
   });
 
-  it('filters blocked markets and low TAM with reasons', () => {
-    const result = pipeline().run(opportunities);
+  it('filters blocked markets and low TAM with reasons', async () => {
+    const result = await pipeline().run(opportunities);
     const gambling = result.filters.find((filter) => filter.conceptId === 'concept-o3');
     expect(gambling?.passed).toBe(false);
     expect(gambling?.reasons.join(' ')).toMatch(/legal/);
@@ -101,15 +127,15 @@ describe('concept pipeline', () => {
     expect(lowTam.reasons.join(' ')).toMatch(/TAM below floor/);
   });
 
-  it('kills bad concepts cheaply before stress-testing', () => {
-    const result = pipeline().run(opportunities);
+  it('kills bad concepts cheaply before stress-testing', async () => {
+    const result = await pipeline().run(opportunities);
     expect(result.counters.filtered).toBe(1);
     expect(result.counters.scored).toBe(2);
     expect(result.counters.stressTested).toBeLessThanOrEqual(result.counters.scored);
   });
 
-  it('ranks the shortlist by score, descending', () => {
-    const result = pipeline().run(opportunities);
+  it('ranks the shortlist by score, descending', async () => {
+    const result = await pipeline().run(opportunities);
     const totals = result.shortlist.map(
       (id) => result.scores.find((score) => score.conceptId === id)?.total ?? 0,
     );
@@ -162,9 +188,9 @@ describe('concept pipeline', () => {
     expect(adultMarket.reasons.join(' ')).toMatch(/legal/);
   });
 
-  it('is reproducible for the same opportunities', () => {
-    const first = pipeline().run(opportunities);
-    const second = pipeline().run(opportunities);
+  it('is reproducible for the same opportunities', async () => {
+    const first = await pipeline().run(opportunities);
+    const second = await pipeline().run(opportunities);
     expect(first.shortlist).toEqual(second.shortlist);
     expect(first.scores.map((score) => score.total)).toEqual(second.scores.map((score) => score.total));
   });

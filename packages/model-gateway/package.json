@@ -20,7 +20,7 @@
   },
   "dependencies": {
     "@buildasaas/shared-types": "workspace:*",
-    "undici": "8.12.1"
+    "undici": "8.12.4"
   },
   "devDependencies": {
     "@types/node": "^22.10.0"

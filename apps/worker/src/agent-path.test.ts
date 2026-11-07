@@ -25,6 +25,7 @@ import { ARTIFACTS_FILE } from './artifact-file.js';
 
 import {
   AGENT_PATH_STAGES,
+  agentPathRunnerConfig,
   DEFAULT_AGENT_PATH_MAX_TOKENS,
   SandboxAcceptance,
   createAgentPathHandlers,
@@ -205,6 +206,23 @@ describe('agent-path worker configuration', () => {
     });
     expect(parsed?.maxRevisions).toBe(3);
     expect(parsed?.checks).toEqual([{ name: 'build', command: ['pnpm', 'build'] }]);
+    expect(parsed?.budgetUsd).toBeUndefined();
+  });
+
+  it('parses a per-run budget and refuses a non-positive or non-finite value', () => {
+    const base = {
+      AGENT_PATH_ROOT: '.',
+      AGENT_PATH_IMAGE: 'node:20',
+      AGENT_PATH_CHECKS: '[{"name":"build","command":["node","--test"]}]',
+      AGENT_PATH_CODER_FAMILY: 'family-a',
+      AGENT_PATH_REVIEWER_FAMILY: 'family-b',
+    };
+    expect(loadAgentPathWorkerConfig({ ...base, AGENT_PATH_BUDGET_USD: '2.50' })?.budgetUsd).toBe(2.5);
+    for (const invalid of ['0', '-1', 'NaN', 'Infinity']) {
+      expect(() => loadAgentPathWorkerConfig({ ...base, AGENT_PATH_BUDGET_USD: invalid })).toThrow(
+        /AGENT_PATH_BUDGET_USD must be a positive number/,
+      );
+    }
   });
 
   describe('installs and the egress proxy', () => {
@@ -355,6 +373,44 @@ describe('agent-path worker configuration', () => {
     ).toThrow(/router rules/);
   });
 
+  it('parses on-demand skills, and refuses a dead one at boot', () => {
+    const base = {
+      AGENT_PATH_ROOT: '.',
+      AGENT_PATH_IMAGE: 'node:20',
+      AGENT_PATH_CHECKS: '[{"name":"build","command":["true"]}]',
+      AGENT_PATH_CODER_FAMILY: 'a',
+      AGENT_PATH_REVIEWER_FAMILY: 'b',
+    };
+    const skills = loadAgentPathWorkerConfig({
+      ...base,
+      AGENT_PATH_SKILLS: JSON.stringify([
+        { name: 'reconcile', triggers: ['schedule'], content: 'Reconcile every input.' },
+      ]),
+    })?.skills;
+    expect(skills).toEqual([
+      { name: 'reconcile', triggers: ['schedule'], content: 'Reconcile every input.' },
+    ]);
+    expect(loadAgentPathWorkerConfig(base)?.skills).toBeUndefined();
+    expect(() =>
+      loadAgentPathWorkerConfig({ ...base, AGENT_PATH_SKILLS: 'not json' }),
+    ).toThrow(/AGENT_PATH_SKILLS must be a JSON array/);
+    expect(() =>
+      loadAgentPathWorkerConfig({
+        ...base,
+        AGENT_PATH_SKILLS: JSON.stringify([{ name: 'dead', triggers: [], content: 'x' }]),
+      }),
+    ).toThrow(/needs a non-empty triggers/);
+    expect(() =>
+      loadAgentPathWorkerConfig({
+        ...base,
+        AGENT_PATH_SKILLS: JSON.stringify([
+          { name: 'x', triggers: ['a'], content: 'x' },
+          { name: 'x', triggers: ['b'], content: 'y' },
+        ]),
+      }),
+    ).toThrow(/declared twice/);
+  });
+
   it('refuses a revision bound below 1', () => {
     expect(() =>
       loadAgentPathWorkerConfig({
@@ -380,6 +436,22 @@ describe('the four stages are registered in the worker registry', () => {
 });
 
 describe('a run through the wired stages', () => {
+  it('routes queued work by its recorded product, independently of the active root and stage params', async () => {
+    const first = root();
+    const second = root();
+    const settings = config({ root: second, projectRoots: { first, second } });
+    expect(agentPathRunnerConfig(settings, join(first, 'runs', 'a', 'workspace')).workspaceRoot).toBe(first);
+    expect(agentPathRunnerConfig(settings, join(second, 'runs', 'b', 'workspace')).workspaceRoot).toBe(second);
+    expect(() => agentPathRunnerConfig(settings, join(root(), 'unregistered'))).toThrow(/no registered project/);
+    const handlers = createAgentPathHandlers(settings, ports());
+    const stage = { ...context('queued-a'), productId: 'first', params: { spec: 'build A', projectId: 'second' } };
+    await handlers.plan.run(stage);
+    await handlers.code.run(stage);
+    expect(readFileSync(join(first, 'runs', runWorkspaceSegment('queued-a'), 'workspace', 'src', 'a.ts'), 'utf8')).toBe('first');
+    expect(existsSync(join(second, 'runs', runWorkspaceSegment('queued-a')))).toBe(false);
+    await expect(handlers.plan.run({ ...context('unknown'), productId: 'unknown' })).rejects.toThrow(/no registered workspace/);
+    await expect(handlers.plan.run({ ...context('missing'), params: { spec: 'build', projectId: 'first' } })).rejects.toThrow(/no registered workspace/);
+  });
   it('plans, codes, tests and reviews, writing into the run’s own workspace', async () => {
     const settings = config();
     const handlers = createAgentPathHandlers(settings, ports());
@@ -500,7 +572,7 @@ describe('a run through the wired stages', () => {
     });
   });
 
-  it('resumes a D run’s recorded plan after a restart, and records nothing for a fixed run', async () => {
+  it('resumes a D run’s recorded plan after a restart, and records a fixed run’s plan too', async () => {
     const settings = config({ adaptive: { router: ROUTER_V1 } });
     const planner = new FakeModel(() => '1. rename the export helper');
     await createAgentPathHandlers(
@@ -521,7 +593,7 @@ describe('a run through the wired stages', () => {
     const fixed = config();
     await createAgentPathHandlers(fixed, ports()).plan.run(context('run-f'));
     expect(existsSync(join(fixed.root, 'runs', runWorkspaceSegment('run-f'), ARTIFACTS_FILE))).toBe(
-      false,
+      true,
     );
   });
 

@@ -1,10 +1,11 @@
 import { ArchitecturePipeline } from '@buildasaas/architecture';
 import { ConceptPipeline } from '@buildasaas/concepts';
+import type { ConceptAnalyst } from '@buildasaas/concepts';
 import { GrowthPipeline } from '@buildasaas/growth';
 import { ImplementationPipeline } from '@buildasaas/implementation';
 import { OperationsPipeline } from '@buildasaas/operations';
 import { ResearchPipeline } from '@buildasaas/research';
-import type { WebFetcher } from '@buildasaas/research';
+import type { AxisDeriver, WebFetcher } from '@buildasaas/research';
 import { SpecPipeline } from '@buildasaas/spec';
 import { VerificationPipeline } from '@buildasaas/verification';
 
@@ -18,18 +19,33 @@ function allTrue(gate: object): boolean {
  * Master pipeline: runs the whole ROADMAP loop (Phases 1→8) in sequence, feeding each phase's
  * artifacts into the next, and reports whether every phase gate passed.
  */
+export interface MasterPipelineOptions {
+  /** Optional model/evidence-backed analysts; absent, the deterministic baselines are used. */
+  axisDeriver?: AxisDeriver;
+  conceptAnalyst?: ConceptAnalyst;
+}
+
 export class MasterPipeline {
-  constructor(private readonly fetcher: WebFetcher) {}
+  constructor(
+    private readonly fetcher: WebFetcher,
+    private readonly options: MasterPipelineOptions = {},
+  ) {}
 
   async run(input: MasterRunInput): Promise<MasterResult> {
-    const phase1 = await new ResearchPipeline({ fetcher: this.fetcher, clusterThreshold: 0.5 }).run(
-      input.brief,
-      input.sources,
-    );
+    const phase1 = await new ResearchPipeline({
+      fetcher: this.fetcher,
+      clusterThreshold: 0.5,
+      ...(this.options.axisDeriver === undefined
+        ? {}
+        : { axisDeriver: this.options.axisDeriver }),
+    }).run(input.brief, input.sources);
 
-    const phase2 = new ConceptPipeline((_opportunity, index) => 2_000_000 * (index + 1)).run(
-      phase1.opportunities,
-    );
+    const phase2 = await new ConceptPipeline(
+      (_opportunity, index) => 2_000_000 * (index + 1),
+      this.options.conceptAnalyst === undefined
+        ? {}
+        : { analyst: this.options.conceptAnalyst },
+    ).run(phase1.opportunities);
 
     // The shortlist is ranked by score, so its head is the concept Phase 2 actually selected.
     // Index the concepts by id: a `find` that calls `shortlist.includes` per concept is O(n*m).
@@ -92,7 +108,11 @@ export class MasterPipeline {
       phase8,
       gate: {
         phasesCompleted,
-        allGatesPassed: phasesCompleted === 8,
+        // The phases ran and their templates are internally well formed — nothing more. Phases 3–8
+        // generate fixed artifacts and check those literals, so calling this "all gates passed" would
+        // assert a verification the code has not performed.
+        templatesWellFormed: phasesCompleted === 8,
+        verified: false,
         perPhase,
       },
     };

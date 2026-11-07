@@ -40,7 +40,7 @@ services:
     image: node:22-alpine
     command: ["node", "/app/dist/egress-proxy-main.js"]
     environment:
-      EGRESS_ALLOWLIST: registry.npmjs.org
+      EGRESS_ALLOWLIST: ${SANDBOX_EGRESS_HOSTS:-registry.npmjs.org}
       EGRESS_PROXY_PORT: "3128"
     volumes:
       - ./packages/sandbox:/app:ro

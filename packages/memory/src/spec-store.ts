@@ -1,5 +1,4 @@
-import type { Pool } from 'pg';
-
+import type { Queryable } from './queryable.js';
 import type {
   Job,
   Journey,
@@ -11,7 +10,7 @@ import type {
 
 /** Persists Phase 3 PRD artifacts (`docs/DATA-MODEL.md` §4). */
 export class PostgresSpecStore {
-  constructor(private readonly pool: Pool) {}
+  constructor(private readonly pool: Queryable) {}
 
   async savePersona(persona: Persona, productId: string): Promise<void> {
     await this.pool.query(

@@ -1398,10 +1398,15 @@ timeline come from the record's own `stageWallClockMs`, not from a second stopwa
 ## The training pipeline (dev only)
 
 `train` runs, in order: **collect** (dev traces only) → **cluster** failures by cause → **grow** the
-lessons store, keeping only a lesson that re-running the failed task validated → **refine prompts**
-only if the dev pass rate moves up → **tune routing** for cost against quality within the gateway cap →
-**freeze** prompts, memory and policy by hash. There is no foundation-model training, no fine-tuning
-and no adapters, here or anywhere.
+lessons store, keeping only a lesson that a **disjoint** dev task of the same family validated → **refine
+prompts** only if the dev pass rate moves up → **tune routing** for cost against quality within the
+gateway cap → **freeze** prompts, memory and policy by hash. There is no foundation-model training, no
+fine-tuning and no adapters, here or anywhere.
+
+`learn` applies the same rule when it drafts a lesson from a failure: the lesson is re-run on another
+dev task of the failed task's repeated-pattern pair, or failing that its set, and never on the task that
+inspired it (`validationTarget` in `benchmark/src/learn.ts`). No disjoint task means no draft: an edit
+judged on the questions that inspired it has graded itself.
 
 The lock is enforced in code with a test: `assertNoTestFeedback` refuses a trace that declares the test
 split **and** a trace whose task id belongs to the test split, even when it claims to be dev. The
@@ -1410,8 +1415,31 @@ whole collection when one trace is tainted.
 
 The CLI's default validation ports are named stubs: nothing validated a lesson and nothing measured a
 prompt, so every lesson is dropped and no refinement is accepted. Supplying real ports means re-running
-failed tasks and measuring prompts through the agent path — a live dev run, which needs the owner's
-confirmation and a token cap, and is therefore refused by default.
+**disjoint** dev tasks and measuring prompts through the agent path — a live dev run, which needs the
+owner's confirmation and a token cap, and is therefore refused by default.
+
+## The editable harness (Harness2 shape)
+
+`benchmark/src/harness.ts` treats the agent's runtime as eight file-level components — **systemprompt.md**,
+**guardrails.md**, **LongTermMEMORY.md**, **tool_guidance.md**, **skills/&lt;name&gt;/SKILL.md**,
+**sub_agents/&lt;name&gt;/AGENT.md**, **scripts/&lt;file&gt;** and **plugin/&lt;name&gt;.ts** — so a harness
+edit is a readable diff. `validateHarness` enforces the three rules that discard a whole proposal before
+it runs: every skill's directory name appears in always-on text, no `{{` or `{%` appears in always-on
+text, and every script a component names ships in the same tree. It also refuses an off-surface file (a
+loose file in a skill directory is discarded at load) and a path that escapes the tree.
+
+`benchmark/src/harness-library.ts` stores an adopted harness with its **EXPERIENCE.md** (cue, lesson,
+evidence, confidence), refuses an entry with no evidence, and selects same-set entries by cue relevance.
+`benchmark/src/harness-learning.ts` is one `Propose–Probe–Compose` round: candidates are validated
+before execution, each is probed on the **same** task against the reference, a single-component outcome
+flip is `helped`, a multi-component change is `confounded`, and composition keeps only supported edits or
+`KEEP_BASE`. It is dev-only and never judges correctness — with an answer key the hidden suite does,
+without one a behavioural contrast is the only honest signal.
+
+`harness --compose` is the offline half: the input names the reference run and the probes already
+executed; the command applies and validates each candidate, computes the contrast, composes the
+supported edits, and writes the composed tree plus a **decisions.json**. It calls no model and executes
+no harness — a probe is evidence the caller already produced.
 
 ## Running it
 
@@ -1429,6 +1457,9 @@ node benchmark/dist/cli.js calibrate --config B --executor live --confirm-live  
 node benchmark/dist/cli.js run --split dev --config C --executor live --confirm-live   # needs LIVE_MODEL=1
 node benchmark/dist/cli.js run --split test --config C --confirm-test   # refused: the corpus is not frozen
 node benchmark/dist/cli.js train --traces benchmark/.out/<run>/results.json
+node benchmark/dist/cli.js harness --dir <path>  # validate an editable harness tree; exit 1 on a discard-rule violation
+node benchmark/dist/cli.js harness --compose <harness-dir> --input <file> --out <dir>   # the composed tree + decisions.json
+node benchmark/dist/cli.js harness --library <file>   # the experience-library index, no model
 node benchmark/dist/cli.js capstone              # the decision timeline; deterministic, no network, no spend
 node benchmark/dist/cli.js capstone --confirm-live   # only with LIVE_MODEL=1: spends real money
 node benchmark/dist/cli.js self-test             # the harness self-test

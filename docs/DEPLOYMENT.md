@@ -95,12 +95,17 @@ traffic switch exists, otherwise a **new deployment of a known-good artifact**, 
 capability is refused rather than faked, and `rolled_back` is written only after the resulting state is
 verified. `rollback` is a `live-system` action in policy, so it needs its own authorization.
 
-**Not implemented, and not claimed:**
+**Implemented — and what is still not claimed:**
 
-- **No real provider.** The only implementation is `SimulatedDeploymentProvider`, which changes nothing
-  outside its own memory. There is no Dockerfile, IaC or CI deploy job in this repository to bind to, so
-  a real provider must be written before this subsystem puts a release anywhere. `loadDeploymentConfig`
-  refuses an unknown name rather than falling back.
+- **A real provider and a real image builder.** `docker-compose` deploys a release image and observes
+  it by digest; `simulated` changes nothing outside its memory. With `IMAGE_BUILD_ROOT`,
+  `IMAGE_BUILD_DOCKERFILE` and `IMAGE_BUILD_REPO`, the `build-image` stage packages a run's reviewed
+  workspace into a local Docker image. It uses an operator-owned Dockerfile outside the workspace,
+  stages the context, excludes `node_modules`/`.git`/build output, passes no build args, builds with
+  `--network none` by default, and cross-checks the `--iidfile` digest with `docker image inspect`.
+  A deploy stage with `fromRun: true` reads that recorded image and refuses a caller-supplied
+  release. **Not implemented:** a registry push, a remote builder, or a canary/progressive rollout.
+  The image is local to the daemon that built it; a deployment host needs the same image available.
 - **No monitoring consumer.** A verified deployment emits `deployment.verified` with the signal and KPI
   to watch, and a failed or unknown one raises an alert through the existing `AlertSink`. The alert
   consumer exists now (Phase 5: `apps/worker/src/remediation-job.ts` schedules
@@ -129,6 +134,12 @@ verified. `rollback` is a `live-system` action in policy, so it needs its own au
 | `DEPLOYMENT_COMPOSE_SERVICE` | the service in that file that runs the release — required for that provider |
 | `DEPLOYMENT_COMPOSE_PROJECT` | the Compose project name, so one target's containers never collide with another's |
 | `DEPLOYMENT_COMPOSE_BEHAVIOURAL_CHECK` | comma-separated argv run **inside** the container after the health check |
+| `IMAGE_BUILD_ROOT` | the run root (the agent path's root); build/artifacts live under `runs/<segment>` |
+| `IMAGE_BUILD_DOCKERFILE` | an operator-owned Dockerfile **outside** every run workspace |
+| `IMAGE_BUILD_REPO` | image repository prefix, e.g. `registry.internal/buildasaas` |
+| `IMAGE_BUILD_CONTEXT_ROOT` | where staged contexts/iidfiles are written; default `<root>/build-context` |
+| `IMAGE_BUILD_NETWORK` | `none` (default) or `default` — an explicit choice to allow build-time network |
+| `IMAGE_BUILD_STAGES` | comma-separated build stage keys; default `build-image` |
 
 Unset, the worker registers nothing deployment-related and a deployment stage is a missing handler,
 which fails loudly — the same fail-closed shape as `WORKER_HANDLERS`.

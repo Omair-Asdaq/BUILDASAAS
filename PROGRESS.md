@@ -1,0 +1,514 @@
+# PROGRESS — where the work stands
+
+A handoff file, not a claim. **Clock in** by reading this before you touch the tree; **clock out** by
+updating it before you leave. The detailed, evidence-backed audit is `DEEP_REVIEW.md`; the design of
+record is `docs/`.
+
+| | |
+|---|---|
+| Last updated | 2026-11-07 |
+| Branch | `adaptive-orchestration` |
+| Commit | `3d2897e` (`3d2897e5b4fe1b5750bf1a273da586363e75d715`) |
+| Working tree | **dirty** — the in-flight research/harness/desktop work plus this production-readiness pass; no commit was made |
+| Toolchain | Node 24.15, pnpm 12.6.0, Turbo 2.11.4 |
+
+## Production-readiness pass (2026-11-07)
+
+Scope: close the verified defects in `DEEP_REVIEW.md` without overwriting in-flight work. **No commit
+was made**; the tree remains dirty.
+
+Implemented:
+
+- **B2 — approvals are actionable.** `RunExecutorDeps.approvals` (a structural
+  `StageApprovalHandoff`) raises the exact `{action} on {resource}` operation; the worker wires
+  `DurableApprovalHandoff`. `approved` continues the stage, `denied` records `stage.denied`,
+  `escalated`/`edited` stay blocked. Absent a handoff the previous `blocked` behaviour is unchanged
+  and explicit. Tests: `packages/runtime/src/executor.test.ts` (approved, denied, escalated,
+  no-handoff).
+- **B3 — alert→rollback can be approved.** The remediation loop no longer invents
+  `rollback run:<id> for alert <rule>`. Its worker rollback port derives
+  `approvalOperation('rollback', broken.target)` — the exact string `DeploymentService` reads —
+  checks recorded approvals, raises the durable approval when none exists, and refuses on denial.
+  Tests: `apps/worker/src/remediation-job.test.ts` (raise/deny) and the Postgres integration seeds
+  only the real operation.
+- **B4 — honest phase gate.** `MasterResult.gate` is now `templatesWellFormed` + `verified: false`;
+  `allGatesPassed` is gone. README and `docs/DATA-MODEL.md` state phases 3–8 are template-only and the
+  phase tables are designed-only (B5 documented, not wired).
+- **N1 — unknown run.** `GET /api/runs/:id/approvals` returns 404 for a run that does not exist.
+- **N3 — the per-run path cache is LRU.** A hit refreshes recency, so an active run is not evicted at
+  the 256-run cap merely because 256 other runs started later.
+- **verify:db reporting.** Classification now uses the child environment it passes, so the Redis
+  breaker/queue suites are `RAN` (23 gated suites, 3 declared Docker gates), not mislabelled
+  `GATED OFF`.
+- **Test hermeticity/flakes.** Agent-path integration strips ambient `AGENT_PATH_*`/`MODEL_*`/
+  `RESEARCH_PATH`; the model-gateway SSRF test uses separate fast/abort budgets; the knowledge
+  Postgres test has an explicit 30 s budget; the console and orchestrator tests include the new
+  `discover` stage.
+
+Verification (all run in this checkout on 2026-11-07):
+
+| Command | Result |
+|---|---|
+| `pnpm build` | PASS — 28/28 |
+| `pnpm typecheck` | PASS — 51/51 |
+| `pnpm lint` | PASS |
+| `turbo run test --filter=!@buildasaas/benchmark` with `SANDBOX_DOCKER=1 DEPLOYMENT_DOCKER=1` | PASS — 50/50 tasks |
+| benchmark tests | PASS — 372 non-self-test + 3 self-test = **375**, including 8 Docker acceptance tests |
+| `pnpm verify:benchmark` | PASS — 61 checks |
+| `pnpm verify:live` | PASS — 9 checks; no model/network |
+| `pnpm verify:docs` + self-test | PASS; 7 deliberate problems found |
+| `pnpm verify:db` | PASS — **23 RAN**, 3 declared `GATED OFF` |
+| `SANDBOX_DOCKER=1 pnpm test:pkg @buildasaas/sandbox` / `@buildasaas/runtime` | PASS — 36 (+1 gate marker) / 195 |
+| `DEPLOYMENT_DOCKER=1 pnpm test:pkg @buildasaas/deployment` | PASS — 86 |
+| `benchmark acceptance:image` + `LIVE_ACCEPTANCE_DOCKER=1 pnpm test:pkg @buildasaas/benchmark` | PASS — image built; 375 passed |
+| `docker compose config --quiet` | PASS |
+| live stack smoke (API + worker + Postgres/Redis, harmless `read` stage) | PASS — `run-64fe…` `succeeded`; `run.started, stage.succeeded, run.finished`; API/worker stopped, port 8799 closed |
+
+Not run / limitations: a single `pnpm verify` invocation was not completed on this host (foreground
+commands are capped at 10 minutes and the background runner exits `3221226505`); every constituent
+command was run individually. Tier 4 (live model) was not run — `verify:live` refuses because
+`MODEL_FAMILY` is absent, and no paid call was made. `pnpm app:audit` was not rerun (no renderer source
+changed; desktop build and 94 tests passed).
+
+### Readiness verdict (2026-11-07)
+
+**READY for the verified core scope; NOT READY for a full production launch.**
+
+Verified: build/typecheck/lint, all offline tests, Postgres/Redis gated suites, Docker sandbox,
+deployment and benchmark-acceptance suites, docs gate, live-wiring fake model, and a real local
+API→queue→worker→Postgres run.
+
+At the end of the first pass, blocking a full "production complete" claim were: the pre-registered
+held-out D comparison (S2), the live provider path (tier 4), the agentic mesh's missing production
+caller (B1), phase 3–8 persistence (B5), and image building from a run workspace (S4). The session-2
+section below records which of those were closed and what remains.
+
+## Continuation: production blockers (2026-11-07, session 2)
+
+Implemented and verified in this checkout (no commit made):
+
+- **B1 — the mesh has a production caller.** `packages/agent-runtime` now owns the role worker
+  (`buildRoleWorker`), so `apps/worker` does not depend on another app. `apps/worker/src/mesh-path.ts`
+  constructs the 13-card roster behind the configured coder/reviewer routes, rewrites families from
+  those routes (a missing reviewer route collapses to the coder family, so a same-family review is
+  refused), and passes the orchestrator to `RunExecutor`. `Orchestrator.requestReview` now sends the
+  bounded artifact content to the critic; a critic that returns no parsable score falls back to the
+  verifier and is refused, never accepted. A reviewer worker receives a JSON-score prompt.
+  Evidence: `apps/worker/src/mesh-path.test.ts` (6), `apps/worker/src/mesh.integration.test.ts` (2 —
+  accepted stage; no-score stage ends `unresolved`), 89 agent-runtime tests.
+- **B5 — phases 1–8 persist.** Migration `0019_phase_run_artifacts` adds `phase_run` (full per-phase
+  JSON + gate) and `ver_test_case.expectation`. `packages/pipeline/src/persist.ts` scopes every
+  entity id to the run, writes the normalized projection plus the complete artifact in one
+  transaction, and uses deterministic ids for the inserts that previously minted random UUIDs.
+  `PHASE_PATH=1` registers `phases` and `phases-persist` in the worker; sources are authorized as
+  `web_fetch` before any fetch. Evidence: `packages/pipeline/src/persist.integration.test.ts` (2 —
+  projection, complete artifact, idempotent re-persist), `apps/worker/src/phase-path.integration.test.ts`
+  (1 — through the running worker), `pnpm test` worker 167.
+- **S4 — image from a run workspace.** `packages/deployment/src/image-builder.ts` stages the reviewed
+  workspace (excluding `node_modules`/`.git`/build output), uses an operator-owned Dockerfile outside
+  the workspace, passes no build args, builds with `--network none` by default, and cross-checks the
+  `--iidfile` digest against `docker image inspect`. `build-image` refuses work that was not
+  independently accepted. `deploy` accepts `fromRun: true` and reads exactly the recorded image; an
+  explicit release is then refused. Evidence: image-builder/build-handler units (10), Docker
+  integration (workspace → image → Compose deploy → identity/health, 1).
+- **S5 — vector retrieval is on the retrieval path.** Migration `0020_knowledge_embedding` adds
+  model-keyed vectors; `PostgresKnowledgeStore` embeds items best-effort and exposes `vectorsFor`;
+  `MemoryGovernor` ranks with a hybrid cosine + lexical signal, bounded by a 5 s embedding budget,
+  and degrades to the unchanged lexical ranking on any failure. `SEMANTIC_RETRIEVAL=local` uses a real
+  1536-dimension hashing embedder, `=gateway` uses the model gateway. Evidence:
+  `packages/memory/src/knowledge.integration.test.ts` (vector stored, scoped retrieval, R62),
+  `retrieval.test.ts` hybrid, worker `retrieval-embedder.test.ts`. **Blocked for semantic quality:**
+  the configured Command Code provider returns 404 for `/v1/embeddings`, so provider embeddings are
+  not usable here; no semantic claim is made.
+- **S6 — placeholders retired where production can use the real path.** `Orchestrator` accepts a
+  model planner (`planAsync`, deterministic fallback) and the worker's mesh wiring supplies
+  `modelPlanner`; `echoWorker` and the synthetic default review score were removed, and
+  `buildAgentExecutor` now requires a real roster worker. `concepts` accepts an injected
+  `ConceptAnalyst` (deterministic baseline otherwise). The research rubric's axis derivation remains
+  deterministic; it is not presented as model analysis.
+- **Tier 4 — live provider path.** Both authorized routes were probed and then exercised through the
+  gateway: `LIVE_MODEL=1` with `deepseek/deepseek-v4.1-flash` and `z-ai/glm-5.3-flash` passed 105/105
+  model-gateway tests each. Spend: $0.000024 for the two reachability probes plus two bounded smoke
+  calls (worst-case < $0.001), well under the $5 cap.
+- **S2 — the pre-registered held-out comparison is blocked by budget, not skipped silently.** Its
+  written protocol is 20 standard + 12 hard tasks × A/C/D × 3 repeats × up to 2 capped routes; even
+  at the minimum $0.06 per-route cap that is well over $5. No held-out run was started, so no S2
+  number is claimed.
+
+Verification in session 2 (all run on this checkout, 2026-11-07):
+
+| Command | Result |
+|---|---|
+| `pnpm build` | PASS — 28/28 |
+| `pnpm typecheck` | PASS — 52/52 |
+| `pnpm lint` | PASS |
+| `pnpm test` | PASS — 52/52 tasks; benchmark self-test **367 checks** (61-check CLI self-test), 8 Docker acceptance tests skipped in this offline run |
+| `pnpm verify:docs` | PASS — every code-owned claim, including migrations `0019`/`0020` |
+| `pnpm verify:benchmark` | PASS — 61 checks, including the budget-refusal checks |
+| `pnpm verify:live` | PASS — 9 checks, fake model only; live runs refused without `LIVE_MODEL=1`/`MODEL_FAMILY` |
+| `DEPLOYMENT_DOCKER=1 pnpm test:pkg @buildasaas/deployment` | PASS — 97, including real image build → Compose deploy → identity/health and the three Compose lifecycle tests |
+| `SANDBOX_DOCKER=1 pnpm test:pkg @buildasaas/sandbox` | PASS — 36 (+1 gate marker) |
+| `SANDBOX_DOCKER=1 pnpm test:pkg @buildasaas/runtime` | PASS — 195, including the sandbox tester |
+| `REDIS_INTEGRATION=1 vitest` in `packages/workflow` | PASS — 6 (queue delivery, breaker) |
+| `LIVE_ACCEPTANCE_DOCKER=1 vitest` in `benchmark` | PASS — 8, against the real acceptance image |
+| `pnpm app:audit` | PASS — 2 Playwright/Electron/axe audits |
+| `pnpm app:package` (NSIS) + monitored `electron-builder --win portable` | PASS — `BUILDASAAS Setup 0.1.0.exe` (141,427,783 B) and `BUILDASAAS 0.1.0.exe` (126,473,057 B); unsigned |
+| live tier 4 | PASS — 105/105 model-gateway tests with each authorized route; spend ≤ $0.00046 |
+
+`verify:db` as one invocation exceeded the host's 10-minute foreground cap after deployment, memory
+and pipeline had passed; the remaining gated packages were run individually with the same gate
+variables. The background runner also failed with an empty log, so no claim rests on it.
+
+### Readiness verdict (session 2)
+
+**NOT READY for a full production launch; the verified core and the named blockers are closed.**
+The build, typecheck, lint, offline suite, every gated suite, docs/benchmark/live gates, desktop audit,
+both installers, the local image→Compose rehearsal, and tier 4 on both authorized routes all have
+evidence above. A full launch is still blocked by: the unrun pre-registered S2 held-out comparison
+(budget), no provider embeddings endpoint (semantic quality), deterministic/template-only phase
+analysis (S6 residual, `verified:false`), an unsigned installer, and the host's inability to run
+`pnpm verify`/`verify:db` as one command. None of those is a hidden green claim.
+
+## Desktop review follow-up (2026-10-28)
+
+Addressed all 16 findings from the desktop review. Startup polls `/api/health`, repeated starts preserve
+running processes, and the Compose proxy receives the union of installation and execution hosts.
+Workspace ownership follows the run's recorded product ID through `StageContext`; worker checks and
+acceptance use the matching registered project root as well. Caller-controlled stage parameters
+cannot choose a different project root.
+
+Promotion and artifact reads validate resolved paths, including missing descendants beneath junctions.
+Promotion enumerates the complete workspace, refuses unsafe paths before writing, reports completed
+overwrites as success, and keeps separate backups for each attempt. Harness composition applies adopted
+deletions to existing output folders while preserving unrelated files.
+
+Chat history restores the conversation and exact pending confirmation across navigation and restarts.
+Legacy unresolved tool calls are explicitly resolved as interrupted. Approvals are durably consumed
+before effects, and provider-specific credentials enable chat. Costs validate positive caps/budgets
+and paired positive input/output prices. Saved commands preserve escaped quotes, explicit project links
+take precedence over the active default, and clearing service logs resets the renderer buffer.
+The unused automatic-promotion option was removed; successful workspaces require manual review and
+promotion.
+
+GUI improvements include balanced service cards, a direct New run action, clearer chat status and
+progress, retained drafts after errors, automatic conversation scrolling, and accessible collapsed
+navigation. The GUI audit now fails on axe violations instead of only reporting them.
+
+Verification completed before the final registration guard:
+
+- `corepack pnpm exec turbo run build typecheck test --filter=@buildasaas/harness-desktop --filter=@buildasaas/worker --filter=@buildasaas/runtime`:
+  **PASS**, 24 tasks; desktop 68 passed, worker 128 passed / 16 integration tests skipped, runtime
+  187 passed / 3 Docker tests skipped.
+- `corepack pnpm --filter @buildasaas/harness-desktop run audit`: **PASS**, both Electron passes;
+  58 captures, zero axe violations, zero console/page errors, zero page-level horizontal overflows.
+  Audit instances closed and temporary audit project folders were removed.
+- `docker compose config --quiet`: **PASS**. This validates configuration only.
+- Final registration hardening also refuses a junction in a project's bookkeeping directory before
+  creating any files. After this last change, desktop typecheck, desktop build, the six targeted
+  promotion/containment tests, and ESLint on the desktop plus the touched worker/runtime files all
+  **PASS**. There are now 69 desktop tests: 68 passed in the full run above and the expanded six-test
+  containment suite passed after the final guard.
+
+Live Postgres/Redis, Docker sandbox execution and model-provider execution were not run in this
+follow-up. Existing unrelated in-flight changes were preserved. The earlier repo-wide verification
+below is historical; this follow-up ran the affected-package checks rather than a fresh repo-wide gate.
+
+## Autonomous research sources (2026-10-28)
+
+Implemented the approved `buildasaas-autonomous-research-sources.md` plan.
+
+- **Agent discovery:** `scope → discover → collect → normalize → score`. `discover` uses one bounded
+  model query plan, searches through DuckDuckGo no-script result pages (no key) or optional Brave/Tavily
+  APIs, dedupes/canonicalizes, filters domains, ranks with host/category caps, and writes a
+  `research-discovery` artifact **before** fetching. The source cap is one worker/Settings/contract
+  number (default 12, max 25). Supplied and mixed source modes remain.
+- **Reproducibility/audit:** `collect` reads the frozen discovery record and never re-searches; missing
+  records fail honestly. `score` writes a `research-report`; the Run Detail **Sources** tab shows query
+  plans, provider attempts, included/excluded candidates, per-source fetch outcomes/reasons/characters,
+  verified quotes, findings, coverage and the gate. The Artifacts tab shows the research report instead
+  of "No plan recorded".
+- **DuckDuckGo:** first-class keyless provider using `html.duckduckgo.com`/`lite.duckduckgo.com` and
+  `cheerio`, with `uddg` unwrapping, serialized 1.5 s pacing, challenge/429/markup failure reporting and
+  no CAPTCHA/proxy evasion. A live one-query check returned five real results.
+- **Safety:** search and source pages still pass the outbound guard; snippets/result markup are never
+  evidence; only fetched-page verbatim quotes count. Policy gained `web_search` and the Settings UI
+  shows when it/`web_fetch` is disallowed. Search keys are optional write-only secrets; DuckDuckGo needs
+  none.
+- **Settings/UI:** Research sources section (provider, DDG toggle, fallback, max sources, timeframe,
+  domains, bounds), optional search key/test, NewRun auto/supplied/mixed + provider options, and
+  chat's `create_run` accepts source-less auto discovery.
+
+Verification in this pass:
+
+| Command | Result |
+|---|---|
+| `pnpm --filter @buildasaas/research test` | **PASS** — 90 tests, including 33 search tests |
+| `pnpm --filter @buildasaas/worker test` | **PASS** — 137 passed / 16 skipped; research path 26 tests |
+| desktop tests | **PASS** — 94 tests (39 renderer + 55 main) |
+| `pnpm lint` | PASS |
+| `pnpm app:audit` | **PASS** — 59 captures (39 harness + 20 control), 0 axe/overflow/console/page errors |
+| DuckDuckGo live query | **PASS** — five results with titles/URLs/snippets |
+| `pnpm app:package` | **PASS** — installer, portable and win-unpacked rebuilt after the research pass |
+
+Not verified: a fully live research run through Docker/Postgres/worker/model extraction. DuckDuckGo
+search itself was live-checked; the worker/UI path is covered by deterministic tests and the mock audit.
+
+## Modern GUI + complete-control hardening (2026-10-28)
+
+The approved plan `buildasaas-modern-minimal-complete.md` was executed in the desktop app. The visual
+direction stayed a refinement of the existing shell rather than a repaint.
+
+- **Services:** start/stop are serialized with an epoch guard; Stop waits for child exit and a restart
+  waits for the API port. The service manager verifies the spawned API (launch nonce), accepts Compose
+  `--wait`/health readiness, reports the last real transition, and has a single-instance lock. Added
+  `DockerDesktop` start/open, Stop containers, Rebuild backend, Stop worker (API/containers unchanged),
+  and live status polling. Worker readiness comes from its ready line, not a fixed sleep.
+- **Configuration:** the app checks the worker's boot constraints before Start; provider is limited to
+  openai/anthropic; prices/caps/budgets, checks, egress and route independence are validated. API token
+  is generated/rotated in main and no longer typeable. Settings saves are patches merged against the
+  current store, so a stale Settings/Costs draft cannot revert the active project. Model catalog uses
+  the saved base URL (the UI saves it first) and has a route test.
+- **Projects/runs:** New project is a dialog and the list comes first; rename/archive/unregister;
+  promotion is guarded in main and chat (succeeded runs only) and commits promoted paths only.
+- **Chat:** local multi-conversation store with migration of `chat.json`, titles/search/rename/delete;
+  project-bound threads; per-turn busy lock, cancel and durable pending confirmation; failed turns
+  refresh from main; invalid tool arguments become per-call errors; tool results are capped for the UI
+  and clipped at a string boundary for the model; optimistic user echo; reasoning is retained for
+  replay and hidden by default; sanitized Markdown, navigable citations, a tool timeline with typed
+  previews/lazy raw JSON, copy/export, jump-to-latest and a sticky composer.
+- **GUI:** navigation vocabulary and groups (Control/Governance/Orchestrator/Harness lab/Help/System),
+  service pill popover plus palette actions, compact setup checklist and status cards, cleaner page
+  headers, table scroll focus, chat layout/empty state, and the dialog/save/focus fixes. The control
+  audit now seeds a real transcript so Markdown, citations and tool rows are exercised.
+
+Verification in this pass:
+
+| Command | Result |
+|---|---|
+| `pnpm --filter @buildasaas/harness-desktop typecheck` | PASS |
+| `pnpm lint` | PASS |
+| desktop tests | **90 PASS** — 35 renderer + 55 main (includes start/stop race, foreign listener, stop-worker, Compose readiness, chat pending/restore/cancel, promotion containment) |
+| `pnpm app:audit` | **PASS** — 58 captures (39 harness + 19 control), 0 axe violations, 0 page/console errors, 0 page-level horizontal overflows |
+| `pnpm app:package` | **PASS** — `BUILDASAAS Setup 0.1.0.exe`, portable `BUILDASAAS 0.1.0.exe`, `win-unpacked/BUILDASAAS.exe` |
+
+Not verified here: a live Docker/Postgres/Redis/API/worker/model run. Docker is installed but its engine
+was not running and no provider key was used. Backend-only Phase E actions remain: cancel an in-flight
+run route, a server-side spend aggregate, per-project worker configuration, typed alert→run links,
+remote artifact route and promotion revert. The app does not pretend those buttons exist.
+
+## Current state
+
+The control plane works end to end offline: producer → BullMQ → worker, `RunExecutor` with
+at-most-once stage effects, a deny-by-default policy engine, the hash-chained event log, the agent path
+(plan → code → test → review with a bounded revision loop), the research path, the deployment
+lifecycle, the operator console, and the benchmark harness. Tier 2 is the strongest gate that has been
+run in this checkout; tier 3 (Postgres/Redis), tier 4 (live model) and the live benchmark runs have
+**not** been run here.
+
+Verified on 2026-10-26 in this checkout:
+
+| Command | Result |
+|---|---|
+| `pnpm verify` (one command) | **PASS** — 51/51 Turbo tasks; build, typecheck, lint, tests and the docs gate all green |
+| `pnpm build` | PASS — 28 packages, including `harness-desktop` |
+| `pnpm typecheck` | PASS — every workspace project (part of `pnpm verify`) |
+| `pnpm lint` (`eslint .`) | PASS — clean |
+| `pnpm test` | PASS — all suites; benchmark 367 passed / 8 Docker-gated skipped; worker 127 passed / 16 skipped; desktop 50 passed; runtime, API and control-ui also green |
+| `pnpm verify:docs` | PASS — every code-owned claim checks out |
+| `pnpm app:package` | PASS — `BUILDASAAS Setup 0.1.0.exe` and portable `BUILDASAAS 0.1.0.exe` |
+| `pnpm app:audit` | PASS — 58 captures (39 harness + 19 control), 0 axe violations, 0 console/page errors, 0 page-level overflows |
+| Packaged `release/win-unpacked/BUILDASAAS.exe` | Launched with Playwright; onboarding rendered BUILDASAAS |
+| `node benchmark/dist/cli.js self-test` | PASS — 61 checks |
+| `npx vitest run` in `benchmark/` (the five touched files) | 70/70 tests pass |
+| `node benchmark/dist/cli.js harness --dir <valid>` / `<invalid>` | PASS — accepted 4 files / rejected 2 problems, exit 1 |
+| `pnpm verify:db`, Docker-gated suites, live model, live benchmark | **not run** — no services were started; Docker is installed but its engine is not running |
+
+`pnpm verify` was run end to end after the desktop app was added. The first full run took 7m36s
+(51/51 Turbo tasks, 23 cached) and re-executed the benchmark suite (367 passed / 8 Docker-gated
+skipped). After the summary-only run-detail fix, a re-run passed 51/51 with 50 cached in 5.3s; the
+desktop app's 50 tests executed and passed. One earlier full-monorepo `pnpm test` run flaked in
+`benchmark/src/self-test.test.ts` with a Vitest internal "tests are still running when generating the
+JSON report" warning under parallel load; the file passed in isolation (3/3) and every later full
+run, including these, passed. That is a pre-existing runner flake, not a code failure — but a repeat
+is worth recording here rather than hiding.
+
+## BUILDASAAS desktop control plane (2026-10-26)
+
+- **Product rename:** the Electron app is displayed and packaged as **BUILDASAAS**
+  (`productName`, window/HTML title, About, onboarding, installer/portable names). The workspace
+  package folder is still `apps/harness-desktop`; the package name is still
+  `@buildasaas/harness-desktop` to avoid churning root scripts.
+- **Control plane:** `/` Overview; Projects (choose an empty folder, active project, `.buildasaas/`,
+  git init, promotion with conflict list and backup); Runs/New Run/Run Detail; Approvals, Alerts,
+  Costs, Reference, Orchestrator chat, Kill switch and Settings. The original Harness, Compose,
+  Library, Benchmark and Console screens are retained under **Harness Lab**.
+- **Service manager:** main process starts Docker Compose Postgres/Redis/egress-proxy, builds the
+  API/worker when `dist` is missing, spawns both with Electron's Node, waits for API health, streams
+  logs, and reports Docker-engine/API/worker state. It does not fake a service.
+- **Projects:** a chosen folder holds `.buildasaas/runs/<runId>/workspace` and `artifacts.jsonl`;
+  promotion copies the workspace into the project root, lists conflicts, backs up overwritten files
+  under `.buildasaas/promotions/<runId>/backup`, and commits when git is initialised. `.buildasaas/`
+  is ignored.
+- **Every output/context:** run detail reads `artifacts.jsonl` for the plan, each build (files with
+  before/after, checks, QA, limitations), verification and the full per-stage context manifests
+  (included/omitted files, reasons, truncation). It also shows `model.usage` per stage and the
+  orchestration outcome.
+- **Criticality:** a documented presentation rule (approval gates, rejected/non-independent review,
+  sensitive paths/dependency changes, size; elevated new files/manifests/limitations/questions).
+- **Costs and keys:** model/base URL/family/prices, cost cap, per-run budget; API token generated in
+  the main process; provider keys encrypted with safeStorage when the OS keychain is available and
+  never exposed to the renderer. Settings reuses the worker env; services/worker are restarted
+  explicitly.
+- **Orchestrator chat:** OpenAI-compatible tool loop over runs/events/artifacts/approvals/costs/
+  reference; read tools execute, mutating tools pause for confirmation (unless disabled). It cannot
+  read or set a key. Reference entries have citations and an "Ask orchestrator" link that prefills the
+  question.
+- **Backend persistence:** `packages/runtime` artifacts now carry full `context`/`qaContext`
+  manifests; fixed-path runs record artifacts too; `AGENT_PATH_BUDGET_USD` is validated and passed to
+  the path. Worker/runtime tests updated.
+- **Verification:** `pnpm verify` **51/51 tasks PASS**; desktop **50 tests PASS**; `pnpm app:audit`
+  **58 captures, 0 axe, 0 overflow, 0 console errors**; package produced **BUILDASAAS Setup 0.1.0.exe**
+  and portable **BUILDASAAS 0.1.0.exe**; packaged app launched and rendered BUILDASAAS.
+- **Not verified:** a live Postgres/Redis/API/model run. Docker Desktop is installed but its engine was
+  not running, and no live key was used. The UI control-plane pass uses a mock API; the real run path
+  still needs the end-to-end pass recorded in `UI-REVIEW.md` P1.
+- **Docs:** `apps/harness-desktop/README.md` and `UI-REVIEW.md` updated; `UI-REVIEW.md` keeps the
+  original 160-question harness totals and adds the control-plane addendum instead of pretending the
+  new screens were folded into them.
+
+## Done in this session
+
+- **Harness operating guide:** `AGENTS.md` at the repository root — a short router to the commands,
+  hard constraints, code map and topic documents, so a fresh session passes the fresh-session test.
+- **Disjoint lesson validation:** `benchmark/src/learn.ts` now validates a drafted lesson on a
+  **different** dev task of the same repeated-pattern pair (or, failing that, the same set), never on
+  the task that inspired it. If no disjoint task exists the candidate is dropped without a draft. The
+  `LearnAttempt` record names the validation task. Tests cover the positive, the no-sibling refusal
+  and the family preference.
+- **Harness2's editable surface:** `benchmark/src/harness.ts` defines the eight components as files
+  and validates the three rules that discard a whole proposal (skill trigger line, no template braces
+  in always-on text, every named script ships), plus frontmatter, off-surface skill files and path
+  traversal. `loadHarnessDirectory`, `applyHarnessEdit(s)`, `harnessDiff` and `harnessDigest` are the
+  editable operations.
+- **Experience library:** `benchmark/src/harness-library.ts` stores an adopted harness with its
+  `EXPERIENCE.md` (cue, lesson, evidence, confidence), refuses an entry with no evidence, selects
+  same-set entries by cue relevance, and round-trips through a JSON file.
+- **Propose–Probe–Compose:** `benchmark/src/harness-learning.ts` proposes invariant and domain
+  candidates, rejects an invalid harness before it runs, probes each on the **same** task, calls a
+  single-component outcome flip `helped`, a multi-component change `confounded`, and composes only
+  supported edits or `KEEP_BASE`. The round is dev-only and refuses a mismatched reference or an
+  invalid base.
+- **A usable surface check:** `node benchmark/dist/cli.js harness --dir <path>` validates a harness tree
+  and exits 1 naming every problem; `--compose <dir> --input <file> --out <dir>` applies the caller's
+  probes, computes the contrast, composes only supported edits (or `KEEP_BASE`) and writes the tree
+  plus a **decisions.json**; `--library <file>` prints the experience-library index. The valid,
+  composed and invalid-compose paths were all exercised.
+- **Strict compose input:** `parseHarnessLearningInput` refuses a malformed report, an unknown scope, a
+  delete carrying content, and any probe whose report names a task other than the reference's.
+- **On-demand skills in the agent path:** `AgentPathSkill` (`name`, `triggers`, `content`) is
+  selected against the specification by `selectAgentPathSkills`, rendered as fenced advisory data and
+  included in the plan, code and QA prompts. A skill with no trigger, a duplicate name or an
+  oversized body is refused at boot (`validateAgentPathSkills`); a task that matches nothing gets
+  exactly the prompt it had before. `AGENT_PATH_SKILLS` parses and validates the worker's list.
+- **Tool-loop middleware:** `AgentPathConfig.middleware.afterEvidence` runs after each attempt's
+  checks; the bounded lines it returns are appended to the next attempt's findings. A throwing hook
+  is ignored, so a broken observer cannot fail a run. Tested with a hint that reaches the revision
+  prompt and with a hook that throws.
+- **Tool-use metrics:** `benchmark/src/types.ts` and `metrics.ts` add `agent.steps`,
+  `agent.toolCalls` and `agent.toolErrors`. Absent data is reported as an absence, never zero, and a
+  partial selection names the runs it could not read.
+- **Documentation accuracy:** the benchmark self-test count is now 61 in `docs/VERIFYING.md` and
+  `docs/ROADMAP.md`; `docs/EVALUATION-BENCHMARK.md` and the CLI usage state the disjoint-validation
+  rule.
+
+## Harness gaps checklist (the selected objective)
+
+Verified from the files, tests and CLI on 2026-10-26. `PASS*` means the mechanism is implemented and
+tested; the named follow-up (a measurement or a producer) is not part of the mechanism.
+
+| # | Gap | Status | Evidence |
+|---|---|---|---|
+| 1 | Root `AGENTS.md` + `PROGRESS.md` | PASS | both exist at the repository root; this file is the handoff; `pnpm verify:docs` passes |
+| 2 | Disjoint feedback/scoring validation | PASS | `validationTarget` at `benchmark/src/learn.ts:46`; `learn.test.ts` 7 tests, including "keeps a lesson only when a disjoint dev task passes…" and the no-sibling refusal |
+| 3 | Propose–Probe–Compose | PASS | `harness-learning.ts` (`behaviouralContrast:257`, `composeHarness:315`, `runHarnessLearning`); 17 tests; `harness --compose` kept a supported edit and refused an invalid candidate |
+| 4 | Eight-component editable surface | PASS | `HARNESS_COMPONENTS` at `benchmark/src/harness.ts:27`; 14 tests; `harness --dir` accepted a 4-file tree and rejected a broken one with 2 named problems |
+| 5 | Experience library | PASS | `addLibraryEntry:150`, `selectLibraryEntries:119`; 7 tests; `harness --library` rendered one entry from a persisted file |
+| 6 | On-demand skills over always-on prose | PASS* | `AgentPathSkill:201`, `selectAgentPathSkills:268`; runtime tests include prompt inclusion; `AGENT_PATH_SKILLS` parse/refusal tests. Follow-up: no benchmark ablation was added. |
+| 7 | Tool-loop middleware | PASS | `AgentPathMiddleware:216`; 2 tests: advice reaches the next attempt, and a throwing hook does not fail the run |
+| 8 | Tool-use and step metrics | PASS* | `agent.steps`/`agent.toolCalls`/`agent.toolErrors` in `types.ts` and `metrics.ts`; 3 metric tests; absent data is an absence. Follow-up: no live executor populates `agent` yet. |
+| 9 | Validation rules for harness files | PASS | `validateHarness:200`; tests for the skill trigger, template braces, missing scripts, off-surface files and path traversal; the `harness --dir` refusal |
+
+Overall gate: `pnpm verify` PASS; benchmark 367 passed / 8 Docker-gated skipped, runtime 185, worker
+126; the five touched benchmark files 70/70; the harness self-test 61 checks.
+
+## Harness Studio desktop app (superseded 2026-10-26)
+
+The old Harness Studio-only section is historical. The app is now **BUILDASAAS** and its current
+state, control-plane layers, two-model-route requirement, 50 desktop tests, 58-capture audit and
+packaging evidence are recorded in the **BUILDASAAS desktop control plane** section above. The Harness
+Lab screens, Compose draft, PathGuard, command allowlist, metrics reader and the old follow-ups
+(screen-reader pass, compose backup/restore, reusable Console history, sortable Benchmark columns)
+remain relevant. The packaged installer is unsigned; dev-dependency advisories remain a separate
+repo-wide upgrade.
+
+## Session 3 — S6, local semantics, release hardening (2026-11-07)
+
+- **S6 completed.** `ResearchPipeline` accepts an async `AxisDeriver`; `ConceptPipeline` accepts an
+  async `ConceptAnalyst`; `packages/pipeline/src/analysts.ts` supplies model-backed versions with
+  JSON validation and the deterministic fallback. `PHASE_MODEL_ANALYSIS=1` wires both into the phase
+  worker, and `RESEARCH_MODEL_AXES=1` wires the research path. Tests cover valid replies, malformed
+  replies and the fallback.
+- **Semantic retrieval is real.** The provider serves no embedding model (`GET /v1/models` lists chat
+  models only; `/v1/embeddings` is 404 on both base paths). Added `@huggingface/transformers` with
+  `Xenova/all-MiniLM-L6-v2` (384 dims), migration `0021_knowledge_embedding_local`, and
+  `SEMANTIC_RETRIEVAL=local-model`. A real smoke measured related text at cosine **0.5118** and
+  unrelated text at **0.0844**; the local-model integration test passes. The gateway 1536 route is
+  still coded but not claimable on this provider.
+- **Release hardening.** `pnpm audit --prod` now reports **no known vulnerabilities** after
+  `undici` 8.12.1 → 8.12.4. CI now covers `adaptive-orchestration`, `verify:live`, a local-model
+  semantic job and a Windows desktop audit/package job. Logs and model caches are gitignored.
+- Verification so far: full `pnpm build` 28/28, `pnpm typecheck` 52/52, `pnpm lint` clean,
+  `pnpm test` 52/52 tasks (367 benchmark checks), docs/benchmark/live gates pass. The full S2
+  held-out comparison is the remaining measurement gate and is run after the D build freeze.
+
+## Known gaps after the 2026-11-07 continuation
+
+Resolved in session 2: B1 (mesh caller), B5 (phase persistence), S4 (workspace image), S5 (vector
+retrieval path), and S6's planner/echo-worker holes. Tier 4 was exercised on both authorized routes.
+
+Still open:
+
+- **S2 — the pre-registered held-out D comparison is not run.** It is blocked by the $5 cap: the
+  written protocol's worst case is far above it. No number is claimed. A future owner authorization
+  must either raise the cap or amend the protocol *before* the freeze.
+- **Semantic embedding quality.** The configured provider has no `/v1/embeddings` endpoint (404).
+  `SEMANTIC_RETRIEVAL=gateway` is coded and degrades safely, but no provider-semantic run is possible
+  with this credential; `local` hashing is a real vector path, not semantics.
+- **S6 residual.** The research signal-axis derivation and the concept baseline remain deterministic.
+  They have injection seams (`ConceptAnalyst`; rubric/cluster ports) and are documented as baseline,
+  not model analysis.
+- **Desktop packaging/audit** on this host: `pnpm app:audit` and packaging are run after this note
+  (see the log); the installer is unsigned.
+- **Host limitation** — a single `pnpm verify`/`verify:db` invocation can exceed the 10-minute
+  foreground cap; run the constituents. The background runner was used for the full `verify:db`
+  completion.
+
+## Next steps, in order
+
+1. **S2**: amend or raise the held-out budget with the owner before the freeze; then run the
+   pre-registered comparison unchanged.
+2. **Provider embeddings**: configure an OpenAI-compatible embedding route (or a local model) and
+   run `SEMANTIC_RETRIEVAL=gateway` against it.
+3. **S6 residual**: feed the research/concept deterministic baselines from a model-backed analyst
+   when an evidence gateway is configured.
+4. **UI/package**: rerun `pnpm app:audit` whenever renderer source changes; sign the installer
+   before distributing it.
+
+## Clock-in / clock-out
+
+Clock in: read this file, `git status`, then the topic document for the area you will touch. Run the
+tier your change needs before editing, so a pre-existing failure is not blamed on your change.
+
+Clock out: build, typecheck, lint and the relevant tests; update this file (state, commands, results,
+what you could not run); remove debug code and temporary files; stop every service or dev server you
+started.

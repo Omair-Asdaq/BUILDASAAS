@@ -6,14 +6,14 @@ import type {
   PostgresEventLog,
   PostgresKillSwitchStore,
 } from '@buildasaas/memory';
-import type { DeploymentService } from '@buildasaas/deployment';
+import { approvalOperation } from '@buildasaas/deployment';
+import type { DeploymentApprovalHandoff, DeploymentService } from '@buildasaas/deployment';
 import { runRemediation } from '@buildasaas/operations';
 import type {
   ActionInput,
   ActionOutcome,
   KillSwitchReader,
   RemediationAction,
-  RemediationApprovalChecker,
   RemediationDeps,
   RemediationKnowledgeEntry,
   RemediationKnowledgeSink,
@@ -73,6 +73,12 @@ export interface RemediationJobDeps {
     service: Pick<DeploymentService, 'rollback'>;
     store: Pick<PostgresDeploymentStore, 'listByRun' | 'listByTarget' | 'get'>;
     provenanceId?: string;
+    /**
+     * The durable approval handoff. A rollback must name `rollback <service> to <environment>` — the
+     * exact operation `DeploymentService` reads — and only this port knows the target. Without a
+     * handoff a rollback that has no recorded approval is refused, not performed.
+     */
+    approvals?: DeploymentApprovalHandoff;
   };
   /** The repair path, present only when the agent path is configured. */
   repair?: RepairQueue;
@@ -129,7 +135,9 @@ export async function scheduleRemediation(
 function remediationDeps(deps: RemediationJobDeps): RemediationDeps {
   const actor = deps.actor ?? REMEDIATION_ACTOR;
   const actions = {
-    ...(deps.rollback === undefined ? {} : { rollback: rollbackAction(deps.rollback, actor) }),
+    ...(deps.rollback === undefined
+      ? {}
+      : { rollback: rollbackAction(deps.rollback, actor, deps.approvals) }),
     ...(deps.repair === undefined ? {} : { repair: repairAction(deps.repair) }),
   };
   return {
@@ -137,7 +145,6 @@ function remediationDeps(deps: RemediationJobDeps): RemediationDeps {
     policy: deps.policy,
     actor,
     killSwitches: killSwitchesOf(deps.killSwitches),
-    ...(deps.approvals === undefined ? {} : { approvals: approvalChecker(deps) }),
     ...(deps.knowledge === undefined ? {} : { knowledge: knowledgeSink(deps.knowledge) }),
     ...(deps.rollback === undefined ? {} : { verify: rollbackVerifier(deps.rollback) }),
     ...(Object.keys(actions).length === 0 ? {} : { actions }),
@@ -151,22 +158,9 @@ function killSwitchesOf(store: Pick<PostgresKillSwitchStore, 'isEnabled'>): Kill
 }
 
 /**
- * An approval is read from the approval system's own records and must name the operation — the same
- * rule the deployment service applies (A1). A store that cannot answer has approved nothing.
- */
-function approvalChecker(deps: RemediationJobDeps): RemediationApprovalChecker {
-  const store = deps.approvals;
-  return async (input) => {
-    if (store === undefined) {
-      return { approved: false, by: null };
-    }
-    return coveringApproval(await store.listByRun(input.runId), input.operations);
-  };
-}
-
-/**
  * The rollback: find the deployment the alert is about, then the last **known-good** release for the
- * same target, and ask the deployment service to return to it.
+ * same target, obtain the approval the deployment service will read, and ask it to return to that
+ * release.
  *
  * Every refusal is a value, not a throw: "there is no known-good release to return to" is a
  * recommendation, and it must not be reported as a failed remediation.
@@ -174,6 +168,7 @@ function approvalChecker(deps: RemediationJobDeps): RemediationApprovalChecker {
 function rollbackAction(
   rollback: NonNullable<RemediationJobDeps['rollback']>,
   actor: string,
+  approvalStore?: Pick<PostgresApprovalStore, 'listByRun'>,
 ): RollbackAction {
   const action = async (input: ActionInput): Promise<ActionOutcome> => {
     const runId = input.alert.runId;
@@ -203,6 +198,42 @@ function rollbackAction(
         detail: `no known-good release is recorded for '${broken.target.service}' in '${broken.target.environment}'`,
         projectId: broken.target.projectId,
       };
+    }
+
+    // The service reads exactly this operation. It is derived from the broken deployment's own target —
+    // the loop's old `rollback <resource> for alert <rule>` string named an approval nothing raised —
+    // and, when none is recorded, a human is asked through the durable inbox.
+    const operation = approvalOperation('rollback', broken.target);
+    const recorded =
+      approvalStore === undefined
+        ? { approved: false as const, by: null }
+        : coveringApproval(await approvalStore.listByRun(runId), [operation]);
+    if (!recorded.approved) {
+      const handoff = rollback.approvals;
+      if (handoff === undefined) {
+        return {
+          status: 'refused',
+          detail: `a rollback requires the approval '${operation}', and no approval handoff is wired`,
+          projectId: broken.target.projectId,
+        };
+      }
+      const raised = await handoff.raise({
+        runId,
+        stageId: `remediation-rollback-${String(input.attempt)}`,
+        gateKey: 'remediation-rollback',
+        operations: [operation],
+        evidence: [input.alert.message],
+      });
+      if (raised.record.outcome !== 'approved') {
+        return {
+          status: 'refused',
+          detail:
+            raised.record.outcome === 'denied'
+              ? `the approval '${operation}' was denied by ${raised.record.actor ?? 'an operator'}`
+              : `the approval '${operation}' was not granted (${raised.record.outcome})`,
+          projectId: broken.target.projectId,
+        };
+      }
     }
 
     const outcome = await rollback.service.rollback({

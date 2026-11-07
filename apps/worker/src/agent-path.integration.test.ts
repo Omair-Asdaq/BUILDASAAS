@@ -66,6 +66,27 @@ const STAGES: StageSpec[] = [
  */
 const gate = integrationGate(['DATABASE_URL', 'REDIS_URL']);
 
+/**
+ * The worker reads its subsystems from the environment, so a developer shell with `AGENT_PATH_*` (or
+ * `RESEARCH_PATH`) configured silently adds handlers this suite did not ask for — and the registry
+ * assertions then describe the machine, not the code. Each test starts from a clean baseline and adds
+ * only the configuration it is testing.
+ */
+function isolatedEnv(overrides: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (
+      key.startsWith('AGENT_PATH_') ||
+      key.startsWith('MODEL_') ||
+      key.startsWith('REVIEW_MODEL_') ||
+      key === 'RESEARCH_PATH'
+    ) {
+      delete env[key];
+    }
+  }
+  return { ...env, ...overrides };
+}
+
 describe.skipIf(!gate.enabled)('agent path <-> postgres + redis', () => {
   let runtime!: WorkerRuntime;
   let engine!: BullMqEngine<RunRequest>;
@@ -107,7 +128,7 @@ describe.skipIf(!gate.enabled)('agent path <-> postgres + redis', () => {
 
   beforeAll(async () => {
     runtime = await bootstrapWorker(
-      { ...process.env, POLICY_ALLOWED_ACTIONS: ALLOWED },
+      isolatedEnv({ POLICY_ALLOWED_ACTIONS: ALLOWED }),
       { queueName: QUEUE },
     );
     engine = new BullMqEngine<RunRequest>(redisUrl, QUEUE);
@@ -124,7 +145,7 @@ describe.skipIf(!gate.enabled)('agent path <-> postgres + redis', () => {
   it('runs plan -> code -> test -> review and records all four effects applied', async () => {
     const base = root();
     const withHandlers = await bootstrapWorker(
-      { ...process.env, POLICY_ALLOWED_ACTIONS: ALLOWED },
+      isolatedEnv({ POLICY_ALLOWED_ACTIONS: ALLOWED }),
       { queueName: `${QUEUE}-run`, handlers: fakeHandlers(base) },
     );
     const runEngine = new BullMqEngine<RunRequest>(redisUrl, `${QUEUE}-run`);
@@ -181,8 +202,7 @@ describe.skipIf(!gate.enabled)('agent path <-> postgres + redis', () => {
   it('registers the four agent-path stages in the worker registry when configured', async () => {
     // A dummy provider configuration: building the gateway must not call it, only validate it.
     const withAgentPath = await bootstrapWorker(
-      {
-        ...process.env,
+      isolatedEnv({
         POLICY_ALLOWED_ACTIONS: ALLOWED,
         AGENT_PATH_ROOT: root(),
         AGENT_PATH_IMAGE: 'node:20',
@@ -192,7 +212,7 @@ describe.skipIf(!gate.enabled)('agent path <-> postgres + redis', () => {
         MODEL_API_KEY: 'not-a-real-key',
         MODEL_BASE_URL: 'https://example.invalid',
         MODEL_NAME: 'test-model',
-      },
+      }),
       { queueName: `${QUEUE}-registry` },
     );
     try {

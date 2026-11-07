@@ -190,7 +190,13 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
   });
 
   app.get('/api/runs/:id/approvals', async (c) => {
-    const approvals = await deps.approvals.listByRun(c.req.param('id'));
+    const runId = c.req.param('id');
+    // A mistyped id must say "no such run", not "this run raised no approvals": the latter is an
+    // affirmative statement about a run the system knows nothing about. Same rule as every sibling.
+    if ((await deps.runs.get(runId)) === null) {
+      return c.json({ error: 'run not found' }, 404);
+    }
+    const approvals = await deps.approvals.listByRun(runId);
     return c.json({ approvals });
   });
 

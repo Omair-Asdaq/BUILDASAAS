@@ -1,0 +1,5 @@
+{
+  "name": "harness-studio-audit-fixture",
+  "private": true,
+  "packageManager": "pnpm@12.6.0"
+}

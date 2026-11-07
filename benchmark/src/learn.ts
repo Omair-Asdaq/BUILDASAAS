@@ -23,8 +23,61 @@ export interface LessonDraft {
 export interface LearnPorts {
   /** A general lesson drafted from one failure, or `null` when the model offered none. */
   draft(record: TaskRunRecord, task: Task): Promise<LessonDraft | null>;
-  /** The failed task re-run in configuration C with exactly this lesson in memory, and scored. */
+  /**
+   * A **different** dev task of the same family, re-run in configuration C with exactly this lesson in
+   * memory, and scored. Never the task the lesson was drafted from: an edit judged on the questions
+   * that inspired it has graded itself.
+   */
   validate(task: Task, lesson: Lesson, attempt: number): Promise<TaskRunRecord>;
+}
+
+export interface ValidationTarget {
+  task: Task;
+  /** Why this task: the same repeated-pattern pair, or the same set. */
+  reason: string;
+}
+
+/**
+ * The task a drafted lesson is validated on: the first dev task (by id) in the failed task's family,
+ * never the failed task itself. A repeated-pattern pair is the tightest family available; otherwise
+ * the set is the family. `null` means there is no disjoint dev task, and the candidate is dropped
+ * without being drafted — spending a model call on a lesson that cannot be validated is waste.
+ */
+export function validationTarget(
+  failedTaskId: string,
+  tasks: readonly Task[],
+  split: RecordedSplit,
+): ValidationTarget | null {
+  const dev = new Set(split.dev);
+  const failed = tasks.find((task) => task.manifest.id === failedTaskId);
+  if (failed === undefined || !dev.has(failedTaskId)) {
+    return null;
+  }
+  const candidates = tasks.filter(
+    (task) =>
+      dev.has(task.manifest.id) &&
+      task.manifest.id !== failedTaskId &&
+      task.manifest.set === failed.manifest.set,
+  );
+  const pairId = failed.manifest.pairId;
+  const samePair =
+    pairId === undefined
+      ? []
+      : candidates.filter((task) => task.manifest.pairId === pairId);
+  const pool = samePair.length > 0 ? samePair : candidates;
+  const target = [...pool].sort((left, right) =>
+    left.manifest.id < right.manifest.id ? -1 : left.manifest.id > right.manifest.id ? 1 : 0,
+  )[0];
+  if (target === undefined) {
+    return null;
+  }
+  return {
+    task: target,
+    reason:
+      samePair.length > 0
+        ? `the same repeated-pattern pair "${pairId ?? ''}"`
+        : `the same set "${failed.manifest.set}"`,
+  };
 }
 
 export interface LearnAttempt {
@@ -32,6 +85,8 @@ export interface LearnAttempt {
   statement: string | null;
   kept: boolean;
   reason: string;
+  /** The disjoint dev task the lesson was validated on, or `null` when none existed. */
+  validationTaskId: string | null;
   /** What the validating re-run cost, as its record measured it. */
   costUsd: number;
 }
@@ -86,6 +141,20 @@ export async function learnLessons(input: {
     if (task === undefined) {
       continue;
     }
+    // The lesson is validated on a different dev task of the same family. No disjoint task means no
+    // draft: a lesson that cannot be shown to transfer is the guess the whole pipeline exists to stop.
+    const target = validationTarget(record.taskId, input.tasks, input.split);
+    if (target === null) {
+      attempts.push({
+        taskId: record.taskId,
+        statement: null,
+        kept: false,
+        validationTaskId: null,
+        reason: 'no disjoint dev task in the same family to validate it',
+        costUsd: 0,
+      });
+      continue;
+    }
     const draft = await input.ports.draft(record, task);
     const statement = draft?.statement.trim() ?? '';
     if (draft === null || statement === '') {
@@ -93,6 +162,7 @@ export async function learnLessons(input: {
         taskId: record.taskId,
         statement: null,
         kept: false,
+        validationTaskId: target.task.manifest.id,
         reason: 'no lesson drafted',
         costUsd: 0,
       });
@@ -103,6 +173,7 @@ export async function learnLessons(input: {
         taskId: record.taskId,
         statement,
         kept: false,
+        validationTaskId: target.task.manifest.id,
         reason: 'too specific to transfer (names the task or a file), or too long',
         costUsd: 0,
       });
@@ -113,6 +184,7 @@ export async function learnLessons(input: {
         taskId: record.taskId,
         statement,
         kept: false,
+        validationTaskId: target.task.manifest.id,
         reason: 'duplicate of a kept lesson',
         costUsd: 0,
       });
@@ -130,15 +202,17 @@ export async function learnLessons(input: {
         `${record.taskId} failed (${failureCause(record) ?? 'unknown'}) in ${record.configuration} r${String(record.repeat)}`,
       ],
     };
-    const rerun = await input.ports.validate(task, candidate, index);
+    const rerun = await input.ports.validate(target.task, candidate, index);
     const passed = rerun.outcome === 'succeeded' && rerun.acceptance.passed;
     attempts.push({
       taskId: record.taskId,
       statement,
       kept: passed,
+      validationTaskId: target.task.manifest.id,
       reason: passed
-        ? 'the failed task passed when re-run with this lesson'
-        : `the re-run did not pass (${rerun.outcome}${rerun.nullReason === null ? '' : `: ${rerun.nullReason.slice(0, 160)}`})`,
+        ? `the disjoint dev task ${target.task.manifest.id} (${target.reason}) passed when re-run with this lesson`
+        : `the disjoint dev task ${target.task.manifest.id} did not pass when re-run with this lesson ` +
+          `(${rerun.outcome}${rerun.nullReason === null ? '' : `: ${rerun.nullReason.slice(0, 160)}`})`,
       costUsd: rerun.efficiency.costUsd,
     });
     if (passed) {
@@ -147,7 +221,7 @@ export async function learnLessons(input: {
         ...candidate,
         evidence: [
           ...(candidate.evidence ?? []),
-          `passed when re-run with this lesson (${rerun.taskId} C r${String(rerun.repeat)})`,
+          `passed when re-run with this lesson (${rerun.taskId} C r${String(rerun.repeat)}; ${target.reason})`,
         ],
       });
     }

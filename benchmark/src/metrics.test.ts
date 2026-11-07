@@ -196,6 +196,34 @@ describe('efficiency and auditability', () => {
   });
 });
 
+describe('agent step and tool-use metrics', () => {
+  it('sums steps, tool calls and tool errors over the runs that recorded them', () => {
+    const metrics = computeMetrics([
+      record({ taskId: 'a', agent: { steps: 12, toolCalls: 20, toolErrors: 1 } }),
+      record({ taskId: 'b', agent: { steps: 8, toolCalls: 11, toolErrors: 3 } }),
+    ]);
+    expect(value(metrics, 'agent.steps')).toBe(20);
+    expect(value(metrics, 'agent.toolCalls')).toBe(31);
+    expect(value(metrics, 'agent.toolErrors')).toBe(4);
+  });
+
+  it('reports an absence when no run recorded agent data, never zero calls', () => {
+    const metrics = computeMetrics([record({ taskId: 'a' })]);
+    expect(value(metrics, 'agent.steps')).toBeNull();
+    expect(reason(metrics, 'agent.steps')).toContain('no run recorded agent step and tool-use counts');
+    expect(metrics.findings.join(' ')).toContain('agent.steps has no data');
+  });
+
+  it('sums the runs that did record it and names the ones that did not', () => {
+    const metrics = computeMetrics([
+      record({ taskId: 'a', agent: { steps: 5, toolCalls: 6, toolErrors: 0 } }),
+      record({ taskId: 'b' }),
+    ]);
+    expect(value(metrics, 'agent.toolCalls')).toBe(6);
+    expect(metrics.findings.join(' ')).toContain('1 run(s) did not record agent step and tool-use counts');
+  });
+});
+
 describe('an empty selection', () => {
   it('reports every metric as absent with a reason, never as zero', () => {
     const metrics = computeMetrics([]);

@@ -11,7 +11,7 @@ import type { RunKind } from '@buildasaas/shared-types';
  * them — a missing handler fails loudly rather than being skipped.
  */
 export const STAGE_SEQUENCES: Record<RunKind, readonly string[]> = {
-  research: ['scope', 'collect', 'normalize', 'score'],
+  research: ['scope', 'discover', 'collect', 'normalize', 'score'],
   concept: ['generate', 'score', 'rank'],
   spec: ['requirements', 'journeys', 'pricing'],
   arch: ['components', 'apis', 'data', 'ui', 'infra'],
@@ -23,7 +23,18 @@ export const STAGE_SEQUENCES: Record<RunKind, readonly string[]> = {
   portfolio: ['review', 'rebalance'],
   // Wired end to end: the research path (RESEARCH_PATH=1), then the agent path (AGENT_PATH_ROOT)
   // building the scope an operator approved at `specify`.
-  product: ['scope', 'collect', 'normalize', 'score', 'specify', 'plan', 'code', 'test', 'review'],
+  product: [
+    'scope',
+    'discover',
+    'collect',
+    'normalize',
+    'score',
+    'specify',
+    'plan',
+    'code',
+    'test',
+    'review',
+  ],
 };
 
 /**

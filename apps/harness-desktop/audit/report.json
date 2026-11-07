@@ -1,0 +1,408 @@
+{
+  "generatedAt": "2026-11-07T10:07:55.554Z",
+  "appDir": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop",
+  "fixture": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\fixture",
+  "screens": [
+    {
+      "screen": "onboarding",
+      "width": 1440,
+      "height": 900,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\onboarding-1440x900.png",
+      "scrollWidth": 1426,
+      "clientWidth": 1426,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "onboarding",
+      "width": 1024,
+      "height": 700,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\onboarding-1024x700.png",
+      "scrollWidth": 997,
+      "clientWidth": 997,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "overview",
+      "width": 1440,
+      "height": 900,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\overview-1440x900.png",
+      "scrollWidth": 1411,
+      "clientWidth": 1411,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "overview",
+      "width": 1024,
+      "height": 700,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\overview-1024x700.png",
+      "scrollWidth": 997,
+      "clientWidth": 997,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "projects",
+      "width": 1440,
+      "height": 900,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\projects-1440x900.png",
+      "scrollWidth": 1426,
+      "clientWidth": 1426,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "projects",
+      "width": 1024,
+      "height": 700,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\projects-1024x700.png",
+      "scrollWidth": 997,
+      "clientWidth": 997,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "runs",
+      "width": 1440,
+      "height": 900,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\runs-1440x900.png",
+      "scrollWidth": 1426,
+      "clientWidth": 1426,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "runs",
+      "width": 1024,
+      "height": 700,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\runs-1024x700.png",
+      "scrollWidth": 997,
+      "clientWidth": 997,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "new-run",
+      "width": 1440,
+      "height": 900,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\new-run-1440x900.png",
+      "scrollWidth": 1426,
+      "clientWidth": 1426,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "new-run",
+      "width": 1024,
+      "height": 700,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\new-run-1024x700.png",
+      "scrollWidth": 997,
+      "clientWidth": 997,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "approvals",
+      "width": 1440,
+      "height": 900,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\approvals-1440x900.png",
+      "scrollWidth": 1426,
+      "clientWidth": 1426,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "approvals",
+      "width": 1024,
+      "height": 700,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\approvals-1024x700.png",
+      "scrollWidth": 997,
+      "clientWidth": 997,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "alerts",
+      "width": 1440,
+      "height": 900,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\alerts-1440x900.png",
+      "scrollWidth": 1426,
+      "clientWidth": 1426,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "alerts",
+      "width": 1024,
+      "height": 700,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\alerts-1024x700.png",
+      "scrollWidth": 997,
+      "clientWidth": 997,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "costs",
+      "width": 1440,
+      "height": 900,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\costs-1440x900.png",
+      "scrollWidth": 1411,
+      "clientWidth": 1411,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "costs",
+      "width": 1024,
+      "height": 700,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\costs-1024x700.png",
+      "scrollWidth": 997,
+      "clientWidth": 997,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "reference",
+      "width": 1440,
+      "height": 900,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\reference-1440x900.png",
+      "scrollWidth": 1426,
+      "clientWidth": 1426,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "reference",
+      "width": 1024,
+      "height": 700,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\reference-1024x700.png",
+      "scrollWidth": 997,
+      "clientWidth": 997,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "orchestrator",
+      "width": 1440,
+      "height": 900,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\orchestrator-1440x900.png",
+      "scrollWidth": 1426,
+      "clientWidth": 1426,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "orchestrator",
+      "width": 1024,
+      "height": 700,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\orchestrator-1024x700.png",
+      "scrollWidth": 997,
+      "clientWidth": 997,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "kill-switch",
+      "width": 1440,
+      "height": 900,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\kill-switch-1440x900.png",
+      "scrollWidth": 1411,
+      "clientWidth": 1411,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "kill-switch",
+      "width": 1024,
+      "height": 700,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\kill-switch-1024x700.png",
+      "scrollWidth": 997,
+      "clientWidth": 997,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "harness",
+      "width": 1440,
+      "height": 900,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\harness-1440x900.png",
+      "scrollWidth": 1426,
+      "clientWidth": 1426,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "harness",
+      "width": 1024,
+      "height": 700,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\harness-1024x700.png",
+      "scrollWidth": 997,
+      "clientWidth": 997,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "compose",
+      "width": 1440,
+      "height": 900,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\compose-1440x900.png",
+      "scrollWidth": 1426,
+      "clientWidth": 1426,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "compose",
+      "width": 1024,
+      "height": 700,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\compose-1024x700.png",
+      "scrollWidth": 997,
+      "clientWidth": 997,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "library",
+      "width": 1440,
+      "height": 900,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\library-1440x900.png",
+      "scrollWidth": 1411,
+      "clientWidth": 1411,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "library",
+      "width": 1024,
+      "height": 700,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\library-1024x700.png",
+      "scrollWidth": 997,
+      "clientWidth": 997,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "benchmark",
+      "width": 1440,
+      "height": 900,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\benchmark-1440x900.png",
+      "scrollWidth": 1411,
+      "clientWidth": 1411,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "benchmark",
+      "width": 1024,
+      "height": 700,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\benchmark-1024x700.png",
+      "scrollWidth": 997,
+      "clientWidth": 997,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "console",
+      "width": 1440,
+      "height": 900,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\console-1440x900.png",
+      "scrollWidth": 1411,
+      "clientWidth": 1411,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "console",
+      "width": 1024,
+      "height": 700,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\console-1024x700.png",
+      "scrollWidth": 997,
+      "clientWidth": 997,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "settings",
+      "width": 1440,
+      "height": 900,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\settings-1440x900.png",
+      "scrollWidth": 1411,
+      "clientWidth": 1411,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "settings",
+      "width": 1024,
+      "height": 700,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\settings-1024x700.png",
+      "scrollWidth": 997,
+      "clientWidth": 997,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "about",
+      "width": 1440,
+      "height": 900,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\about-1440x900.png",
+      "scrollWidth": 1411,
+      "clientWidth": 1411,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "about",
+      "width": 1024,
+      "height": 700,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\about-1024x700.png",
+      "scrollWidth": 997,
+      "clientWidth": 997,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "overview-dark",
+      "width": 1440,
+      "height": 900,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\overview-dark-1440x900.png",
+      "scrollWidth": 1411,
+      "clientWidth": 1411,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "settings-zoom-200",
+      "width": 1440,
+      "height": 900,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\settings-zoom200-1440x900.png",
+      "scrollWidth": 705,
+      "clientWidth": 705,
+      "overflow": false,
+      "axe": []
+    },
+    {
+      "screen": "overview-empty",
+      "width": 1440,
+      "height": 900,
+      "screenshot": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS\\apps\\harness-desktop\\audit\\screens\\overview-empty-1440x900.png",
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "overflow": false,
+      "axe": []
+    }
+  ],
+  "consoleErrors": [],
+  "interactions": [
+    "Tab focused A (Skip to content) with a 1.6px solid focus ring",
+    "Control+K opened the command palette",
+    "Escape closed the command palette",
+    "record dialog opened and closed with Escape",
+    "failing command rendered stderr and exit 1",
+    "second start was prevented while the first run was active",
+    "compose refused without an output folder",
+    "empty results state rendered with a next action"
+  ]
+}

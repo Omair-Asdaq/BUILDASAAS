@@ -174,10 +174,9 @@ describe.skipIf(!gate.enabled)('the alert consumer <-> postgres', () => {
       runId,
       stageId: 'alerts.remediate',
       gateKey: 'remediation.rollback',
-      // Two gates read this one decision, and each asks in its own vocabulary: the loop asks whether
-      // it may act on this alert, and the deployment service asks for the exact live-system operation
-      // it is about to perform. A human approving a rollback names both.
-      operations: [`rollback run:${runId} for alert deployment.outcome`, 'rollback web to staging'],
+      // The one operation both the rollback port and the deployment service read. The port derives it
+      // from the broken deployment's target; a second, invented string would prove nothing.
+      operations: ['rollback web to staging'],
       requiredRoles: [],
       raisedAt: STAMP,
       decidedAt: STAMP,

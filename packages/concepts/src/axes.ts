@@ -26,9 +26,15 @@ function clamp(value: number): number {
 }
 
 /**
- * Deterministic placeholder axis derivation. A model-backed Analyst replaces this; keeping it
- * deterministic makes the 13-axis score reproducible end-to-end.
+ * An injectable analyst: a caller that has real evidence (or a model-backed Analyst) supplies the 13
+ * axis values. The pipeline validates the shape through `scoreConcept`; the deterministic baseline
+ * below is the offline fallback, not a claim that the values were analysed.
  */
+export type ConceptAnalyst = (
+  concept: Concept,
+) => Record<AxisName, number> | Promise<Record<AxisName, number>>;
+
+/** Deterministic baseline axes, used when no analyst is injected. Reproducible by construction. */
 export function axesFor(concept: Concept): Record<AxisName, number> {
   const tam = clamp(concept.tamUsd / 1_000_000_000);
   return {
@@ -49,8 +55,11 @@ export function axesFor(concept: Concept): Record<AxisName, number> {
 }
 
 /** Every axis must be present; the total is the weighted sum. */
-export function scoreConcept(concept: Concept, rubric: ConceptRubric): ConceptScore {
-  const axes = axesFor(concept);
+export function scoreConcept(
+  concept: Concept,
+  rubric: ConceptRubric,
+  axes: Record<AxisName, number> = axesFor(concept),
+): ConceptScore {
   let total = 0;
   for (const axis of AXES) {
     total += axes[axis] * rubric.weights[axis];

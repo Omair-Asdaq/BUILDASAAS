@@ -4,6 +4,7 @@ export * from './pii.js';
 export * from './migrations.js';
 export * from './migrate.js';
 export * from './pool.js';
+export * from './queryable.js';
 export * from './lock.js';
 export * from './event-log.js';
 export * from './effect-ledger.js';

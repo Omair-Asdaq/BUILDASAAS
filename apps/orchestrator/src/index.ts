@@ -90,13 +90,6 @@ export async function startRun(
   await engine.start({ runId: request.runId, request });
 }
 
-/**
- * A generic worker body for the roster: echo the skill and payload. Replace per-role with real
- * agent logic; the control path (single orchestrator → specialist → review) stays the same.
- */
-export const echoWorker: RosterExecutor = (card, skillId, payload) =>
-  Promise.resolve({ by: card.id, skillId, payload });
-
 export interface AgentExecutorOptions {
   verifierScore?: number;
   mesh?: AgentMesh;
@@ -112,23 +105,13 @@ export interface AgentExecutorOptions {
  */
 export function buildAgentExecutor(
   deps: Omit<RunExecutorDeps, 'tracer' | 'orchestrator'>,
-  worker?: RosterExecutor,
+  worker: RosterExecutor,
   options: AgentExecutorOptions = {},
 ): RunExecutor {
-  const reviewScore = options.verifierScore ?? 0.8;
-  // The default (placeholder) roster worker must answer a review dispatch with a score. Without one
-  // the orchestrator's own verifier would stand in, which is a *self*-review and is refused (Phase
-  // 3b) — so the app's default wiring would never accept a stage. A real deployment replaces this
-  // worker; the score it returns is what makes the dispatched reviewer an actual reviewer.
-  const rosterWorker: RosterExecutor =
-    worker ??
-    ((card, skillId, payload) =>
-      Promise.resolve(
-        skillId === 'review-artifact'
-          ? { by: card.id, skillId, payload, score: reviewScore }
-          : { by: card.id, skillId, payload },
-      ));
-  const mesh = options.mesh ?? meshFromRoster(rosterWorker, { resolveProvenance: deps.resolveProvenance });
+  // The worker is required, not defaulted: a default that echoed its payload could not return a
+  // review score, so it would either accept nothing or fabricate an acceptance. Production constructs
+  // it from `buildRoleWorker` over the configured model routes; tests inject a deterministic one.
+  const mesh = options.mesh ?? meshFromRoster(worker, { resolveProvenance: deps.resolveProvenance });
   const orchestrator = new Orchestrator(mesh, fixedVerifier(options.verifierScore ?? 0.8), {
     ...(options.memory === undefined ? {} : { memory: options.memory }),
     ...(options.projectId === undefined ? {} : { projectId: options.projectId }),

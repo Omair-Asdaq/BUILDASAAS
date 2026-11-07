@@ -13,12 +13,15 @@
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\""
   },
   "dependencies": {
+    "@buildasaas/agent-runtime": "workspace:*",
+    "@huggingface/transformers": "^4.3.2",
     "@buildasaas/approvals": "workspace:*",
     "@buildasaas/deployment": "workspace:*",
     "@buildasaas/memory": "workspace:*",
     "@buildasaas/model-gateway": "workspace:*",
     "@buildasaas/observability": "workspace:*",
     "@buildasaas/operations": "workspace:*",
+    "@buildasaas/pipeline": "workspace:*",
     "@buildasaas/policy": "workspace:*",
     "@buildasaas/research": "workspace:*",
     "@buildasaas/runtime": "workspace:*",

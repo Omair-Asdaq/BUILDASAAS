@@ -197,6 +197,14 @@ const summary = [];
 let gatedSuites = 0;
 let gatedOff = 0;
 
+// The explicit opt-in the gated suites read: it turns a missing service into a loud failure rather
+// than a silent skip, so a verify:db run cannot report "passed" for a suite that did not run (M18).
+// REDIS_INTEGRATION is set too: REDIS_URL is already required above, so the Redis-backed breaker and
+// queue suites must run here rather than report GATED OFF. The *same* environment is consulted when
+// classifying the report below — reading `process.env` there labelled suites GATED OFF even though the
+// child had the variable and ran them.
+const suiteEnv = { ...process.env, BUILDASAAS_INTEGRATION_TESTS: '1', REDIS_INTEGRATION: '1' };
+
 for (const pkg of packages) {
   buildPackage(pkg.name);
 
@@ -208,12 +216,7 @@ for (const pkg of packages) {
       {
         cwd: join(ROOT, pkg.dir),
         stdio: 'inherit',
-        // The explicit opt-in the gated suites read: it turns a missing service into a loud failure
-        // rather than a silent skip, so a verify:db run cannot report "passed" for a suite that did not
-        // run (M18).
-        // REDIS_INTEGRATION is set too: REDIS_URL is already required above, so the Redis-backed
-        // breaker and queue suites must run here rather than report GATED OFF.
-        env: { ...process.env, BUILDASAAS_INTEGRATION_TESTS: '1', REDIS_INTEGRATION: '1' },
+        env: suiteEnv,
       },
     );
   } catch {
@@ -246,7 +249,7 @@ for (const pkg of packages) {
   const off = new Set();
   for (const suite of suites) {
     const requirement = requirements.get(suite.name);
-    if (requirement !== undefined && process.env[requirement.variable] !== requirement.value) {
+    if (requirement !== undefined && suiteEnv[requirement.variable] !== requirement.value) {
       off.add(suite.name);
       gatedOff += 1;
       summary.push(

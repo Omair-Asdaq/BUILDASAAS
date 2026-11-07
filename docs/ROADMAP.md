@@ -110,7 +110,7 @@ acceptance tests, a deterministic dev/test split recorded by hash with a checksu
 freeze marker a test-split run is refused without, configurations A/B/C and their ablations, the
 metrics, a runner and reporter, a **live executor** behind the runner's `Executor` seam (the agent
 path for configuration C, a stated reduced path for A/B, hidden tests applied only after the run by a
-scorer), an authoring lint with per-set templates, a dev-only training pipeline, and a 28-check
+scorer), an authoring lint with per-set templates, a dev-only training pipeline, and a 61-check
 self-test (`pnpm verify:benchmark`). See `docs/EVALUATION-BENCHMARK.md`. **Not done:** no live run has
 been made (it needs the owner's model ids, pricing and confirmation), the task set is seeded rather
 than filled, and the test split has never been run — so the regression gate is mechanically in place
@@ -179,17 +179,21 @@ url never becomes a request. Proof: `packages/research/src/engineering.test.ts` 
 fixtures, no live network. **Not done:** nothing yet calls `admitFinding`, so the pipeline's own
 evidence path is still the `gate()` check it always was.
 
-**Status (2026-10-16): a research run executes.** `RESEARCH_PATH=1` registers `scope → collect →
-normalize → score` in the worker (`apps/worker/src/research-path.ts`), and the console's **Research**
-mode starts one from a goal, a market and a list of pages. The real fetcher exists
-(`packages/research/src/web.ts`): robots.txt is honoured, a host is paced, every redirect hop is
-re-validated by the outbound guard, a name that resolves to a private address is refused, and the body is
-bounded and must be text. Each host is authorised as the deny-by-default `web_fetch` action. Extraction is
-model-backed (`extractWithModel`) and **cites or drops**: a record is kept only when its quote is found
-verbatim in the page, and the dropped count is reported. The score stage names the URLs behind every ranked
-problem and reports the 1.8 gate. **Still not done:** no source discovery (no search API — the operator
-names the pages), no human approval of the scope before collection, and the research tables are not written
-(their fixed ids would collide across runs). Since 2026-10-17 the top ten ranked problems are also recorded
+**Status (2026-10-28): the research agent finds its own sources.** `RESEARCH_PATH=1` registers
+`scope → discover → collect → normalize → score` in the worker (`apps/worker/src/research-path.ts`).
+`discover` plans queries with one bounded model call, searches through **DuckDuckGo result pages
+(no key)** or an optional **Brave/Tavily API**, filters and ranks candidates, and freezes the result
+in a `research-discovery` artifact before any page is fetched; `collect` reads that record rather than
+searching a second time. Supplied URLs remain supported (`supplied`/`mixed`). Search results and
+snippets are never evidence — only a page fetched by the guarded source pipeline can produce a verbatim
+quote. The real fetcher exists (`packages/research/src/web.ts`): robots.txt is honoured, a host is
+paced, every redirect hop is re-validated by the outbound guard, a name that resolves to a private
+address is refused, and the body is bounded and must be text. Each host is authorised as the
+deny-by-default `web_fetch` action and the provider as `web_search`. Extraction is model-backed
+(`extractWithModel`) and **cites or drops**. The score stage names the URLs behind every ranked problem,
+the `Sources` tab reads the discovery/report artifacts, and the 1.8 gate is reported. **Still not done:**
+no human approval of the scope before collection, and the research tables are not written (their fixed
+ids would collide across runs). Since 2026-10-17 the top ten ranked problems are also recorded
 in memory (`ResearchPorts.knowledge`, the worker's `MemoryGovernor`) as **unverified** `discovery` items —
 each with its quotes and source URLs as untrusted evidence and the run as provenance — so a later stage can
 cite what research found; a failed write is named in the stage's detail and never fails the research. An
@@ -202,7 +206,8 @@ its digest, and the agent path can build it: a stage with `adoptedScope: true` r
 refused unless an approved `research.scope` decision names that exact text (ADR 0015). A `product` run
 chains the two — research, the scope approval, then plan → code → test → review on the approved brief — and
 the console's run page offers **Build from this scope** for any other run that adopted one. Deploying the
-built product is not wired (it needs an image built from the run's workspace). Problems are grouped by the
+built product is wired through `build-image` (the reviewed workspace → image) and a deploy stage with
+`fromRun: true`; see `docs/DEPLOYMENT.md`. Problems are grouped by the
 model (`clusterComplaints`) over verified complaints only — a member must name a real, unplaced complaint —
 because the bag-of-words clustering merged unrelated complaints into one "8 mentions" headline on a live run;
 it remains as a stated fallback.

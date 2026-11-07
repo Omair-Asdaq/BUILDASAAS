@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest';
 
 import {
   CreateRunBodySchema,
+  ResearchRequestSchema,
+  RESEARCH_MAX_SOURCES,
   adoptedScopeStages,
   agentPathStages,
   productStages,
   researchStages,
+  resolvedResearchMode,
   DecisionBodySchema,
   RUN_KINDS,
   RUN_STATUSES,
@@ -29,7 +32,7 @@ describe('contracts', () => {
     expect(CreateRunBodySchema.safeParse({ kind: 'build', stages }).success).toBe(true);
   });
 
-  it('builds the four research stages, each carrying the request, with collect as web_fetch', () => {
+  it('builds the five research stages, each carrying the request, with collect as web_fetch', () => {
     const request = {
       goal: 'Find invoicing pains',
       market: 'invoicing',
@@ -38,12 +41,60 @@ describe('contracts', () => {
     const stages = researchStages(request);
     expect(stages.map((entry) => [entry.key, entry.action])).toEqual([
       ['scope', 'read'],
+      // A supplied-only run never searches, so its discover is a read and needs no `web_search` grant.
+      ['discover', 'read'],
       ['collect', 'web_fetch'],
       ['normalize', 'read'],
       ['score', 'read'],
     ]);
     expect(stages.every((entry) => entry.params?.goal === 'Find invoicing pains')).toBe(true);
     expect(CreateRunBodySchema.safeParse({ kind: 'research', stages }).success).toBe(true);
+  });
+
+  it('accepts a research request with no sources when discovery is allowed, and authorises discovery', () => {
+    const request = {
+      goal: 'Find invoicing pains',
+      market: 'invoicing',
+      discovery: { mode: 'auto' as const, provider: 'duckduckgo' as const },
+    };
+    expect(ResearchRequestSchema.safeParse(request).success).toBe(true);
+    const stages = researchStages(request);
+    expect(stages.find((entry) => entry.key === 'discover')?.action).toBe('web_search');
+    expect(stages.find((entry) => entry.key === 'collect')?.action).toBe('web_fetch');
+    expect(CreateRunBodySchema.safeParse({ kind: 'research', stages }).success).toBe(true);
+  });
+
+  it('defaults the mode from the sources given, and refuses supplied mode with none', () => {
+    expect(resolvedResearchMode({})).toBe('auto');
+    expect(resolvedResearchMode({ sources: [] })).toBe('auto');
+    expect(resolvedResearchMode({ sources: [{ url: 'https://a.example' }] })).toBe('supplied');
+    expect(resolvedResearchMode({ sources: [], discovery: { mode: 'mixed' } })).toBe('mixed');
+    expect(
+      ResearchRequestSchema.safeParse({
+        goal: 'Find invoicing pains',
+        market: 'invoicing',
+        discovery: { mode: 'supplied' },
+      }).success,
+    ).toBe(false);
+  });
+
+  it('caps sources at the same 25 the worker enforces, and bounds the domain filters', () => {
+    expect(RESEARCH_MAX_SOURCES).toBe(25);
+    const many = Array.from({ length: 26 }, (_unused, index) => ({
+      url: `https://a${String(index)}.example/x`,
+      category: 'market' as const,
+    }));
+    expect(
+      ResearchRequestSchema.safeParse({ goal: 'Find pains', market: 'invoicing', sources: many })
+        .success,
+    ).toBe(false);
+    expect(
+      ResearchRequestSchema.safeParse({
+        goal: 'Find pains',
+        market: 'invoicing',
+        discovery: { includeDomains: ['example.com'], excludeDomains: ['not a domain'] },
+      }).success,
+    ).toBe(false);
   });
 
   it('builds a product run: research, a scope to approve, then the agent path on that scope', () => {
@@ -54,6 +105,7 @@ describe('contracts', () => {
     });
     expect(stages.map((entry) => entry.key)).toEqual([
       'scope',
+      'discover',
       'collect',
       'normalize',
       'score',
@@ -64,7 +116,7 @@ describe('contracts', () => {
       'review',
     ]);
     // The build stages carry no task of their own: the approved brief is the only specification.
-    for (const entry of stages.slice(5)) {
+    for (const entry of stages.slice(6)) {
       expect(entry.params).toEqual({ adoptedScope: true });
     }
     expect(stages.find((entry) => entry.key === 'code')?.retrySafe).toBe(false);

@@ -9,3 +9,7 @@ export * from './web.js';
 export * from './model-extractor.js';
 export * from './model-clustering.js';
 export * from './spec-draft.js';
+export * from './url.js';
+export * from './search.js';
+export * from './duckduckgo.js';
+export * from './query-planner.js';

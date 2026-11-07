@@ -6,3 +6,5 @@ export * from './adversarial.js';
 export * from './orchestrator.js';
 export * from './cards.js';
 export * from './model-backed.js';
+export * from './role-prompts.js';
+export * from './role-worker.js';

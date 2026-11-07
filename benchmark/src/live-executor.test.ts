@@ -1799,6 +1799,31 @@ describe('a route streams its completions only when asked', () => {
     expect(liveRouteFrom(route, 'MODEL_')).not.toHaveProperty('stream');
     expect(() => liveRouteFrom({ ...route, MODEL_STREAM: 'yes' }, 'MODEL_')).toThrow(/MODEL_STREAM must be 1 or unset/);
   });
+
+  it('reads <prefix>REASONING_EFFORT as low, medium or high, sends none when unset, and refuses anything else', () => {
+    expect(liveRouteFrom({ ...route, MODEL_REASONING_EFFORT: 'low' }, 'MODEL_').reasoningEffort).toBe('low');
+    expect(liveRouteFrom(route, 'MODEL_')).not.toHaveProperty('reasoningEffort');
+    expect(() => liveRouteFrom({ ...route, MODEL_REASONING_EFFORT: 'minimal' }, 'MODEL_')).toThrow(
+      /MODEL_REASONING_EFFORT must be one of low, medium, high, or unset/,
+    );
+  });
+
+  it('sends the route’s reasoning effort on the coder’s calls, and names it on the record', async () => {
+    const { task } = corpus();
+    const seen: Seen[] = [];
+    const record = await run(
+      options({ coder: { ...CODER, reasoningEffort: 'low' }, transport: fakeModel(seen) }),
+      task,
+      configuration('A'),
+    );
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((entry) => (JSON.parse(entry.body) as { reasoning_effort?: string }).reasoning_effort === 'low')).toBe(
+      true,
+    );
+    expect(record.producer).toEqual({ ...record.producer, reasoningEffort: 'low' });
+    const plain = await run(options(), task, configuration('A'));
+    expect(plain.producer).not.toHaveProperty('reasoningEffort');
+  });
 });
 
 describe('router files', () => {

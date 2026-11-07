@@ -676,4 +676,77 @@ SELECT 1, seq, hash FROM event_log ORDER BY seq DESC LIMIT 1
 ON CONFLICT (id) DO NOTHING;
 `,
   },
+  {
+    id: '0018_policy_decision_hash',
+    sql: `
+-- The policy a decision was made under (PolicyEngine.policyHash). Nullable: a decision recorded before
+-- decisions carried it has none, and inventing one would claim rules nobody recorded.
+ALTER TABLE policy_decision ADD COLUMN IF NOT EXISTS policy_hash text;
+`,
+  },
+  {
+    id: '0019_phase_run_artifacts',
+    sql: `
+-- B5: phases 1-8 are real state, not templates a caller reads once.
+--
+-- phase_run keeps the complete per-phase artifact, so fields the normalized tables do not model
+-- (workflows, anomalies, test runs, audit findings, backlog) are still durable and queryable as JSON.
+-- The normalized rows below remain the relational projection. The primary key includes run_id, so
+-- two runs of the same deterministic corpus never overwrite each other's product.
+CREATE TABLE IF NOT EXISTS phase_run (
+  run_id      text NOT NULL,
+  phase       text NOT NULL,
+  product_id  text NOT NULL,
+  artifact    jsonb NOT NULL,
+  gate        jsonb NOT NULL,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  updated_at  timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (run_id, phase, product_id)
+);
+
+CREATE INDEX IF NOT EXISTS phase_run_product ON phase_run (product_id, phase);
+
+-- Phase 6's generated test expectation was dropped by the relational projection. Additive: existing
+-- rows keep NULL, which is honest (the column did not exist when they were written).
+ALTER TABLE ver_test_case ADD COLUMN IF NOT EXISTS expectation text;
+`,
+  },
+  {
+    id: '0020_knowledge_embedding',
+    sql: `
+-- S5: semantic recall on the production path. A vector is attached to the knowledge item it
+-- describes, keyed by the embedding model (so changing models cannot mix vector spaces). The item
+-- remains the source of truth; an item with no vector is ranked lexically.
+CREATE TABLE IF NOT EXISTS knowledge_embedding (
+  item_id uuid NOT NULL REFERENCES knowledge_item(id) ON DELETE CASCADE,
+  model   text NOT NULL,
+  dims    integer NOT NULL,
+  vector  vector(1536) NOT NULL,
+  at      timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (item_id, model)
+);
+
+CREATE INDEX IF NOT EXISTS knowledge_embedding_hnsw
+  ON knowledge_embedding USING hnsw (vector vector_cosine_ops);
+`,
+  },
+  {
+    id: '0021_knowledge_embedding_local',
+    sql: `
+-- S5: local semantic model vectors. The configured model provider has no embeddings route, so a
+-- 384-dimension sentence-transformer can run in-process. It is a separate table because pgvector
+-- columns have a fixed width; retrieval selects the table by the embedder's dimensions.
+CREATE TABLE IF NOT EXISTS knowledge_embedding_local (
+  item_id uuid NOT NULL REFERENCES knowledge_item(id) ON DELETE CASCADE,
+  model   text NOT NULL,
+  dims    integer NOT NULL,
+  vector  vector(384) NOT NULL,
+  at      timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (item_id, model)
+);
+
+CREATE INDEX IF NOT EXISTS knowledge_embedding_local_hnsw
+  ON knowledge_embedding_local USING hnsw (vector vector_cosine_ops);
+`,
+  },
 ];

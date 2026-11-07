@@ -5,6 +5,7 @@ import type { TrustLabel } from '@buildasaas/shared-types';
 
 import { KNOWLEDGE_SCOPES } from './lifecycle.js';
 import type { Contradiction, Evidence, KnowledgeItem, Provenance } from './lifecycle.js';
+import type { RetrievalEmbedder } from './types.js';
 
 /** One line in the retrieval log. */
 export interface RetrievalLogEntry {
@@ -44,6 +45,15 @@ export interface MemoryGovernorStore {
    * a read that forgot its project is served nothing extra and cannot leak across products.
    */
   scopedItems(projectId?: string): Promise<KnowledgeItem[]>;
+  /**
+   * Vectors for ids that came from a scoped read, keyed by item id. Optional: an in-memory or
+   * lexical-only store has none, and retrieval then falls back to lexical relevance.
+   */
+  vectorsFor?(
+    ids: readonly string[],
+    model: string,
+    dimensions?: number,
+  ): Promise<Map<string, number[]>>;
   deleteItem(id: string): Promise<void>;
   saveContradiction(contradiction: Contradiction): Promise<void>;
   listContradictions(): Promise<Contradiction[]>;
@@ -249,8 +259,18 @@ function toItem(row: ItemRow, evidence: Evidence[]): KnowledgeItem {
   };
 }
 
+export interface PostgresKnowledgeStoreOptions {
+  /** When present, item writes are embedded best-effort and retrieval can use vector recall. */
+  embedder?: RetrievalEmbedder;
+  /** Observes an embedding failure without failing the item write or leaking the item text. */
+  onEmbeddingError?: (error: Error) => void;
+}
+
 export class PostgresKnowledgeStore implements MemoryGovernorStore {
-  constructor(private readonly pool: Pool) {}
+  constructor(
+    private readonly pool: Pool,
+    private readonly options: PostgresKnowledgeStoreOptions = {},
+  ) {}
 
   async saveItem(item: KnowledgeItem): Promise<void> {
     const client = await this.pool.connect();
@@ -333,6 +353,63 @@ export class PostgresKnowledgeStore implements MemoryGovernorStore {
     } finally {
       client.release();
     }
+    // The item is durable before the embedding is attempted. Memory is advisory: a provider outage
+    // must not roll back a knowledge write, and the next save/backfill can embed it again.
+    await this.embedItem(item);
+  }
+
+  /** Best-effort vector write. Never throws: an item without a vector is ranked lexically. */
+  private async embedItem(item: KnowledgeItem): Promise<void> {
+    const embedder = this.options.embedder;
+    if (embedder === undefined) {
+      return;
+    }
+    try {
+      const vector = await embedder.embed(`${item.statement}\n${item.topic}\n${item.tags.join(' ')}`);
+      if (vector.length !== embedder.dimensions || vector.some((v) => !Number.isFinite(v))) {
+        throw new Error(`embedder returned ${String(vector.length)} dims, expected ${String(embedder.dimensions)}`);
+      }
+      const table =
+        embedder.dimensions === 384 ? 'knowledge_embedding_local' : 'knowledge_embedding';
+      await this.pool.query(
+        `INSERT INTO ${table} (item_id, model, dims, vector)
+         VALUES ($1,$2,$3,$4::vector)
+         ON CONFLICT (item_id, model) DO UPDATE SET dims = EXCLUDED.dims, vector = EXCLUDED.vector`,
+        [item.id, embedder.model, embedder.dimensions, `[${vector.join(',')}]`],
+      );
+    } catch (error) {
+      this.options.onEmbeddingError?.(
+        error instanceof Error ? error : new Error(String(error)),
+      );
+    }
+  }
+
+  async vectorsFor(
+    ids: readonly string[],
+    model: string,
+    dimensions = 1536,
+  ): Promise<Map<string, number[]>> {
+    if (ids.length === 0) {
+      return new Map();
+    }
+    const table =
+      dimensions === 384 ? 'knowledge_embedding_local' : 'knowledge_embedding';
+    const result = await this.pool.query<{ item_id: string; vector: string }>(
+      `SELECT item_id, vector::text AS vector FROM ${table}
+       WHERE item_id = ANY($1::uuid[]) AND model = $2`,
+      [ids, model],
+    );
+    const vectors = new Map<string, number[]>();
+    for (const row of result.rows) {
+      const parsed = row.vector
+        .replace(/^\[|\]$/g, '')
+        .split(',')
+        .map((entry) => Number(entry));
+      if (parsed.length > 0 && parsed.every((entry) => Number.isFinite(entry))) {
+        vectors.set(row.item_id, parsed);
+      }
+    }
+    return vectors;
   }
 
   async getItem(id: string, projectId?: string): Promise<KnowledgeItem | null> {

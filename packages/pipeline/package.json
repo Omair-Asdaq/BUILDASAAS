@@ -23,8 +23,11 @@
     "@buildasaas/concepts": "workspace:*",
     "@buildasaas/growth": "workspace:*",
     "@buildasaas/implementation": "workspace:*",
+    "@buildasaas/memory": "workspace:*",
     "@buildasaas/operations": "workspace:*",
     "@buildasaas/research": "workspace:*",
+    "@buildasaas/runtime": "workspace:*",
+    "@buildasaas/sandbox": "workspace:*",
     "@buildasaas/spec": "workspace:*",
     "@buildasaas/verification": "workspace:*"
   },

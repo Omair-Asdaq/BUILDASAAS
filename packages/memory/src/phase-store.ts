@@ -1,5 +1,31 @@
 import { randomUUID } from 'node:crypto';
-import type { Pool } from 'pg';
+
+import type { Queryable } from './queryable.js';
+
+export interface DataTableRow {
+  id: string;
+  name: string;
+  columns: unknown[];
+}
+
+export interface DefectRow {
+  id: string;
+  severity: string;
+  rootCause: string;
+  status: string;
+}
+
+export interface HealthCheckRow {
+  id: string;
+  kind: string;
+  endpoint: string;
+}
+
+export interface PortfolioRow {
+  id: string;
+  action: string;
+  rationale: string;
+}
 
 export interface ComponentRow {
   id: string;
@@ -36,6 +62,8 @@ export interface TestCaseRow {
   kind: string;
   requirementId: string;
   name: string;
+  /** What the test asserts; `null` only for rows written before the column existed. */
+  expectation?: string | null;
 }
 
 export interface ReviewRow {
@@ -49,7 +77,7 @@ export interface ReleaseRow {
   id: string;
   strategy: string;
   rollback: string;
-  steps: { order: number; name: string; healthGate: string }[];
+  steps: { order: number; name: string; healthGate: string; healthChecked?: boolean }[];
 }
 
 export interface RunbookRow {
@@ -68,6 +96,8 @@ export interface ExperimentRow {
 }
 
 export interface TraceLinkRow {
+  /** Optional deterministic id; a phase writer supplies one so a redelivery does not duplicate. */
+  id?: string;
   fromType: string;
   fromId: string;
   toType: string;
@@ -77,7 +107,7 @@ export interface TraceLinkRow {
 
 /** Persists Phase 4–8 artifacts (`docs/DATA-MODEL.md`). */
 export class PostgresPhaseStore {
-  constructor(private readonly pool: Pool) {}
+  constructor(private readonly pool: Queryable) {}
 
   async saveComponent(productId: string, component: ComponentRow): Promise<void> {
     await this.pool.query(
@@ -128,9 +158,17 @@ export class PostgresPhaseStore {
 
   async saveTestCase(productId: string, testCase: TestCaseRow): Promise<void> {
     await this.pool.query(
-      `INSERT INTO ver_test_case (id, product_id, kind, requirement_id, name) VALUES ($1,$2,$3,$4,$5)
-       ON CONFLICT (id) DO NOTHING`,
-      [testCase.id, productId, testCase.kind, testCase.requirementId, testCase.name],
+      `INSERT INTO ver_test_case (id, product_id, kind, requirement_id, name, expectation)
+       VALUES ($1,$2,$3,$4,$5,$6)
+       ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, expectation = EXCLUDED.expectation`,
+      [
+        testCase.id,
+        productId,
+        testCase.kind,
+        testCase.requirementId,
+        testCase.name,
+        testCase.expectation ?? null,
+      ],
     );
   }
 
@@ -171,29 +209,63 @@ export class PostgresPhaseStore {
     if (links.length === 0) {
       return;
     }
-    // One multi-row INSERT on a single transaction: the links belong to one write, so they are
-    // committed together (or not at all) in one round-trip instead of row-by-row.
+    // One multi-row INSERT: the links belong to one write and are committed with the caller's
+    // transaction (the phase writer wraps every store call in one). A single statement is atomic on
+    // its own, and the natural-key conflict makes a redelivered write an update rather than a
+    // duplicate. The previous BEGIN/COMMIT needed a second connection and made the call unusable
+    // from inside an enclosing transaction.
     const values: unknown[] = [];
     const tuples = links.map((link, index) => {
       const base = index * 7;
-      values.push(randomUUID(), productId, link.fromType, link.fromId, link.toType, link.toId, link.relation);
+      values.push(
+        link.id ?? randomUUID(),
+        productId,
+        link.fromType,
+        link.fromId,
+        link.toType,
+        link.toId,
+        link.relation,
+      );
       return `($${base + 1},$${base + 2},$${base + 3},$${base + 4},$${base + 5},$${base + 6},$${base + 7})`;
     });
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-      await client.query(
-        `INSERT INTO growth_trace_link (id, product_id, from_type, from_id, to_type, to_id, relation)
-         VALUES ${tuples.join(', ')}`,
-        values,
-      );
-      await client.query('COMMIT');
-    } catch (error) {
-      await client.query('ROLLBACK').catch(() => {});
-      throw error;
-    } finally {
-      client.release();
-    }
+    await this.pool.query(
+      `INSERT INTO growth_trace_link (id, product_id, from_type, from_id, to_type, to_id, relation)
+       VALUES ${tuples.join(', ')}
+       ON CONFLICT (id) DO NOTHING`,
+      values,
+    );
+  }
+
+  async saveDataTable(productId: string, table: DataTableRow): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO arch_data_table (id, product_id, name, columns) VALUES ($1,$2,$3,$4)
+       ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, columns = EXCLUDED.columns`,
+      [table.id, productId, table.name, JSON.stringify(table.columns)],
+    );
+  }
+
+  async saveDefect(productId: string, defect: DefectRow): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO ver_defect (id, product_id, severity, root_cause, status) VALUES ($1,$2,$3,$4,$5)
+       ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, root_cause = EXCLUDED.root_cause`,
+      [defect.id, productId, defect.severity, defect.rootCause, defect.status],
+    );
+  }
+
+  async saveHealthCheck(productId: string, check: HealthCheckRow): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO ops_health_check (id, product_id, kind, endpoint) VALUES ($1,$2,$3,$4)
+       ON CONFLICT (id) DO UPDATE SET kind = EXCLUDED.kind, endpoint = EXCLUDED.endpoint`,
+      [check.id, productId, check.kind, check.endpoint],
+    );
+  }
+
+  async savePortfolio(productId: string, decision: PortfolioRow): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO growth_portfolio (id, product_id, action, rationale) VALUES ($1,$2,$3,$4)
+       ON CONFLICT (id) DO UPDATE SET action = EXCLUDED.action, rationale = EXCLUDED.rationale`,
+      [decision.id, productId, decision.action, decision.rationale],
+    );
   }
 
   async listTraceLinks(productId: string): Promise<TraceLinkRow[]> {

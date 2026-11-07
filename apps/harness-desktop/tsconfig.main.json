@@ -1,0 +1,19 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    "outDir": "dist/main",
+    "rootDir": ".",
+    "types": ["node", "electron"],
+    "noEmit": false,
+    "declaration": false,
+    "declarationMap": false,
+    "sourceMap": true,
+    "verbatimModuleSyntax": false
+  },
+  "include": ["electron/**/*.ts", "electron/**/*.cts", "shared/**/*.ts"],
+  "exclude": ["electron/**/*.test.ts"]
+}

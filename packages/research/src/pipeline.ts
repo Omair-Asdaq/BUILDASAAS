@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { HashingEmbedder, centroid, clusterByCosine } from './embedder.js';
 import { HeuristicExtractor } from './extractor.js';
 import { DEFAULT_RUBRIC, axesFor, scoreAxes } from './rubric.js';
+import type { AxisDeriver } from './rubric.js';
 import type { Rubric } from './rubric.js';
 import type { Embedder, Extractor, Sleep, WebFetcher } from './ports.js';
 import type {
@@ -40,6 +41,8 @@ export interface ResearchDeps {
   rubric?: Rubric;
   retries?: number;
   clusterThreshold?: number;
+  /** Optional model/evidence-backed axis derivation; absent, the deterministic baseline is used. */
+  axisDeriver?: AxisDeriver;
 }
 
 /** Phase 1 pipeline: plan → sources → collect → normalize → problems → signals → opportunities → evidence. */
@@ -51,6 +54,7 @@ export class ResearchPipeline {
   private readonly rubric: Rubric;
   private readonly retries: number;
   private readonly clusterThreshold: number;
+  private readonly axisDeriver: AxisDeriver | undefined;
 
   constructor(private readonly deps: ResearchDeps) {
     this.embedder = deps.embedder ?? new HashingEmbedder();
@@ -60,6 +64,7 @@ export class ResearchPipeline {
     this.rubric = deps.rubric ?? DEFAULT_RUBRIC;
     this.retries = deps.retries ?? 2;
     this.clusterThreshold = deps.clusterThreshold ?? 0.75;
+    this.axisDeriver = deps.axisDeriver;
   }
 
   /** Phase 1.1 — bounded search scope, with a budget ceiling (human approves before collection). */
@@ -163,17 +168,19 @@ export class ResearchPipeline {
   }
 
   /** Phase 1.6 — quantify demand with a versioned rubric (reproducible). */
-  scoreSignals(problems: readonly Problem[]): Signal[] {
+  async scoreSignals(problems: readonly Problem[]): Promise<Signal[]> {
     const maxFrequency = Math.max(1, ...problems.map((problem) => problem.frequency));
-    return problems.map((problem) => {
-      const axes = axesFor(problem, maxFrequency);
-      return {
+    const signals: Signal[] = [];
+    for (const problem of problems) {
+      const axes = (await this.axisDeriver?.(problem, maxFrequency)) ?? axesFor(problem, maxFrequency);
+      signals.push({
         problemId: problem.id,
         axes,
         score: scoreAxes(axes, this.rubric),
         rubricVersion: this.rubric.version,
-      };
-    });
+      });
+    }
+    return signals;
   }
 
   /** Phase 1.7 — rank opportunities by signal score. */
@@ -228,7 +235,7 @@ export class ResearchPipeline {
     const { docs, failures, deduped } = await this.collect(sources);
     const records = this.normalize(docs);
     const problems = this.mineProblems(records);
-    const signals = this.scoreSignals(problems);
+    const signals = await this.scoreSignals(problems);
     const opportunities = this.buildOpportunities(signals, problems);
     const evidence = this.packageEvidence(opportunities, docs);
     return {

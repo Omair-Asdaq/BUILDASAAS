@@ -30,6 +30,7 @@ import { InMemoryKnowledgeStore } from './knowledge-store.js';
 import type { MemoryGovernorStore } from './knowledge-store.js';
 import { applyRetrievalFeedback, buildRetrievalContext } from './retrieval.js';
 import type { RetrievalContext, RetrievalRequest, RetrievalUpdate } from './retrieval.js';
+import type { RetrievalEmbedder } from './types.js';
 
 export interface MemoryGovernorOptions {
   store?: MemoryGovernorStore;
@@ -42,10 +43,50 @@ export interface MemoryGovernorOptions {
   approvalTimeoutMs?: number;
   /** Retrieval-log retention window in days (Rule 12). Defaults to 30. */
   retentionDays?: number;
+  /**
+   * When present, retrieval embeds the task and ranks with the stored item vectors (the store must
+   * expose `vectorsFor`). Absent, ranking is the lexical default. A failure degrades to lexical; it
+   * never fails a retrieval.
+   */
+  embedder?: RetrievalEmbedder;
+  /** Bound on the one embedding call a retrieval makes. Defaults to 5 s, not the model timeout. */
+  embedTimeoutMs?: number;
+  /** Observes a degradation (reason only — never item text or a credential). */
+  onRetrievalDegraded?: (reason: string) => void;
 }
 
 export interface RetrievalFeedbackInput {
   success: boolean;
+}
+
+function cosineSimilarity(a: readonly number[], b: readonly number[]): number {
+  if (a.length !== b.length) {
+    throw new Error(`vector width mismatch (${String(a.length)} vs ${String(b.length)})`);
+  }
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let index = 0; index < a.length; index += 1) {
+    const x = a[index] ?? 0;
+    const y = b[index] ?? 0;
+    dot += x * y;
+    normA += x * x;
+    normB += y * y;
+  }
+  if (normA === 0 || normB === 0) {
+    return 0;
+  }
+  return dot / (Math.sqrt(normA) * Math.sqrt(normB));
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<T>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`embedding timed out after ${String(timeoutMs)}ms`)), timeoutMs);
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
 }
 
 /**
@@ -61,6 +102,9 @@ export class MemoryGovernor {
   private readonly now: () => number;
   private readonly approvalTimeoutMs: number;
   private readonly retentionDays: number;
+  private readonly embedder: RetrievalEmbedder | undefined;
+  private readonly embedTimeoutMs: number;
+  private readonly onRetrievalDegraded: ((reason: string) => void) | undefined;
   private lastRetrieved: string[] = [];
 
   constructor(options: MemoryGovernorOptions = {}) {
@@ -69,6 +113,9 @@ export class MemoryGovernor {
     this.now = options.now ?? ((): number => Date.now());
     this.approvalTimeoutMs = options.approvalTimeoutMs ?? 300_000;
     this.retentionDays = options.retentionDays ?? 30;
+    this.embedder = options.embedder;
+    this.embedTimeoutMs = options.embedTimeoutMs ?? 5_000;
+    this.onRetrievalDegraded = options.onRetrievalDegraded;
   }
 
   /** Rule 1 — agent experience enters as `evidence`; persists only when worth it (Rule 2 / Rule 7). */
@@ -120,7 +167,50 @@ export class MemoryGovernor {
   async retrieve(request: RetrievalRequest): Promise<RetrievalContext> {
     const now = this.now();
     // R62 — retrieval reads through the project-scoped path, never the whole corpus.
-    const context = buildRetrievalContext(request, await this.store.scopedItems(request.projectId), now);
+    const corpus = await this.store.scopedItems(request.projectId);
+    const store = this.store;
+    const vectorsFor =
+      store.vectorsFor === undefined
+        ? undefined
+        : (ids: readonly string[], model: string, dimensions?: number) =>
+            store.vectorsFor!(ids, model, dimensions);
+    let context: RetrievalContext;
+    if (this.embedder !== undefined && vectorsFor !== undefined) {
+      try {
+        const taskVector = await withTimeout(
+          this.embedder.embed(request.task),
+          this.embedTimeoutMs,
+        );
+        if (
+          taskVector.length !== this.embedder.dimensions ||
+          taskVector.some((value) => !Number.isFinite(value))
+        ) {
+          throw new Error(
+            `embedder returned ${String(taskVector.length)} dims, expected ${String(this.embedder.dimensions)}`,
+          );
+        }
+        const vectors = await vectorsFor(
+          corpus.map((item) => item.id),
+          this.embedder.model,
+          this.embedder.dimensions,
+        );
+        context = buildRetrievalContext(request, corpus, now, {
+          cosine: (item) => {
+            const vector = vectors.get(item.id);
+            return vector === undefined ? undefined : cosineSimilarity(taskVector, vector);
+          },
+        });
+      } catch (error) {
+        this.onRetrievalDegraded?.(
+          `semantic retrieval degraded to lexical: ${
+            error instanceof Error ? error.message : 'unknown error'
+          }`,
+        );
+        context = buildRetrievalContext(request, corpus, now);
+      }
+    } else {
+      context = buildRetrievalContext(request, corpus, now);
+    }
     const served = [...context.items, ...context.negativeKnowledge];
     this.lastRetrieved = served.map((entry) => entry.item.id);
 

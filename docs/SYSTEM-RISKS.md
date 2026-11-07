@@ -796,7 +796,7 @@ code in this pass, not from the corpus.
   4 discovered packages and one declared gate (14 suites at the time; 17 after the execution-integrity
   suites were added).
 
-### R52 — The run path is not wired end to end · **blocker** · [repo-observed]
+### R52 — The run path is not wired end to end · **mitigated** · [repo-observed]
 - **Risk:** the queue, the worker and the executor each work, but nothing joins them, so no production
   code can start a run. Every retry and idempotency guarantee is therefore theoretical.
 - **Evidence:** `BullMqEngine.start` has exactly one caller — `packages/workflow/src/redis.integration.test.ts:49`.

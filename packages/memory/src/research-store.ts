@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import type { Pool } from 'pg';
 
+import type { Queryable } from './queryable.js';
 import type {
   EvidenceBundle,
   Opportunity,
@@ -20,7 +20,7 @@ interface OpportunityRow {
 
 /** Persists the Phase 1 knowledge-plane outputs (`docs/DATA-MODEL.md` §3). */
 export class PostgresResearchStore {
-  constructor(private readonly pool: Pool) {}
+  constructor(private readonly pool: Queryable) {}
 
   async saveSource(source: Source): Promise<void> {
     await this.pool.query(
@@ -51,11 +51,17 @@ export class PostgresResearchStore {
     );
   }
 
-  async saveSignal(signal: Signal): Promise<void> {
+  /**
+   * `id` is optional so a phase writer can supply a deterministic id (run + problem + rubric) and
+   * make a redelivered persist stage an update rather than a duplicate row. Without it, the id is a
+   * fresh UUID and the insert is not repeatable by design.
+   */
+  async saveSignal(signal: Signal, id: string = randomUUID()): Promise<void> {
     await this.pool.query(
       `INSERT INTO signal (id, problem_id, axes, score, rubric_version)
-       VALUES ($1, $2, $3, $4, $5)`,
-      [randomUUID(), signal.problemId, JSON.stringify(signal.axes), signal.score, signal.rubricVersion],
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (id) DO UPDATE SET axes = EXCLUDED.axes, score = EXCLUDED.score`,
+      [id, signal.problemId, JSON.stringify(signal.axes), signal.score, signal.rubricVersion],
     );
   }
 
@@ -68,10 +74,11 @@ export class PostgresResearchStore {
     );
   }
 
-  async saveEvidenceBundle(bundle: EvidenceBundle): Promise<void> {
+  async saveEvidenceBundle(bundle: EvidenceBundle, id: string = randomUUID()): Promise<void> {
     await this.pool.query(
-      `INSERT INTO evidence_bundle (id, opportunity_id, claims) VALUES ($1, $2, $3)`,
-      [randomUUID(), bundle.opportunityId, JSON.stringify(bundle.claims)],
+      `INSERT INTO evidence_bundle (id, opportunity_id, claims) VALUES ($1, $2, $3)
+       ON CONFLICT (id) DO UPDATE SET claims = EXCLUDED.claims`,
+      [id, bundle.opportunityId, JSON.stringify(bundle.claims)],
     );
   }
 

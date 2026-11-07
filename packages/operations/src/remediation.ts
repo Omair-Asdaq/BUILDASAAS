@@ -174,6 +174,10 @@ export interface ActionInput {
  * which authorizes `rollback` with the deployment's own substantiated provenance and its approval
  * rule). A port that does not set the flag is refused, so an unguarded live-system action cannot be
  * performed through this loop.
+ *
+ * The same port owns the approval: only it knows the deployment target the service keys the operation
+ * on (`rollback <service> to <environment>`), so it must resolve or raise that exact approval before
+ * calling the service. A string invented by the loop names an operation nothing raises.
  */
 export type RollbackAction = ((input: ActionInput) => Promise<ActionOutcome>) & {
   /** Set only by a port that re-authorizes the rollback as a live-system action before performing it. */
@@ -206,16 +210,6 @@ export type RemediationVerifier = (input: {
   /** Which action was applied, so a verifier for one is not asked about the other. */
   action: RemediationAction;
 }) => Promise<Verification>;
-
-/**
- * The approval seam. `DeploymentService`'s rule — an approval is read from the approval system's own
- * records, never asserted by the caller — is why this is a function over stored records rather than a
- * boolean on the input. Evaluation supplies a scripted approver; production reads `approval` rows.
- */
-export type RemediationApprovalChecker = (input: {
-  runId: string;
-  operations: readonly string[];
-}) => Promise<{ approved: boolean; by: string | null }>;
 
 /** Structural: `PostgresKillSwitchStore.isEnabled` satisfies it. */
 export interface KillSwitchReader {
@@ -263,8 +257,6 @@ export interface RemediationDeps {
   policy: Authorizer;
   /** The principal the loop acts as. Recorded on every decision and event. */
   actor?: string;
-  /** Required for a rollback to proceed; absent, every rollback is `blocked`. */
-  approvals?: RemediationApprovalChecker;
   /** The actions themselves. A missing port turns the action into a recommendation. */
   actions?: RemediationActions;
   /** Confirms an applied action took effect. Absent, `applied` is reported `unresolved`. */
@@ -737,32 +729,12 @@ async function remediateOne(input: OneInput): Promise<RemediationResult> {
     );
   }
 
-  // 5. A rollback needs an approval, read from the approval system's records. A repair task does
-  //    not: it builds in the sandbox and changes nothing that is running.
-  if (diagnosis.action === 'rollback') {
-    const runId = alert.runId;
-    const checker = deps.approvals;
-    if (runId === undefined || checker === undefined) {
-      return finish(
-        'blocked',
-        'a rollback requires an approval and none can be resolved for this alert (no run or no approval store)',
-      );
-    }
-    const approval = await checker({
-      runId,
-      operations: [`rollback ${resource} for alert ${alert.rule}`],
-    });
-    if (!approval.approved) {
-      return finish(
-        'blocked',
-        'a rollback requires an approval and none is recorded for this alert',
-      );
-    }
-  }
-
-  // 5b. A rollback is a live-system action, so the port must re-authorize it as one. The loop enforces
-  //     the port contract here: a rollback port that does not declare `liveSystemAuthorized` is refused,
-  //     so no unguarded live-system action is performed through this loop (see `RollbackAction`).
+  // 5. A rollback is a live-system action, so the port must re-authorize it as one **and** obtain the
+  //    approval `DeploymentService` requires. The loop cannot do either itself: the deployment target —
+  //    and therefore the exact operation an approval must name — is known only to the port, which is
+  //    why an operation invented here could never match the one the service reads. The port contract
+  //    is enforced rather than assumed: a port that does not declare `liveSystemAuthorized` is refused,
+  //    so no unguarded live-system action is performed through this loop (see `RollbackAction`).
   if (diagnosis.action === 'rollback' && deps.actions?.rollback?.liveSystemAuthorized !== true) {
     return finish(
       'blocked',

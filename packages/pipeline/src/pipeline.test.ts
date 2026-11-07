@@ -61,7 +61,9 @@ describe('master pipeline (phases 1-8)', () => {
     const result = await new MasterPipeline(fetcher).run({ brief, sources });
 
     expect(result.gate.phasesCompleted).toBe(8);
-    expect(result.gate.allGatesPassed).toBe(true);
+    // The template pipeline is well formed, but it is not evidence that a product was verified.
+    expect(result.gate.templatesWellFormed).toBe(true);
+    expect(result.gate.verified).toBe(false);
     expect(Object.values(result.gate.perPhase)).toEqual(Array(8).fill(true));
 
     // Each phase produced a non-empty artifact.

@@ -94,6 +94,8 @@ export interface RunResult {
 }
 
 export interface StageContext {
+  /** The run's recorded product; stage parameters cannot override workspace ownership. */
+  productId?: string;
   runId: string;
   stageKey: string;
   params: Record<string, unknown>;
@@ -133,6 +135,31 @@ export interface Authorizer {
   authorize(request: AuthorizeRequest): PolicyDecision;
 }
 
+/**
+ * The slice of the durable approval inbox the executor uses.
+ *
+ * Structural, so `apps/worker`'s `DurableApprovalHandoff` satisfies it without `@buildasaas/runtime`
+ * depending on the worker. Raising writes the pending row an operator decides and waits for that
+ * decision; without one a `require_approval` verdict has no human path and the run ends unresolved.
+ */
+export interface StageApprovalHandoff {
+  raise(input: {
+    runId: string;
+    stageId: string;
+    gateKey: string;
+    operations: string[];
+    evidence?: string[];
+  }): Promise<{
+    record: {
+      id: string;
+      outcome: 'approved' | 'denied' | 'edited' | 'escalated';
+      actor?: string | null;
+      role?: string | null;
+      rationale?: string | null;
+    };
+  }>;
+}
+
 /** Structural interface satisfied by `@buildasaas/agent-runtime`'s `Orchestrator`. */
 export interface MeshOrchestrator {
   runStage(stage: {
@@ -159,6 +186,12 @@ export interface RunExecutorDeps {
    * a retrieval failure is logged and the run continues.
    */
   memory?: MemoryGovernor;
+  /**
+   * When present, a stage whose policy verdict is `require_approval` raises a durable approval naming
+   * the exact action and resource, waits for a human, and continues on approval. Without it the stage
+   * is recorded `blocked` and the run ends `unresolved` — an honest dead end, but a dead end.
+   */
+  approvals?: StageApprovalHandoff;
   /**
    * The effect ledger. **Required**, not optional: the guarantee that a redelivered job cannot apply
    * the same effect twice (R6/R7) is only real if there is no configuration in which the ledger is

@@ -1,12 +1,15 @@
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
   DeploymentService,
+  DockerImageBuilder,
   ENVIRONMENTS,
   createDeploymentProvider,
   deploymentStageHandlers,
+  imageBuildStageHandlers,
   loadDeploymentConfigIfConfigured,
+  loadImageBuildConfigIfConfigured,
 } from '@buildasaas/deployment';
 import type { DeploymentConfig, DeploymentServiceDeps, Environment } from '@buildasaas/deployment';
 import {
@@ -25,8 +28,10 @@ import {
   runMigrations,
 } from '@buildasaas/memory';
 import { Tracer, describeError } from '@buildasaas/observability';
+import { createPhasePathHandlers, loadPhasePathConfig, modelSignalAxisDeriver } from '@buildasaas/pipeline';
 import { loadPolicyEngine } from '@buildasaas/policy';
-import { HttpSourceFetcher, PoliteFetcher } from '@buildasaas/research';
+import { HttpSourceFetcher, HttpSearchTransport, PoliteFetcher, SEARCH_PROVIDER_HOSTS_ALL } from '@buildasaas/research';
+import type { WebFetcher } from '@buildasaas/research';
 import { RunExecutor } from '@buildasaas/runtime';
 import type { RunRequest, StageHandler } from '@buildasaas/runtime';
 import { BullMqEngine, WORKFLOW_QUEUE, createWorker, loadRedisUrl } from '@buildasaas/workflow';
@@ -37,15 +42,23 @@ import {
   defaultAgentPathPorts,
   loadAgentPathWorkerConfig,
   readList,
+  runWorkspaceSegment,
   validateAgentPathModelEnv,
 } from './agent-path.js';
 import type { WorkerModelGateways } from './agent-path.js';
 import { EventLogScopes } from './adopted-scope.js';
-import { createResearchHandlers, loadResearchConfig } from './research-path.js';
+import { ResearchArtifactStore, createResearchHandlers, loadResearchConfig } from './research-path.js';
 import type { ResearchWorkerConfig } from './research-path.js';
 import { coveringApproval } from './approval-covers.js';
 import { DEFAULT_APPROVAL_TIMEOUT_MS, DurableApprovalHandoff } from './approval-handoff.js';
+import { buildMeshOrchestrator, loadMeshConfigIfConfigured } from './mesh-path.js';
+import {
+  createRetrievalEmbedder,
+  loadSemanticRetrievalConfig,
+} from './retrieval-embedder.js';
+import { ARTIFACTS_FILE, FileArtifactStore } from './artifact-file.js';
 import { buildProcessor, eventLogAlertSink } from './index.js';
+import type { ImageBuilder } from '@buildasaas/deployment';
 import { KILL_SWITCH_REFRESH_MS, KillSwitchSnapshot } from './kill-switches.js';
 import { loadStageHandlers } from './handlers.js';
 import { MAINTENANCE_JOB, runScheduledMaintenance, scheduleMaintenance } from './maintenance.js';
@@ -94,6 +107,17 @@ export interface WorkerBootstrapOptions {
    * rather than being skipped, which is the honest result for a body that is not wired yet.
    */
   handlers?: Record<string, StageHandler>;
+  /**
+   * Pre-built model gateways. Production omits this and the worker builds the configured routes;
+   * tests inject a deterministic adapter so the full worker path can be exercised offline.
+   */
+  models?: WorkerModelGateways;
+  /**
+   * Test seam for the phase pipeline's web fetch. Production uses the polite/guarded fetcher.
+   */
+  phase?: { fetcher?: WebFetcher };
+  /** Test seam for the image build stage; production builds a DockerImageBuilder from env. */
+  image?: { builder?: ImageBuilder };
 }
 
 export async function bootstrapWorker(
@@ -120,8 +144,17 @@ export async function bootstrapWorker(
   const deploymentConfig = loadDeploymentConfigIfConfigured(env);
   const agentPathConfig = loadAgentPathWorkerConfig(env);
   const researchConfig = loadResearchConfig(env);
-  if (agentPathConfig !== undefined || researchConfig !== undefined) {
-    // The MODEL_*/REVIEW_MODEL_* group both paths call through is validated here too, so a malformed
+  const meshConfig = loadMeshConfigIfConfigured(env);
+  const phaseConfig = loadPhasePathConfig(env);
+  const imageConfig = loadImageBuildConfigIfConfigured(env);
+  const semanticConfig = loadSemanticRetrievalConfig(env);
+  if (
+    agentPathConfig !== undefined ||
+    researchConfig !== undefined ||
+    meshConfig !== undefined ||
+    semanticConfig?.provider === 'gateway'
+  ) {
+    // The MODEL_*/REVIEW_MODEL_* group every path calls through is validated here too, so a malformed
     // group does not surface only after the pool is open.
     validateAgentPathModelEnv(env);
   }
@@ -157,8 +190,39 @@ export async function bootstrapWorker(
     // stores over the same pool are the same connection costs spent twice for no benefit.
     const provenance = new PostgresProvenanceStore(pool);
     const approvalStore = new PostgresApprovalStore(pool);
+    // One set of model gateways for every subsystem that calls a model, so MODEL_COST_CAP_USD is one
+    // ceiling per route for the whole worker rather than one per subsystem. Built before the memory
+    // governor because a gateway-backed embedder is part of that governor.
+    const gateways =
+      options.models ??
+      (agentPathConfig !== undefined ||
+      researchConfig !== undefined ||
+      meshConfig !== undefined ||
+      semanticConfig?.provider === 'gateway' ||
+      phaseConfig?.modelAnalysis === true
+        ? createWorkerModelGateways(env, agentPathConfig?.maxTokens)
+        : undefined);
+    const embedder =
+      semanticConfig === undefined
+        ? undefined
+        : createRetrievalEmbedder(semanticConfig, gateways);
+    const note = (type: string, reason: string): void => {
+      void eventLog
+        .append({ actor: 'system:memory', type, payload: { reason } })
+        .catch(() => {});
+    };
     // One governor for both the remediation knowledge sink and the maintenance sweep.
-    const knowledge = new MemoryGovernor({ store: new PostgresKnowledgeStore(pool) });
+    const knowledge = new MemoryGovernor({
+      store: new PostgresKnowledgeStore(pool, {
+        ...(embedder === undefined ? {} : { embedder }),
+        onEmbeddingError: (error) => note('memory.embedding_failed', error.message),
+      }),
+      ...(embedder === undefined ? {} : { embedder }),
+      ...(semanticConfig === undefined
+        ? {}
+        : { embedTimeoutMs: semanticConfig.timeoutMs }),
+      onRetrievalDegraded: (reason) => note('memory.retrieval_degraded', reason),
+    });
 
     // Human decisions go through the durable inbox the operator console reads: a gate writes a
     // pending approval row, announces it on the event log and waits for the decision.
@@ -171,6 +235,19 @@ export async function bootstrapWorker(
     // against the approval that names it, so only an approved brief is ever built.
     const scopes = new EventLogScopes(eventLog, approvalStore);
 
+    const artifactForRun =
+      imageConfig === undefined
+        ? undefined
+        : (runId: string): FileArtifactStore =>
+            new FileArtifactStore(
+              join(
+                imageConfig.guardRoot,
+                'runs',
+                runWorkspaceSegment(runId),
+                ARTIFACTS_FILE,
+              ),
+              runId,
+            );
     const deployment = buildDeployment(
       deploymentConfig,
       env,
@@ -180,6 +257,7 @@ export async function bootstrapWorker(
       provenance,
       approvalStore,
       handoff,
+      artifactForRun,
     );
 
     // A deployment stage's key must not silently shadow a handler from WORKER_HANDLERS: which one ran
@@ -197,12 +275,22 @@ export async function bootstrapWorker(
     // The agent path is a subsystem like deployment: it contributes plan/code/test/review to the same
     // registry the worker loads through WORKER_HANDLERS, so the path is reachable from a running worker.
     // A duplicate key is a coin toss about which handler ran, so it is refused the same way.
-    // One set of model gateways for every subsystem that calls a model, so MODEL_COST_CAP_USD is one
-    // ceiling per route for the whole worker rather than one per subsystem.
-    const gateways =
-      agentPathConfig !== undefined || researchConfig !== undefined
-        ? createWorkerModelGateways(env, agentPathConfig?.maxTokens)
-        : undefined;
+    // The mesh is a library until a process constructs it; this is that construction. It uses the
+    // same coder/reviewer routes as the agent path, so `MODEL_COST_CAP_USD` remains one ceiling per
+    // route, and the same provenance store the executor resolves trust from.
+    const mesh = (() => {
+      if (meshConfig === undefined) {
+        return undefined;
+      }
+      if (gateways === undefined) {
+        throw new Error('AGENT_MESH: model gateways were not built');
+      }
+      return buildMeshOrchestrator(meshConfig, {
+        gateways,
+        memory: knowledge,
+        resolveProvenance: (provenanceId) => provenance.taintOf(provenanceId),
+      });
+    })();
     const agentPath = buildAgentPathWiring(
       agentPathConfig,
       env,
@@ -215,15 +303,49 @@ export async function bootstrapWorker(
     );
     const research = buildResearchWiring(
       researchConfig,
+      env,
       policy,
       gateways,
       knowledge,
       handoff,
       scopes,
     );
+    // B5: the phase pipeline is a worker subsystem like research. `phases` generates and freezes the
+    // full Phase 1-8 result, `phases-persist` writes it in one transaction.
+    const phases =
+      phaseConfig === undefined
+        ? undefined
+        : createPhasePathHandlers(phaseConfig, {
+            pool,
+            policy,
+            ...(options.phase?.fetcher === undefined ? {} : { fetcher: options.phase.fetcher }),
+            ...(gateways === undefined ? {} : { model: gateways.coder }),
+          });
+    const imageBuild =
+      imageConfig === undefined || artifactForRun === undefined
+        ? undefined
+        : imageBuildStageHandlers({
+            builder:
+              options.image?.builder ??
+              new DockerImageBuilder({
+                guardRoot: imageConfig.guardRoot,
+                dockerfile: imageConfig.dockerfile,
+                ...(imageConfig.contextRoot === undefined
+                  ? {}
+                  : { contextRoot: imageConfig.contextRoot }),
+                imageRepo: imageConfig.imageRepo,
+                buildNetwork: imageConfig.buildNetwork,
+              }),
+            workspaceFor: (runId) =>
+              join(imageConfig.guardRoot, 'runs', runWorkspaceSegment(runId), 'workspace'),
+            artifactsForRun: artifactForRun,
+            stages: imageConfig.stages,
+          });
     for (const [stage, handler] of [
       ...Object.entries(agentPath ?? {}),
       ...Object.entries(research ?? {}),
+      ...Object.entries(phases ?? {}),
+      ...Object.entries(imageBuild ?? {}),
     ]) {
       if (Object.hasOwn(handlers, stage)) {
         throw new Error(
@@ -241,6 +363,12 @@ export async function bootstrapWorker(
       runs,
       handlers,
       alerts: eventLogAlertSink(eventLog),
+      // A policy verdict of `require_approval` reaches the operator's inbox and resumes on approval,
+      // instead of ending the run unresolved with nothing for a human to decide.
+      approvals: handoff,
+      // A capability-bearing stage is dispatched through the mesh when `AGENT_MESH=1`; the executor
+      // then owns retrieval through the orchestrator (so do not also pass `memory` separately).
+      ...(mesh === undefined ? {} : { orchestrator: mesh.orchestrator }),
       // Resolved, never declared: a stage's `trusted` claim is substantiated against the provenance
       // table, so an unsubstantiated claim reads as untrusted and a live-system action is refused
       // (R18–R20). Required on the executor, so the running system cannot omit it.
@@ -270,6 +398,8 @@ export async function bootstrapWorker(
             rollback: {
               service: deployment.service,
               store: deployment.deployments,
+              // The exact operation the deployment service reads, raised in the operator's inbox.
+              approvals: handoff,
               ...(deployment.provenanceId === undefined
                 ? {}
                 : { provenanceId: deployment.provenanceId }),
@@ -401,12 +531,14 @@ function buildAgentPathWiring(
 }
 
 /**
- * The research path's four stages (scope/collect/normalize/score), when `RESEARCH_PATH=1`. It reads
- * the web through the polite, guarded fetcher and extracts through the worker's coder gateway — the same
- * route, and the same cost ceiling, as the agent path.
+ * The research path's five stages (scope/discover/collect/normalize/score), when `RESEARCH_PATH=1`. It
+ * reads the web through the polite, guarded fetcher, finds its own sources through the guarded search
+ * transport, and extracts through the worker's coder gateway — the same route, and the same cost
+ * ceiling, as the agent path.
  */
 function buildResearchWiring(
   config: ResearchWorkerConfig | undefined,
+  env: NodeJS.ProcessEnv,
   policy: ReturnType<typeof loadPolicyEngine>,
   gateways: WorkerModelGateways | undefined,
   knowledge: MemoryGovernor,
@@ -420,12 +552,22 @@ function buildResearchWiring(
     fetcher: new PoliteFetcher(new HttpSourceFetcher()),
     // The gateway routes the tier it was built for; extraction asks for its own, so it is pinned here.
     model: { complete: (request) => gateways.coder.complete({ ...request, tier: gateways.tier }) },
+    ...(env.RESEARCH_MODEL_AXES === '1'
+      ? { axisDeriver: modelSignalAxisDeriver(gateways.coder) }
+      : {}),
     policy,
     // Ranked problems are recorded as unverified discoveries with their sources (Phase 4).
     knowledge,
     // A scope drafted from the research waits in the same durable inbox as every other approval.
     approvals,
     scopes,
+    // The discovery record and the report, kept beside the run so a redelivered `collect` reads what
+    // `discover` froze instead of searching again — and so the Sources tab has something to show.
+    ...(config.artifactsRoot === null
+      ? {}
+      : { artifacts: new ResearchArtifactStore(config.artifactsRoot) }),
+    // Search reaches the fixed provider endpoints through the same guard the source fetcher uses.
+    searchTransport: new HttpSearchTransport({ allowedHosts: SEARCH_PROVIDER_HOSTS_ALL }),
   });
 }
 
@@ -445,6 +587,7 @@ function buildDeployment(
   provenance: PostgresProvenanceStore,
   approvalStore: PostgresApprovalStore,
   handoff: DurableApprovalHandoff,
+  artifactsForRun?: (runId: string) => FileArtifactStore,
 ): DeploymentWiring | undefined {
   if (config === undefined) {
     return undefined;
@@ -486,6 +629,7 @@ function buildDeployment(
       stages: stages.length === 0 ? ['deploy'] : stages,
       actor: config.actor,
       ...(config.provenanceId === undefined ? {} : { provenanceId: config.provenanceId }),
+      ...(artifactsForRun === undefined ? {} : { artifactsForRun }),
       service,
       approvals: handoff,
     }),
@@ -538,13 +682,18 @@ export function assertWorkerHasStages(
     Object.keys(handlers).length > 0 ||
     loadAgentPathWorkerConfig(env) !== undefined ||
     loadResearchConfig(env) !== undefined ||
+    loadMeshConfigIfConfigured(env) !== undefined ||
+    loadPhasePathConfig(env) !== undefined ||
+    loadImageBuildConfigIfConfigured(env) !== undefined ||
     loadDeploymentConfigIfConfigured(env) !== undefined
   ) {
     return;
   }
   throw new Error(
     'worker: no stage handlers — configure at least one of AGENT_PATH_ROOT (the agent path), ' +
-      'RESEARCH_PATH=1 (research), DEPLOYMENT_PROVIDER (deployment) or WORKER_HANDLERS (handler modules)',
+      'RESEARCH_PATH=1 (research), AGENT_MESH=1 (the agentic mesh), PHASE_PATH=1 (phases 1-8), ' +
+      'IMAGE_BUILD_ROOT (image build), DEPLOYMENT_PROVIDER (deployment) or WORKER_HANDLERS ' +
+      '(handler modules)',
   );
 }
 

@@ -39,6 +39,18 @@ import {
   writeFreezeMarker,
 } from './freeze.js';
 import { loadTasks } from './manifest.js';
+import {
+  HARNESS_COMPONENTS,
+  applyHarnessEdits,
+  harnessDiff,
+  loadHarnessDirectory,
+  validateHarness,
+  writeHarnessDirectory,
+  type Harness,
+} from './harness.js';
+import { readHarnessLibrary, renderLibrary } from './harness-library.js';
+import { behaviouralContrast, composeHarness, parseHarnessLearningInput } from './harness-learning.js';
+import type { HarnessProbe } from './harness-learning.js';
 import { cleanOut, renderClean } from './housekeeping.js';
 import { lintCorpus, renderLint } from './lint.js';
 import { renderOfflineRoutes, routeTasksOffline } from './offline-route.js';
@@ -145,7 +157,10 @@ function usage(): string {
     '  discriminate [--sets a,b] every hidden suite over the pristine snapshot: a suite that passes measures nothing',
     '  clean [--keep]           housekeep benchmark/.out; --keep reports and removes nothing',
     '  train                    the dev-only training pipeline, over dev traces',
-    '  learn --traces <a,b> --confirm-live   draft a lesson per failed dev task, keep it only if the task passes re-run with it',
+    '  learn --traces <a,b> --confirm-live   draft a lesson per failed dev task, keep it only if a disjoint dev task of the same family passes when re-run with it',
+    '  harness --dir <path>     validate an editable harness tree (the eight components and the discard rules)',
+    '  harness --compose <dir> --input <file> --out <dir>   compose only the edits the probes support',
+    '  harness --library <file> print an experience-library index',
     '  compare --left <a.json> --right <c.json> [--criterion 0.40] [--criterion-lower 0] [--ceiling 0.85] [--sets a,b] [--out <file>]',
     '                           paired per-task difference, bootstrap 95% interval, sign test; each criterion MET, NOT MET',
     '                           or (left rate at the ceiling) NOT MEASURABLE',
@@ -763,6 +778,113 @@ async function commandTrain(root: string, flags: Map<string, string>): Promise<n
   return 0;
 }
 
+/**
+ * `harness`: validate an editable harness tree, or print an experience-library index. No model is
+ * called and nothing is written. The validator is the three discard rules a proposal must pass before
+ * it is probed (`benchmark/src/harness.ts`).
+ */
+function commandHarness(flags: Map<string, string>): number {
+  const compose = flags.get('compose');
+  if (compose !== undefined && compose !== 'true') {
+    const inputPath = flags.get('input');
+    const outPath = flags.get('out');
+    if (
+      inputPath === undefined ||
+      inputPath === 'true' ||
+      outPath === undefined ||
+      outPath === 'true'
+    ) {
+      console.error('harness --compose refused — pass --compose <dir> --input <file> --out <dir>');
+      return 1;
+    }
+    const base = loadHarnessDirectory(resolve(compose));
+    const baseValidation = validateHarness(base);
+    if (!baseValidation.ok) {
+      console.error(`harness --compose refused — the base harness does not validate:`);
+      for (const problem of baseValidation.problems) {
+        console.error(`  ${problem}`);
+      }
+      return 1;
+    }
+    const parsed = parseHarnessLearningInput(readJsonFile<unknown>(resolve(inputPath)));
+    const probes: HarnessProbe[] = [];
+    for (const [index, probe] of parsed.probes.entries()) {
+      let harness: Harness;
+      try {
+        harness = applyHarnessEdits(base, probe.candidate.edits);
+      } catch (error) {
+        console.error(
+          `harness --compose refused — probe ${String(index)} (${probe.candidate.scope}): ` +
+            `${error instanceof Error ? error.message : String(error)}`,
+        );
+        return 1;
+      }
+      const validation = validateHarness(harness);
+      if (!validation.ok) {
+        console.error(
+          `harness --compose refused — probe ${String(index)} (${probe.candidate.scope}) does not validate:`,
+        );
+        for (const problem of validation.problems) {
+          console.error(`  ${problem}`);
+        }
+        return 1;
+      }
+      probes.push({
+        candidate: probe.candidate,
+        harness,
+        report: probe.report,
+        contrast: behaviouralContrast(
+          parsed.reference,
+          probe.report,
+          harnessDiff(base, harness).map((change) => change.path),
+        ),
+      });
+    }
+    const composed = composeHarness(base, probes);
+    const outDir = resolve(outPath);
+    writeHarnessDirectory(outDir, composed.harness);
+    writeFileSync(
+      join(outDir, 'decisions.json'),
+      `${JSON.stringify({ keptBase: composed.keptBase, decisions: composed.decisions }, null, 2)}\n`,
+      'utf8',
+    );
+    for (const decision of composed.decisions) {
+      console.log(`  ${decision.action.padEnd(8)} ${decision.path}: ${decision.evidence}`);
+    }
+    console.log(
+      composed.keptBase
+        ? 'harness: KEEP_BASE (no edit was supported)'
+        : `harness: composed into ${outDir}`,
+    );
+    console.log(`decisions: ${join(outDir, 'decisions.json')}`);
+    return 0;
+  }
+  const dir = flags.get('dir');
+  if (dir !== undefined && dir !== 'true') {
+    const harness = loadHarnessDirectory(resolve(dir));
+    const validation = validateHarness(harness);
+    if (!validation.ok) {
+      console.error(`harness FAILED — ${String(validation.problems.length)} problem(s) in ${dir}`);
+      for (const problem of validation.problems) {
+        console.error(`  ${problem}`);
+      }
+      return 1;
+    }
+    console.log(
+      `harness OK — ${String(harness.files.length)} file(s) on the surface: ` +
+        HARNESS_COMPONENTS.map((component) => component.name).join(', '),
+    );
+    return 0;
+  }
+  const library = flags.get('library');
+  if (library !== undefined && library !== 'true') {
+    console.log(renderLibrary(readHarnessLibrary(resolve(library))));
+    return 0;
+  }
+  console.error('harness refused — pass --dir <path> to validate a tree, or --library <file> to print an index');
+  return 1;
+}
+
 async function commandSelfTest(root: string): Promise<number> {
   const checks = await runHarnessSelfTest({ benchmarkRoot: root });
   console.log('benchmark harness self-test:');
@@ -1129,6 +1251,8 @@ async function main(): Promise<number> {
       return commandOutcomes(root, flags);
     case 'train':
       return commandTrain(root, flags);
+    case 'harness':
+      return commandHarness(flags);
     case 'self-test':
       return await commandSelfTest(root);
     case 'verify-live':

@@ -1,4 +1,12 @@
-import { METRIC_NAMES, type BenchmarkMetrics, type Metric, type MetricName, type MetricUnit, type TaskRunRecord } from './types.js';
+import {
+  METRIC_NAMES,
+  type AgentExecution,
+  type BenchmarkMetrics,
+  type Metric,
+  type MetricName,
+  type MetricUnit,
+  type TaskRunRecord,
+} from './types.js';
 
 function metric(name: MetricName, unit: MetricUnit, value: number | null, reason: string | null = null): Metric {
   return { name, unit, value, reason: value === null ? (reason ?? 'no data') : null };
@@ -24,6 +32,9 @@ const METRIC_UNITS: Readonly<Record<MetricName, MetricUnit>> = {
   'remediation.llmAssistedVerified': 'count',
   'reliability.completionRate': 'fraction',
   'reliability.outcomeVariance': 'fraction',
+  'agent.steps': 'count',
+  'agent.toolCalls': 'count',
+  'agent.toolErrors': 'count',
   'efficiency.tokens': 'tokens',
   'efficiency.costUsd': 'usd',
   'efficiency.costPerSuccessUsd': 'usd',
@@ -202,6 +213,26 @@ export function computeMetrics(
   const varianceMetric = outcomeVariance(records);
   findings.push(...varianceMetric.findings);
 
+  // Tool use is reported where a run recorded it. A selection with no agent data reports an absence,
+  // not zero calls; a partial selection sums what it has and names the runs it could not read.
+  const agentValues = records
+    .map((record) => record.agent)
+    .filter((agent): agent is AgentExecution => agent !== undefined);
+  const agentMetric = (name: MetricName, pick: (agent: AgentExecution) => number): Metric =>
+    agentValues.length === 0
+      ? metric(name, 'count', null, 'no run recorded agent step and tool-use counts')
+      : metric(name, 'count', sum(agentValues.map(pick)));
+  const agentMetrics: Metric[] = [
+    agentMetric('agent.steps', (agent) => agent.steps),
+    agentMetric('agent.toolCalls', (agent) => agent.toolCalls),
+    agentMetric('agent.toolErrors', (agent) => agent.toolErrors),
+  ];
+  if (agentValues.length > 0 && agentValues.length < total) {
+    findings.push(
+      `${String(total - agentValues.length)} run(s) did not record agent step and tool-use counts; the agent metrics cover the rest`,
+    );
+  }
+
   const totalCostUsd = sum(records.map((r) => r.efficiency.costUsd));
   const successes = records.filter(runSucceeded).length;
   const efficiencyMetrics: Metric[] = [
@@ -236,6 +267,7 @@ export function computeMetrics(
     ...remediationMetrics,
     reliabilityMetric,
     varianceMetric.metric,
+    ...agentMetrics,
     ...efficiencyMetrics,
     auditMetric,
   ];

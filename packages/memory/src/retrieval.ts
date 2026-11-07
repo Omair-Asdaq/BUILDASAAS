@@ -169,21 +169,37 @@ function itemDate(item: KnowledgeItem): number {
   return Date.parse(item.lastVerifiedAt ?? item.createdAt);
 }
 
+export interface RetrievalRankingOptions {
+  /**
+   * Cosine similarity in [-1,1] for an item, or `undefined` when that item has no vector. The
+   * lexical term is always retained: a vector-only ranker demotes an item whose exact word the task
+   * names but whose embedding drifted.
+   */
+  cosine?: (item: KnowledgeItem) => number | undefined;
+}
+
 function scoreOf(
   item: KnowledgeItem,
   profile: RetrievalProfile,
   corpusMaxDate: number,
   now: number,
   task: string,
+  ranking?: RetrievalRankingOptions,
 ): number {
   const tier = tierOf(item, now);
   const tierWeight = 10 - tier;
   const recency = Math.max(0, 1 - (corpusMaxDate - itemDate(item)) / (365 * DAY_MS));
   const preferred = item.tags.some((tag) => profile.preferredTags.includes(tag)) ? 0.5 : 0;
   const externality = profile.externalOutranksInternal && item.layer === 'external' ? 1 : 0;
-  // Within a tier, what the task is about decides first: an item that shares none of the task's words
-  // ranks below one that does, whatever its age (#15, lexical first version).
-  const relevance = 2 * relevanceOf(task, item);
+  // Within a tier, what the task is about decides first. With vectors, the semantic signal is
+  // primary but a lexical component is retained; without one, the previous lexical ranking is
+  // byte-identical.
+  const lexical = relevanceOf(task, item);
+  const cosine = ranking?.cosine?.(item);
+  const relevance =
+    cosine === undefined || !Number.isFinite(cosine)
+      ? 2 * lexical
+      : 1.5 * ((Math.max(-1, Math.min(1, cosine)) + 1) / 2) + 0.5 * lexical;
   return tierWeight + item.confidence + recency + item.retrievalScore + preferred + externality + relevance;
 }
 
@@ -191,6 +207,7 @@ export function buildRetrievalContext(
   request: RetrievalRequest,
   corpus: readonly KnowledgeItem[],
   now: number = Date.now(),
+  ranking?: RetrievalRankingOptions,
 ): RetrievalContext {
   const profile = retrievalProfile(request.role ?? 'default');
   const eligible = corpus.filter(
@@ -203,7 +220,7 @@ export function buildRetrievalContext(
     .map((item) => ({
       item,
       tier: tierOf(item, now),
-      score: scoreOf(item, profile, corpusMaxDate, now, request.task),
+      score: scoreOf(item, profile, corpusMaxDate, now, request.task, ranking),
     }))
     .sort((a, b) => a.tier - b.tier || b.score - a.score || a.item.id.localeCompare(b.item.id));
 

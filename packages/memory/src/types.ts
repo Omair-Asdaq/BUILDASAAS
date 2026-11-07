@@ -5,6 +5,17 @@ export type MemoryKind = 'episodic' | 'semantic' | 'procedural';
 /** Fixed embedding dimension for the pgvector column and HNSW index. */
 export const VECTOR_DIMS = 1536;
 
+/**
+ * The embedding port the knowledge plane uses. Structural, so a model-gateway-backed embedder, a
+ * local deterministic embedder, or a test double all satisfy it without this package depending on a
+ * provider. `model` is part of every stored vector's key and every retrieval-cache key.
+ */
+export interface RetrievalEmbedder {
+  readonly model: string;
+  readonly dimensions: number;
+  embed(text: string): Promise<number[]>;
+}
+
 export interface MemoryRecord {
   id: string;
   kind: MemoryKind;

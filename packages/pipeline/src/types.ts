@@ -25,7 +25,17 @@ export interface MasterResult {
   phase8: Phase8Result;
   gate: {
     phasesCompleted: number;
-    allGatesPassed: boolean;
+    /**
+     * Every phase produced a well-formed template result. This is **not** a verification claim:
+     * phases 3–8 generate deterministic templates and their checks are computed over those templates,
+     * so they pass for any concept that survives phase 2. A consumer must not read this as "verified".
+     */
+    templatesWellFormed: boolean;
+    /**
+     * Whether a real generation/verification run established the artifacts. Always false for this
+     * template pipeline; only evidence-bearing producers may set it.
+     */
+    verified: boolean;
     perPhase: Record<string, boolean>;
   };
 }

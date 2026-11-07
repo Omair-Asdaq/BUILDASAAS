@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
 import type { CheckResult } from './agent-path.js';
+import type { ContextManifest } from './context/select.js';
 
 /**
  * What one stage of the agent path hands the next, as a versioned artifact with a validating reader.
@@ -35,6 +36,8 @@ export interface PlanArtifact {
   openQuestions: string[];
   /** The specification this plan was made for. A plan for another specification is never resumed. */
   specHash: string;
+  /** What the planner was shown, when the path selected context rather than rendering everything. */
+  context?: ContextManifest;
 }
 
 export interface BuildFile {
@@ -58,6 +61,27 @@ export interface BuildArtifact {
   knownLimitations: string[];
   /** The hash of the plan artifact this build followed, or `null` when it followed none. */
   upstream: string | null;
+  /** What the coder was shown for this attempt, when context selection was active. */
+  context?: ContextManifest;
+  /** What the QA specialist was shown, when it wrote tests for this run. */
+  qaContext?: ContextManifest;
+}
+
+/**
+ * A deployable image built from the run's reviewed workspace. `digest` is the image id content
+ * digest; `contextDigest` makes a rebuild of a changed tree distinguishable from a repeat.
+ */
+export interface ImageArtifact {
+  kind: 'image';
+  v: typeof ARTIFACT_VERSION;
+  imageRef: string;
+  digest: string;
+  contextDigest: string;
+  releaseId: string;
+  target: { projectId: string; service: string; environment: string };
+  verificationRef: string;
+  /** The build artifact hash the review judged. */
+  upstream: string;
 }
 
 export interface VerificationArtifact {
@@ -72,7 +96,134 @@ export interface VerificationArtifact {
   upstream: string;
 }
 
-export type StageArtifact = PlanArtifact | BuildArtifact | VerificationArtifact;
+/**
+ * What the research path found, frozen **before** it fetches anything.
+ *
+ * A search result is not reproducible: the same query tomorrow finds different pages. So the record is
+ * written once, in the `discover` stage, and the `collect` stage reads it back rather than searching
+ * again — a redelivered job fetches the same sources the artifact names, and an operator reading the run
+ * later sees exactly what the agent searched for and what it chose, which no re-run can reconstruct.
+ *
+ * It also carries what was rejected, with the reason: a run that found nothing and a run that found
+ * twenty pages all excluded by a domain filter are different facts, and the Sources tab shows both.
+ */
+export interface ResearchDiscoveryAttempt {
+  provider: string;
+  ok: boolean;
+  /** Why the provider failed, when it did. A fallback after a failure is recorded, never silent. */
+  error: string | null;
+  resultCount: number;
+}
+
+export interface ResearchDiscoveryQuery {
+  query: string;
+  category: string;
+  rationale: string;
+}
+
+export interface ResearchDiscoveryCandidate {
+  url: string;
+  title: string;
+  host: string;
+  category: string;
+  rank: number;
+  status: 'included' | 'excluded' | 'duplicate';
+  /** Why it was not used, when it was not: duplicate, a filter, the per-host cap, the source cap. */
+  reason: string | null;
+  query: string;
+  provider: string;
+}
+
+export interface ResearchDiscoverySource {
+  id: string;
+  url: string;
+  category: string;
+  reliability: number;
+  /** The query that surfaced it, so a source is traceable to the search that found it. */
+  query: string;
+  rank: number;
+  provider: string;
+}
+
+export interface ResearchDiscoveryArtifact {
+  kind: 'research-discovery';
+  v: typeof ARTIFACT_VERSION;
+  generatedAt: string;
+  goal: string;
+  market: string;
+  mode: 'auto' | 'supplied' | 'mixed';
+  /** The provider that supplied the included results, or `null` when none did. */
+  provider: string | null;
+  attempts: ResearchDiscoveryAttempt[];
+  queries: ResearchDiscoveryQuery[];
+  candidates: ResearchDiscoveryCandidate[];
+  sources: ResearchDiscoverySource[];
+  coverage: { covered: string[]; missing: string[] };
+  /** How many gap rounds were run after the first (0 or 1 in phase 1). */
+  rounds: number;
+  /** What the discovery did, in one sentence, for the stage detail. */
+  detail: string;
+}
+
+/** One source's fetch outcome. A failure keeps the exact reason the fetcher gave, never "unreadable". */
+export interface ResearchSourceOutcome {
+  id: string;
+  url: string;
+  category: string;
+  outcome: 'read' | 'failed' | 'duplicate';
+  reason: string | null;
+  characters: number;
+  /** How many verified records were extracted from this page. */
+  evidence: number;
+  reliability: number;
+}
+
+export interface ResearchFindingQuote {
+  quote: string;
+  url: string | null;
+}
+
+export interface ResearchFinding {
+  title: string;
+  score: number;
+  mentions: number;
+  severity: number;
+  sources: string[];
+  quotes: ResearchFindingQuote[];
+}
+
+/**
+ * What a research run learned, as the Sources tab reads it: the query plan and provider attempts from
+ * the discovery artifact, plus the per-source fetch outcomes, the verified findings, and the gate.
+ */
+export interface ResearchReportArtifact {
+  kind: 'research-report';
+  v: typeof ARTIFACT_VERSION;
+  generatedAt: string;
+  goal: string;
+  market: string;
+  sources: ResearchSourceOutcome[];
+  findings: ResearchFinding[];
+  extraction: {
+    records: number;
+    unsupported: number;
+    malformed: number;
+    truncated: number;
+    failed: string[];
+  };
+  gate: { evidenceComplete: boolean; unsourced: number };
+  coverage: { covered: string[]; missing: string[] };
+  rubricVersion: string;
+  grouping: string;
+}
+
+export type StageArtifact =
+  | PlanArtifact
+  | BuildArtifact
+  | VerificationArtifact
+  | ImageArtifact
+  | ResearchDiscoveryArtifact
+  | ResearchReportArtifact;
 export type ArtifactKind = StageArtifact['kind'];
 export type ArtifactOf<K extends ArtifactKind> = Extract<StageArtifact, { kind: K }>;
 
@@ -294,6 +445,38 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
 }
 
+function isContextEntry(value: unknown): boolean {
+  const entry = (value ?? {}) as Record<string, unknown>;
+  return (
+    typeof entry.path === 'string' &&
+    typeof entry.reason === 'string' &&
+    typeof entry.chars === 'number' &&
+    typeof entry.truncated === 'boolean'
+  );
+}
+
+function isContextManifest(value: unknown): boolean {
+  const manifest = (value ?? {}) as Record<string, unknown>;
+  return (
+    typeof manifest.policy === 'string' &&
+    typeof manifest.policyVersion === 'string' &&
+    typeof manifest.stage === 'string' &&
+    typeof manifest.budgetChars === 'number' &&
+    typeof manifest.usedChars === 'number' &&
+    Array.isArray(manifest.included) &&
+    manifest.included.every(isContextEntry) &&
+    Array.isArray(manifest.omitted) &&
+    manifest.omitted.every((entry) => {
+      const omitted = (entry ?? {}) as Record<string, unknown>;
+      return typeof omitted.path === 'string' && typeof omitted.reason === 'string';
+    })
+  );
+}
+
+function optionalContext(record: Record<string, unknown>, name: string): boolean {
+  return record[name] === undefined || isContextManifest(record[name]);
+}
+
 function isCheck(value: unknown): value is CheckResult {
   const check = (value ?? {}) as Record<string, unknown>;
   return (
@@ -329,7 +512,8 @@ export function readArtifact(value: unknown): StageArtifact | null {
         isStringArray(record.filesToChange) &&
         isStringArray(record.acceptanceCriteria) &&
         isStringArray(record.openQuestions) &&
-        typeof record.specHash === 'string'
+        typeof record.specHash === 'string' &&
+        optionalContext(record, 'context')
         ? (record as unknown as PlanArtifact)
         : null;
     case 'build':
@@ -349,7 +533,9 @@ export function readArtifact(value: unknown): StageArtifact | null {
         typeof record.passed === 'boolean' &&
         (record.qa === null || isCheck(record.qa)) &&
         isStringArray(record.knownLimitations) &&
-        (record.upstream === null || typeof record.upstream === 'string')
+        (record.upstream === null || typeof record.upstream === 'string') &&
+        optionalContext(record, 'context') &&
+        optionalContext(record, 'qaContext')
         ? (record as unknown as BuildArtifact)
         : null;
     case 'verification':
@@ -361,9 +547,152 @@ export function readArtifact(value: unknown): StageArtifact | null {
         typeof record.upstream === 'string'
         ? (record as unknown as VerificationArtifact)
         : null;
+    case 'image':
+      return typeof record.imageRef === 'string' &&
+        typeof record.digest === 'string' &&
+        /^[0-9a-f]{64}$/.test(record.digest) &&
+        typeof record.contextDigest === 'string' &&
+        typeof record.releaseId === 'string' &&
+        typeof record.target === 'object' &&
+        record.target !== null &&
+        typeof (record.target as Record<string, unknown>).projectId === 'string' &&
+        typeof (record.target as Record<string, unknown>).service === 'string' &&
+        typeof (record.target as Record<string, unknown>).environment === 'string' &&
+        typeof record.verificationRef === 'string' &&
+        typeof record.upstream === 'string'
+        ? (record as unknown as ImageArtifact)
+        : null;
+    case 'research-discovery':
+      return isResearchDiscoveryArtifact(record)
+        ? (record as unknown as ResearchDiscoveryArtifact)
+        : null;
+    case 'research-report':
+      return isResearchReportArtifact(record)
+        ? (record as unknown as ResearchReportArtifact)
+        : null;
     default:
       return null;
   }
+}
+
+function isCoverage(value: unknown): boolean {
+  const coverage = (value ?? {}) as Record<string, unknown>;
+  return isStringArray(coverage.covered) && isStringArray(coverage.missing);
+}
+
+function isResearchDiscoveryArtifact(record: Record<string, unknown>): boolean {
+  return (
+    typeof record.generatedAt === 'string' &&
+    typeof record.goal === 'string' &&
+    typeof record.market === 'string' &&
+    (record.mode === 'auto' || record.mode === 'supplied' || record.mode === 'mixed') &&
+    (record.provider === null || typeof record.provider === 'string') &&
+    Array.isArray(record.attempts) &&
+    record.attempts.every((entry) => {
+      const attempt = (entry ?? {}) as Record<string, unknown>;
+      return (
+        typeof attempt.provider === 'string' &&
+        typeof attempt.ok === 'boolean' &&
+        (attempt.error === null || typeof attempt.error === 'string') &&
+        typeof attempt.resultCount === 'number'
+      );
+    }) &&
+    Array.isArray(record.queries) &&
+    record.queries.every((entry) => {
+      const query = (entry ?? {}) as Record<string, unknown>;
+      return (
+        typeof query.query === 'string' &&
+        typeof query.category === 'string' &&
+        typeof query.rationale === 'string'
+      );
+    }) &&
+    Array.isArray(record.candidates) &&
+    record.candidates.every((entry) => {
+      const candidate = (entry ?? {}) as Record<string, unknown>;
+      return (
+        typeof candidate.url === 'string' &&
+        typeof candidate.title === 'string' &&
+        typeof candidate.host === 'string' &&
+        typeof candidate.category === 'string' &&
+        typeof candidate.rank === 'number' &&
+        (candidate.status === 'included' ||
+          candidate.status === 'excluded' ||
+          candidate.status === 'duplicate') &&
+        (candidate.reason === null || typeof candidate.reason === 'string') &&
+        typeof candidate.query === 'string' &&
+        typeof candidate.provider === 'string'
+      );
+    }) &&
+    Array.isArray(record.sources) &&
+    record.sources.every((entry) => {
+      const source = (entry ?? {}) as Record<string, unknown>;
+      return (
+        typeof source.id === 'string' &&
+        typeof source.url === 'string' &&
+        typeof source.category === 'string' &&
+        typeof source.reliability === 'number' &&
+        typeof source.query === 'string' &&
+        typeof source.rank === 'number' &&
+        typeof source.provider === 'string'
+      );
+    }) &&
+    isCoverage(record.coverage) &&
+    typeof record.rounds === 'number' &&
+    typeof record.detail === 'string'
+  );
+}
+
+function isResearchReportArtifact(record: Record<string, unknown>): boolean {
+  const gate = (record.gate ?? {}) as Record<string, unknown>;
+  const extraction = (record.extraction ?? {}) as Record<string, unknown>;
+  return (
+    typeof record.generatedAt === 'string' &&
+    typeof record.goal === 'string' &&
+    typeof record.market === 'string' &&
+    Array.isArray(record.sources) &&
+    record.sources.every((entry) => {
+      const source = (entry ?? {}) as Record<string, unknown>;
+      return (
+        typeof source.id === 'string' &&
+        typeof source.url === 'string' &&
+        typeof source.category === 'string' &&
+        (source.outcome === 'read' || source.outcome === 'failed' || source.outcome === 'duplicate') &&
+        (source.reason === null || typeof source.reason === 'string') &&
+        typeof source.characters === 'number' &&
+        typeof source.evidence === 'number' &&
+        typeof source.reliability === 'number'
+      );
+    }) &&
+    Array.isArray(record.findings) &&
+    record.findings.every((entry) => {
+      const finding = (entry ?? {}) as Record<string, unknown>;
+      return (
+        typeof finding.title === 'string' &&
+        typeof finding.score === 'number' &&
+        typeof finding.mentions === 'number' &&
+        typeof finding.severity === 'number' &&
+        isStringArray(finding.sources) &&
+        Array.isArray(finding.quotes) &&
+        finding.quotes.every((quote) => {
+          const entryQuote = (quote ?? {}) as Record<string, unknown>;
+          return (
+            typeof entryQuote.quote === 'string' &&
+            (entryQuote.url === null || typeof entryQuote.url === 'string')
+          );
+        })
+      );
+    }) &&
+    typeof extraction.records === 'number' &&
+    typeof extraction.unsupported === 'number' &&
+    typeof extraction.malformed === 'number' &&
+    typeof extraction.truncated === 'number' &&
+    isStringArray(extraction.failed) &&
+    typeof gate.evidenceComplete === 'boolean' &&
+    typeof gate.unsourced === 'number' &&
+    isCoverage(record.coverage) &&
+    typeof record.rubricVersion === 'string' &&
+    typeof record.grouping === 'string'
+  );
 }
 
 /**

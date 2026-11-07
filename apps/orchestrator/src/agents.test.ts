@@ -1,9 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { InMemoryKnowledgeStore, MemoryGovernor } from '@buildasaas/memory';
 import { InMemoryEffectLedger, InMemoryEventSink, InMemoryRunStore, NO_PROVENANCE } from '@buildasaas/runtime';
+import type { RosterExecutor } from '@buildasaas/agent-runtime';
 import { buildAgentExecutor } from './index.js';
 
 const policy = { authorize: () => ({ result: 'allow' as const, reason: 'ok', at: 'now' }) };
+
+/** A deterministic roster worker: producers echo, the critic returns the test's score. */
+function worker(reviewScore: number): RosterExecutor {
+  return (card, skillId, payload) =>
+    Promise.resolve(
+      skillId === 'review-artifact'
+        ? { by: card.id, skillId, payload, score: reviewScore }
+        : { by: card.id, skillId, payload },
+    );
+}
 
 function deps() {
   return {
@@ -20,7 +31,7 @@ describe('orchestrator app wiring', () => {
   it('runs a capable stage through the mesh with an adversarial review', async () => {
     const executor = buildAgentExecutor(
       deps(),
-      undefined,
+      worker(0.9),
       { verifierScore: 0.9 },
     );
 
@@ -40,7 +51,7 @@ describe('orchestrator app wiring', () => {
   it('rejects a capable stage that fails review', async () => {
     const executor = buildAgentExecutor(
       deps(),
-      undefined,
+      worker(0.1),
       { verifierScore: 0.1 },
     );
 
@@ -65,7 +76,7 @@ describe('orchestrator app wiring', () => {
 
     const executor = buildAgentExecutor(
       deps(),
-      undefined,
+      worker(0.9),
       { verifierScore: 0.9, memory, projectId: 'p1' },
     );
 

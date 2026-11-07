@@ -128,6 +128,30 @@ describe('policy engine', () => {
     expect(sink.countByResult()).toEqual({ allow: 2, deny: 1 });
   });
 
+  it('records the hash of the policy each decision was made under', () => {
+    const sink = new InMemoryDecisionSink();
+    const engine = new PolicyEngine({ allowedActions: ['read', 'write'], sink });
+    engine.authorize(base);
+    expect(sink.decisions[0]?.policyHash).toBe(engine.policyHash);
+    expect(engine.policyHash).toMatch(/^policy@1:[0-9a-f]{16}$/);
+    // The order a set was configured in decides nothing, so it changes nothing.
+    expect(new PolicyEngine({ allowedActions: ['write', 'read'] }).policyHash).toBe(
+      engine.policyHash,
+    );
+    // Anything that can change a decision changes the hash.
+    expect(new PolicyEngine({ allowedActions: ['read'] }).policyHash).not.toBe(engine.policyHash);
+    expect(
+      new PolicyEngine({ allowedActions: ['read', 'write'], breakers: { humanOnly: true } })
+        .policyHash,
+    ).not.toBe(engine.policyHash);
+    expect(
+      new PolicyEngine({
+        allowedActions: ['read', 'write'],
+        budget: { remainingUsd: 1, remainingTokens: 10 },
+      }).policyHash,
+    ).not.toBe(engine.policyHash);
+  });
+
   it('exposes a deny-everything default', () => {
     const decision = authorize({ ...base, action: 'model_call' });
     expect(decision.result).toBe('deny');

@@ -16,6 +16,11 @@ export const DEFAULT_RUBRIC: Rubric = {
  * Placeholder axis derivation from a problem's statistics. The Analyst's model replaces this;
  * keeping it deterministic makes the rubric reproducible end-to-end.
  */
+export type AxisDeriver = (
+  problem: Problem,
+  maxFrequency: number,
+) => SignalAxes | Promise<SignalAxes>;
+
 export function axesFor(problem: Problem, maxFrequency: number): SignalAxes {
   const relative = clamp(problem.frequency / Math.max(1, maxFrequency));
   return {

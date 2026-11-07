@@ -6,5 +6,10 @@ packages:
   - "benchmark"
 
 allowBuilds:
+  electron: true
+  electron-winstaller: true
   esbuild: true
   msgpackr-extract: true
+  # The local semantic embedder needs the ONNX runtime binary; protobufjs is its parser dependency.
+  onnxruntime-node: true
+  protobufjs: true

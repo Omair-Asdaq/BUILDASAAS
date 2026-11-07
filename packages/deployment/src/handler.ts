@@ -1,5 +1,5 @@
 import { StageOutcome } from '@buildasaas/runtime';
-import type { StageContext, StageHandler } from '@buildasaas/runtime';
+import type { ArtifactStore, StageContext, StageHandler } from '@buildasaas/runtime';
 import { RELEASE_STRATEGIES } from '@buildasaas/operations';
 import type { TrustLabel } from '@buildasaas/shared-types';
 
@@ -37,6 +37,11 @@ export interface DeploymentHandlerOptions {
    * reports `unresolved` and nobody is asked.
    */
   approvals?: DeploymentApprovalHandoff;
+  /**
+   * The run's artifacts. When present, a deploy stage may set `fromRun: true`; the release is then
+   * the image the build stage recorded for this run, and a caller-supplied `release` is refused.
+   */
+  artifactsForRun?: (runId: string) => ArtifactStore;
 }
 
 /** The slice of the worker's approval handoff the deployment stage uses. */
@@ -47,7 +52,15 @@ export interface DeploymentApprovalHandoff {
     gateKey: string;
     operations: string[];
     evidence?: string[];
-  }): Promise<{ record: { outcome: 'approved' | 'denied' | 'edited' | 'escalated' } }>;
+  }): Promise<{
+    record: {
+      id?: string;
+      outcome: 'approved' | 'denied' | 'edited' | 'escalated';
+      /** Who decided, when the inbox records it. Used only for the refusal's audit detail. */
+      actor?: string | null;
+      rationale?: string | null;
+    };
+  }>;
 }
 
 /**
@@ -79,7 +92,7 @@ export function createDeploymentHandler(
   const service = options.service ?? new DeploymentService(deps);
   return {
     async run(context: StageContext): Promise<{ detail: string }> {
-      const request = buildRequest(context, options);
+      const request = await buildRequest(context, options);
       const attempt = () =>
         request.rollbackOf === undefined
           ? service.deploy(request)
@@ -163,7 +176,10 @@ export function stageOutcomeFor(record: DeploymentRecord): { detail: string } {
   }
 }
 
-function buildRequest(context: StageContext, options: DeploymentHandlerOptions): DeploymentRequest {
+async function buildRequest(
+  context: StageContext,
+  options: DeploymentHandlerOptions,
+): Promise<DeploymentRequest> {
   const params = context.params;
   const environment = requireString(params, 'environment', context.stageKey);
   if (!(ENVIRONMENTS as readonly string[]).includes(environment)) {
@@ -183,16 +199,59 @@ function buildRequest(context: StageContext, options: DeploymentHandlerOptions):
   // The principal claims trust; the service resolves whether the claim holds. A claim with no
   // provenance substantiates to `untrusted`, which makes this a live-system refusal rather than a grant.
   const trustClaim: TrustLabel = 'trusted';
+  const target = {
+    projectId: requireString(params, 'projectId', context.stageKey),
+    environment: environment as Environment,
+    service: requireString(params, 'service', context.stageKey),
+  };
+
+  let release: ReleaseIdentity;
+  if (params.fromRun === true) {
+    if (options.artifactsForRun === undefined) {
+      throw new StageOutcome(
+        'failed',
+        `deployment stage '${context.stageKey}': fromRun is set but this worker has no run artifact store`,
+      );
+    }
+    const image = await options.artifactsForRun(context.runId).latest(context.runId, 'image');
+    if (image === null) {
+      throw new StageOutcome(
+        'failed',
+        `deployment stage '${context.stageKey}': no built image is recorded for run '${context.runId}'`,
+      );
+    }
+    if (
+      image.target.projectId !== target.projectId ||
+      image.target.service !== target.service ||
+      image.target.environment !== target.environment
+    ) {
+      throw new StageOutcome(
+        'failed',
+        `deployment stage '${context.stageKey}': the built image targets ${image.target.projectId}/${image.target.service}/${image.target.environment}, not ${target.projectId}/${target.service}/${target.environment}`,
+      );
+    }
+    if (params.release !== undefined) {
+      throw new StageOutcome(
+        'failed',
+        `deployment stage '${context.stageKey}': fromRun and an explicit release are mutually exclusive`,
+      );
+    }
+    release = {
+      releaseId: image.releaseId,
+      artifactId: image.imageRef,
+      digest: image.digest,
+      source: image.imageRef,
+      verification: { passed: true, reference: image.verificationRef },
+    };
+  } else {
+    release = parseRelease(params.release, context.stageKey);
+  }
 
   return {
     actor: options.actor,
     runId: context.runId,
-    target: {
-      projectId: requireString(params, 'projectId', context.stageKey),
-      environment: environment as Environment,
-      service: requireString(params, 'service', context.stageKey),
-    },
-    release: parseRelease(params.release, context.stageKey),
+    target,
+    release,
     ...(options.provenanceId === undefined
       ? {}
       : { trustLabel: trustClaim, provenanceId: options.provenanceId }),

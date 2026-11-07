@@ -4,6 +4,11 @@ Postgres is the system of record. pgvector provides semantic recall. The event l
 append-only and hash-chained. All identifiers are UUIDv7 unless noted. Timestamps are
 `timestamptz` (UTC).
 
+The latest migration is `0021_knowledge_embedding_local` (384-dimension local-model vectors).
+`0020_knowledge_embedding` holds the 1536-dimension gateway vectors; `0019_phase_run_artifacts`
+adds `phase_run` (full per-phase JSON + gate) and `ver_test_case.expectation`. The phase pipeline
+writes both the normalized projection and these artifacts; see §1.1.
+
 ## 1. Entity overview
 
 | Group | Entities |
@@ -16,6 +21,31 @@ append-only and hash-chained. All identifiers are UUIDv7 unless noted. Timestamp
 | Operations | `metric`, `metric_point`, `slo`, `alert`, `incident`, `experiment`, `experiment_result` |
 | Governance | `approval`, `policy_decision`, `budget`, `budget_entry`, `credential_lease`, `audit_event`, `kill_switch` |
 | Memory | `memory`, `embedding`, `adr`, `trace_link` |
+
+### 1.1 Implemented vs designed-only
+
+Migrations `0001`–`0008` create the whole model, but creation is not use. With `PHASE_PATH=1`,
+`packages/pipeline/src/persist.ts` is a production writer for:
+
+- Knowledge: `source`, `raw_doc`, `problem`, `signal`, `opportunity`, `evidence_bundle`.
+- Concepts: `concept`, `concept_score`, `dissent`.
+- Product: `persona`, `job`, `journey`, `requirement`, `metric`, `pricing_plan`.
+- Architecture and implementation: `arch_component`, `arch_api`, `arch_data_table`,
+  `impl_build_item`, `impl_migration`.
+- Verification and review: `ver_test_case`, `ver_defect`, `ver_review`.
+- Operations and growth: `ops_release`, `ops_health_check`, `ops_runbook`, `growth_experiment`,
+  `growth_trace_link`, `growth_portfolio`.
+- Full artifacts: `phase_run` (`0019`) stores each phase's complete JSON + gate, so fields with no
+  column are durable and queryable.
+
+Still not normalized (kept in `phase_run`): `record`, `product`, `spec_section`, `workflow_def`,
+`test_run`, `fix_candidate`, `audit_finding`, the monitoring/anomaly/auto-mitigation plans, backlog
+and learning records. `knowledge_embedding` (`0020`) is written by `PostgresKnowledgeStore` when an
+embedder is configured. A future writer must update this list when it makes another table truthful.
+
+Other production persistence: the run record and hash-chained `event_log`, `stage_effect`, the
+research run's artifacts, `knowledge_item` and its evidence/contradiction/retrieval tables, `approval`,
+`policy_decision`, `kill_switch`, `alert_ack`, `provenance`, and `deployment`.
 
 ## 2. Execution
 
@@ -193,7 +223,7 @@ this section that is implemented; the rest are still design.
 ## 8. Governance
 
 - `approval` — `id · run_id · stage_id · gate_key · artifacts_ref · decision(approved/denied/edited) · actor · rationale · at`
-- `policy_decision` — `id · actor · action · resource · result(allow/deny/require_approval) · reason · context jsonb · at`
+- `policy_decision` — `id · actor · action · resource · result(allow/deny/require_approval) · reason · context jsonb · at · policy_hash` (`policy_hash`, migration `0018_policy_decision_hash`: the `PolicyEngine.policyHash` the decision was made under; null on a row recorded before decisions carried it)
 - `budget` — `id · scope(run/product/portfolio) · scope_ref · limit_amount · currency · period · token_limit · step_limit · breaker_state`
 - `budget_entry` — `id · budget_id · amount · kind(model/infra/other) · phase · ref · at`
 - `credential_lease` — `id · credential_ref · agent · scope · issued_at · expires_at · revoked_at`

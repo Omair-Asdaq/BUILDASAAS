@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { Tracer } from '@buildasaas/observability';
 import { PolicyEngine } from '@buildasaas/policy';
 import type { KnowledgeItem, Observation } from '@buildasaas/memory';
-import type { ExtractionModel, WebFetcher, WebFetchResult } from '@buildasaas/research';
+import type { ExtractionModel, SearchCandidate, SearchProvider, WebFetcher, WebFetchResult } from '@buildasaas/research';
+import { InMemoryArtifactStore } from '@buildasaas/runtime';
 import type { StageOutcome } from '@buildasaas/runtime';
 import type { StageContext } from '@buildasaas/runtime';
 
@@ -15,6 +16,7 @@ import {
   loadResearchConfig,
   parseResearchParams,
 } from './research-path.js';
+import type { ResearchWorkerConfig } from './research-path.js';
 import { briefDigest } from './adopted-scope.js';
 import { AGENT_PATH_STAGES } from './agent-path.js';
 import type { ScopeAdoption } from './adopted-scope.js';
@@ -123,17 +125,37 @@ function context(
 
 const allowWeb = new PolicyEngine({ allowedActions: ['web_fetch'] });
 
+/** The worker's research config as `RESEARCH_PATH=1` with defaults would load it. */
+function researchConfig(): ResearchWorkerConfig {
+  return {
+    maxSources: 12,
+    provider: 'auto',
+    searchApiKey: null,
+    allowSearchFallback: true,
+    duckduckgoEnabled: true,
+    timeframe: '',
+    includeDomains: [],
+    excludeDomains: [],
+    maxQueries: 8,
+    maxRounds: 2,
+    perHost: 2,
+    artifactsRoot: null,
+  };
+}
+
 describe('the research path', () => {
-  it('runs scope → collect → normalize → score and names a source for every ranked problem', async () => {
+  it('runs scope → discover → collect → normalize → score and names a source for every ranked problem', async () => {
     const handlers = createResearchHandlers(
-      { maxSources: 12 },
+      researchConfig(),
       { fetcher: fetcher(), model: model(), policy: allowWeb },
     );
     const details: string[] = [];
     for (const stage of RESEARCH_STAGES) {
       details.push((await handlers[stage].run(context('run-r', stage))).detail);
     }
-    const [scope, collect, normalize, score] = details;
+    const [scope, discover, collect, normalize, score] = details;
+    // A supplied-only run never searches: `discover` records the list it was given.
+    expect(discover).toContain('2 source(s) supplied by the operator');
 
     expect(scope).toContain('2 source(s) covering 2 of 8 categories (community, review)');
     expect(scope).toContain('the coverage gate is not met');
@@ -156,7 +178,7 @@ describe('the research path', () => {
   it('records each ranked problem in memory as an unverified discovery with its quotes and sources', async () => {
     const observed: Observation[] = [];
     const handlers = createResearchHandlers(
-      { maxSources: 12 },
+      researchConfig(),
       {
         fetcher: fetcher(),
         model: model(),
@@ -197,7 +219,7 @@ describe('the research path', () => {
 
   it('reports a finding it could not record without failing the research', async () => {
     const handlers = createResearchHandlers(
-      { maxSources: 12 },
+      researchConfig(),
       {
         fetcher: fetcher(),
         model: model(),
@@ -221,7 +243,7 @@ describe('the research path', () => {
           : model().complete(request),
     };
     const handlers = createResearchHandlers(
-      { maxSources: 12 },
+      researchConfig(),
       { fetcher: fetcher(), model: extractOnly, policy: allowWeb },
     );
     const score = (await handlers.score.run(context('run-fb', 'score'))).detail;
@@ -232,7 +254,7 @@ describe('the research path', () => {
 
   it('drops a record whose quote is not on the page, and says how many', async () => {
     const handlers = createResearchHandlers(
-      { maxSources: 12 },
+      researchConfig(),
       { fetcher: fetcher(), model: model(true), policy: allowWeb },
     );
     const detail = (await handlers.normalize.run(context('run-f', 'normalize'))).detail;
@@ -248,7 +270,7 @@ describe('the research path', () => {
         ),
     };
     const handlers = createResearchHandlers(
-      { maxSources: 12 },
+      researchConfig(),
       { fetcher: fetcher(), model: broken, policy: allowWeb },
     );
     const error = await handlers.normalize
@@ -264,7 +286,7 @@ describe('the research path', () => {
   it('fetches nothing unless the operator allowed web_fetch', async () => {
     const web = fetcher();
     const handlers = createResearchHandlers(
-      { maxSources: 12 },
+      researchConfig(),
       { fetcher: web, model: model(), policy: new PolicyEngine({ allowedActions: [] }) },
     );
     const error = await handlers.collect
@@ -280,7 +302,7 @@ describe('the research path', () => {
 
   it('reports an unreadable source with its reason, and fails only when nothing could be read', async () => {
     const partial = createResearchHandlers(
-      { maxSources: 12 },
+      researchConfig(),
       {
         fetcher: fetcher({
           'https://forum.example/invoicing': PAGES['https://forum.example/invoicing'] ?? '',
@@ -295,7 +317,7 @@ describe('the research path', () => {
     );
 
     const none = createResearchHandlers(
-      { maxSources: 12 },
+      researchConfig(),
       { fetcher: fetcher({}), model: model(), policy: allowWeb },
     );
     const error = await none.collect
@@ -306,7 +328,7 @@ describe('the research path', () => {
 
   it('recomputes what a later stage needs when the session is gone (a redelivered run)', async () => {
     const handlers = createResearchHandlers(
-      { maxSources: 12 },
+      researchConfig(),
       { fetcher: fetcher(), model: model(), policy: allowWeb },
     );
     const score = (await handlers.score.run(context('run-fresh', 'score'))).detail;
@@ -351,7 +373,7 @@ describe('a build scope drafted from the research (Phase 4)', () => {
   it('drafts a brief whose every requirement cites the research, and adopts it only when approved', async () => {
     const approvals = inbox('approved');
     const handlers = createResearchHandlers(
-      { maxSources: 12 },
+      researchConfig(),
       { fetcher: fetcher(), model: drafting(draft), policy: allowWeb, approvals },
     );
     const { detail } = await specify(handlers, 'run-s');
@@ -380,7 +402,7 @@ describe('a build scope drafted from the research (Phase 4)', () => {
       },
     };
     const handlers = createResearchHandlers(
-      { maxSources: 12 },
+      researchConfig(),
       { fetcher: fetcher(), model: drafting(draft), policy: allowWeb, approvals, scopes },
     );
     const { detail } = await specify(handlers, 'run-a');
@@ -395,7 +417,7 @@ describe('a build scope drafted from the research (Phase 4)', () => {
 
     const declinedAdoptions: ScopeAdoption[] = [];
     const declined = createResearchHandlers(
-      { maxSources: 12 },
+      researchConfig(),
       {
         fetcher: fetcher(),
         model: drafting(draft),
@@ -415,7 +437,7 @@ describe('a build scope drafted from the research (Phase 4)', () => {
 
   it('leaves the scope unapproved without an inbox, and failed when an operator declines it', async () => {
     const without = createResearchHandlers(
-      { maxSources: 12 },
+      researchConfig(),
       { fetcher: fetcher(), model: drafting(draft), policy: allowWeb },
     );
     const unresolved = await specify(without, 'run-n').catch((caught: unknown) => caught);
@@ -423,7 +445,7 @@ describe('a build scope drafted from the research (Phase 4)', () => {
     expect((unresolved as StageOutcome).message).toContain('NOT approved');
 
     const declined = createResearchHandlers(
-      { maxSources: 12 },
+      researchConfig(),
       { fetcher: fetcher(), model: drafting(draft), policy: allowWeb, approvals: inbox('denied') },
     );
     const failed = await specify(declined, 'run-d').catch((caught: unknown) => caught);
@@ -434,7 +456,7 @@ describe('a build scope drafted from the research (Phase 4)', () => {
   it('raises nothing when the draft cites no verified quote', async () => {
     const approvals = inbox('approved');
     const handlers = createResearchHandlers(
-      { maxSources: 12 },
+      researchConfig(),
       {
         fetcher: fetcher(),
         model: drafting({ title: 'x', requirements: [{ text: 'Invented.', evidence: [42] }] }),
@@ -449,11 +471,216 @@ describe('a build scope drafted from the research (Phase 4)', () => {
   });
 });
 
+describe('autonomous source discovery', () => {
+  const allowWebSearch = new PolicyEngine({ allowedActions: ['web_fetch', 'web_search'] });
+  const autoParams = {
+    goal: 'Find pains in small-business invoicing',
+    market: 'invoicing software',
+    discovery: { mode: 'auto' as const },
+  };
+  const results: SearchCandidate[] = [
+    {
+      url: 'https://forum.example/invoicing',
+      title: 'Invoicing is slow and manual',
+      snippet: 'snippet text is never evidence',
+      provider: 'duckduckgo',
+      query: 'invoicing',
+      category: 'community',
+      rank: 1,
+    },
+    {
+      url: 'https://reviews.example/acme',
+      title: 'Acme Billing review',
+      snippet: 'snippet text is never evidence',
+      provider: 'duckduckgo',
+      query: 'invoicing reviews',
+      category: 'review',
+      rank: 2,
+    },
+    {
+      url: 'https://spam.example/x',
+      title: 'Excluded by the domain filter',
+      snippet: '',
+      provider: 'duckduckgo',
+      query: 'invoicing',
+      category: 'market',
+      rank: 3,
+    },
+  ];
+
+  function provider(candidates: SearchCandidate[] = results): SearchProvider & { asked: number } {
+    const state = { asked: 0 };
+    return {
+      name: 'duckduckgo',
+      get asked() {
+        return state.asked;
+      },
+      search: () => {
+        state.asked += 1;
+        // A fresh copy per query, as a real provider returns: the same page found twice is two results.
+        return Promise.resolve(candidates.map((entry) => ({ ...entry })));
+      },
+    };
+  }
+
+  it('plans queries, searches, filters, and freezes the record before fetching', async () => {
+    const artifacts = new InMemoryArtifactStore();
+    const search = provider();
+    const handlers = createResearchHandlers(
+      { ...researchConfig(), excludeDomains: ['spam.example'] },
+      {
+        fetcher: fetcher(),
+        model: model(),
+        policy: allowWebSearch,
+        artifacts,
+        searchProviders: [search],
+      },
+    );
+    const detail = (await handlers.discover.run(context('run-d', 'discover', autoParams))).detail;
+    expect(search.asked).toBeGreaterThan(0);
+    expect(detail).toContain('Mode: auto · provider: duckduckgo');
+    expect(detail).toContain('query(ies):');
+    expect(detail).toContain('[community]');
+    expect(detail).toContain('2 source(s) included');
+    expect(detail).toContain('its domain is excluded (spam.example)');
+
+    const frozen = await artifacts.latest('run-d', 'research-discovery');
+    expect(frozen?.queries.length).toBeGreaterThan(0);
+    expect(frozen?.sources.map((source) => source.url)).toEqual([
+      'https://forum.example/invoicing',
+      'https://reviews.example/acme',
+    ]);
+    expect(frozen?.candidates.some((entry) => entry.status === 'excluded')).toBe(true);
+    // Search snippets are ranked, never quoted: the record keeps no excerpt as evidence.
+    expect(frozen?.sources.every((source) => source.url.startsWith('https://'))).toBe(true);
+  });
+
+  it('redelivers discover idempotently and never searches again in collect', async () => {
+    const artifacts = new InMemoryArtifactStore();
+    const search = provider();
+    const first = createResearchHandlers(
+      { ...researchConfig(), excludeDomains: ['spam.example'] },
+      { fetcher: fetcher(), model: model(), policy: allowWebSearch, artifacts, searchProviders: [search] },
+    );
+    await first.discover.run(context('run-r', 'discover', autoParams));
+    const askedAfterDiscovery = search.asked;
+
+    // A second delivery of `discover` reads the record.
+    const again = await first.discover.run(context('run-r', 'discover', autoParams));
+    expect(again.detail).toContain('already recorded');
+    expect(search.asked).toBe(askedAfterDiscovery);
+
+    // A lost session: new handlers, no search provider at all. `collect` must succeed from the record.
+    const resumed = createResearchHandlers(
+      { ...researchConfig(), excludeDomains: ['spam.example'] },
+      {
+        fetcher: fetcher(),
+        model: model(),
+        policy: allowWebSearch,
+        artifacts,
+        searchProviders: [
+          {
+            name: 'duckduckgo',
+            search: () => Promise.reject(new Error('collect must never search')),
+          },
+        ],
+      },
+    );
+    const collected = await resumed.collect.run(context('run-r', 'collect', autoParams));
+    expect(collected.detail).toContain('Read 2 of 2 source(s).');
+  });
+
+  it('fails a collect whose discovery record is missing rather than searching again', async () => {
+    const handlers = createResearchHandlers(researchConfig(), {
+      fetcher: fetcher(),
+      model: model(),
+      policy: allowWebSearch,
+      artifacts: new InMemoryArtifactStore(),
+      searchProviders: [
+        { name: 'duckduckgo', search: () => Promise.reject(new Error('must not search')) },
+      ],
+    });
+    const error = await handlers.collect
+      .run(context('run-missing', 'collect', autoParams))
+      .catch((caught: unknown) => caught);
+    expect((error as StageOutcome).outcome).toBe('failed');
+    expect((error as StageOutcome).message).toMatch(/discovery record for this run is missing/);
+  });
+
+  it('fails honestly, naming the provider error, when nothing could be found', async () => {
+    const handlers = createResearchHandlers(researchConfig(), {
+      fetcher: fetcher(),
+      model: model(),
+      policy: allowWebSearch,
+      artifacts: new InMemoryArtifactStore(),
+      searchProviders: [
+        { name: 'duckduckgo', search: () => Promise.reject(new Error('DuckDuckGo returned a bot challenge')) },
+      ],
+    });
+    const error = await handlers.discover
+      .run(context('run-none', 'discover', autoParams))
+      .catch((caught: unknown) => caught);
+    expect((error as StageOutcome).outcome).toBe('failed');
+    expect((error as StageOutcome).message).toMatch(/found no source that could be fetched/);
+    expect((error as StageOutcome).message).toMatch(/bot challenge/);
+  });
+
+  it('refuses to search when the operator did not allow web_search', async () => {
+    let searched = 0;
+    const handlers = createResearchHandlers(researchConfig(), {
+      fetcher: fetcher(),
+      model: model(),
+      policy: new PolicyEngine({ allowedActions: ['web_fetch'] }),
+      artifacts: new InMemoryArtifactStore(),
+      searchProviders: [
+        {
+          name: 'duckduckgo',
+          search: () => {
+            searched += 1;
+            return Promise.resolve(results);
+          },
+        },
+      ],
+    });
+    const error = await handlers.discover
+      .run(context('run-policy', 'discover', autoParams))
+      .catch((caught: unknown) => caught);
+    expect((error as StageOutcome).message).toMatch(/policy deny for web_search on web:/);
+    expect(searched).toBe(0);
+  });
+
+  it('writes the report the Sources tab reads, with failed sources and their reasons', async () => {
+    const artifacts = new InMemoryArtifactStore();
+    const handlers = createResearchHandlers(
+      { ...researchConfig(), excludeDomains: ['spam.example'] },
+      {
+        fetcher: fetcher({
+          'https://forum.example/invoicing': PAGES['https://forum.example/invoicing'] ?? '',
+        }),
+        model: model(),
+        policy: allowWebSearch,
+        artifacts,
+        searchProviders: [provider()],
+      },
+    );
+    for (const stage of RESEARCH_STAGES) {
+      await handlers[stage].run(context('run-report', stage, autoParams));
+    }
+    const report = await artifacts.latest('run-report', 'research-report');
+    expect(report).not.toBeNull();
+    expect(report?.sources.map((source) => source.outcome)).toEqual(['read', 'failed']);
+    expect(report?.sources[1]?.reason).toMatch(/robots\.txt disallows/);
+    expect(report?.findings[0]?.title).toContain('Invoicing is slow and manual');
+    expect(report?.findings[0]?.quotes[0]?.quote).toBe('invoicing is slow and manual');
+  });
+});
+
 describe('a product run has a handler for every stage it plans', () => {
   it('is covered by the research path and the agent path together', () => {
     // The `product` sequence (contracts `productStages`, orchestrator `STAGE_SEQUENCES.product`).
     const product = [
       'scope',
+      'discover',
       'collect',
       'normalize',
       'score',
@@ -475,7 +702,16 @@ describe('research parameters', () => {
       parseResearchParams({ ...params, sources: [{ url: 'http://x.example' }] }, 12),
     ).toThrow(/needs an https url/);
     expect(() => parseResearchParams(params, 1)).toThrow(/at most 1 per run/);
-    expect(() => parseResearchParams({ ...params, sources: [] }, 12)).toThrow(/at least one/);
+    expect(() =>
+      parseResearchParams({ ...params, sources: [], discovery: { mode: 'supplied' } }, 12),
+    ).toThrow(/at least one/);
+  });
+
+  it('accepts a request with no sources and no discovery, resolving it to auto discovery', () => {
+    const parsed = parseResearchParams({ goal: 'Find pains', market: 'invoicing' }, 12);
+    expect(parsed.sources).toEqual([]);
+    expect(parsed.discovery.mode).toBe('auto');
+    expect(parsed.discovery.maxSources).toBe(12);
   });
 
   it('defaults an unknown category rather than refusing the source', () => {
@@ -485,17 +721,93 @@ describe('research parameters', () => {
     );
     expect(parsed.sources[0]?.category).toBe('market');
   });
+
+  it('reads the discovery options, capped by the worker’s own limit', () => {
+    const parsed = parseResearchParams(
+      {
+        goal: 'Find pains',
+        market: 'invoicing',
+        discovery: {
+          mode: 'mixed',
+          provider: 'brave',
+          maxSources: 25,
+          timeframe: '90d',
+          includeDomains: ['Example.com'],
+          excludeDomains: ['spam.example'],
+        },
+      },
+      12,
+    );
+    expect(parsed.discovery).toEqual({
+      mode: 'mixed',
+      provider: 'brave',
+      maxSources: 12,
+      timeframe: '90d',
+      includeDomains: ['example.com'],
+      excludeDomains: ['spam.example'],
+    });
+  });
 });
 
 describe('research configuration', () => {
   it('registers nothing unless RESEARCH_PATH=1, and refuses a bad source limit', () => {
     expect(loadResearchConfig({})).toBeUndefined();
-    expect(loadResearchConfig({ RESEARCH_PATH: '1' })).toEqual({ maxSources: 12 });
-    expect(loadResearchConfig({ RESEARCH_PATH: '1', RESEARCH_MAX_SOURCES: '5' })).toEqual({
+    expect(loadResearchConfig({ RESEARCH_PATH: '1' })).toMatchObject(researchConfig());
+    expect(loadResearchConfig({ RESEARCH_PATH: '1', RESEARCH_MAX_SOURCES: '5' })).toMatchObject({
       maxSources: 5,
     });
     expect(() => loadResearchConfig({ RESEARCH_PATH: '1', RESEARCH_MAX_SOURCES: '0' })).toThrow(
       /RESEARCH_MAX_SOURCES/,
     );
+    // The 12-vs-25 trap: the form offers 25, so the worker must accept 25 and refuse more.
+    expect(loadResearchConfig({ RESEARCH_PATH: '1', RESEARCH_MAX_SOURCES: '25' })).toMatchObject({
+      maxSources: 25,
+    });
+    expect(() => loadResearchConfig({ RESEARCH_PATH: '1', RESEARCH_MAX_SOURCES: '26' })).toThrow(
+      /at most 25/,
+    );
+  });
+
+  it('reads the search provider, its optional key and the discovery bounds', () => {
+    const config = loadResearchConfig({
+      RESEARCH_PATH: '1',
+      SEARCH_PROVIDER: 'brave',
+      SEARCH_API_KEY: 'brave-key',
+      SEARCH_ALLOW_FALLBACK: '0',
+      SEARCH_DUCKDUCKGO: '0',
+      RESEARCH_TIMEFRAME: '90d',
+      RESEARCH_INCLUDE_DOMAINS: 'example.com, review.example',
+      RESEARCH_EXCLUDE_DOMAINS: 'spam.example',
+      RESEARCH_MAX_QUERIES: '4',
+      RESEARCH_MAX_ROUNDS: '1',
+      RESEARCH_PER_HOST: '3',
+    });
+    expect(config).toMatchObject({
+      provider: 'brave',
+      searchApiKey: 'brave-key',
+      allowSearchFallback: false,
+      duckduckgoEnabled: false,
+      timeframe: '90d',
+      includeDomains: ['example.com', 'review.example'],
+      excludeDomains: ['spam.example'],
+      maxQueries: 4,
+      maxRounds: 1,
+      perHost: 3,
+    });
+    expect(loadResearchConfig({ RESEARCH_PATH: '1' })).toMatchObject({
+      provider: 'auto',
+      searchApiKey: null,
+      allowSearchFallback: true,
+      duckduckgoEnabled: true,
+      maxQueries: 8,
+      maxRounds: 2,
+      perHost: 2,
+    });
+    expect(() =>
+      loadResearchConfig({ RESEARCH_PATH: '1', RESEARCH_MAX_QUERIES: '9' }),
+    ).toThrow(/RESEARCH_MAX_QUERIES/);
+    expect(() =>
+      loadResearchConfig({ RESEARCH_PATH: '1', RESEARCH_MAX_ROUNDS: '3' }),
+    ).toThrow(/RESEARCH_MAX_ROUNDS/);
   });
 });

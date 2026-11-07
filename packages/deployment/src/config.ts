@@ -1,3 +1,5 @@
+import { resolve } from 'node:path';
+
 import { DockerComposeProvider } from './docker-compose-provider.js';
 import type { DeploymentProvider } from './provider.js';
 import { SimulatedDeploymentProvider } from './simulated-provider.js';
@@ -44,6 +46,51 @@ function readList(value: string | undefined): string[] {
     .split(',')
     .map((entry) => entry.trim())
     .filter((entry) => entry.length > 0);
+}
+
+/** The builder's inputs, when packaging a run's workspace into an image is configured. */
+export interface ImageBuildConfig {
+  guardRoot: string;
+  dockerfile: string;
+  contextRoot?: string;
+  imageRepo: string;
+  buildNetwork: 'none' | 'default';
+  stages: string[];
+}
+
+/**
+ * `IMAGE_BUILD_ROOT` + `IMAGE_BUILD_DOCKERFILE` + `IMAGE_BUILD_REPO` configure the build stage.
+ * The Dockerfile is operator-owned and must be outside every run workspace; the builder enforces
+ * that, but the loader also refuses a relative path or a missing value at boot.
+ */
+export function loadImageBuildConfigIfConfigured(
+  env: NodeJS.ProcessEnv = process.env,
+): ImageBuildConfig | undefined {
+  const root = (env.IMAGE_BUILD_ROOT ?? '').trim();
+  const dockerfile = (env.IMAGE_BUILD_DOCKERFILE ?? '').trim();
+  const repo = (env.IMAGE_BUILD_REPO ?? '').trim();
+  if (root === '' && dockerfile === '' && repo === '') {
+    return undefined;
+  }
+  if (root === '' || dockerfile === '' || repo === '') {
+    throw new Error(
+      'IMAGE_BUILD_ROOT, IMAGE_BUILD_DOCKERFILE and IMAGE_BUILD_REPO must be set together',
+    );
+  }
+  const network = (env.IMAGE_BUILD_NETWORK ?? 'none').trim();
+  if (network !== 'none' && network !== 'default') {
+    throw new Error(`IMAGE_BUILD_NETWORK must be 'none' or 'default' (got '${network}')`);
+  }
+  const contextRoot = (env.IMAGE_BUILD_CONTEXT_ROOT ?? '').trim();
+  const stages = readList(env.IMAGE_BUILD_STAGES);
+  return {
+    guardRoot: resolve(root),
+    dockerfile: resolve(dockerfile),
+    ...(contextRoot === '' ? {} : { contextRoot: resolve(contextRoot) }),
+    imageRepo: repo,
+    buildNetwork: network,
+    stages: stages.length === 0 ? ['build-image'] : stages,
+  };
 }
 
 /** `undefined` when deployment is not configured at all, so a worker can leave it unwired. */

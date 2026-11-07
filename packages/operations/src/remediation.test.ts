@@ -167,7 +167,7 @@ describe('remediation loop — decide', () => {
     expect(knowledge.recorded[0]?.outcome).toBe('recommended');
   });
 
-  it('blocks a rollback that has no recorded approval', async () => {
+  it('runs the rollback port and reports it remediated only when verification confirms it', async () => {
     const log = new FakeLog();
     await log.raise({
       rule: 'deployment.outcome',
@@ -178,30 +178,6 @@ describe('remediation loop — decide', () => {
 
     const report = await runRemediation({
       ...baseDeps(log),
-      approvals: () => Promise.resolve({ approved: false, by: null }),
-      actions: { rollback: () => Promise.resolve(applied()) },
-    });
-
-    expect(report.results[0]?.outcome).toBe('blocked');
-    expect(log.types()).not.toContain(REMEDIATION_ATTEMPTED);
-  });
-
-  it('acts on a rollback once a scripted approver approves it', async () => {
-    const log = new FakeLog();
-    await log.raise({
-      rule: 'deployment.outcome',
-      severity: 'critical',
-      message: 'unverified',
-      runId: 'run-1',
-    });
-    const seen: { runId: string; operations: readonly string[] }[] = [];
-
-    const report = await runRemediation({
-      ...baseDeps(log),
-      approvals: (input) => {
-        seen.push(input);
-        return Promise.resolve({ approved: true, by: 'scripted-approver' });
-      },
       actions: {
         rollback: rollbackPort(() => Promise.resolve(applied('reverted', { reference: 'dep-0' }))),
       },
@@ -209,8 +185,26 @@ describe('remediation loop — decide', () => {
     });
 
     expect(report.results[0]?.outcome).toBe('remediated');
-    expect(seen[0]?.runId).toBe('run-1');
-    expect(seen[0]?.operations[0]).toMatch(/rollback/);
+    expect(log.types()).toContain(REMEDIATION_ATTEMPTED);
+  });
+
+  it('never treats an unverified rollback as remediated', async () => {
+    const log = new FakeLog();
+    await log.raise({
+      rule: 'deployment.outcome',
+      severity: 'critical',
+      message: 'unverified',
+      runId: 'run-1',
+    });
+
+    const report = await runRemediation({
+      ...baseDeps(log),
+      actions: {
+        rollback: rollbackPort(() => Promise.resolve(applied('reverted', { reference: 'dep-0' }))),
+      },
+    });
+
+    expect(report.results[0]?.outcome).toBe('unresolved');
   });
 });
 
@@ -226,7 +220,6 @@ describe('remediation loop — the rollback port contract', () => {
 
     const report = await runRemediation({
       ...baseDeps(log),
-      approvals: () => Promise.resolve({ approved: true, by: 'a' }),
       // A plain function: it does not declare the live-system re-authorization, so it is refused.
       actions: { rollback: () => Promise.resolve(applied('reverted')) },
     });
@@ -263,7 +256,6 @@ describe('remediation loop — act and verify', () => {
 
     const report = await runRemediation({
       ...baseDeps(log),
-      approvals: () => Promise.resolve({ approved: true, by: 'a' }),
       actions: {
         rollback: rollbackPort(() =>
           Promise.resolve({ status: 'refused', detail: 'no known-good release to return to' }),
@@ -602,7 +594,6 @@ describe('remediation loop — the outcome as knowledge', () => {
     await runRemediation({
       ...baseDeps(log),
       knowledge,
-      approvals: () => Promise.resolve({ approved: true, by: 'a' }),
       actions: {
         rollback: rollbackPort(() =>
           Promise.resolve({ status: 'failed', detail: 'provider refused', projectId: 'proj-1' }),

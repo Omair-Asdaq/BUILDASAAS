@@ -20,7 +20,11 @@
     "verify:docs": "node scripts/verify-docs.mjs",
     "verify:benchmark": "pnpm --filter @buildasaas/benchmark build && node benchmark/dist/cli.js self-test",
     "verify:live": "pnpm --filter @buildasaas/benchmark build && node benchmark/dist/cli.js verify-live",
-    "test:pkg": "turbo run test --filter"
+    "test:pkg": "turbo run test --filter",
+    "app": "pnpm --filter @buildasaas/harness-desktop dev",
+    "app:build": "pnpm --filter @buildasaas/harness-desktop build",
+    "app:package": "pnpm --filter @buildasaas/harness-desktop package",
+    "app:audit": "pnpm --filter @buildasaas/harness-desktop run audit"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

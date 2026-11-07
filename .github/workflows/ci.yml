@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, adaptive-orchestration]
   pull_request:
 
 jobs:
@@ -56,6 +56,8 @@ jobs:
       # The benchmark harness is a gate too: its self-test must reject a malformed task, a changed test
       # task and an unauthorised test-split run. It never runs the test split.
       - run: pnpm verify:benchmark
+      # The live wiring gate uses a fake model and no network; it proves the gates above it.
+      - run: pnpm verify:live
 
   # The Docker-gated suites need a Docker daemon, so they are gated behind an environment variable and
   # would otherwise never run. GitHub's runners have a daemon, so each gets its own job.
@@ -93,6 +95,43 @@ jobs:
       # The real Compose provider against a real daemon: brings an image up, observes it by digest,
       # rolls back as a redeploy. The images are pinned to ones the runner can pull.
       - run: pnpm test:pkg @buildasaas/deployment
+
+  # The local semantic model is a separate dependency and a separate CI signal: it downloads a pinned
+  # ONNX model, so it must not make the default offline suite reach the network.
+  semantic:
+    runs-on: ubuntu-24.04
+    env:
+      LOCAL_EMBEDDING: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:pkg @buildasaas/worker
+
+  # The desktop audit and both installer targets are release gates. Windows is the packaging target.
+  desktop:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm app:audit
+      - run: pnpm app:package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: buildasaas-windows-installers
+          path: |
+            apps/harness-desktop/release/*.exe
+            apps/harness-desktop/release/*.blockmap
+          if-no-files-found: error
 
   # The benchmark's own Docker-gated suite. `pnpm verify:db` walks only `packages/*` and `apps/*`, so
   # without this job the acceptance image's only end-to-end proof — a real seed task scored by the real

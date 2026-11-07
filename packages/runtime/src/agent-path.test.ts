@@ -11,6 +11,9 @@ import { Tracer } from '@buildasaas/observability';
 import {
   DEFAULT_INSTALL_TIMEOUT_MS,
   FileWorkspace,
+  agentPathCodePrompt,
+  agentPathPlanPrompt,
+  renderAgentPathSkills,
   renderWorkspaceContext,
   buildAgentPath,
   checkFailureReason,
@@ -21,11 +24,14 @@ import {
   parseVerdict,
   refusedDependencies,
   repositoryRules,
+  selectAgentPathSkills,
+  validateAgentPathSkills,
 } from './agent-path.js';
 import type {
   AcceptancePort,
   AgentPathConfig,
   AgentPathDeps,
+  AgentPathSkill,
   ApprovalHandoff,
   CheckResult,
   PathCompletion,
@@ -534,6 +540,71 @@ describe('the revision loop', () => {
       span: span(),
     });
     expect(reviewed.detail).toMatch(/a human accepted/);
+  });
+});
+
+describe('middleware in the revision loop', () => {
+  const config = (middleware: AgentPathConfig['middleware']): AgentPathConfig => ({
+    image: 'node:20',
+    checks: [{ name: 'build', command: ['pnpm', 'build'] }],
+    maxRevisions: 2,
+    ...(middleware === undefined ? {} : { middleware }),
+  });
+
+  it('appends the hook’s advice to the findings the next attempt sees', async () => {
+    const workspace = new FakeWorkspace();
+    const coder = new FakeModel((prompt) =>
+      patch(prompt.includes('Findings to address') ? 'revision' : 'first'),
+    );
+    const { handlers } = buildAgentPath(
+      base({
+        workspace,
+        acceptance: new FakeAcceptance([[FAILED], [PASSED]]),
+        coder: { family: 'family-a', tier: 'L', model: coder },
+        config: config({
+          afterEvidence: ({ attempt }) =>
+            attempt === 1 ? ['HINT: reopen the output file before finishing.'] : [],
+        }),
+      }),
+    );
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+    const result = await handlers.code.run({
+      runId: 'run-path',
+      stageKey: 'code',
+      params: {},
+      span: span(),
+    });
+
+    expect(result.detail).toContain('review accepted');
+    const revisionPrompt = coder.prompts.find((prompt) => prompt.includes('Findings to address'));
+    expect(revisionPrompt).toContain('HINT: reopen the output file before finishing.');
+  });
+
+  it('never fails a run when the hook throws', async () => {
+    const workspace = new FakeWorkspace();
+    const coder = new FakeModel((prompt) =>
+      patch(prompt.includes('Findings to address') ? 'revision' : 'first'),
+    );
+    const { handlers } = buildAgentPath(
+      base({
+        workspace,
+        acceptance: new FakeAcceptance([[FAILED], [PASSED]]),
+        coder: { family: 'family-a', tier: 'L', model: coder },
+        config: config({
+          afterEvidence: () => {
+            throw new Error('the hook is broken');
+          },
+        }),
+      }),
+    );
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+    const result = await handlers.code.run({
+      runId: 'run-path',
+      stageKey: 'code',
+      params: {},
+      span: span(),
+    });
+    expect(result.detail).toContain('review accepted');
   });
 });
 
@@ -1201,6 +1272,67 @@ describe('the planner and the coder see the repository they change', () => {
     expect(renderWorkspaceContext(files)).not.toContain(fence);
     expect(first).toContain('truncated: 5000 more characters not shown');
     expect(first).toMatch(/1 more file\(s\) not shown: d\.ts/);
+  });
+});
+
+describe('on-demand skills', () => {
+  const skill = (
+    name: string,
+    triggers: string[],
+    content = `${name} procedure`,
+  ): AgentPathSkill => ({ name, triggers, content });
+
+  it('selects a skill only when the specification names a trigger, case-insensitively', () => {
+    const skills = [skill('reconcile', ['schedule', 'roster']), skill('migrate', ['migration'])];
+    expect(selectAgentPathSkills(skills, 'Reconcile the SCHEDULE and budget').map((entry) => entry.name)).toEqual([
+      'reconcile',
+    ]);
+    expect(selectAgentPathSkills(skills, 'Add a migration').map((entry) => entry.name)).toEqual(['migrate']);
+    expect(selectAgentPathSkills(skills, 'Build a landing page')).toEqual([]);
+  });
+
+  it('is deterministic, bounded and refuses a skill that can never fire', () => {
+    const many = ['d', 'b', 'a', 'c', 'e'].map((name) => skill(name, ['build']));
+    expect(selectAgentPathSkills(many, 'build it').map((entry) => entry.name)).toEqual(['a', 'b', 'c', 'd']);
+    expect(() => validateAgentPathSkills([skill('dead', [])])).toThrow('no trigger');
+    expect(() => validateAgentPathSkills([skill('x', ['a']), skill('x', ['b'])])).toThrow('declared twice');
+    expect(() => validateAgentPathSkills([skill('', ['a'])])).toThrow('no name');
+    expect(() => validateAgentPathSkills([skill('bad name', ['a'])])).toThrow('letters, digits');
+  });
+
+  it('renders a fenced section, and nothing when no skill was selected', () => {
+    expect(renderAgentPathSkills([], 'fence')).toBeUndefined();
+    const rendered = renderAgentPathSkills([skill('reconcile', ['schedule'])], 'fence');
+    expect(rendered).toContain('<<<SKILLS-fence>>>');
+    expect(rendered).toContain('### reconcile');
+    expect(rendered).toContain('reconcile procedure');
+  });
+
+  it('puts the selected skill in the planner and coder prompts, and leaves them unchanged without one', () => {
+    const skills = [skill('reconcile', ['schedule'], 'Reconcile every input before writing.')];
+    const files = new Map([['a.ts', 'export const a = 1;\n']]);
+    const plan = agentPathPlanPrompt('Reconcile the schedule.', files, 'fence', undefined, { skills });
+    expect(plan).toContain('<<<SKILLS-fence>>>');
+    expect(plan).toContain('### reconcile');
+    expect(plan).toContain('Reconcile every input before writing.');
+    const code = agentPathCodePrompt({
+      spec: 'Reconcile the schedule.',
+      plan: 'a plan',
+      files,
+      fenceId: 'fence',
+      skills,
+    });
+    expect(code).toContain('### reconcile');
+    const without = agentPathPlanPrompt('Reconcile the schedule.', files, 'fence');
+    expect(without).not.toContain('SKILLS-');
+  });
+
+  it('refuses an invalid skill when the path is built', () => {
+    expect(() =>
+      buildAgentPath({
+        config: { image: 'node:20', checks: [], maxRevisions: 1, skills: [skill('dead', [])] },
+      } as unknown as AgentPathDeps),
+    ).toThrow('no trigger');
   });
 });
 

@@ -66,9 +66,11 @@ import { sha256 } from './hash.js';
 import { openScoreRootToContainer, writeScoreRoot } from './discriminating.js';
 import type { Executor, RunInput } from './executors.js';
 import { snapshotProfile } from './offline-route.js';
-import { RUN_STAGES } from './types.js';
+import { REASONING_EFFORTS, RUN_STAGES } from './types.js';
 import type {
   ConfigurationId,
+  ModelRoute,
+  ReasoningEffort,
   PathSummary,
   ResolvedConfiguration,
   RunStage,
@@ -173,6 +175,11 @@ export interface LiveRoute {
    * arrive at once, so a provider edge that cuts off a silent request (HTTP 524) does not. Off unless set.
    */
   stream?: boolean;
+  /**
+   * The reasoning effort every request on this route is sent at unless it names its own
+   * (`<prefix>REASONING_EFFORT`). Unlike streaming it changes the answer, so the run record names it.
+   */
+  reasoningEffort?: ReasoningEffort;
 }
 
 /** The budget every configuration gets through the gateway. */
@@ -503,7 +510,16 @@ function gatewayFor(
 ): ModelGateway {
   return new DefaultModelGateway({
     providers: { [route.provider]: adapterFor(route, transport) },
-    routes: { L: [{ provider: route.provider, model: route.model, ...(route.stream === true ? { stream: true } : {}) }] },
+    routes: {
+      L: [
+        {
+          provider: route.provider,
+          model: route.model,
+          ...(route.stream === true ? { stream: true } : {}),
+          ...(route.reasoningEffort === undefined ? {} : { reasoningEffort: route.reasoningEffort }),
+        },
+      ],
+    },
     // This route's own published rate. Without it `computeCost` records 0 and the report would claim
     // the run was free.
     pricing: [
@@ -1116,7 +1132,20 @@ export function liveRouteFrom(env: NodeJS.ProcessEnv, prefix: string): LiveRoute
       ? {}
       : { cachedInputPerMillion: rateFor(env, `${prefix}PRICE_CACHED_IN`, model) }),
     ...(streamFlag(env, `${prefix}STREAM`) ? { stream: true } : {}),
+    ...reasoningEffortOf(env, `${prefix}REASONING_EFFORT`),
   };
+}
+
+/** `<prefix>REASONING_EFFORT`: low, medium or high; unset or empty sends none; anything else is refused. */
+function reasoningEffortOf(env: NodeJS.ProcessEnv, name: string): { reasoningEffort?: ReasoningEffort } {
+  const raw = (env[name] ?? '').trim();
+  if (raw === '') {
+    return {};
+  }
+  if (!(REASONING_EFFORTS as readonly string[]).includes(raw)) {
+    throw new Error(`${name} must be one of ${REASONING_EFFORTS.join(', ')}, or unset (got '${raw}')`);
+  }
+  return { reasoningEffort: raw as ReasoningEffort };
 }
 
 /** `<prefix>STREAM`: `1` streams, unset or empty does not, and anything else is refused rather than guessed. */
@@ -1352,6 +1381,16 @@ function policyHash(configuration: ResolvedConfiguration, routerVersion: string 
     return sha256(gate).slice(0, 16);
   }
   return sha256(`${gate}|router=${routerVersion}|escalation=${configuration.escalation ? 'on' : 'off'}`).slice(0, 16);
+}
+
+/** A route as a run's record names it: who answered, and at what reasoning effort when the route set one. */
+function recordedRoute(route: LiveRoute, family: string): ModelRoute {
+  return {
+    provider: route.provider,
+    model: route.model,
+    family,
+    ...(route.reasoningEffort === undefined ? {} : { reasoningEffort: route.reasoningEffort }),
+  };
 }
 
 /** The agent path's report, as a run's record keeps it. */
@@ -1637,11 +1676,11 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
       configuration: configuration.id,
       ablations: configuration.ablations,
       repeat,
-      producer: { provider: options.coder.provider, model: options.coder.model, family: options.coder.family },
+      producer: recordedRoute(options.coder, options.coder.family),
       reviewer:
         configuration.verification === 'none'
           ? null
-          : { provider: reviewerRoute.provider, model: reviewerRoute.model, family: reviewerSlot.family },
+          : recordedRoute(reviewerRoute, reviewerSlot.family),
       reviewerIndependent: configuration.independentReviewer,
       promptHash: promptHash(configuration),
       policyHash: policyHash(configuration, routerVersionOf(routing)),

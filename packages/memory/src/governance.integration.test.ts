@@ -50,6 +50,26 @@ describeDb('governance <-> postgres integration', () => {
     // `recent` is a global list, so assert on this run's own rows.
     const recent = (await store.recent(1000)).filter((entry) => ids.includes(entry.id));
     expect(recent).toHaveLength(3);
+    // None of these carried a policy hash, so none reads back with one.
+    expect(recent.every((entry) => entry.policyHash === undefined)).toBe(true);
+  });
+
+  it('keeps the hash of the policy a decision was made under', async () => {
+    const store = new PostgresPolicyDecisionStore(pool);
+    const id = randomUUID();
+    await store.record({
+      id,
+      actor: 'agent:backend',
+      action: ACTION_READ,
+      resource: 'repo:x',
+      result: 'allow',
+      reason: 'allowed',
+      context: null,
+      at: new Date().toISOString(),
+      policyHash: 'policy@1:0123456789abcdef',
+    });
+    const kept = (await store.recent(1000)).find((entry) => entry.id === id);
+    expect(kept?.policyHash).toBe('policy@1:0123456789abcdef');
   });
 
   it('creates, replaces and reads kill switches', async () => {

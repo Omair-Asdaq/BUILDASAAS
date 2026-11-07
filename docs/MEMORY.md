@@ -141,9 +141,16 @@ whole corpus for `maintain`/`feedback`.
   `buildApprovalGate()` supplies the gate **without which global promotion is denied by design**.
   `buildExecutor` forwards `memory`; `buildAgentExecutor(..., { memory, projectId })` hands it to
   the orchestrator.
-- `apps/orchestrator`: `buildEmbedder()` is the single place the embedding width is chosen — it uses
-  `VECTOR_DIMS`, because `pgvector` stores `vector(1536)` and the store rejects any other width. The
-  hash embedder is a **placeholder**, not semantics.
+- `apps/orchestrator`: `buildEmbedder()` is the deterministic offline fallback; it uses
+  `VECTOR_DIMS`, because `pgvector` stores `vector(1536)` and the store rejects any other width.
+  `buildModelEmbedder(gateway)` is the provider-backed route. The worker's production selector is
+  `SEMANTIC_RETRIEVAL`: `local` uses the 1536-dimension hashing embedder (a real vector path, but
+  lexical signal), `local-model` runs `Xenova/all-MiniLM-L6-v2` in-process at 384 dimensions, and
+  `gateway` calls the configured model gateway's `/v1/embeddings` route. The configured Command Code
+  provider returns 404 for that route, which is why the local model is the semantic route here. Item
+  vectors live in `knowledge_embedding` (`0020`, 1536) or `knowledge_embedding_local` (`0021`, 384),
+  keyed by model;
+  retrieval is hybrid cosine + lexical and falls back to the unchanged lexical ranking on any error.
 - **One retrieval owner per run:** the orchestrator retrieves per stage (role profile matters);
   `RunExecutor` retrieves only when no orchestrator is configured.
 - **Maintenance** (`apps/worker/src/maintenance.ts`): `runMaintenance()` performs one pass and appends

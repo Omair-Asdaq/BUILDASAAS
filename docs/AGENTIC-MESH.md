@@ -1,6 +1,8 @@
 # Agentic Mesh — one orchestrator + role-specialized agents + adversarial verification
 
-Status: implemented (mesh, orchestrator and adversarial layer live in `@buildasaas/agent-runtime`).
+Status: implemented and wired (mesh, orchestrator and adversarial layer live in
+`@buildasaas/agent-runtime`; `AGENT_MESH=1` constructs it in `apps/worker/src/mesh-path.ts` and passes
+the orchestrator to `RunExecutor`).
 Audience: engineers extending the builder.
 
 ## 0. Topology invariant
@@ -168,6 +170,8 @@ halted (`Orchestrator.progressHalted`).
 | Mesh (cards, discovery, handoff, lifecycle, trust) | `@buildasaas/agent-runtime` | `src/mesh.ts` |
 | Continuous verifier + tournament + debate + red-team | `@buildasaas/agent-runtime` | `src/verifier.ts`, `src/adversarial.ts` |
 | Default roster | `@buildasaas/agent-runtime` | `src/cards.ts` |
+| Production construction and route/family rewrite | `@buildasaas/worker` | `src/mesh-path.ts` |
+| Role worker over a model gateway | `@buildasaas/agent-runtime` | `src/role-worker.ts` |
 | Reviewer calibration (kappa) | `@buildasaas/evaluation` | `src/calibration.ts` |
 | Tool/skill contracts | `@buildasaas/shared-types` | `AgentContract`, `TrustLabel` |
 | Human gates for cross-agent high-impact actions | `@buildasaas/approvals` | `src/gate.ts` |
@@ -176,7 +180,9 @@ halted (`Orchestrator.progressHalted`).
 
 1. Docs (this file, `AGENTS.md`, README). *(done)*
 2. Mesh + orchestrator + adversarial + roster + tests. *(done)*
-3. Wire the orchestrator into `RunExecutor` so phases dispatch to specialist agents. *(next)*
+3. Wire the orchestrator into `RunExecutor` so phases dispatch to specialist agents. *(done:
+   `AGENT_MESH=1`, `apps/worker/src/mesh-path.ts`; a capability-bearing stage is dispatched and
+   independently reviewed, and a critic without a parsable score is refused)*
 4. Route reviewers through `model-gateway` by model family; calibrate via `evaluation`. *(next)*
 5. Wire cross-agent approvals through `approvals`. *(next)*
 6. Optional: A2A adapter for cross-vendor peers; signed-card verification.

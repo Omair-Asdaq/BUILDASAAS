@@ -13,7 +13,13 @@ import {
   RunExecutor,
 } from './index.js';
 import { StageOutcome } from './stage-outcome.js';
-import type { EffectLedger, MeshOrchestrator, RunRequest, StageHandler } from './index.js';
+import type {
+  EffectLedger,
+  MeshOrchestrator,
+  RunRequest,
+  StageApprovalHandoff,
+  StageHandler,
+} from './index.js';
 
 function handler(detail: string): StageHandler {
   return { run: () => Promise.resolve({ detail }) };
@@ -24,6 +30,8 @@ function executor(options: {
   handlers: Record<string, StageHandler>;
   /** Provenance records the deployment can substantiate a `trusted` claim against (R18–R20). */
   provenance?: Record<string, TrustLabel>;
+  /** The durable inbox a `require_approval` verdict reaches. */
+  approvals?: StageApprovalHandoff;
 }): { executor: RunExecutor; sink: InMemoryEventSink } {
   const sink = new InMemoryEventSink();
   const provenance = options.provenance;
@@ -36,11 +44,38 @@ function executor(options: {
       effects: new InMemoryEffectLedger(),
       runs: new InMemoryRunStore(),
       handlers: options.handlers,
+      ...(options.approvals === undefined ? {} : { approvals: options.approvals }),
       resolveProvenance:
         provenance === undefined
           ? NO_PROVENANCE
           : (id: string) => Promise.resolve(provenance[id] ?? null),
     }),
+  };
+}
+
+/** A handoff that answers immediately, recording what it was asked to raise. */
+function answerWith(
+  outcome: 'approved' | 'denied' | 'edited' | 'escalated',
+  seen: {
+    runId: string;
+    stageId: string;
+    gateKey: string;
+    operations: string[];
+    evidence?: string[];
+  }[],
+): StageApprovalHandoff {
+  return {
+    raise: (input) => {
+      seen.push(input);
+      return Promise.resolve({
+        record: {
+          id: 'approval-1',
+          outcome,
+          actor: 'human:ops',
+          rationale: outcome === 'denied' ? 'not today' : null,
+        },
+      });
+    },
   };
 }
 
@@ -52,6 +87,16 @@ const request: RunRequest = {
 };
 
 describe('run executor', () => {
+  it('passes recorded product ownership separately from caller-controlled stage params', async () => {
+    let product: string | undefined;
+    const { executor: exec } = executor({
+      policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }),
+      handlers: { scaffold: { run: (context) => { product = context.productId; return Promise.resolve({ detail: 'done' }); } } },
+    });
+    const result = await exec.execute({ ...request, productId: 'project-a', stages: [{ ...request.stages[0]!, params: { projectId: 'project-b' } }] });
+    expect(result.status).toBe('succeeded');
+    expect(product).toBe('project-a');
+  });
   it('executes an authorized run and records every hop', async () => {
     const { executor: exec, sink } = executor({
       policy: new PolicyEngine({ allowedActions: ['sandbox_exec'] }),
@@ -80,7 +125,7 @@ describe('run executor', () => {
     expect(sink.types()).toEqual(['run.started', 'stage.denied', 'run.finished']);
   });
 
-  it('blocks on a stage requiring approval', async () => {
+  it('blocks on a stage requiring approval when no approval handoff is configured', async () => {
     const { executor: exec } = executor({
       policy: new PolicyEngine({ allowedActions: ['deploy'] }),
       handlers: { scaffold: handler('nope') },
@@ -102,6 +147,130 @@ describe('run executor', () => {
       ],
     });
     expect(result.stages[0]?.status).toBe('blocked');
+    expect(result.status).toBe('unresolved');
+  });
+
+  it('raises the exact operation and runs the stage once a human approves it', async () => {
+    const seen: Parameters<StageApprovalHandoff['raise']>[0][] = [];
+    let ran = false;
+    const { executor: exec, sink } = executor({
+      policy: new PolicyEngine({ allowedActions: ['deploy'] }),
+      handlers: {
+        scaffold: {
+          run: () => {
+            ran = true;
+            return Promise.resolve({ detail: 'deployed' });
+          },
+        },
+      },
+      provenance: { 'prov-1': 'trusted' },
+      approvals: answerWith('approved', seen),
+    });
+
+    const result = await exec.execute({
+      ...request,
+      stages: [
+        {
+          key: 'scaffold',
+          action: 'deploy',
+          resource: 'prod',
+          trustLabel: 'trusted',
+          provenanceId: 'prov-1',
+        },
+      ],
+    });
+
+    expect(ran).toBe(true);
+    expect(result.status).toBe('succeeded');
+    expect(result.stages[0]?.status).toBe('succeeded');
+    expect(seen).toEqual([
+      {
+        runId: 'run-1',
+        stageId: 'scaffold',
+        gateKey: 'stage',
+        operations: ['deploy on prod'],
+        evidence: ["irreversible action 'deploy' requires confirmation"],
+      },
+    ]);
+    expect(sink.types()).toEqual([
+      'run.started',
+      'stage.approval_granted',
+      'stage.succeeded',
+      'run.finished',
+    ]);
+  });
+
+  it('denies the stage when the operator denies the approval, and runs no effect', async () => {
+    const seen: Parameters<StageApprovalHandoff['raise']>[0][] = [];
+    let ran = false;
+    const { executor: exec, sink } = executor({
+      policy: new PolicyEngine({ allowedActions: ['deploy'] }),
+      handlers: {
+        scaffold: {
+          run: () => {
+            ran = true;
+            return Promise.resolve({ detail: 'deployed' });
+          },
+        },
+      },
+      provenance: { 'prov-1': 'trusted' },
+      approvals: answerWith('denied', seen),
+    });
+
+    const result = await exec.execute({
+      ...request,
+      stages: [
+        {
+          key: 'scaffold',
+          action: 'deploy',
+          resource: 'prod',
+          trustLabel: 'trusted',
+          provenanceId: 'prov-1',
+        },
+      ],
+    });
+
+    expect(ran).toBe(false);
+    expect(result.status).toBe('failed');
+    expect(result.stages[0]?.status).toBe('denied');
+    expect(result.stages[0]?.detail).toMatch(/denied by human:ops: not today/);
+    expect(sink.types()).toEqual(['run.started', 'stage.denied', 'run.finished']);
+  });
+
+  it('keeps the stage blocked when the approval escalates without a decision', async () => {
+    const seen: Parameters<StageApprovalHandoff['raise']>[0][] = [];
+    let ran = false;
+    const { executor: exec } = executor({
+      policy: new PolicyEngine({ allowedActions: ['deploy'] }),
+      handlers: {
+        scaffold: {
+          run: () => {
+            ran = true;
+            return Promise.resolve({ detail: 'deployed' });
+          },
+        },
+      },
+      provenance: { 'prov-1': 'trusted' },
+      approvals: answerWith('escalated', seen),
+    });
+
+    const result = await exec.execute({
+      ...request,
+      stages: [
+        {
+          key: 'scaffold',
+          action: 'deploy',
+          resource: 'prod',
+          trustLabel: 'trusted',
+          provenanceId: 'prov-1',
+        },
+      ],
+    });
+
+    expect(ran).toBe(false);
+    expect(result.status).toBe('unresolved');
+    expect(result.stages[0]?.status).toBe('blocked');
+    expect(result.stages[0]?.detail).toMatch(/escalated/);
   });
 
   it('records a failed handler and halts, when the stage declares itself retry-safe', async () => {

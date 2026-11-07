@@ -99,6 +99,11 @@ export interface PolicyDecisionRecord {
   reason: string;
   context: Record<string, unknown> | null;
   at: string;
+  /**
+   * The hash of the policy that decided (`PolicyEngine.policyHash`): which rules a decision was made
+   * under. Absent on a decision recorded before decisions carried it.
+   */
+  policyHash?: string;
 }
 
 export const MODEL_TIERS: readonly ModelTier[] = ['L', 'M', 'S'];

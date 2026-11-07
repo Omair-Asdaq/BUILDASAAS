@@ -13,5 +13,8 @@ export * from './live-executor.js';
 export * from './discriminating.js';
 export * from './runner.js';
 export * from './training.js';
+export * from './harness.js';
+export * from './harness-library.js';
+export * from './harness-learning.js';
 export * from './self-test.js';
 export * from './fixtures.js';

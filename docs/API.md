@@ -91,5 +91,8 @@ stage. Two limits: a call that failed before the provider answered is not in it 
 `InMemoryCostLedger` keeps those attempts, process-wide), and there is no aggregate route across runs yet.
 An adaptive run (`AGENT_PATH_ORCHESTRATION=adaptive`) also carries one `orchestration.outcome` event once its
 path decides it: the route, escalations, anomalies, stop reason and end state (ADR 0016). A run's newest such
-event is its outcome. Phase artifacts have no route: no run kind yet produces artifacts an operator would open; they arrive
-with the `product` run kind.
+event is its outcome. Phase artifacts have no API route: the worker writes `artifacts.jsonl` beside each run's
+workspace (plan/build/verification, plus full context manifests for an adaptive run), and the desktop
+control plane reads that file from the registered project folder. Expose an artifact route only if the API
+must serve a worker on another machine; the current desktop app treats a missing local file as "no artifacts",
+never as an empty result.

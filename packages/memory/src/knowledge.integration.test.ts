@@ -83,7 +83,77 @@ describeDb('knowledge <-> postgres integration', () => {
 
     const report = await governor.maintain();
     expect(report.items.some((item) => item.id === observed.id)).toBe(true);
-  });
+    // Five DB round-trips on a shared Postgres under a fully parallel `pnpm verify`: the 5 s default
+    // is a scheduler measurement, not a behaviour one.
+  }, 30_000);
+
+  it('stores an item vector and uses it for a project-scoped retrieval', async () => {
+    const embedder = {
+      model: 'test-embed',
+      dimensions: 1536,
+      embed: () => {
+        const vector = new Array<number>(1536).fill(0);
+        vector[0] = 1;
+        return Promise.resolve(vector);
+      },
+    };
+    const store = new PostgresKnowledgeStore(pool, { embedder });
+    const governor = new MemoryGovernor({ store, embedder });
+    const observed = await governor.observe({
+      ...observation(),
+      statement: `${SUITE} semantic retrieval item`,
+      topic: `${SUITE}-vector`,
+    });
+
+    const vectors = await store.vectorsFor([observed.id], embedder.model);
+    expect(vectors.get(observed.id)).toHaveLength(1536);
+
+    const scoped = await governor.retrieve({
+      task: 'unrelated words',
+      role: 'coding',
+      projectId: PROJECT,
+      maxItems: 100,
+    });
+    expect(scoped.items.some((entry) => entry.item.id === observed.id)).toBe(true);
+
+    // R62 still governs the read: an unscoped retrieval cannot be served a project item merely
+    // because a vector exists for it.
+    const unscoped = await governor.retrieve({
+      task: 'unrelated words',
+      role: 'coding',
+      maxItems: 100,
+    });
+    expect(unscoped.items.some((entry) => entry.item.id === observed.id)).toBe(false);
+  }, 30_000);
+
+  it('stores 384-dimension local-model vectors in their own table', async () => {
+    const embedder = {
+      model: 'Xenova/all-MiniLM-L6-v2',
+      dimensions: 384,
+      embed: () => {
+        const vector = new Array<number>(384).fill(0);
+        vector[0] = 1;
+        return Promise.resolve(vector);
+      },
+    };
+    const store = new PostgresKnowledgeStore(pool, { embedder });
+    const governor = new MemoryGovernor({ store, embedder });
+    const observed = await governor.observe({
+      ...observation(),
+      statement: `${SUITE} local semantic item`,
+      topic: `${SUITE}-local-vector`,
+    });
+    const vectors = await store.vectorsFor([observed.id], embedder.model, 384);
+    expect(vectors.get(observed.id)).toHaveLength(384);
+
+    const scoped = await governor.retrieve({
+      task: 'unrelated words',
+      role: 'coding',
+      projectId: PROJECT,
+      maxItems: 100,
+    });
+    expect(scoped.items.some((entry) => entry.item.id === observed.id)).toBe(true);
+  }, 30_000);
 
   it('records a contradiction', async () => {
     const store = new PostgresKnowledgeStore(pool);
@@ -105,5 +175,5 @@ describeDb('knowledge <-> postgres integration', () => {
         (entry) => JSON.stringify(entry).includes(a.id) && JSON.stringify(entry).includes(b.id),
       ),
     ).toBe(true);
-  });
+  }, 30_000);
 });

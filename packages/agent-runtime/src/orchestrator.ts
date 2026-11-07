@@ -71,6 +71,12 @@ export interface OrchestratorOptions {
   memory?: MemoryGovernor;
   /** Project the run belongs to, recorded on observations so they can become project knowledge. */
   projectId?: string;
+  /**
+   * A model-backed planner. `plan()` remains the deterministic fallback; `planAsync()` uses this when
+   * present and falls back to `splitPlan` on any failure. The planner is advisory: it cannot advance
+   * a stage or change a gate.
+   */
+  planner?: (goal: string) => Promise<string[]>;
 }
 
 /**
@@ -84,6 +90,7 @@ export class Orchestrator {
   private readonly maxTokens: number;
   private readonly memory: MemoryGovernor | undefined;
   private readonly projectId: string | undefined;
+  private readonly planner: ((goal: string) => Promise<string[]>) | undefined;
   private spent = 0;
 
   constructor(
@@ -96,14 +103,32 @@ export class Orchestrator {
     this.maxTokens = options.maxTokens ?? Number.POSITIVE_INFINITY;
     this.memory = options.memory;
     this.projectId = options.projectId;
+    this.planner = options.planner;
   }
 
   /**
-   * Decompose a goal into ordered stages (deterministic placeholder for a planner). Reuses the same
-   * split the model planner falls back to, so the two can never drift apart.
+   * The synchronous deterministic fallback planner. `planAsync` uses an injected model planner and
+   * falls back here; the two share one split, so they cannot drift apart.
    */
   plan(goal: string): string[] {
     return splitPlan(goal);
+  }
+
+  /**
+   * Decomposes a goal with the injected planner, falling back to the deterministic split. A planner
+   * failure is advisory: it never fails a run, and an empty reply is treated as no plan rather than
+   * an empty stage list that could silently do nothing.
+   */
+  async planAsync(goal: string): Promise<string[]> {
+    if (this.planner === undefined) {
+      return splitPlan(goal);
+    }
+    try {
+      const stages = await this.planner(goal);
+      return stages.length === 0 ? splitPlan(goal) : stages;
+    } catch {
+      return splitPlan(goal);
+    }
   }
 
   /** Route one stage to a specialist, then commission an independent review of the result. */
@@ -173,7 +198,13 @@ export class Orchestrator {
         to: reviewer.id,
         skillId: 'review-artifact',
         kind: 'review',
-        payload: { artifactId: artifact.id, kind: artifact.kind },
+        // The reviewer needs the thing it is judging. Without the bounded content it could only see
+        // an id, so a model-backed critic either refused or invented a verdict.
+        payload: {
+          artifactId: artifact.id,
+          kind: artifact.kind,
+          content: candidateText(artifact.content).slice(0, 8_000),
+        },
       });
       dispatched = extractScore(handoff.result);
     } catch (error) {

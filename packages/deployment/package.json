@@ -23,6 +23,7 @@
     "@buildasaas/operations": "workspace:*",
     "@buildasaas/policy": "workspace:*",
     "@buildasaas/runtime": "workspace:*",
+    "@buildasaas/sandbox": "workspace:*",
     "@buildasaas/shared-types": "workspace:*"
   },
   "devDependencies": {

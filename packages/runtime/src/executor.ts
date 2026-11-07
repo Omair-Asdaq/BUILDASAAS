@@ -11,12 +11,45 @@ import type {
   RunExecutorDeps,
   RunRequest,
   RunResult,
+  StageApprovalHandoff,
   StageResult,
   StageSpec,
 } from './types.js';
 
 /** The trace type `Tracer.startTrace` hands back, without widening it to `unknown`. */
 type RunTrace = ReturnType<Tracer['startTrace']>;
+
+/** What raising an approval returns, structurally. */
+type RaisedStageApproval = Awaited<ReturnType<StageApprovalHandoff['raise']>>;
+
+/**
+ * The exact operation a stage's approval must name. One definition, so the string a person approves
+ * and the string recorded on the grant cannot drift apart.
+ */
+export function stageApprovalOperation(spec: Pick<StageSpec, 'action' | 'resource'>): string {
+  return `${spec.action} on ${spec.resource}`;
+}
+
+function stageApprovalDetail(
+  reason: string,
+  approval: RaisedStageApproval | undefined,
+): string {
+  if (approval === undefined) {
+    return reason;
+  }
+  const by = approval.record.actor ?? 'unknown';
+  const rationale = approval.record.rationale;
+  switch (approval.record.outcome) {
+    case 'denied':
+      return `approval denied by ${by}${rationale == null ? '' : `: ${rationale}`} (${reason})`;
+    case 'edited':
+      return `approval edited by ${by}: the executor cannot apply an edited operation, so the stage was not run (${reason})`;
+    case 'escalated':
+      return `approval escalated without a decision; the stage was not run (${reason})`;
+    case 'approved':
+      return reason;
+  }
+}
 
 /** In-memory event sink for tests and dry runs. */
 export class InMemoryEventSink implements EventSink {
@@ -134,23 +167,59 @@ export class RunExecutor {
       const decision = this.deps.policy.authorize(authorizeRequest);
 
       if (decision.result !== 'allow') {
-        const status = decision.result === 'require_approval' ? 'blocked' : 'denied';
-        stageSpan.setError(decision.reason);
-        stageSpan.end();
+        // `require_approval` is the policy's "ask a human" verdict. With a handoff it raises the exact
+        // operation, waits for the decision and — only on `approved` — runs the stage. Without one it
+        // stays `blocked`, at the cost of an `unresolved` run nobody can resume; a dead end is honest,
+        // but a durable approval is what makes the verdict actionable.
+        const approval =
+          decision.result === 'require_approval'
+            ? await this.requestStageApproval(request, spec, decision.reason)
+            : undefined;
+        if (approval?.record.outcome !== 'approved') {
+          const status: 'denied' | 'blocked' =
+            decision.result === 'deny' || approval?.record.outcome === 'denied' ? 'denied' : 'blocked';
+          const detail = stageApprovalDetail(decision.reason, approval);
+          stageSpan.setError(detail);
+          stageSpan.end();
+          await this.deps.eventLog.append({
+            actor: request.actor,
+            type: `stage.${status}`,
+            payload: {
+              runId: request.runId,
+              key: spec.key,
+              reason: detail,
+              ...(approval === undefined
+                ? {}
+                : {
+                    approvalId: approval.record.id,
+                    approvalOutcome: approval.record.outcome,
+                  }),
+            },
+          });
+          stages.push({
+            key: spec.key,
+            action: spec.action,
+            status,
+            decision,
+            detail,
+          });
+          ok = false;
+          break;
+        }
+        // The human confirmed the operation; the original policy verdict stays on the record and the
+        // grant is the approval, exactly as `DeploymentService` treats a confirmed deployment.
+        stageSpan.setAttribute('stage.approval', 'granted');
         await this.deps.eventLog.append({
           actor: request.actor,
-          type: `stage.${status}`,
-          payload: { runId: request.runId, key: spec.key, reason: decision.reason },
+          type: 'stage.approval_granted',
+          payload: {
+            runId: request.runId,
+            key: spec.key,
+            operation: stageApprovalOperation(spec),
+            approvalId: approval.record.id,
+            ...(approval.record.actor == null ? {} : { by: approval.record.actor }),
+          },
         });
-        stages.push({
-          key: spec.key,
-          action: spec.action,
-          status,
-          decision,
-          detail: decision.reason,
-        });
-        ok = false;
-        break;
       }
 
       const key: EffectKey = { runId: request.runId, stageKey: spec.key, effectKey: spec.key };
@@ -332,6 +401,29 @@ export class RunExecutor {
   }
 
   /**
+   * Raises the durable approval a `require_approval` verdict calls for. Absent a handoff there is no
+   * human path, so the caller records `blocked` and the run ends `unresolved` rather than pretending
+   * the action was refused.
+   */
+  private requestStageApproval(
+    request: RunRequest,
+    spec: StageSpec,
+    reason: string,
+  ): Promise<RaisedStageApproval> | undefined {
+    const handoff = this.deps.approvals;
+    if (handoff === undefined) {
+      return undefined;
+    }
+    return handoff.raise({
+      runId: request.runId,
+      stageId: spec.key,
+      gateKey: 'stage',
+      operations: [stageApprovalOperation(spec)],
+      evidence: [reason],
+    });
+  }
+
+  /**
    * Gives the alert rules their first reader (R39/R40). Advisory: a failing sink never fails the run,
    * and a failure to raise is recorded rather than swallowed.
    */
@@ -447,6 +539,7 @@ export class RunExecutor {
     }
     const outcome = await handler.run({
       runId: request.runId,
+      ...(request.productId === undefined ? {} : { productId: request.productId }),
       stageKey: spec.key,
       params: spec.params ?? {},
       span,

@@ -17,6 +17,7 @@ interface DecisionRow {
   reason: string;
   context: Record<string, unknown> | null;
   at: Date;
+  policy_hash: string | null;
 }
 
 function toRecord(row: DecisionRow): PolicyDecisionRecord {
@@ -29,6 +30,8 @@ function toRecord(row: DecisionRow): PolicyDecisionRecord {
     reason: row.reason,
     context: row.context,
     at: row.at.toISOString(),
+    // A decision recorded before decisions carried the hash has none: absent, never a made-up one.
+    ...(row.policy_hash === null ? {} : { policyHash: row.policy_hash }),
   };
 }
 
@@ -37,8 +40,8 @@ export class PostgresPolicyDecisionStore implements PolicyDecisionStore {
 
   async record(decision: PolicyDecisionRecord): Promise<void> {
     await this.pool.query(
-      `INSERT INTO policy_decision (id, actor, action, resource, result, reason, context, at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      `INSERT INTO policy_decision (id, actor, action, resource, result, reason, context, at, policy_hash)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
       [
         decision.id,
         decision.actor,
@@ -48,6 +51,7 @@ export class PostgresPolicyDecisionStore implements PolicyDecisionStore {
         decision.reason,
         decision.context === null ? null : JSON.stringify(decision.context),
         decision.at,
+        decision.policyHash ?? null,
       ],
     );
   }
@@ -65,7 +69,7 @@ export class PostgresPolicyDecisionStore implements PolicyDecisionStore {
 
   async recent(limit = 20): Promise<PolicyDecisionRecord[]> {
     const result = await this.pool.query<DecisionRow>(
-      `SELECT id, actor, action, resource, result, reason, context, at
+      `SELECT id, actor, action, resource, result, reason, context, at, policy_hash
        FROM policy_decision ORDER BY at DESC LIMIT $1`,
       // Clamp: a zero, fractional or negative page size is not meaningful and a non-integer would be
       // rejected by Postgres; fall back to at least one row.

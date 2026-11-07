@@ -7,7 +7,13 @@ describe('orchestrator', () => {
   });
 
   it('plans the per-kind stage sequence', () => {
-    expect(plannedStages('research')).toEqual(['scope', 'collect', 'normalize', 'score']);
+    expect(plannedStages('research')).toEqual([
+      'scope',
+      'discover',
+      'collect',
+      'normalize',
+      'score',
+    ]);
     expect(plannedStages('build').length).toBeGreaterThan(1);
   });
 });

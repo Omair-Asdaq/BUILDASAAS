@@ -277,7 +277,7 @@ describe('control UI', () => {
     expect(fake.created).toHaveLength(0);
   });
 
-  it('turns a research request into the four research stages', async () => {
+  it('turns a research request into the five research stages', async () => {
     const fake = new FakeClient(TOKEN);
     mount(fake, { path: '/runs/new' });
 
@@ -294,6 +294,7 @@ describe('control UI', () => {
     expect(body.kind).toBe('research');
     expect(body.stages.map((entry) => entry.key)).toEqual([
       'scope',
+      'discover',
       'collect',
       'normalize',
       'score',
@@ -323,12 +324,13 @@ describe('control UI', () => {
     const stages = fake.created[0]!.stages;
     expect(stages.map((entry) => entry.key)).toEqual([
       'scope',
+      'discover',
       'collect',
       'normalize',
       'score',
       'specify',
     ]);
-    expect(stages[4]).toMatchObject({ action: 'generate', resource: 'research:specification' });
+    expect(stages[5]).toMatchObject({ action: 'generate', resource: 'research:specification' });
   });
 
   it('starts a product run that builds the approved brief, only with both boxes ticked', async () => {
@@ -354,6 +356,7 @@ describe('control UI', () => {
     expect(body.kind).toBe('product');
     expect(body.stages.map((entry) => entry.key)).toEqual([
       'scope',
+      'discover',
       'collect',
       'normalize',
       'score',
@@ -363,7 +366,7 @@ describe('control UI', () => {
       'test',
       'review',
     ]);
-    expect(body.stages[5]?.params).toEqual({ adoptedScope: true });
+    expect(body.stages[6]?.params).toEqual({ adoptedScope: true });
   });
 
   it('builds a research run’s approved scope as a new run that carries no spec of its own', async () => {

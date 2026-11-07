@@ -1,6 +1,7 @@
 import type { Opportunity } from '@buildasaas/research';
 
-import { DEFAULT_CONCEPT_RUBRIC, scoreConcept } from './axes.js';
+import { DEFAULT_CONCEPT_RUBRIC, axesFor, scoreConcept } from './axes.js';
+import type { ConceptAnalyst } from './axes.js';
 import type {
   Concept,
   ConceptRubric,
@@ -28,15 +29,22 @@ const DEFAULTS = { minConcepts: 3, shortlistSize: 3, minTamUsd: 1_000_000 };
 /** Phase 2 pipeline: generate → expand → combine → hard-filter → score → stress-test → rank → dissent. */
 export class ConceptPipeline {
   private readonly rubric: ConceptRubric;
+  private readonly analyst: ConceptAnalyst | undefined;
   private readonly config: Required<Pick<ConceptConfig, 'minConcepts' | 'shortlistSize' | 'minTamUsd'>> & {
     blockedMarkets: string[];
   };
 
   constructor(
     private readonly estimateTam: TamEstimator,
-    options: { rubric?: ConceptRubric; config?: ConceptConfig } = {},
+    options: {
+      rubric?: ConceptRubric;
+      config?: ConceptConfig;
+      /** An evidence- or model-backed analyst; absent, the deterministic baseline is used. */
+      analyst?: ConceptAnalyst;
+    } = {},
   ) {
     this.rubric = options.rubric ?? DEFAULT_CONCEPT_RUBRIC;
+    this.analyst = options.analyst;
     this.config = {
       minConcepts: options.config?.minConcepts ?? DEFAULTS.minConcepts,
       shortlistSize: options.config?.shortlistSize ?? DEFAULTS.shortlistSize,
@@ -145,8 +153,13 @@ export class ConceptPipeline {
   }
 
   /** 2.5 — score survivors on all 13 axes. */
-  scoreConcepts(concepts: readonly Concept[]): ConceptScore[] {
-    return concepts.map((concept) => scoreConcept(concept, this.rubric));
+  async scoreConcepts(concepts: readonly Concept[]): Promise<ConceptScore[]> {
+    const scores: ConceptScore[] = [];
+    for (const concept of concepts) {
+      const axes = (await this.analyst?.(concept)) ?? axesFor(concept);
+      scores.push(scoreConcept(concept, this.rubric, axes));
+    }
+    return scores;
   }
 
   /** 2.6 — adversarial stress-test; every concept must yield at least one kill path. */
@@ -194,7 +207,7 @@ export class ConceptPipeline {
    * Runs the whole phase. Cheap gates (filter, score) run before the expensive stress-test so
    * bad concepts die early (cost discipline, ROADMAP 2.8).
    */
-  run(opportunities: readonly Opportunity[]): Phase2Result {
+  async run(opportunities: readonly Opportunity[]): Promise<Phase2Result> {
     const concepts = this.generateConcepts(opportunities);
     const variants = this.expandConcepts(concepts);
     const merged = this.combineConcepts(concepts);
@@ -204,7 +217,7 @@ export class ConceptPipeline {
       (_concept, index) => filters[index]?.passed === true,
     );
 
-    const scores = this.scoreConcepts(survivors);
+    const scores = await this.scoreConcepts(survivors);
     const stressTests = survivors.map((concept) => this.stressTest(concept));
     const { shortlist, dissent } = this.rankAndSelect(survivors, scores, stressTests);
 

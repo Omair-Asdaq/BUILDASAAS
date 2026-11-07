@@ -24,6 +24,9 @@ In the worker, with `POLICY_DECISIONS=persist`, each decision is written to `pol
 and context, in the order made (`apps/worker/src/policy-decisions.ts`). The engine's sink is synchronous, so
 decisions are queued and written behind it; past 10,000 unwritten decisions the oldest are dropped and
 counted, and a failed write is reported and counted. Unset, which is the default, no decision is persisted.
+Each decision carries the engine's `policyHash` (`policy@1:<16 hex>`). It hashes every action set, the static
+kill switches, the breakers and the budget, with sets sorted, so two engines with one hash decide alike. Live
+kill switches are left out of it; a decision a live switch forces names the switch in its reason.
 Until 2026-10-20 this section said every decision was persisted. No production sink was wired, and nothing
 writes an `audit_event` per decision.
 
