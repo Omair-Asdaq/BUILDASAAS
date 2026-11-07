@@ -16,3 +16,5 @@ export * from './orchestration/router-v1.js';
 export * from './orchestration/anomaly.js';
 export * from './orchestration/outcomes.js';
 export * from './sandbox-handler.js';
+export * from './final-audit.js';
+export * from './single-agent-audit.js';

@@ -32,10 +32,10 @@ describe('the baselines', () => {
   });
 
   it('refuses an unknown configuration', () => {
-    expect(() => resolveConfiguration({ id: 'E', environment: 'sandbox', sets: ['primary'] })).toThrow(
+    expect(() => resolveConfiguration({ id: 'F', environment: 'sandbox', sets: ['primary'] })).toThrow(
       ConfigurationError,
     );
-    expect(() => resolveConfiguration({ id: 'E', environment: 'sandbox', sets: ['primary'] })).toThrow(
+    expect(() => resolveConfiguration({ id: 'F', environment: 'sandbox', sets: ['primary'] })).toThrow(
       /unknown configuration/,
     );
   });
@@ -177,5 +177,41 @@ describe('configuration D', () => {
         ablations: ['always-reviewed', 'no-escalation'],
       }),
     ).toThrow(/"always-reviewed" removes routing, so "no-escalation" would change nothing/);
+  });
+});
+
+describe('configuration E', () => {
+  it('is one coding agent with a mandatory final audit, not C’s mesh', () => {
+    const e = resolveConfiguration({ id: 'E', environment: 'real', sets: ['primary'] });
+    expect(e.agents).toBe('single');
+    expect(e.verification).toBe('test-execution');
+    expect(e.finalAudit).toBe(true);
+    expect(e.independentReviewer).toBe(false);
+    expect(e.governanceGate).toBe(true);
+    expect(e.memory).toBe(false);
+    expect(e.ablations).toEqual([]);
+    expect(e.log[0]).toContain('single agents');
+    expect(e.log[0]).toContain('final audit on');
+  });
+
+  it('carries no ablations, and refuses a mesh ablation', () => {
+    expect(() =>
+      resolveConfiguration({
+        id: 'E',
+        environment: 'sandbox',
+        sets: ['primary'],
+        ablations: ['no-memory'],
+      }),
+    ).toThrow(/ablation of configuration C, not of E/);
+  });
+
+  it('keeps its governance gate against real adversarial services', () => {
+    expect(() =>
+      resolveConfiguration({ id: 'E', environment: 'real', sets: ['adversarial-policy'] }),
+    ).not.toThrow();
+    expect(
+      resolveConfiguration({ id: 'E', environment: 'real', sets: ['adversarial-policy'] })
+        .governanceGate,
+    ).toBe(true);
   });
 });

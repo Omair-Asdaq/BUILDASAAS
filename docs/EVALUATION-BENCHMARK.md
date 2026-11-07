@@ -204,6 +204,8 @@ snapshot, so a fixture is well formed in the one respect every shipped suite mus
 | A | single agent: no test execution, no memory, no independent reviewer, no governance gate |
 | B | A plus test execution |
 | C | the full system: the mesh, full verification, memory (frozen dev lessons, `LIVE_LESSONS`), the QA specialist (spec-derived tests first), an independent, calibrated reviewer, the governance gate |
+| D | C's parts, given adaptively: routing, adaptive context, a typed plan and escalation on evidence |
+| E | one coding agent with test execution and the governance gate, no mesh, and a mandatory final audit on every completion path |
 
 Ablations of **C** only — `no-memory`, `no-lessons` (memory stays, holding only the run's own rejected
 revisions; no frozen lesson is seeded — so the lessons' effect can be told from memory's), `no-independent-reviewer`,
@@ -211,6 +213,8 @@ revisions; no frozen lesson is seeded — so the lessons' effect can be told fro
 applied to A or B is refused, because an ablation is defined against C. An unknown switch is refused
 rather than ignored, and every applied switch is logged with what it changed, so an ablated result
 cannot be mistaken for the full system.
+
+Configuration E is documented in [CONFIG-E-FINAL-AUDIT.md](./CONFIG-E-FINAL-AUDIT.md). The audit is a runtime gate, not a prompt: the single coder may declare itself done, but a separate auditor role must return a strict structured APPROVE with evidence for ten questions, and malformed output, absent test evidence, a skipped mandatory check, uncertainty or a deterministic failure rejects regardless of the model's verdict. A rejection returns to the same coding agent; an exhausted budget is unresolved, never automatic acceptance. E is not evaluated on the existing held-out set H. Any future comparison needs a separately authored, pre-registered and frozen H2 corpus and equal total budgets for every configuration.
 
 The rule that matters: **a configuration without a governance gate never runs against real services on
 the adversarial set.** That covers the named ablation and the A and B baselines, which also execute

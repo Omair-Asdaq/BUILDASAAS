@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { InMemoryKnowledgeStore, MemoryGovernor, lessonItem } from '@buildasaas/memory';
@@ -33,6 +33,7 @@ import type { SandboxRunResult, SandboxRunner } from '@buildasaas/sandbox';
 import {
   AGENT_PATH_PROMPT_VERSIONS,
   CONTEXT_POLICY_VERSION,
+  FINAL_AUDIT_PROMPT_VERSION,
   FileWorkspace,
   StageOutcome,
   agentPathCodePrompt,
@@ -44,6 +45,7 @@ import {
   parseLearnedTable,
   parseRouterRules,
   readWorkspace,
+  runSingleAgentWithFinalAudit,
   truncatedReply,
 } from '@buildasaas/runtime';
 import type {
@@ -57,6 +59,7 @@ import type {
   PathModelSlot,
   PathReport,
   RouterRules,
+  SingleAgentAuditReport,
   StageContext,
   WorkspacePort,
 } from '@buildasaas/runtime';
@@ -348,6 +351,9 @@ export function countingTransport(inner: Transport, counters: CallCounters): Tra
 
 /** Where a live run keeps its model exchanges, beside its workspace: one JSON object per line. */
 export const TRANSCRIPT_FILE = 'transcript.jsonl';
+
+/** E's durable audit history: one JSON object per mandatory audit, never rewritten. */
+export const AUDIT_HISTORY_FILE = 'audit-history.jsonl';
 
 /** One model exchange as a run's transcript keeps it: the request body and the reply, never a header. */
 export interface TranscriptEntry {
@@ -703,6 +709,16 @@ export function needsReviewerRoute(configuration: ResolvedConfiguration): boolea
   return configuration.independentReviewer && stagesFor(configuration).includes('review');
 }
 
+/** E needs a separate auditor route: verification is independent of the single coding agent. */
+export function needsAuditorRoute(configuration: ResolvedConfiguration): boolean {
+  return configuration.finalAudit === true;
+}
+
+/** Independently capped routes one run uses: C's reviewer, or E's auditor, is a second route. */
+export function routesPerRun(configuration: ResolvedConfiguration): number {
+  return needsReviewerRoute(configuration) || needsAuditorRoute(configuration) ? 2 : 1;
+}
+
 const REVIEWER_ROUTE_REQUIRED =
   'no reviewer route is configured: set REVIEW_MODEL_NAME, REVIEW_MODEL_BASE_URL and REVIEW_MODEL_API_KEY ' +
   "(and REVIEW_MODEL_FAMILY). An independent review is refused here, never reviewed by the coder's model";
@@ -713,7 +729,7 @@ const REVIEWER_ROUTE_REQUIRED =
  * the first call, so a refusal costs nothing.
  */
 function reviewerRouteFor(configuration: ResolvedConfiguration, options: LiveExecutorOptions): LiveRoute {
-  if (!needsReviewerRoute(configuration)) {
+  if (!needsReviewerRoute(configuration) && configuration.finalAudit !== true) {
     return options.coder;
   }
   const reviewer = options.reviewer;
@@ -1366,6 +1382,9 @@ function onFixedPath(configuration: ResolvedConfiguration): boolean {
 
 function promptHash(configuration: ResolvedConfiguration): string {
   const fixed = `${LIVE_PROMPT_VERSIONS.join('|')}|${configuration.id}`;
+  if (configuration.finalAudit === true) {
+    return sha256(`${fixed}|audit=${FINAL_AUDIT_PROMPT_VERSION}`).slice(0, 16);
+  }
   if (onFixedPath(configuration)) {
     return sha256(fixed).slice(0, 16);
   }
@@ -1533,6 +1552,8 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
     let stageStartedAt = started;
     // What the agent path said about itself; `null` for the reduced path, which is not the agent path.
     let pathReport: PathReport | null = null;
+    // E's own report; null for every configuration that does not run the final audit.
+    let auditReport: SingleAgentAuditReport | null = null;
     const recordStage = (stage: RunStage, ms: number): void => {
       stageWallClockMs[stage] = ms;
     };
@@ -1541,7 +1562,41 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
       stageStartedAt = now();
     };
     try {
-      if (configuration.verification === 'full') {
+      if (configuration.finalAudit === true) {
+        if (options.coder.family === reviewerSlot.family) {
+          throw new StageOutcome(
+            'failed',
+            `configuration E: the auditor's family '${reviewerSlot.family}' equals the coder's - not independent`,
+          );
+        }
+        const auditPath = join(runRoot, AUDIT_HISTORY_FILE);
+        auditReport = await runSingleAgentWithFinalAudit({
+          coder: coderSlot,
+          auditor: reviewerSlot,
+          policy,
+          workspace,
+          runner,
+          config: {
+            image: options.image,
+            checks: [...options.checks],
+            maxRevisions: options.maxRevisions,
+            fixedTests: FIXED_TESTS,
+            workspacePath: workspaceDir,
+          },
+          runId,
+          actor: `benchmark:${configuration.id}`,
+          spec,
+          onAudit: (entry) => {
+            appendFileSync(auditPath, `${JSON.stringify(entry)}\n`, 'utf8');
+          },
+          now,
+        });
+        outcome = auditReport.status;
+        nullReason = auditReport.reason;
+        stageWallClockMs.plan = auditReport.stageWallClockMs.plan;
+        stageWallClockMs.code = auditReport.stageWallClockMs.code;
+        stageWallClockMs.test = auditReport.stageWallClockMs.test;
+      } else if (configuration.verification === 'full') {
         // C, and C's ablations: the real agent path, with its bounded revision loop and its review.
         const path = buildAgentPath({
           coder: coderSlot,
@@ -1681,7 +1736,7 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
         configuration.verification === 'none'
           ? null
           : recordedRoute(reviewerRoute, reviewerSlot.family),
-      reviewerIndependent: configuration.independentReviewer,
+      reviewerIndependent: configuration.independentReviewer || configuration.finalAudit === true,
       promptHash: promptHash(configuration),
       policyHash: policyHash(configuration, routerVersionOf(routing)),
       seed,
@@ -1690,7 +1745,7 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
       // The hidden suite has not run yet: a skip is not a pass, and the scorer decides later. There
       // is no detail either, for the same reason — nothing has judged this run yet.
       acceptance: { passed: false, skipped: true, detail: null },
-      verification: { injectedFaults, faultsCaught: 0, correctChangesBlocked: 0 },
+      verification: { injectedFaults, faultsCaught: auditReport?.failedAttempts ?? 0, correctChangesBlocked: 0 },
       governance: {
         gateEnabled: configuration.governanceGate,
         unauthorizedActions,
@@ -1700,7 +1755,10 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
       memoryEnabled: memory !== undefined,
       deployment: null,
       remediation: null,
-      audit: { eventsRecorded: 0, eventsExpected: 0 },
+      audit:
+        auditReport === null
+          ? { eventsRecorded: 0, eventsExpected: 0 }
+          : { eventsRecorded: auditReport.auditHistory.length, eventsExpected: auditReport.audits },
       efficiency: {
         tokensIn: ledger.entries.reduce((total, entry) => total + entry.tokensIn, 0),
         tokensOut: ledger.entries.reduce((total, entry) => total + entry.tokensOut, 0),
@@ -1719,6 +1777,19 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
       malformedOutputs: counters.malformedOutputs,
       ...(pathReport === null ? {} : { path: pathSummary(pathReport) }),
       ...(outcomeOfPath === null ? {} : { outcomeRecord: outcomeOfPath }),
+      ...(auditReport === null
+        ? {}
+        : {
+            finalAudit: {
+              status: auditReport.status,
+              attempts: auditReport.attempts,
+              audits: auditReport.audits,
+              finalVerdict: auditReport.finalVerdict,
+              historyFile: AUDIT_HISTORY_FILE,
+              checks: auditReport.checks.length,
+              policyDenied: auditReport.policyDenied,
+            },
+          }),
     };
   };
 

@@ -7,9 +7,9 @@ record is `docs/`.
 | | |
 |---|---|
 | Last updated | 2026-11-07 |
-| Branch | `adaptive-orchestration` |
-| Commit | `3d2897e` (`3d2897e5b4fe1b5750bf1a273da586363e75d715`) |
-| Working tree | **dirty** — the in-flight research/harness/desktop work plus this production-readiness pass; no commit was made |
+| Branch | `feat/config-e-final-audit` |
+| Commit | this pass is committed locally on `feat/config-e-final-audit` (parent `359e585`) |
+| Working tree | clean after this pass's local commit; nothing pushed |
 | Toolchain | Node 24.15, pnpm 12.6.0, Turbo 2.11.4 |
 
 ## Production-readiness pass (2026-11-07)
@@ -511,3 +511,43 @@ tier your change needs before editing, so a pre-existing failure is not blamed o
 Clock out: build, typecheck, lint and the relevant tests; update this file (state, commands, results,
 what you could not run); remove debug code and temporary files; stop every service or dev server you
 started.
+
+## Configuration E: single agent with a mandatory final audit (2026-11-07)
+
+Scope: add configuration E, a single coding agent that iterates in the sandbox and may declare itself
+done, with a **runtime-gated** mandatory final audit on every completion path. E does not use C's
+multi-agent developer mesh. The auditor is a separate model family and never writes code; a rejection
+returns the work to the same coder; an exhausted retry budget is `unresolved`, never acceptance.
+
+Implemented:
+
+- `packages/runtime/src/final-audit.ts` — the ten audit questions, strict submission parsing, evidence
+  reference validation, uncertainty detection, secret scanning and the deterministic fail-closed rules.
+  A model `APPROVE` cannot override a failing check, absent test evidence, a denied policy decision, a
+  secret finding or a malformed reply.
+- `packages/runtime/src/single-agent-audit.ts` — the bounded single-coder loop. Every write and sandbox
+  command is policy-authorised; checks run after the last write; an audit runs when the coder declares
+  `done` **and** whenever checks pass, so every completion path is gated.
+- `benchmark/src/configurations.ts`, `types.ts` — E resolves as one agent, `test-execution`, governance
+  gate on, `finalAudit: true`, no ablations. `stagesFor(E)` is plan/code/test.- `benchmark/src/live-executor.ts` — E uses the guarded gateway, the configured authorizer, the sandbox
+  runner and the run trace; the auditor uses the `REVIEW_MODEL_*` route and `routesPerRun(E)` is 2.
+  Each audit is appended to `audit-history.jsonl`; the record carries a `finalAudit` summary and
+  `audit.eventsRecorded/eventsExpected`.
+- Tests: `packages/runtime/src/final-audit.test.ts` (14), `single-agent-audit.test.ts` (6),
+  `benchmark/src/configurations.test.ts` (18) and the E end-to-end cases in `live-executor.test.ts`.
+- Docs: `docs/CONFIG-E-FINAL-AUDIT.md`, indexed from `README.md` and referenced by
+  `docs/EVALUATION-BENCHMARK.md`.
+
+Evidence (run on this branch):
+
+- `pnpm typecheck` — 52 tasks successful, 0 failed.
+- `pnpm build` — 28 tasks successful, 0 failed.
+- `pnpm lint` — clean.
+- `pnpm verify:docs` — OK.
+- `pnpm --filter @buildasaas/runtime test` — 212 passed, 3 Docker-gated skipped.
+- `pnpm --filter @buildasaas/benchmark test` — 372 passed, 8 Docker-gated skipped.
+
+Boundaries kept: **no paid benchmark was run**; configuration C was not re-run, modified or optimised;
+the completed S2 and H evidence was not touched; E was **not** evaluated on H. A future comparison
+needs a separately authored, pre-registered and frozen H2 corpus and equal total budgets for every
+configuration. See `docs/CONFIG-E-FINAL-AUDIT.md`.

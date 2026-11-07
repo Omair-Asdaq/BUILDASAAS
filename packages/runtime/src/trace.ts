@@ -24,6 +24,7 @@ export type TraceEvent =
   | 'accepted'
   | 'exhausted'
   | 'stopped'
+  | 'audit'
   | 'artifact-not-recorded';
 
 /** One step of a run, as the path records it. Append-only; never a source of control decisions. */

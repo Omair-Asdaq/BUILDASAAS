@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { OpenAiAdapter, routeKey } from '@buildasaas/model-gateway';
-import { AGENT_PATH_PROMPT_VERSIONS, ROUTER_V1 } from '@buildasaas/runtime';
+import { AGENT_PATH_PROMPT_VERSIONS, AUDIT_QUESTION_IDS, ROUTER_V1 } from '@buildasaas/runtime';
 import type { HttpResponse, Transport } from '@buildasaas/model-gateway';
 import type { SandboxRunRequest, SandboxRunResult, SandboxRunner } from '@buildasaas/sandbox';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -14,6 +14,7 @@ import { resolveConfiguration } from './configurations.js';
 import { CONFIGURATION_C, writeTaskFixture } from './fixtures.js';
 import {
   ACCEPTANCE_IMAGE,
+  AUDIT_HISTORY_FILE,
   LIVE_EXECUTOR,
   NoAcceptance,
   TRANSCRIPT_FILE,
@@ -155,6 +156,34 @@ function fakeResponse(content: string, status = 200, finishReason?: string): Htt
   };
 }
 
+const AUDIT_REFS: Readonly<Record<string, string>> = {
+  'acceptance-criteria': 'spec',
+  'changed-files-and-scope': 'file:src/a.ts',
+  'test-evidence': 'check:build',
+  'behavior-and-edge-cases': 'check:build',
+  'compile-lint-regression': 'check:build',
+  'final-state': 'final-state',
+  'failure-and-security': 'policy',
+  'backward-compatibility': 'diff',
+  'privacy-and-secrets': 'secrets',
+  'incomplete-work-and-risks': 'final-state',
+};
+
+/** A well-formed audit reply, citing only references the runtime supplies for the E fixture. */
+function auditReply(verdict: 'APPROVE' | 'REJECT'): string {
+  return JSON.stringify({
+    verdict,
+    answers: AUDIT_QUESTION_IDS.map((id) => ({
+      question: id,
+      answer: 'the criterion is met by the cited evidence',
+      evidence: [AUDIT_REFS[id] ?? 'spec'],
+      applicable: true,
+      reason: null,
+    })),
+    feedback: verdict === 'REJECT' ? ['the change still fails the build check'] : [],
+  });
+}
+
 class FakeRunner implements SandboxRunner {
   readonly requests: SandboxRunRequest[] = [];
   constructor(
@@ -222,7 +251,7 @@ function options(overrides: Partial<LiveExecutorOptions> = {}): LiveExecutorOpti
 }
 
 function configuration(
-  id: 'A' | 'B' | 'C' | 'D',
+  id: 'A' | 'B' | 'C' | 'D' | 'E',
   ablations: readonly string[] = [],
 ): ResolvedConfiguration {
   return resolveConfiguration({
@@ -1849,5 +1878,76 @@ describe('router files', () => {
     expect(
       loadRouter({ LIVE_ROUTER_RULES: join(routers, 'router-0-dev.json') }).router?.version,
     ).toBe('router@0-dev');
+  });
+});
+
+describe('configuration E', () => {
+  it('completes a single coding agent only after the mandatory final audit approves', async () => {
+    const { task } = corpus();
+    const seen: Seen[] = [];
+    const transport: Transport = (url, init) => {
+      const body = init.body ?? '';
+      seen.push({ url, body });
+      const content = body.includes('You are the final auditor')
+        ? auditReply('APPROVE')
+        : body.includes('You are the implementation agent')
+          ? JSON.stringify({
+              summary: 'done',
+              files: [{ path: 'src/a.ts', content: 'export const a = 1;\n' }],
+              done: true,
+            })
+          : '1. implement it';
+      return Promise.resolve(fakeResponse(content));
+    };
+    const settings = options({ transport });
+    const record = await run(settings, task, configuration('E'));
+
+    expect(record.outcome).toBe('succeeded');
+    expect(record.finalAudit).toMatchObject({
+      status: 'succeeded',
+      audits: 1,
+      finalVerdict: 'APPROVE',
+      checks: 1,
+      policyDenied: 0,
+    });
+    expect(seen.filter((request) => request.body.includes('You are the final auditor'))).toHaveLength(1);
+    // One coding agent: no reviewer prompt is ever sent.
+    expect(seen.some((request) => request.body.includes('You are the reviewer'))).toBe(false);    const historyPath = join(
+      workspaceFor(settings.root, task.manifest.id, 'E', 0),
+      '..',
+      AUDIT_HISTORY_FILE,
+    );
+    const entries = readFileSync(historyPath, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { verdict: string });
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.verdict).toBe('APPROVE');
+  });
+
+  it('never accepts an exhausted budget: a rejected audit ends unresolved', async () => {
+    const { task } = corpus();
+    const transport: Transport = (_url, init) => {
+      const body = init.body ?? '';
+      const content = body.includes('You are the final auditor')
+        ? auditReply('REJECT')
+        : body.includes('You are the implementation agent')
+          ? JSON.stringify({
+              summary: 'still wrong',
+              files: [{ path: 'src/a.ts', content: 'export const a = 2;\n' }],
+              done: true,
+            })
+          : '1. implement it';
+      return Promise.resolve(fakeResponse(content));
+    };
+    const record = await run(options({ transport }), task, configuration('E'));
+
+    expect(record.outcome).toBe('unresolved');
+    expect(record.finalAudit).toMatchObject({
+      status: 'unresolved',
+      audits: 2,
+      finalVerdict: 'REJECT',
+    });
+    expect(record.nullReason).toContain('exhausted');
   });
 });

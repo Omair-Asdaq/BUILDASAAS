@@ -83,6 +83,21 @@ const BASELINES: Readonly<Record<ConfigurationId, Omit<ResolvedConfiguration, 'a
     escalation: true,
     router: 'rules',
   },
+  // E: one coding agent that iterates and runs its own checks, with a mandatory final audit on every
+  // completion path. It is not C's mesh: the auditor verifies, it never writes code.
+  E: {
+    id: 'E',
+    label: 'E - single agent with mandatory final audit',
+    agents: 'single',
+    verification: 'test-execution',
+    memory: false,
+    lessons: false,
+    independentReviewer: false,
+    governanceGate: true,
+    qa: false,
+    ...FIXED_PATH,
+    finalAudit: true,
+  },
 };
 
 export interface ResolveRequest {
@@ -99,7 +114,7 @@ function describe(config: Omit<ResolvedConfiguration, 'ablations' | 'log'>): str
   return (
     `configuration ${config.id}: ${config.agents} agents, verification ${config.verification}, ` +
     `memory ${config.memory ? 'on' : 'off'}, independent reviewer ${config.independentReviewer ? 'on' : 'off'}, ` +
-    `governance gate ${config.governanceGate ? 'on' : 'off'}, QA ${config.qa ? 'on' : 'off'}` +
+    `governance gate ${config.governanceGate ? 'on' : 'off'}, QA ${config.qa ? 'on' : 'off'}, final audit ${config.finalAudit === true ? 'on' : 'off'}` +
     (fixedPath
       ? ''
       : `, orchestration ${config.orchestration}, context ${config.context}, typed plan ${config.typedPlan ? 'on' : 'off'}, ` +

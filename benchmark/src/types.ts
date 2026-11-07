@@ -128,7 +128,7 @@ export interface FreezeMarker {
   testSplit: string;
 }
 
-export const CONFIGURATION_IDS = ['A', 'B', 'C', 'D'] as const;
+export const CONFIGURATION_IDS = ['A', 'B', 'C', 'D', 'E'] as const;
 export type ConfigurationId = (typeof CONFIGURATION_IDS)[number];
 
 export const ABLATION_IDS = [
@@ -151,6 +151,8 @@ export const ABLATIONS_OF: Readonly<Record<ConfigurationId, readonly AblationId[
   B: [],
   C: ['no-memory', 'no-lessons', 'no-independent-reviewer', 'no-governance-gate', 'no-qa'],
   D: ['always-reviewed', 'fixed-context', 'no-escalation', 'learned-router'],
+  // E is a single agent with a mandatory final audit; its audit is the configuration, not an ablation.
+  E: [],
 };
 
 /** A configuration after its ablations have been resolved, with every switch explicit. */
@@ -180,6 +182,8 @@ export interface ResolvedConfiguration {
   escalation: boolean;
   /** Where an adaptive run's routes come from: the written rules, or a table fitted on dev outcomes. */
   router: 'rules' | 'learned' | null;
+  /** E: every completion path is gated by a mandatory final audit that a separate auditor must approve. */
+  finalAudit?: boolean;
   ablations: readonly AblationId[];
   /** One line per applied ablation, in order; an ablation is never applied silently. */
   log: readonly string[];
@@ -307,6 +311,16 @@ export interface TaskRunRecord {
   malformedOutputs: number;
   /** What the agent path reported (C and D); absent for A and B, which do not run it. */
   path?: PathSummary;
+  /** E's audit result; absent for every other configuration. */
+  finalAudit?: {
+    status: 'succeeded' | 'unresolved' | 'failed';
+    attempts: number;
+    audits: number;
+    finalVerdict: 'APPROVE' | 'REJECT' | null;
+    historyFile: string;
+    checks: number;
+    policyDenied: number;
+  };
   /**
    * The runtime's outcome record for the same run (C and D), the unit `outcomes` analyses and fits a router
    * from. Its `correct` is the hidden suite's verdict, filled in when the run is scored; `null` until then.
