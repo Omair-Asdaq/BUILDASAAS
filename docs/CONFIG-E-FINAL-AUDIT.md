@@ -20,6 +20,7 @@ run `unresolved` — never automatically accepted.
 | `benchmark/src/live-executor.ts` | wires E to the live gateway, the policy authorizer, the sandbox runner, the trace and a durable audit history |
 | `benchmark/src/live-executor.test.ts`, `configurations.test.ts` | non-regression tests for the gate and the configuration |
 | `packages/runtime/src/final-audit.test.ts`, `single-agent-audit.test.ts` | the fail-closed conformance suite |
+
 ## The ten mandatory questions
 
 Every audit must answer all ten. An answer that is not applicable must say so and give a justified
@@ -54,6 +55,7 @@ The structured reply is strict:
 `REJECT` without actionable feedback is malformed. A malformed reply is a rejection, not an approval.
 `APPROVE` is accepted only when the submission is well formed, every question is answered with the
 required evidence, and **no deterministic failure exists**.
+
 ## Fail-closed rules (runtime, not prompt)
 
 The evaluator computes the deterministic findings **before** it looks at the model's verdict, and a
@@ -73,6 +75,7 @@ model's `APPROVE` cannot override any of them:
 - **Secrets.** A secret-like pattern in a changed file fails the audit. Only the path and the pattern
   name are recorded, never the matched value.
 - **No work.** No changed file, or no acceptance criteria, fails the audit.
+
 ## The loop and the retry budget
 
 1. The coder plans, then returns whole files plus a boolean `done`.
@@ -89,6 +92,7 @@ The auditor is a different declared model family from the coder. It has no write
 the workspace. Verification is therefore independent of the coder without adding a second coding agent.
 The path reuses the existing sandbox runner, policy authorizer, workspace, prompt builders and run
 trace; it adds no parallel infrastructure.
+
 ## Durable evidence and audit history
 
 Each run writes `audit-history.jsonl` beside its `transcript.jsonl`: one JSON object per audit with the
