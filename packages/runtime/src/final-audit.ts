@@ -12,7 +12,7 @@ import { StageOutcome } from './stage-outcome.js';
  * every question and no deterministic failure.
  */
 
-export const FINAL_AUDIT_PROMPT_VERSION = 'agent-path/final-audit@1';
+export const FINAL_AUDIT_PROMPT_VERSION = 'agent-path/final-audit@3';
 
 /** The ten questions the auditor must answer, with the evidence each answer must cite. */
 export const AUDIT_QUESTION_IDS = [
@@ -96,6 +96,22 @@ export const AUDIT_QUESTIONS: readonly AuditQuestion[] = [
 ];
 
 const AUDIT_QUESTION_ID_SET: ReadonlySet<string> = new Set(AUDIT_QUESTION_IDS);
+
+/**
+ * The question field must be the id, but a real model can echo the prompt's own line
+ * (`"test-evidence: What real commands ran?"`). Map **only** an exact known id followed by a
+ * separator to that id; anything else is returned unchanged and therefore still fails as unknown.
+ * This is format tolerance, not a semantic relaxation: the answer still has to cite the question's
+ * required evidence, and a duplicate after normalisation is still a duplicate.
+ */
+function normaliseQuestionId(value: string): string {
+  const trimmed = value.trim();
+  if (AUDIT_QUESTION_ID_SET.has(trimmed)) {
+    return trimmed;
+  }
+  const match = /^([a-z0-9-]+)\s*(?::|\s-\s|\s—\s)\s*\S/i.exec(trimmed);
+  return match?.[1] !== undefined && AUDIT_QUESTION_ID_SET.has(match[1]) ? match[1] : trimmed;
+}
 /** One check as the auditor sees it: the command, its exit status and its bounded output. */
 export interface AuditCheckEvidence {
   name: string;
@@ -170,9 +186,18 @@ export interface AuditDecision {
   submission: AuditSubmission | null;
 }
 
-/** Phrases that make an answer uncertain. Under this gate, uncertainty fails closed. */
+/**
+ * Phrases that make an answer uncertain. Under this gate, uncertainty fails closed.
+ *
+ * The bare word `unknown` is deliberately **not** here. Measured on the first paid G run: an auditor
+ * wrote "invalidate on an unknown tag returns early" and "removeKey is a no-op for unknown keys" — a
+ * description of the code's inputs, not a doubt about the result — and the old rule rejected two
+ * otherwise evidence-complete approvals for it. Explicit uncertainty still fails: "is/remains/still
+ * unknown", "unknown whether/if/result/outcome/status", "cannot verify", "untested", "inconclusive",
+ * "no evidence" and an assumption.
+ */
 const UNCERTAINTY =
-  /\b(not sure|uncertain|uncertainty|cannot verify|can't verify|cannot determine|unverified|untested|not tested|inconclusive|unknown|unclear|no evidence|assume|assumed)\b/i;
+  /\b(not sure|uncertain(?:ty)?|cannot verify|can't verify|cannot determine|unverified|untested|not tested|inconclusive|unclear|no evidence|assum(?:e|ed|ption))\b|(?:is|are|was|were|remains?|still)\s+unknown\b|\bunknown\s+(?:whether|if|result|outcome|status|behavior|behaviour)\b/i;
 
 function parseStringArray(value: unknown, what: string): string[] {
   if (!Array.isArray(value) || !value.every((entry) => typeof entry === 'string')) {
@@ -225,7 +250,8 @@ export function parseAuditSubmission(text: string, finishReason: string | null |
       throw new StageOutcome('failed', `audit answer ${String(index + 1)} is not an object`);
     }
     const answer = entry as Record<string, unknown>;
-    const question = typeof answer.question === 'string' ? answer.question.trim() : '';
+    const question =
+      typeof answer.question === 'string' ? normaliseQuestionId(answer.question) : '';
     if (question === '') {
       throw new StageOutcome('failed', `audit answer ${String(index + 1)} names no question`);
     }
@@ -394,6 +420,129 @@ export function evaluateAudit(
   };
 }
 
+/**
+ * The acceptance criteria the task states, as the auditor maps its answers to the actual brief. Bounded
+ * per line and in total, so a hostile or enormous brief cannot spend the auditor's whole payload.
+ */
+export function criteriaFrom(spec: string): string[] {
+  return spec
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '')
+    .slice(0, 40)
+    .map((line) => (line.length > 300 ? `${line.slice(0, 300)}...` : line));
+}
+
+/** Secret-like patterns the audit scans for. Only a path and a pattern name ever leave this module. */
+export const SECRET_PATTERNS: readonly { name: string; pattern: RegExp }[] = [
+  { name: 'api-key-assignment', pattern: /api[_-]?key\s*[:=]\s*['"][^'"]{8,}['"]/i },
+  { name: 'openai-style-key', pattern: /sk-[A-Za-z0-9_-]{16,}/ },
+  { name: 'aws-access-key', pattern: /AKIA[0-9A-Z]{16}/ },
+  { name: 'private-key-block', pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
+];
+
+/** Secret-like patterns in the changed files. A matched value is never recorded or returned. */
+export function scanSecrets(
+  current: ReadonlyMap<string, string>,
+  changed: readonly string[],
+): AuditSecretFinding[] {
+  const findings: AuditSecretFinding[] = [];
+  for (const path of changed) {
+    const content = current.get(path) ?? '';
+    for (const { name, pattern } of SECRET_PATTERNS) {
+      if (pattern.test(content)) {
+        findings.push({ path, pattern: name });
+      }
+    }
+  }
+  return findings;
+}
+
+/**
+ * Replace every secret-like match in evidence text with its pattern's name. The audit has to be able
+ * to say "a key is here" without carrying the key into a durable history, a run record or a model
+ * prompt — a finding that quotes the value is the leak the finding is supposed to prevent.
+ */
+export function redactSecrets(text: string): string {
+  let redacted = text;
+  for (const { name, pattern } of SECRET_PATTERNS) {
+    const global = new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`);
+    redacted = redacted.replace(global, `[redacted:${name}]`);
+  }
+  return redacted;
+}
+
+/** Added and removed line counts, with the common prefix and suffix trimmed. */
+export function lineDelta(before: string, after: string): { added: number; removed: number } {
+  const a = before.split('\n');
+  const b = after.split('\n');
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) {
+    start += 1;
+  }
+  let endA = a.length;
+  let endB = b.length;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+    endA -= 1;
+    endB -= 1;
+  }
+  return { added: endB - start, removed: endA - start };
+}
+
+/** Every path whose content differs between two workspace snapshots, with its line delta. */
+export function changedFilesBetween(
+  baseline: ReadonlyMap<string, string>,
+  current: ReadonlyMap<string, string>,
+): AuditChangedFile[] {
+  const changed: AuditChangedFile[] = [];
+  for (const path of [...new Set([...baseline.keys(), ...current.keys()])].sort()) {
+    const before = baseline.get(path);
+    const after = current.get(path);
+    if (before === after) {
+      continue;
+    }
+    const delta = lineDelta(before ?? '', after ?? '');
+    changed.push({ path, added: delta.added, removed: delta.removed });
+  }
+  return changed;
+}
+
+/**
+ * The deterministic evidence an audit judges, from what the runtime actually observed. Shared by the
+ * single-agent audit (E) and the adaptive-orchestration audit (G) so both gates are judged by one
+ * implementation rather than two that could disagree.
+ */
+export function deterministicAuditEvidence(input: {
+  acceptanceCriteria: readonly string[];
+  baseline: ReadonlyMap<string, string>;
+  current: ReadonlyMap<string, string>;
+  diff: string;
+  checks: readonly AuditCheckEvidence[];
+  checksRanAfterLastWrite: boolean;
+  policy: AuditPolicyEvidence;
+}): DeterministicAuditEvidence {
+  const changedFiles = changedFilesBetween(input.baseline, input.current);
+  const secretFindings = scanSecrets(input.current, changedFiles.map((file) => file.path));
+  // A finding names the path and the pattern; it never carries the matched value. Sanitise everything
+  // the auditor sees and everything the durable history keeps.
+  const safe = secretFindings.length === 0 ? (text: string): string => text : redactSecrets;
+  const baseEvidence: Omit<DeterministicAuditEvidence, 'evidenceRefs'> = {
+    acceptanceCriteria: input.acceptanceCriteria.map(safe),
+    changedFiles,
+    diff: safe(input.diff),
+    checks: input.checks.map((check) => ({
+      ...check,
+      command: safe(check.command),
+      stdout: safe(check.stdout),
+      stderr: safe(check.stderr),
+    })),
+    checksRanAfterLastWrite: input.checksRanAfterLastWrite,
+    policy: input.policy,
+    secretFindings,
+  };
+  return { ...baseEvidence, evidenceRefs: evidenceRefsFor(baseEvidence) };
+}
+
 /** The evidence references the runtime supplies, derived from what actually happened. */
 export function evidenceRefsFor(evidence: Omit<DeterministicAuditEvidence, 'evidenceRefs'>): string[] {
   return [
@@ -421,6 +570,7 @@ function auditInstructions(): string {
     '',
     'Rules:',
     '- Answer all ten questions. An answer that is not applicable must set "applicable": false and give a justified "reason".',
+    '- Set "question" to the question id ALONE (for example "test-evidence"), never the question text.',
     '- Cite at least the evidence references named for each question. Only the listed references are valid; do not invent one.',
     '- APPROVE only when every applicable criterion is met and the evidence proves it.',
     '- REJECT when a criterion is unmet, a check did not pass, evidence is missing, or you are uncertain.',

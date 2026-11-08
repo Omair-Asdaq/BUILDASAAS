@@ -10,6 +10,19 @@ only a well-formed `APPROVE` with evidence for all ten questions can turn that d
 completion. A rejection returns the work to the same coding agent. An exhausted retry budget ends the
 run `unresolved` — never automatically accepted.
 
+## Standalone baseline F
+
+Configuration F runs the same planner, coding and sandbox-check loop with the same policy gate and
+revision bound, but has no independent auditor. The coder's declaration of completion, or passing
+checks, ends its loop; a declaration can therefore end the loop even if checks failed. The separate
+hidden acceptance scorer still measures the resulting workspace. E and F share the same per-run total
+token budget; E's audit consumes that budget. The existing USD limit is per route, so a two-route E
+run has a larger worst-case dollar allowance than F even when the route caps are equal. Equal dollar
+budgets require a shared per-run dollar cap, which the current harness does not provide.
+
+The same audit contract is reused by configuration G, which gates configuration D's completed adaptive
+path rather than a single coder: see [CONFIG-G-ADAPTIVE-FINAL-AUDIT.md](./CONFIG-G-ADAPTIVE-FINAL-AUDIT.md).
+
 ## Where it lives
 
 | Path | What it is |
@@ -63,13 +76,18 @@ model's `APPROVE` cannot override any of them:
 
 - **Malformed output.** Truncated, empty, unparseable JSON, a missing `APPROVE`/`REJECT`, a duplicate
   question, an empty answer, an inapplicable answer with no reason, or a rejection with no feedback is a
-  `REJECT`. The malformed reply is recorded as such.
+  `REJECT`. The malformed reply is recorded as such. A `question` field that echoes the prompt's line but
+  begins with exactly a known id followed by a separator is normalised to that id (an unknown id still
+  rejects); this was added after the first paid G run returned a substantively approving submission that
+  named each question as `<id>: <text>`.
 - **Absent test evidence.** No check ran, or a check did not pass. A skip is not a pass.
 - **Mandatory checks not run.** The checks must have run after the last edit of the final attempt.
 - **Unsupported claims.** An evidence reference the runtime did not supply, or a question citing none
   of its required references, is a rejection.
-- **Uncertainty.** An answer that says it cannot verify, is unsure, untested, inconclusive or unknown
-  fails closed.
+- **Uncertainty.** An answer that says it cannot verify, is unsure, untested, inconclusive, has no
+  evidence, assumes a result, or states an outcome as unknown fails closed. A description of an unknown
+  **input** (an unknown tag, unknown keys) is not a doubt about the result and no longer rejects; the
+  first paid G run exposed that false positive.
 - **Access policy.** Any denied policy decision fails the audit. A model cannot approve around the
   authorizer.
 - **Secrets.** A secret-like pattern in a changed file fails the audit. Only the path and the pattern
@@ -129,7 +147,7 @@ through the guarded transport.
   no reviewer prompt, and ends `unresolved` when the audit keeps rejecting.
 ## Evidence boundary
 
-This change adds the capability and its non-regression tests. **It does not run a paid benchmark.**
+The earlier E implementation added the capability and its non-regression tests without a paid benchmark.
 It does not re-run, modify or optimise configuration C, and it does not touch the completed S2 or H
 evidence. Configuration E has **no score on the existing held-out set H** and must not be evaluated on
 it: H was consumed for D, and any E number on it would be a seen-set result.
@@ -154,5 +172,4 @@ H2**, created after this change:
   sign test, under the pre-registered criterion. A run that stops short is `unresolved`, and an
   unresolved run is not counted as a pass.
 
-Until H2 exists, is frozen and a separately authorised pass is run, E has no held-out result. No paid
-run is part of this change.
+Until H2 exists, is frozen and a separately authorised pass is run, E has no held-out result. Development runs do not establish a held-out comparison.

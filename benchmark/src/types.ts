@@ -128,7 +128,7 @@ export interface FreezeMarker {
   testSplit: string;
 }
 
-export const CONFIGURATION_IDS = ['A', 'B', 'C', 'D', 'E'] as const;
+export const CONFIGURATION_IDS = ['A', 'B', 'C', 'D', 'E', 'F', 'G'] as const;
 export type ConfigurationId = (typeof CONFIGURATION_IDS)[number];
 
 export const ABLATION_IDS = [
@@ -153,6 +153,10 @@ export const ABLATIONS_OF: Readonly<Record<ConfigurationId, readonly AblationId[
   D: ['always-reviewed', 'fixed-context', 'no-escalation', 'learned-router'],
   // E is a single agent with a mandatory final audit; its audit is the configuration, not an ablation.
   E: [],
+  F: [],
+  // G is D plus the same mandatory audit after the mesh's review; the seal is the configuration, not an
+  // ablation, and removing it is what D already measures.
+  G: [],
 };
 
 /** A configuration after its ablations have been resolved, with every switch explicit. */
@@ -182,7 +186,10 @@ export interface ResolvedConfiguration {
   escalation: boolean;
   /** Where an adaptive run's routes come from: the written rules, or a table fitted on dev outcomes. */
   router: 'rules' | 'learned' | null;
-  /** E: every completion path is gated by a mandatory final audit that a separate auditor must approve. */
+  /**
+   * E and G: every completion path is gated by a mandatory final audit that a separate auditor must
+   * approve. E audits a single coder; G audits the completed D mesh path.
+   */
   finalAudit?: boolean;
   ablations: readonly AblationId[];
   /** One line per applied ablation, in order; an ablation is never applied silently. */
@@ -311,7 +318,7 @@ export interface TaskRunRecord {
   malformedOutputs: number;
   /** What the agent path reported (C and D); absent for A and B, which do not run it. */
   path?: PathSummary;
-  /** E's audit result; absent for every other configuration. */
+  /** E's or G's audit result; absent for every other configuration. */
   finalAudit?: {
     status: 'succeeded' | 'unresolved' | 'failed';
     attempts: number;

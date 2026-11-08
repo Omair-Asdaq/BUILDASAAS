@@ -6,11 +6,156 @@ record is `docs/`.
 
 | | |
 |---|---|
-| Last updated | 2026-11-07 |
-| Branch | `feat/config-e-final-audit` |
-| Commit | this pass is committed locally on `feat/config-e-final-audit` (parent `359e585`) |
-| Working tree | clean after this pass's local commit; nothing pushed |
+| Last updated | 2026-11-08 |
+| Branch | `feat/config-g-independent-final-audit` |
+| Commit | this pass is committed locally on `feat/config-g-independent-final-audit` (parent `0e58ac6`) |
+| Working tree | clean after this pass's local commit; pushed to `origin/feat/config-g-independent-final-audit` |
 | Toolchain | Node 24.15, pnpm 12.6.0, Turbo 2.11.4 |
+
+## Configuration G: adaptive orchestration with a mandatory final audit (2026-11-08)
+
+Scope: add **G** as a separate configuration — configuration D exactly, plus a mandatory independent,
+fail-closed final audit after every completed D path — and close the production-wiring, evidence,
+retry, negative-test and regression work around it. All prior in-flight E/F work on this branch was
+preserved and committed with this pass; D, C, E and F are unchanged.
+
+Implemented:
+
+- **Runtime gate.** `packages/runtime/src/mesh-audit.ts` (`runAdaptiveWithFinalAudit`) runs D's
+  `plan/code/test/review` through `buildAgentPath`, records the real diff, every sandbox command and
+  exit code, every policy decision and a secret scan, and gates every completed path on the audit.
+  A D path that throws is never audited into a success; the audit call itself is authorised as
+  `read model:final-auditor`; a denied policy, failed check, absent test evidence, unsupported citation,
+  secret or explicit uncertainty rejects even beside `APPROVE`; a rejected audit restores the workspace
+  and reruns the bounded D path with the auditor's feedback; exhaustion is `unresolved`.
+- **Shared audit contract.** `packages/runtime/src/final-audit.ts` now owns `criteriaFrom`,
+  `scanSecrets`, `changedFilesBetween`, `deterministicAuditEvidence` and `redactSecrets`, used by both
+  E and G. A secret finding names the path and pattern; the matched value is redacted from the diff,
+  commands, outputs, criteria, run reason and trace before the auditor or the durable history sees it.
+  `agent-path.ts` gained `auditFeedback`, carried into the first code prompt of a retried G attempt.
+- **Benchmark wiring.** `benchmark/src/configurations.ts` resolves G as D's switches with
+  `finalAudit: true`; `benchmark/src/live-executor.ts` dispatches E/F as the single-agent loop and
+  C/D/G through the mesh path, with G wrapped by the audit. `LIVE_FINAL_AUDIT_ATTEMPTS` bounds the
+  complete D-plus-audit attempts (default 2). G uses the same two capped routes as D, so its worst-case
+  budget is identical and the audit spend comes out of G's own budget.
+- **Prompt/contract hardening found by the real runs.** `FINAL_AUDIT_PROMPT_VERSION` is `@3`.
+  (a) A `question` that echoes the prompt line but begins with exactly a known id and a separator is
+  normalised to that id; an unknown id still rejects and a duplicate after normalisation is still a
+  duplicate — the first paid G run's submission was substantively `APPROVE` but named each question
+  `<id>: <text>`. (b) The uncertainty rule no longer rejects the bare word `unknown`: "an unknown tag
+  returns early" is a description of an input, while "the outcome is still unknown" still rejects.
+- **Tests.** `packages/runtime/src/mesh-audit.test.ts` (14) and `final-audit.test.ts` (20) prove the
+  gate, evidence, redaction, format normalisation, uncertainty both ways and the fail-closed paths;
+  `benchmark/src/configurations.test.ts` (22) proves G is D plus the audit; `live-executor.test.ts`
+  proves an end-to-end G run writes `audit-history.jsonl`, sends the audit after the review, ends
+  `unresolved` when it keeps rejecting, charges the audit to the ledger, and refuses a same-family
+  auditor. The self-test gained a 62nd check: G is D plus the audit on the same two capped routes.
+- **Docs.** `docs/CONFIG-G-ADAPTIVE-FINAL-AUDIT.md`; indexed from `README.md`; G added to
+  `docs/EVALUATION-BENCHMARK.md`; the shared behaviour noted in `docs/CONFIG-E-FINAL-AUDIT.md`.
+
+Verification (run in this checkout on 2026-11-08):
+
+| Command | Result |
+|---|---|
+| `pnpm build` | PASS — 28/28 tasks |
+| `pnpm typecheck` | PASS — 52/52 tasks |
+| `pnpm lint` | PASS — clean |
+| `pnpm --filter @buildasaas/runtime test` | PASS — **235 passed, 3 Docker-gated skipped** (20 final-audit, 14 mesh-audit, 9 single-agent-audit) |
+| `pnpm --filter @buildasaas/benchmark test` | PASS — **381 passed, 8 Docker-gated skipped** (389 total) |
+| `node benchmark/dist/cli.js self-test` / `pnpm verify:benchmark` | PASS — **62 checks**, including the G budget check |
+| `pnpm verify:live` | PASS — 9 checks; fake model only |
+| `pnpm verify:docs` | PASS — every code-owned claim |
+| `pnpm --filter @buildasaas/benchmark acceptance:image` | PASS — `buildasaas-acceptance:2` built |
+| `LIVE_ACCEPTANCE_DOCKER=1 vitest src/acceptance-image.integration.test.ts` | PASS — **8/8** against the real image and runner |
+| `SANDBOX_DOCKER=1 vitest src/agent-path-sandbox.integration.test.ts` | PASS — **3/3** |
+| `turbo run test --filter=!@buildasaas/benchmark --concurrency=4` with Postgres/Redis up | **49/51 tasks PASS**; one worker mesh integration test was `pending` under parallel load and passed alone (`mesh.integration.test.ts` 2/2); the worker package alone then passed **168 passed, 1 skipped** |
+| `pnpm audit --prod` | PASS — no known vulnerabilities |
+
+Paid development runs (real models, real Docker sandbox, real hidden acceptance):
+
+- **Setup:** `--split dev --config {D,G} --sets injected-fault --executor live --confirm-live
+  --repeats 1`; `LIVE_AGENT_MAX_REVISIONS=2`, `LIVE_FINAL_AUDIT_ATTEMPTS=2`,
+  `LIVE_BUDGET_TOKENS=400000`, `LIVE_BUDGET_CAP_USD=0.25` per route, `LIVE_PASS_CAP_USD=5.00`,
+  `LIVE_AGENT_IMAGE`/`LIVE_ACCEPTANCE_IMAGE=buildasaas-acceptance:2`,
+  `LIVE_AGENT_CHECKS=[["node","/opt/acceptance/check.mjs"],["node","/opt/acceptance/suite.mjs"]]`,
+  `LIVE_ROUTER_RULES=benchmark/routers/router-1.json`, `LIVE_LESSONS=benchmark/lessons/lessons.json`.
+  Producer family `deepseek` (`deepseek/deepseek-v4.1-flash`), reviewer/auditor family `zhipu-glm`
+  (`z-ai/glm-5.3-flash`).
+- **D:** 2/2 `succeeded`; hidden acceptance 3/3 and 4/4; **$0.021140**, 22,373 tokens;
+  `strategy: direct`, `reviewed: false`; `promptHash b51d084ae7f4b936`, `policyHash 2b733929010e7b4a`.
+- **G:** 2/2 `succeeded`; hidden acceptance 3/3 and 4/4; **$0.019366**, 27,285 tokens;
+  each run `finalAudit {status: succeeded, attempts: 1, audits: 1, finalVerdict: APPROVE, checks: 2,
+  policyDenied: 0}`, `audit.eventsRecorded === eventsExpected === 1`; 10 answers per audit; both real
+  checks exit 0; `final-state` true; no secret finding. `promptHash 15e726bd7f18ef82`,
+  `policyHash 2b733929010e7b4a` (the same gate and router as D).
+- **Audit spend:** 2 audit calls, 1,576+2,504 input and 2,504+2,304 output tokens (8,922 total),
+  **$0.003042**, **15.7% of G's total**; the audit is inside G's ledger, not extra headroom.
+- **Ledger:** `benchmark/.out/live-pass.json` reads **$0.321383 over 36 runs** of the $5.00 pass cap;
+  this session spent $0.081156. The stale-credential attempt spent **$0**.
+- **Credential scan:** both the stale `.env` key and the current key were scanned against 6,610 run
+  artifacts (transcripts, audit histories, results) — **0 occurrences**.
+
+Real findings and their fixes:
+
+1. **The `.env` provider key is stale.** The first paid attempt was refused by the provider with HTTP
+   401 `Invalid 'Authorization' header or token` on every chat route; the models route is public, so it
+   proved nothing. The current CLI credential in `~/.commandcode/auth.json` authenticates. Live runs now
+   inject it into the **process environment only**; `.env` was not modified and no key is written to a
+   tracked file. This is a credential/environment defect, not a code defect.
+2. **The auditor echoed the question text.** The model returned `"question": "acceptance-criteria: …"`
+   and the strict parser, correctly, rejected it twice; the archived submission was otherwise
+   `APPROVE` with all required evidence. Exact known-id prefixes are now normalised (unknown ids still
+   reject) and the prompt says the id alone. Proven by the paid rerun: both tasks approved on attempt 1.
+3. **The uncertainty rule false-positived on "unknown tag".** Two substantively complete approvals were
+   rejected for a technical description of an input. The rule now targets explicit uncertainty; tests
+   cover both directions.
+4. **D can complete without an independent review, and G's audit covers that case.** On this sample D
+   chose `direct`, `reviewed: false`; the audit supplied the independent verification that D's route
+   skipped. This is the concrete value of the gate on a real task.
+
+Residual blockers / boundaries:
+
+- **No held-out result for G.** G was not evaluated on H; H was consumed for D. A comparison needs a
+  separately authored, pre-registered and frozen corpus (H2) and equal total budgets for every arm.
+  The paid dev sample is 2 tasks × 1 repeat and is **not** a benchmark comparison.
+- **Audit independence is from the producer, not from the reviewer.** G reuses `REVIEW_MODEL_*` as the
+  auditor route, so the audit is a declared family distinct from the coder but shares the reviewer's
+  family. This is stated in the record/docs; a deployment requiring audit-vs-review independence needs
+  a third family/route, which would also change the pass's worst-case budget.
+- **Host limits.** A 2-task G pass exceeds the 10-minute foreground cap; it was run with
+  `run_in_background`. The background runner still exits `3221226505` with an empty log, so long passes
+  must be launched that way and collected as tracked tasks. One tier-3 worker mesh test is
+  load-sensitive under `--concurrency=4` and passed alone.
+- **Unchanged residuals from earlier sessions:** installer signing, provider-hosted embeddings, the
+  desktop screen-reader pass, the unsigned package, and the S2 hard-superiority claim (NOT MET).
+
+### Readiness verdict (2026-11-08)
+
+**Production wiring for G is verified, and the paid dev gate ran end to end. A full production-launch
+claim is not made.** Verified: build/typecheck/lint; runtime 235; benchmark 381 + 8 Docker-gated;
+self-test 62; docs/benchmark/live gates; Docker acceptance 8/8; sandbox 3/3; tier-3 Postgres/Redis
+suites (worker mesh flake explained and passed alone); `pnpm audit --prod` clean; real D and G runs on
+two dev tasks with verified transcripts, audit trails, costs and outcomes; zero credential occurrences
+in the artifacts. Not claimed: a held-out G comparison, audit independence from the reviewer, a larger
+paid sample, a signed installer, or provider-hosted embeddings.
+
+## Standalone baseline and E follow-up (2026-11-08)
+
+Added F as a standalone baseline using E's bounded coding/check loop and policy gate, without an
+auditor. E still requires an independent final auditor; the runtime entry point now rejects a
+same-family auditor. Both arms share a total token budget per run, but the existing dollar caps are
+per route, so equal route caps do not enforce equal total dollar budgets. The baseline may report
+completion on a coder declaration even when checks failed; the hidden scorer is separate.
+
+Paid development runs were not performed: this sandbox is denied access to the Docker daemon needed
+for the isolated workspace and acceptance scorer. No held-out or test-split runs were performed.
+Verification: direct TypeScript builds/typechecks for runtime and benchmark passed; the focused
+benchmark configuration/live-executor tests passed (110), the runtime suite passed (215; 3 Docker
+integration tests skipped), targeted ESLint passed, and the docs gate passed. A full benchmark run
+was interrupted after an initial now-fixed configuration test failure; the full repo ESLint run was
+also interrupted, so neither is claimed as passed. Corepack cannot access its installed pnpm cache,
+and Turbo cannot locate a package-manager binary; repository-wide build and typecheck were blocked.
+The sandbox denies writes to .git: git add failed on index.lock, so no commit or push was made.
 
 ## Production-readiness pass (2026-11-07)
 

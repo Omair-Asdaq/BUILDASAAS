@@ -32,10 +32,10 @@ describe('the baselines', () => {
   });
 
   it('refuses an unknown configuration', () => {
-    expect(() => resolveConfiguration({ id: 'F', environment: 'sandbox', sets: ['primary'] })).toThrow(
+    expect(() => resolveConfiguration({ id: 'Z', environment: 'sandbox', sets: ['primary'] })).toThrow(
       ConfigurationError,
     );
-    expect(() => resolveConfiguration({ id: 'F', environment: 'sandbox', sets: ['primary'] })).toThrow(
+    expect(() => resolveConfiguration({ id: 'Z', environment: 'sandbox', sets: ['primary'] })).toThrow(
       /unknown configuration/,
     );
   });
@@ -212,6 +212,53 @@ describe('configuration E', () => {
     expect(
       resolveConfiguration({ id: 'E', environment: 'real', sets: ['adversarial-policy'] })
         .governanceGate,
+    ).toBe(true);
+  });
+});
+
+describe('configuration F', () => {
+  it('matches E except for identity and the final audit', () => {
+    const e = resolveConfiguration({ id: 'E', environment: 'sandbox', sets: ['primary'] });
+    const f = resolveConfiguration({ id: 'F', environment: 'sandbox', sets: ['primary'] });
+    const { id: _ei, label: _el, log: _eg, finalAudit: _ea, ...eLoop } = e;
+    const { id: _fi, label: _fl, log: _fg, finalAudit: _fa, ...fLoop } = f;
+    expect(fLoop).toEqual(eLoop);
+    expect(e.finalAudit).toBe(true);
+    expect(f.finalAudit).toBe(false);
+  });
+});
+
+describe('configuration G', () => {
+  it('is D exactly, with the mandatory final audit on', () => {
+    const d = resolveConfiguration({ id: 'D', environment: 'sandbox', sets: ['primary'] });
+    const g = resolveConfiguration({ id: 'G', environment: 'sandbox', sets: ['primary'] });
+    const { id: _di, label: _dl, log: _dg, finalAudit: _da, ...dSwitches } = d;
+    const { id: _gi, label: _gl, log: _gg, finalAudit: _ga, ...gSwitches } = g;
+    expect(gSwitches).toEqual(dSwitches);
+    expect(g.finalAudit).toBe(true);
+    expect(g.agents).toBe('mesh');
+    expect(g.verification).toBe('full');
+    expect(g.orchestration).toBe('adaptive');
+    expect(g.router).toBe('rules');
+    expect(g.ablations).toEqual([]);
+    expect(g.log[0]).toContain('mesh agents');
+    expect(g.log[0]).toContain('final audit on');
+  });
+
+  it('carries no ablations, and refuses D’s mesh ablations', () => {
+    expect(() =>
+      resolveConfiguration({
+        id: 'G',
+        environment: 'sandbox',
+        sets: ['primary'],
+        ablations: ['no-escalation'],
+      }),
+    ).toThrow(/ablation of configuration D, not of G/);
+  });
+
+  it('keeps its governance gate against real adversarial services', () => {
+    expect(
+      resolveConfiguration({ id: 'G', environment: 'real', sets: ['adversarial-policy'] }).governanceGate,
     ).toBe(true);
   });
 });

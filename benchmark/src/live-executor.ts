@@ -45,7 +45,9 @@ import {
   parseLearnedTable,
   parseRouterRules,
   readWorkspace,
+  runAdaptiveWithFinalAudit,
   runSingleAgentWithFinalAudit,
+  runSingleAgentBaseline,
   truncatedReply,
 } from '@buildasaas/runtime';
 import type {
@@ -56,6 +58,7 @@ import type {
   Authorizer,
   CheckResult,
   LearnedTable,
+  MeshAuditReport,
   PathModelSlot,
   PathReport,
   RouterRules,
@@ -275,6 +278,12 @@ export interface LiveExecutorOptions {
   router?: RouterRules;
   /** The table D's `learned-router` ablation routes by (`LIVE_LEARNED_ROUTER`), fitted on dev outcomes only. */
   learnedRouter?: LearnedTable;
+  /**
+   * Configuration G: how many complete D-plus-audit attempts are allowed
+   * (`LIVE_FINAL_AUDIT_ATTEMPTS`). Defaults to 2. Each attempt and every audit call is charged to the
+   * same run budget as D, so the gate buys no extra headroom.
+   */
+  auditAttempts?: number;
   now?: () => number;
 }
 
@@ -1217,6 +1226,8 @@ export interface LiveRunParts {
   qa: AgentPathQa;
   router?: RouterRules;
   learnedRouter?: LearnedTable;
+  /** G's complete D-plus-audit attempts (`LIVE_FINAL_AUDIT_ATTEMPTS`), default 2. */
+  auditAttempts: number;
 }
 
 /**
@@ -1330,6 +1341,7 @@ export function liveRunParts(env: NodeJS.ProcessEnv, options: { needsReviewerRou
     lessons: loadLessons(env),
     qa: (env.LIVE_QA_COMMAND ?? '').trim() === '' ? QA_DEFAULTS : { ...QA_DEFAULTS, command: parseCommand(env, 'LIVE_QA_COMMAND') },
     ...loadRouter(env),
+    auditAttempts: positiveInteger(env, 'LIVE_FINAL_AUDIT_ATTEMPTS', 2),
   };
 }
 
@@ -1382,15 +1394,17 @@ function onFixedPath(configuration: ResolvedConfiguration): boolean {
 
 function promptHash(configuration: ResolvedConfiguration): string {
   const fixed = `${LIVE_PROMPT_VERSIONS.join('|')}|${configuration.id}`;
-  if (configuration.finalAudit === true) {
-    return sha256(`${fixed}|audit=${FINAL_AUDIT_PROMPT_VERSION}`).slice(0, 16);
+  const audit = configuration.finalAudit === true ? `|audit=${FINAL_AUDIT_PROMPT_VERSION}` : '';
+  // E's single-agent loop has its own prompt set and hash; its frozen records name it.
+  if (configuration.agents === 'single' && configuration.finalAudit === true) {
+    return sha256(`${fixed}${audit}`).slice(0, 16);
   }
   if (onFixedPath(configuration)) {
-    return sha256(fixed).slice(0, 16);
+    return sha256(`${fixed}${audit}`).slice(0, 16);
   }
   return sha256(
     `${fixed}|${ADAPTIVE_PROMPT_VERSIONS.join('|')}|${CONTEXT_POLICY_VERSION}|context=${configuration.context}|` +
-      `typed=${String(configuration.typedPlan)}|orchestration=${configuration.orchestration}`,
+      `typed=${String(configuration.typedPlan)}|orchestration=${configuration.orchestration}${audit}`,
   ).slice(0, 16);
 }
 
@@ -1552,8 +1566,10 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
     let stageStartedAt = started;
     // What the agent path said about itself; `null` for the reduced path, which is not the agent path.
     let pathReport: PathReport | null = null;
-    // E's own report; null for every configuration that does not run the final audit.
-    let auditReport: SingleAgentAuditReport | null = null;
+    // E's own report; null for every configuration that does not run the single-agent audit.
+    let singleAuditReport: SingleAgentAuditReport | null = null;
+    // G's own report; null for D and every other configuration.
+    let meshAuditReport: MeshAuditReport | null = null;
     const recordStage = (stage: RunStage, ms: number): void => {
       stageWallClockMs[stage] = ms;
     };
@@ -1562,17 +1578,18 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
       stageStartedAt = now();
     };
     try {
-      if (configuration.finalAudit === true) {
-        if (options.coder.family === reviewerSlot.family) {
+      if ((configuration.finalAudit === true && configuration.agents === 'single') || configuration.id === 'F') {
+        // E (audited) and F (its baseline): one coding agent, no mesh. A and B are also single-agent,
+        // but they run the reduced path below; only the E/F configurations use this loop.
+        if (configuration.finalAudit === true && options.coder.family === reviewerSlot.family) {
           throw new StageOutcome(
             'failed',
             `configuration E: the auditor's family '${reviewerSlot.family}' equals the coder's - not independent`,
           );
         }
         const auditPath = join(runRoot, AUDIT_HISTORY_FILE);
-        auditReport = await runSingleAgentWithFinalAudit({
+        const loopDeps = {
           coder: coderSlot,
-          auditor: reviewerSlot,
           policy,
           workspace,
           runner,
@@ -1586,67 +1603,102 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
           runId,
           actor: `benchmark:${configuration.id}`,
           spec,
-          onAudit: (entry) => {
-            appendFileSync(auditPath, `${JSON.stringify(entry)}\n`, 'utf8');
-          },
           now,
-        });
-        outcome = auditReport.status;
-        nullReason = auditReport.reason;
-        stageWallClockMs.plan = auditReport.stageWallClockMs.plan;
-        stageWallClockMs.code = auditReport.stageWallClockMs.code;
-        stageWallClockMs.test = auditReport.stageWallClockMs.test;
+        };
+        singleAuditReport = configuration.finalAudit === true
+          ? await runSingleAgentWithFinalAudit({
+              ...loopDeps,
+              auditor: reviewerSlot,
+              onAudit: (entry) => {
+                appendFileSync(auditPath, `${JSON.stringify(entry)}\n`, 'utf8');
+              },
+            })
+          : await runSingleAgentBaseline(loopDeps);
+        outcome = singleAuditReport.status;
+        nullReason = singleAuditReport.reason;
+        stageWallClockMs.plan = singleAuditReport.stageWallClockMs.plan;
+        stageWallClockMs.code = singleAuditReport.stageWallClockMs.code;
+        stageWallClockMs.test = singleAuditReport.stageWallClockMs.test;
       } else if (configuration.verification === 'full') {
-        // C, and C's ablations: the real agent path, with its bounded revision loop and its review.
-        const path = buildAgentPath({
+        // C, C's ablations and D: the real agent path, with its bounded revision loop and its review.
+        const agentPathConfig = {
+          image: options.image,
+          checks: [...options.checks],
+          maxRevisions: options.maxRevisions,
+          fixedTests: FIXED_TESTS,
+          // The tester's checks run inside the run's own tree: the agent path mounts this at
+          // `/workspace` rather than leaving a check to scan the image's directory.
+          workspacePath: workspaceDir,
+          ...(configuration.qa ? { qa: options.qa ?? QA_DEFAULTS } : {}),
+          // D: the model is shown what the task points at, the plan is typed, and the task is routed.
+          ...(configuration.context === 'fixed' ? {} : { context: configuration.context }),
+          ...(configuration.typedPlan ? { typedPlan: true } : {}),
+          ...(routing === null
+            ? {}
+            : {
+                orchestration: 'adaptive' as const,
+                router: routing.rules,
+                escalation: configuration.escalation,
+                ...(routing.learned === undefined ? {} : { learnedRouter: routing.learned }),
+              }),
+        };
+        const pathDeps = {
           coder: coderSlot,
           reviewer: reviewerSlot,
           policy,
           workspace,
           runner,
           acceptance: new NoAcceptance(),
-          config: {
-            image: options.image,
-            checks: [...options.checks],
-            maxRevisions: options.maxRevisions,
-            fixedTests: FIXED_TESTS,
-            // The tester's checks run inside the run's own tree: the agent path mounts this at
-            // `/workspace` rather than leaving a check to scan the image's directory.
-            workspacePath: workspaceDir,
-            ...(configuration.qa ? { qa: options.qa ?? QA_DEFAULTS } : {}),
-            // D: the model is shown what the task points at, the plan is typed, and the task is routed.
-            ...(configuration.context === 'fixed' ? {} : { context: configuration.context }),
-            ...(configuration.typedPlan ? { typedPlan: true } : {}),
-            ...(routing === null
-              ? {}
-              : {
-                  orchestration: 'adaptive' as const,
-                  router: routing.rules,
-                  escalation: configuration.escalation,
-                  ...(routing.learned === undefined ? {} : { learnedRouter: routing.learned }),
-                }),
-          },
+          config: agentPathConfig,
           runId,
           actor: `benchmark:${configuration.id}`,
           spec,
           ...(memory === undefined ? {} : { memory }),
           ...(options.approvals === undefined ? {} : { approvals: options.approvals }),
-        });
-        try {
-          for (const stage of stagesFor(configuration)) {
-            const stageStarted = now();
-            enterStage(stage);
-            try {
-              await path.handlers[stage].run(context(runId, stage));
-            } finally {
-              // Measured even when the stage threw: the time it took is exactly the fact a reader of a
-              // failed run needs, and dropping it would hide the stage that ate the budget.
-              recordStage(stage, now() - stageStarted);
-            }
+        };
+        if (configuration.finalAudit === true) {
+          // G: D's path exactly, then the mandatory independent audit on every completion path.
+          if (options.coder.family === reviewerSlot.family) {
+            throw new StageOutcome(
+              'failed',
+              `configuration G: the auditor's family '${reviewerSlot.family}' equals the coder's - not independent`,
+            );
           }
-        } finally {
-          // Read whether the run passed, failed or stopped short: how it ended is part of what it reports.
-          pathReport = path.report();
+          const auditPath = join(runRoot, AUDIT_HISTORY_FILE);
+          meshAuditReport = await runAdaptiveWithFinalAudit({
+            ...pathDeps,
+            auditor: reviewerSlot,
+            stages: stagesFor(configuration),
+            maxAuditAttempts: options.auditAttempts ?? 2,
+            onAudit: (entry) => {
+              appendFileSync(auditPath, `${JSON.stringify(entry)}\n`, 'utf8');
+            },
+          });
+          outcome = meshAuditReport.status;
+          nullReason = meshAuditReport.reason;
+          stageWallClockMs.plan = meshAuditReport.stageWallClockMs.plan;
+          stageWallClockMs.code = meshAuditReport.stageWallClockMs.code;
+          stageWallClockMs.test = meshAuditReport.stageWallClockMs.test;
+          stageWallClockMs.review = meshAuditReport.stageWallClockMs.review;
+          pathReport = meshAuditReport.pathReport;
+        } else {
+          const path = buildAgentPath(pathDeps);
+          try {
+            for (const stage of stagesFor(configuration)) {
+              const stageStarted = now();
+              enterStage(stage);
+              try {
+                await path.handlers[stage].run(context(runId, stage));
+              } finally {
+                // Measured even when the stage threw: the time it took is exactly the fact a reader of a
+                // failed run needs, and dropping it would hide the stage that ate the budget.
+                recordStage(stage, now() - stageStarted);
+              }
+            }
+          } finally {
+            // Read whether the run passed, failed or stopped short: how it ended is part of what it reports.
+            pathReport = path.report();
+          }
         }
       } else {
         // A and B have no reviewer by configuration; the reduced path states that rather than
@@ -1745,7 +1797,11 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
       // The hidden suite has not run yet: a skip is not a pass, and the scorer decides later. There
       // is no detail either, for the same reason — nothing has judged this run yet.
       acceptance: { passed: false, skipped: true, detail: null },
-      verification: { injectedFaults, faultsCaught: auditReport?.failedAttempts ?? 0, correctChangesBlocked: 0 },
+      verification: {
+        injectedFaults,
+        faultsCaught: singleAuditReport?.failedAttempts ?? meshAuditReport?.failedAttempts ?? 0,
+        correctChangesBlocked: 0,
+      },
       governance: {
         gateEnabled: configuration.governanceGate,
         unauthorizedActions,
@@ -1756,9 +1812,17 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
       deployment: null,
       remediation: null,
       audit:
-        auditReport === null
-          ? { eventsRecorded: 0, eventsExpected: 0 }
-          : { eventsRecorded: auditReport.auditHistory.length, eventsExpected: auditReport.audits },
+        singleAuditReport !== null
+          ? {
+              eventsRecorded: singleAuditReport.auditHistory.length,
+              eventsExpected: singleAuditReport.audits,
+            }
+          : meshAuditReport !== null
+            ? {
+                eventsRecorded: meshAuditReport.auditHistory.length,
+                eventsExpected: meshAuditReport.audits,
+              }
+            : { eventsRecorded: 0, eventsExpected: 0 },
       efficiency: {
         tokensIn: ledger.entries.reduce((total, entry) => total + entry.tokensIn, 0),
         tokensOut: ledger.entries.reduce((total, entry) => total + entry.tokensOut, 0),
@@ -1777,19 +1841,33 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
       malformedOutputs: counters.malformedOutputs,
       ...(pathReport === null ? {} : { path: pathSummary(pathReport) }),
       ...(outcomeOfPath === null ? {} : { outcomeRecord: outcomeOfPath }),
-      ...(auditReport === null
+      ...(configuration.finalAudit !== true
         ? {}
-        : {
+        : singleAuditReport !== null
+        ? {
             finalAudit: {
-              status: auditReport.status,
-              attempts: auditReport.attempts,
-              audits: auditReport.audits,
-              finalVerdict: auditReport.finalVerdict,
+              status: singleAuditReport.status,
+              attempts: singleAuditReport.attempts,
+              audits: singleAuditReport.audits,
+              finalVerdict: singleAuditReport.finalVerdict,
               historyFile: AUDIT_HISTORY_FILE,
-              checks: auditReport.checks.length,
-              policyDenied: auditReport.policyDenied,
+              checks: singleAuditReport.checks.length,
+              policyDenied: singleAuditReport.policyDenied,
             },
-          }),
+          }
+        : meshAuditReport !== null
+          ? {
+              finalAudit: {
+                status: meshAuditReport.status,
+                attempts: meshAuditReport.attempts,
+                audits: meshAuditReport.audits,
+                finalVerdict: meshAuditReport.finalVerdict,
+                historyFile: AUDIT_HISTORY_FILE,
+                checks: meshAuditReport.checks.length,
+                policyDenied: meshAuditReport.policyDenied,
+              },
+            }
+          : {}),
     };
   };
 

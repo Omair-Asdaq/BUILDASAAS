@@ -29,6 +29,7 @@ authority over irreversible, sensitive, and budgeted actions.
 | [docs/VERIFYING.md](docs/VERIFYING.md) | Verification tiers, the bounded service-boot procedure, and `pnpm verify:db` (a skip is not a pass) |
 | [docs/EVALUATION-BENCHMARK.md](docs/EVALUATION-BENCHMARK.md) | The benchmark harness: task manifests, the dev/test split and its freeze, configurations and ablations, the metrics, the runner and the dev-only training pipeline |
 | [docs/CONFIG-E-FINAL-AUDIT.md](docs/CONFIG-E-FINAL-AUDIT.md) | Configuration E: a single coding agent with a mandatory, runtime-gated final audit on every completion path |
+| [docs/CONFIG-G-ADAPTIVE-FINAL-AUDIT.md](docs/CONFIG-G-ADAPTIVE-FINAL-AUDIT.md) | Configuration G: configuration D's adaptive orchestration plus the mandatory final audit on every completed path |
 | [docs/SECURITY-REVIEW.md](docs/SECURITY-REVIEW.md) | The security pass: each finding, its fix, and the proof, plus the secure-by-default checklist emitted with generated products |
 | [docs/SECURITY-MATRIX.md](docs/SECURITY-MATRIX.md) | Threat → entry point → control → **missing control** → adversarial test → closure criterion, with every gap labelled |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | The deployment subsystem: lifecycle, authorization, verification, recovery, rollback, and what is deliberately unimplemented |

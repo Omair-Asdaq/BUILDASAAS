@@ -18,3 +18,4 @@ export * from './orchestration/outcomes.js';
 export * from './sandbox-handler.js';
 export * from './final-audit.js';
 export * from './single-agent-audit.js';
+export * from './mesh-audit.js';

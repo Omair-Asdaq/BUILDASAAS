@@ -42,7 +42,7 @@ pass. The full procedure is in `docs/VERIFYING.md`.
 | 5 | CI (`.github/workflows/ci.yml`) | the same on a clean machine |
 
 `pnpm verify:db`, `pnpm verify:docs`, `pnpm verify:benchmark` and `pnpm verify:live` exist because a
-check must be able to fail. The benchmark self-test reports 61 checks; `docs/VERIFYING.md` and
+check must be able to fail. The benchmark self-test reports 62 checks; `docs/VERIFYING.md` and
 `docs/ROADMAP.md` state that number.
 
 ## Hard constraints

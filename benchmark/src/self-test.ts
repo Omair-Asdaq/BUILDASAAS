@@ -399,6 +399,24 @@ export async function runHarnessSelfTest(options: SelfTestOptions): Promise<Self
       needsReviewerRoute(adaptive),
       `needsReviewerRoute(D) = ${String(needsReviewerRoute(adaptive))}`,
     );
+    // 10c2. G is D plus the audit, and the audit buys no third route: the two arms share the same
+    // worst-case formula, so G's audit spend comes out of G's own budget rather than extra headroom.
+    const auditedG = resolveConfiguration({ id: 'G', environment: 'sandbox', sets: ['heldout-standard'] });
+    const gAblation = refusal(() =>
+      resolveConfiguration({ id: 'G', environment: 'sandbox', sets: ['heldout-hard'], ablations: ['no-escalation'] }),
+    );
+    add(
+      'configuration G is D plus the mandatory audit, on the same two capped routes',
+      auditedG.finalAudit === true &&
+        auditedG.orchestration === adaptive.orchestration &&
+        auditedG.router === adaptive.router &&
+        auditedG.ablations.length === 0 &&
+        needsReviewerRoute(auditedG) &&
+        gAblation !== null,
+      `G: finalAudit ${String(auditedG.finalAudit)}, orchestration ${auditedG.orchestration}, ` +
+        `router ${String(auditedG.router)}, reviewer route ${String(needsReviewerRoute(auditedG))}, ` +
+        `D ablation ${gAblation === null ? 'NOT REFUSED' : 'refused'}`,
+    );
 
     // 10d-10g. the held-out corpus: all test, kept apart from the benchmark corpus on disk, authorised only by
     // its own freeze marker, and never fed to the training pipeline.

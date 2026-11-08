@@ -391,6 +391,12 @@ export interface AgentPathConfig {
   budgetUsd?: number;
   /** The measured cost of one run per strategy, so the router can keep a choice inside `budgetUsd`. */
   expectedCostUsd?: Partial<Record<Strategy, number>>;
+  /**
+   * A mandatory final audit's feedback from a previous attempt, carried into the **first** code
+   * attempt's findings. Absent means the run's first prompt is unchanged. Used by configuration G, whose
+   * audit gate sends a rejected mesh run back with what it must fix before another attempt.
+   */
+  auditFeedback?: readonly string[];
 }
 
 /**
@@ -2630,7 +2636,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       const monitor = new ProgressMonitor();
       const codeStartUsd = spentUsd;
       let observedUsd = spentUsd;
-      let findings: string[] = [];
+      let findings: string[] = [...(deps.config.auditFeedback ?? [])];
       let sentBack: CheckedCandidate | null = null;
       // Set once QA's own tests have failed the same way twice against a candidate the repository's checks
       // pass: from then on the reviewer, not another revision, decides between the tests and the code.

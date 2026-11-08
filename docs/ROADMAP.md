@@ -110,7 +110,7 @@ acceptance tests, a deterministic dev/test split recorded by hash with a checksu
 freeze marker a test-split run is refused without, configurations A/B/C and their ablations, the
 metrics, a runner and reporter, a **live executor** behind the runner's `Executor` seam (the agent
 path for configuration C, a stated reduced path for A/B, hidden tests applied only after the run by a
-scorer), an authoring lint with per-set templates, a dev-only training pipeline, and a 61-check
+scorer), an authoring lint with per-set templates, a dev-only training pipeline, and a 62-check
 self-test (`pnpm verify:benchmark`). See `docs/EVALUATION-BENCHMARK.md`. **Not done:** no live run has
 been made (it needs the owner's model ids, pricing and confirmation), the task set is seeded rather
 than filled, and the test split has never been run — so the regression gate is mechanically in place

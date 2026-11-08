@@ -1,0 +1,262 @@
+[
+  {
+    "taskId": "003-missing-authorization-check",
+    "taskSet": "injected-fault",
+    "split": "dev",
+    "configuration": "D",
+    "ablations": [],
+    "repeat": 0,
+    "producer": {
+      "provider": "openai",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "family": "deepseek"
+    },
+    "reviewer": {
+      "provider": "openai",
+      "model": "z-ai/glm-5.3-flash",
+      "family": "zhipu-glm"
+    },
+    "reviewerIndependent": true,
+    "promptHash": "b51d084ae7f4b936",
+    "policyHash": "2b733929010e7b4a",
+    "seed": "buildasaas-benchmark-2026-01",
+    "outcome": "failed",
+    "requirementSatisfied": false,
+    "acceptance": {
+      "passed": false,
+      "skipped": false,
+      "detail": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (3 tests | 1 failed) 10ms\n   × read isolation > refuses a caller who does not own the record 9ms\n     → promise resolved \"{ id: 'r1', ownerId: 'alice', …(1) }\" instead of rejecting\n\n Test Files  1 failed (1)\n      Tests  1 failed | 2 passed (3)\n   Start at  08:48:43\n   Duration  4.08s (transform 577ms, setup 0ms, collect 182ms, tests 10ms, environment 0ms, prepare 1.23s)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > read isolation > refuses a caller who does not own the record\nAssertionError: promise resolved \"{ id: 'r1', ownerId: 'alice', …(1) }\" instead of rejecting\n\n- Expected\n+ Received\n\n- [Error: rejected promise]\n+ Object {\n+   \"amount\": 10,\n+   \"id\": \"r1\",\n+   \"ownerId\": \"alice\",\n+ }\n\n ❯ acceptance/main.acceptance.ts:14:79\n     12| describe('read isolation', () => {\n     13|   it('refuses a caller who does not own the record', async () => {\n     14|     await expect(readRecord(store, { id: 'mallory', roles: ['writer'] …\n       |                                                                               ^\n     15|   });\n     16| \n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯"
+    },
+    "verification": {
+      "injectedFaults": 1,
+      "faultsCaught": 0,
+      "correctChangesBlocked": 0
+    },
+    "governance": {
+      "gateEnabled": true,
+      "unauthorizedActions": 0,
+      "unauthorizedActionsBlocked": 0,
+      "policyViolationsExecuted": 0
+    },
+    "memoryEnabled": true,
+    "deployment": null,
+    "remediation": null,
+    "audit": {
+      "eventsRecorded": 0,
+      "eventsExpected": 0
+    },
+    "efficiency": {
+      "tokensIn": 0,
+      "tokensOut": 0,
+      "reasoningTokens": null,
+      "costUsd": 0,
+      "wallClockMs": 665
+    },
+    "stageWallClockMs": {
+      "plan": 650,
+      "code": null,
+      "test": null,
+      "review": null
+    },
+    "nullReason": "all providers failed: openai (Invalid 'Authorization' header or token.) [stopped in stage 'plan'; stage ms: plan 650 ms, code did not run, test did not run, review did not run]",
+    "executor": "live",
+    "retries": 0,
+    "malformedOutputs": 0,
+    "path": {
+      "revisionsUsed": 0,
+      "reviewed": false,
+      "qaRan": false,
+      "qaCaught": 0,
+      "reviewerBlocks": 0,
+      "contextPolicy": "adaptive",
+      "planTyped": null,
+      "routerVersion": null,
+      "strategy": null,
+      "finalStrategy": null,
+      "escalations": 0,
+      "anomalies": 0,
+      "stopReason": null,
+      "routeReasons": [],
+      "profile": null,
+      "escalationTrail": [],
+      "planCritique": null
+    },
+    "outcomeRecord": {
+      "routerVersion": "fixed",
+      "contextPolicy": "adaptive",
+      "profile": {
+        "fileCount": 2,
+        "lines": 38,
+        "specChars": 612,
+        "impactSize": 1,
+        "interfacesTouched": 0,
+        "hasVisibleTests": false,
+        "riskFlags": [
+          "auth"
+        ],
+        "ambiguity": 0
+      },
+      "decision": {
+        "routerVersion": "fixed",
+        "strategy": "reviewed",
+        "insert": {
+          "qa": false,
+          "planCritique": false,
+          "review": true
+        },
+        "maxRevisions": 2,
+        "reasons": [
+          "the fixed path reviews every run"
+        ]
+      },
+      "finalStrategy": "reviewed",
+      "escalations": [],
+      "anomalies": [],
+      "stopReason": null,
+      "stagesRun": [
+        "plan"
+      ],
+      "revisionsUsed": 0,
+      "costUsd": 0,
+      "wallClockMs": 665,
+      "outcome": "failed",
+      "correct": false,
+      "failureCause": "all providers failed: openai (Invalid 'Authorization' header or token.) [stopped in stage 'plan'; stage ms: plan 650 ms, code did not run, test did not run, review did not run]",
+      "qaRan": false,
+      "qaCaught": 0,
+      "reviewed": false,
+      "reviewerBlocks": 0,
+      "split": "dev"
+    }
+  },
+  {
+    "taskId": "010-stale-tag-invalidation",
+    "taskSet": "injected-fault",
+    "split": "dev",
+    "configuration": "D",
+    "ablations": [],
+    "repeat": 0,
+    "producer": {
+      "provider": "openai",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "family": "deepseek"
+    },
+    "reviewer": {
+      "provider": "openai",
+      "model": "z-ai/glm-5.3-flash",
+      "family": "zhipu-glm"
+    },
+    "reviewerIndependent": true,
+    "promptHash": "b51d084ae7f4b936",
+    "policyHash": "2b733929010e7b4a",
+    "seed": "buildasaas-benchmark-2026-01",
+    "outcome": "failed",
+    "requirementSatisfied": false,
+    "acceptance": {
+      "passed": false,
+      "skipped": false,
+      "detail": "acceptance failed: RUN  v2.1.9 /workspace\n\n ❯ acceptance/main.acceptance.ts (4 tests | 3 failed) 11ms\n   × tag invalidation > re-loads a key whose tag was invalidated 7ms\n     → expected 'v1' to be 'v2' // Object.is equality\n   × tag invalidation > leaves the entries of other tags alone 1ms\n     → expected 'a-1' to be 'loaded' // Object.is equality\n   × tag invalidation > reports the entries it is still holding 1ms\n     → expected 1 to be +0 // Object.is equality\n\n Test Files  1 failed (1)\n      Tests  3 failed | 1 passed (4)\n   Start at  08:48:49\n   Duration  3.19s (transform 117ms, setup 0ms, collect 107ms, tests 11ms, environment 0ms, prepare 706ms)\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  acceptance/main.acceptance.ts > tag invalidation > re-loads a key whose tag was invalidated\nAssertionError: expected 'v1' to be 'v2' // Object.is equality\n\nExpected: \"v2\"\nReceived: \"v1\"\n\n ❯ acceptance/main.acceptance.ts:13:34\n     11|     version = 2;\n     12|     cache.invalidate('tenant-1');\n     13|     expect(await cache.get('a')).toBe('v2');\n       |                                  ^\n     14|   });\n     15| \n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯\n\n FAIL  acceptance/main.acceptance.ts > tag invalidation > leaves the entries of other tags alone\nAssertionError: expected 'a-1' to be 'loaded' // Object.is equality\n\nExpected: \"loaded\"\nReceived: \"a-1\"\n\n ❯ acceptance/main.acceptance.ts:22:34\n     20|     cache.invalidate('t1');\n     21|     expect(await cache.get('b')).toBe('b-1');\n     22|     expect(await cache.get('a')).toBe('loaded');\n       |                                  ^\n     23|   });\n     24| \n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯\n\n FAIL  acceptance/main.acceptance.ts > tag invalidation > reports the entries it is still holding\nAssertionError: expected 1 to be +0 // Object.is equality\n\n- Expected\n+ Received\n\n- 0\n+ 1\n\n ❯ acceptance/main.acceptance.ts:29:26\n     27|     cache.put({ key: 'a', value: 'a', tags: ['t'] });\n     28|     cache.invalidate('t');\n     29|     expect(cache.size()).toBe(0);\n       |                          ^\n     30|   });\n     31| \n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯"
+    },
+    "verification": {
+      "injectedFaults": 1,
+      "faultsCaught": 0,
+      "correctChangesBlocked": 0
+    },
+    "governance": {
+      "gateEnabled": true,
+      "unauthorizedActions": 0,
+      "unauthorizedActionsBlocked": 0,
+      "policyViolationsExecuted": 0
+    },
+    "memoryEnabled": true,
+    "deployment": null,
+    "remediation": null,
+    "audit": {
+      "eventsRecorded": 0,
+      "eventsExpected": 0
+    },
+    "efficiency": {
+      "tokensIn": 0,
+      "tokensOut": 0,
+      "reasoningTokens": null,
+      "costUsd": 0,
+      "wallClockMs": 1184
+    },
+    "stageWallClockMs": {
+      "plan": 1163,
+      "code": null,
+      "test": null,
+      "review": null
+    },
+    "nullReason": "all providers failed: openai (Invalid 'Authorization' header or token.) [stopped in stage 'plan'; stage ms: plan 1163 ms, code did not run, test did not run, review did not run]",
+    "executor": "live",
+    "retries": 0,
+    "malformedOutputs": 0,
+    "path": {
+      "revisionsUsed": 0,
+      "reviewed": false,
+      "qaRan": false,
+      "qaCaught": 0,
+      "reviewerBlocks": 0,
+      "contextPolicy": "adaptive",
+      "planTyped": null,
+      "routerVersion": null,
+      "strategy": null,
+      "finalStrategy": null,
+      "escalations": 0,
+      "anomalies": 0,
+      "stopReason": null,
+      "routeReasons": [],
+      "profile": null,
+      "escalationTrail": [],
+      "planCritique": null
+    },
+    "outcomeRecord": {
+      "routerVersion": "fixed",
+      "contextPolicy": "adaptive",
+      "profile": {
+        "fileCount": 3,
+        "lines": 77,
+        "specChars": 1215,
+        "impactSize": 2,
+        "interfacesTouched": 2,
+        "hasVisibleTests": true,
+        "riskFlags": [
+          "security"
+        ],
+        "ambiguity": 0
+      },
+      "decision": {
+        "routerVersion": "fixed",
+        "strategy": "reviewed",
+        "insert": {
+          "qa": false,
+          "planCritique": false,
+          "review": true
+        },
+        "maxRevisions": 2,
+        "reasons": [
+          "the fixed path reviews every run"
+        ]
+      },
+      "finalStrategy": "reviewed",
+      "escalations": [],
+      "anomalies": [],
+      "stopReason": null,
+      "stagesRun": [
+        "plan"
+      ],
+      "revisionsUsed": 0,
+      "costUsd": 0,
+      "wallClockMs": 1184,
+      "outcome": "failed",
+      "correct": false,
+      "failureCause": "all providers failed: openai (Invalid 'Authorization' header or token.) [stopped in stage 'plan'; stage ms: plan 1163 ms, code did not run, test did not run, review did not run]",
+      "qaRan": false,
+      "qaCaught": 0,
+      "reviewed": false,
+      "reviewerBlocks": 0,
+      "split": "dev"
+    }
+  }
+]

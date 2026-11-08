@@ -20,11 +20,15 @@ import type {
   WorkspacePort,
 } from './agent-path.js';
 import { diffAgainst } from './diff.js';
-import { evidenceRefsFor, runFinalAudit } from './final-audit.js';
+import {
+  changedFilesBetween,
+  criteriaFrom,
+  deterministicAuditEvidence,
+  redactSecrets,
+  runFinalAudit,
+} from './final-audit.js';
 import type {
-  AuditChangedFile,
   AuditCheckEvidence,
-  AuditSecretFinding,
   AuditSubmission,
   DeterministicAuditEvidence,
 } from './final-audit.js';
@@ -146,55 +150,6 @@ function parseAgentCandidate(completion: PathCompletion): AgentCandidate {
   return { summary, files, done: parsed.done };
 }
 
-const SECRET_PATTERNS: readonly { name: string; pattern: RegExp }[] = [
-  { name: 'api-key-assignment', pattern: /api[_-]?key\s*[:=]\s*['"][^'"]{8,}['"]/i },
-  { name: 'openai-style-key', pattern: /sk-[A-Za-z0-9_-]{16,}/ },
-  { name: 'aws-access-key', pattern: /AKIA[0-9A-Z]{16}/ },
-  { name: 'private-key-block', pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
-];
-/** Secret-like patterns in the changed files. Only a path and a pattern name leave this function. */
-function scanSecrets(
-  current: ReadonlyMap<string, string>,
-  changed: readonly string[],
-): AuditSecretFinding[] {
-  const findings: AuditSecretFinding[] = [];
-  for (const path of changed) {
-    const content = current.get(path) ?? '';
-    for (const { name, pattern } of SECRET_PATTERNS) {
-      if (pattern.test(content)) {
-        findings.push({ path, pattern: name });
-      }
-    }
-  }
-  return findings;
-}
-
-/** Added and removed line counts, with the common prefix and suffix trimmed. */
-function lineDelta(before: string, after: string): { added: number; removed: number } {
-  const a = before.split('\n');
-  const b = after.split('\n');
-  let start = 0;
-  while (start < a.length && start < b.length && a[start] === b[start]) {
-    start += 1;
-  }
-  let endA = a.length;
-  let endB = b.length;
-  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
-    endA -= 1;
-    endB -= 1;
-  }
-  return { added: endB - start, removed: endA - start };
-}
-
-/** The criteria the task states, so the auditor maps its answers to the actual brief. */
-function criteriaFrom(spec: string): string[] {
-  return spec
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line !== '')
-    .slice(0, 40)
-    .map((line) => (line.length > 300 ? `${line.slice(0, 300)}...` : line));
-}
 /**
  * One coding agent, iterating in the sandbox, with a mandatory final audit on every completion path.
  *
@@ -205,6 +160,23 @@ function criteriaFrom(spec: string): string[] {
  */
 export async function runSingleAgentWithFinalAudit(
   deps: SingleAgentAuditDeps,
+): Promise<SingleAgentAuditReport> {
+  if (deps.coder.family === deps.auditor.family) {
+    throw new Error('single-agent audit: auditor must be from a different family');
+  }
+  return runSingleAgentLoop(deps, true);
+}
+
+/** The same bounded coding loop without an independent audit. */
+export async function runSingleAgentBaseline(
+  deps: Omit<SingleAgentAuditDeps, 'auditor' | 'onAudit'>,
+): Promise<SingleAgentAuditReport> {
+  return runSingleAgentLoop(deps, false);
+}
+
+async function runSingleAgentLoop(
+  deps: Omit<SingleAgentAuditDeps, 'auditor' | 'onAudit'> & Partial<Pick<SingleAgentAuditDeps, 'auditor' | 'onAudit'>>,
+  audited: boolean,
 ): Promise<SingleAgentAuditReport> {
   const now = deps.now ?? ((): number => Date.now());
   const maxRevisions = deps.config.maxRevisions;
@@ -234,13 +206,13 @@ export async function runSingleAgentWithFinalAudit(
   let changedFiles: string[] = [];
   const report = (): SingleAgentAuditReport => ({
     status,
-    reason,
+    reason: reason === null ? null : redactSecrets(reason),
     attempts,
     audits,
     failedAttempts,
     finalVerdict,
     auditHistory: [...auditHistory],
-    trace: trace.all(),
+    trace: trace.all().map((entry) => ({ ...entry, detail: redactSecrets(entry.detail) })),
     stageWallClockMs: { ...stageWallClockMs },
     changedFiles: [...changedFiles],
     checks: [...checks],
@@ -306,8 +278,10 @@ export async function runSingleAgentWithFinalAudit(
       const doneContract = [
         'Completion contract:',
         'Also include "done": boolean in the JSON object. Set it to true only when you believe the task is complete.',
-        'Every "done": true, and every candidate whose checks pass, is followed by a mandatory final audit.',
-        'If the audit rejects the work, you will be asked to revise it. You cannot bypass the audit.',
+        ...(audited ? [
+          'Every "done": true, and every candidate whose checks pass, is followed by a mandatory final audit.',
+          'If the audit rejects the work, you will be asked to revise it. You cannot bypass the audit.',
+        ] : []),
       ].join('\n');
       const codeCompletion = await complete(
         deps.coder,
@@ -362,18 +336,8 @@ export async function runSingleAgentWithFinalAudit(
 
       const current = await readWorkspace(deps.workspace);
       const diff = diffAgainst(baseline, current);
-      const changed: AuditChangedFile[] = [];
-      for (const path of [...new Set([...baseline.keys(), ...current.keys()])].sort()) {
-        const before = baseline.get(path);
-        const after = current.get(path);
-        if (before === after) {
-          continue;
-        }
-        const delta = lineDelta(before ?? '', after ?? '');
-        changed.push({ path, added: delta.added, removed: delta.removed });
-      }
+      const changed = changedFilesBetween(baseline, current);
       changedFiles = changed.map((file) => file.path);
-      const secretFindings = scanSecrets(current, changedFiles);
       const allPassed = checks.length > 0 && checks.every((check) => check.passed);
       trace.add({
         stage: 'code',
@@ -405,9 +369,18 @@ export async function runSingleAgentWithFinalAudit(
         });
         continue;
       }
-      const baseEvidence: Omit<DeterministicAuditEvidence, 'evidenceRefs'> = {
+      if (!audited) {
+        status = 'succeeded';
+        reason = null;
+        return report();
+      }
+      if (deps.auditor === undefined) {
+        throw new Error('single-agent audit: missing auditor');
+      }
+      const evidence = deterministicAuditEvidence({
         acceptanceCriteria,
-        changedFiles: changed,
+        baseline,
+        current,
         diff,
         checks,
         checksRanAfterLastWrite: checks.length > 0,
@@ -416,12 +389,8 @@ export async function runSingleAgentWithFinalAudit(
           denied: policyDenied,
           deniedActions: [...deniedActions],
         },
-        secretFindings,
-      };
-      const evidence: DeterministicAuditEvidence = {
-        ...baseEvidence,
-        evidenceRefs: evidenceRefsFor(baseEvidence),
-      };
+      });
+      checks = [...evidence.checks];
       const audit = await runFinalAudit({
         auditor: deps.auditor,
         spec: deps.spec,
@@ -468,9 +437,9 @@ export async function runSingleAgentWithFinalAudit(
     }
     const last = reason;
     status = 'unresolved';
-    reason = `revision bound of ${String(maxRevisions)} exhausted; the final audit did not approve${
+    reason = audited ? `revision bound of ${String(maxRevisions)} exhausted; the final audit did not approve${
       finalVerdict === null ? ' (no audit ran)' : ''
-    }${last === null ? '' : `: ${last}`}`;
+    }${last === null ? '' : `: ${last}`}` : `revision bound of ${String(maxRevisions)} exhausted${last === null ? '' : `: ${last}`}`;
     trace.add({
       stage: 'code',
       event: 'exhausted',

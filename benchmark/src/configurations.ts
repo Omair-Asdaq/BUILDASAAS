@@ -98,6 +98,39 @@ const BASELINES: Readonly<Record<ConfigurationId, Omit<ResolvedConfiguration, 'a
     ...FIXED_PATH,
     finalAudit: true,
   },
+  // F is E's coding loop and governance, without the independent final audit.
+  F: {
+    id: 'F',
+    label: 'F - standalone single-agent coding loop',
+    agents: 'single',
+    verification: 'test-execution',
+    memory: false,
+    lessons: false,
+    independentReviewer: false,
+    governanceGate: true,
+    qa: false,
+    ...FIXED_PATH,
+    finalAudit: false,
+  },
+  // G is D exactly, with one addition: after the mesh's review and test steps, a mandatory independent
+  // audit must approve the completed path. The audit is the only difference, so G − D measures the gate.
+  G: {
+    id: 'G',
+    label: 'G - adaptive orchestration with mandatory final audit',
+    agents: 'mesh',
+    verification: 'full',
+    memory: true,
+    lessons: true,
+    independentReviewer: true,
+    governanceGate: true,
+    qa: true,
+    orchestration: 'adaptive',
+    context: 'adaptive',
+    typedPlan: true,
+    escalation: true,
+    router: 'rules',
+    finalAudit: true,
+  },
 };
 
 export interface ResolveRequest {

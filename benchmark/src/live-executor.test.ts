@@ -31,6 +31,7 @@ import {
   reducedPromptVersion,
   retryHostLaunchFailures,
   runBudget,
+  runKey,
   scoreDirFor,
   stagesFor,
   recordingTransport,
@@ -251,7 +252,7 @@ function options(overrides: Partial<LiveExecutorOptions> = {}): LiveExecutorOpti
 }
 
 function configuration(
-  id: 'A' | 'B' | 'C' | 'D' | 'E',
+  id: 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G',
   ablations: readonly string[] = [],
 ): ResolvedConfiguration {
   return resolveConfiguration({
@@ -1950,5 +1951,170 @@ describe('configuration E', () => {
       finalVerdict: 'REJECT',
     });
     expect(record.nullReason).toContain('exhausted');
+  });
+});
+
+describe('configuration F', () => {
+  it('runs the coding loop without a final auditor', async () => {
+    const { task } = corpus();
+    const seen: Seen[] = [];
+    const transport: Transport = (url, init) => {
+      const body = init.body ?? '';
+      seen.push({ url, body });
+      const content = body.includes('You are the implementation agent')
+        ? JSON.stringify({ summary: 'done', files: [{ path: 'src/a.ts', content: 'export const a = 1;\n' }], done: true })
+        : '1. implement it';
+      return Promise.resolve(fakeResponse(content));
+    };
+    const record = await run(options({ transport }), task, configuration('F'));
+    expect(record.outcome).toBe('succeeded');
+    expect(record.finalAudit).toBeUndefined();
+    expect(seen).toHaveLength(2);
+    expect(seen.some((request) => request.body.includes('You are the final auditor'))).toBe(false);
+  });
+});
+
+/** The evidence references G supplies for the live fixture: one real check, named by position. */
+const G_AUDIT_REFS: Readonly<Record<string, string>> = {
+  'acceptance-criteria': 'spec',
+  'changed-files-and-scope': 'file:src/a.ts',
+  'test-evidence': 'check:check-1',
+  'behavior-and-edge-cases': 'check:check-1',
+  'compile-lint-regression': 'check:check-1',
+  'final-state': 'final-state',
+  'failure-and-security': 'policy',
+  'backward-compatibility': 'diff',
+  'privacy-and-secrets': 'secrets',
+  'incomplete-work-and-risks': 'final-state',
+};
+
+function gAuditReply(verdict: 'APPROVE' | 'REJECT'): string {
+  return JSON.stringify({
+    verdict,
+    answers: AUDIT_QUESTION_IDS.map((id) => ({
+      question: id,
+      answer: 'the criterion is met by the cited evidence',
+      evidence: [G_AUDIT_REFS[id] ?? 'spec'],
+      applicable: true,
+      reason: null,
+    })),
+    feedback: verdict === 'REJECT' ? ['the change still fails the build check'] : [],
+  });
+}
+
+/** The D path's prompts, plus the final auditor, answered deterministically. */
+function gTransport(seen: Seen[], verdict: 'APPROVE' | 'REJECT' = 'APPROVE'): Transport {
+  return (url, init) => {
+    const body = init.body ?? '';
+    seen.push({ url, body });
+    const content = body.includes('You are the final auditor')
+      ? gAuditReply(verdict)
+      : body.includes('You are the implementation agent')
+        ? JSON.stringify({
+            summary: 'done',
+            files: [{ path: 'src/a.ts', content: 'export const a = 1;\n' }],
+          })
+        : body.includes('You are the reviewer')
+          ? JSON.stringify({ accepted: true, findings: [] })
+          : body.includes('You are the plan reviewer')
+            ? JSON.stringify({ findings: [] })
+            : '1. implement it';
+    return Promise.resolve(fakeResponse(content));
+  };
+}
+
+function auditHistoryLines(settings: LiveExecutorOptions, task: Task, configurationId: 'G'): string[] {
+  const path = join(settings.root, 'runs', runKey(task.manifest.id, configurationId, 0), AUDIT_HISTORY_FILE);
+  return readFileSync(path, 'utf8').trim().split('\n').filter((line) => line !== '');
+}
+
+describe('configuration G runs D then the mandatory final audit', () => {
+  it('completes only after the audit approves, and records the durable audit history', async () => {
+    const { task } = corpus();
+    const seen: Seen[] = [];
+    const settings = options({ transport: gTransport(seen), router: ROUTER_RULES });
+    const record = await run(settings, task, configuration('G'));
+
+    expect(record.outcome).toBe('succeeded');
+    expect(record.finalAudit).toMatchObject({
+      status: 'succeeded',
+      attempts: 1,
+      audits: 1,
+      finalVerdict: 'APPROVE',
+      historyFile: AUDIT_HISTORY_FILE,
+      checks: 1,
+      policyDenied: 0,
+    });
+    expect(record.audit.eventsRecorded).toBe(record.audit.eventsExpected);
+    expect(record.audit.eventsExpected).toBe(1);
+    expect(record.path).toMatchObject({ routerVersion: 'router@test', reviewed: true });
+    expect(record.stageWallClockMs.review).not.toBeNull();
+    expect(seen.some((request) => request.body.includes('You are the final auditor'))).toBe(true);
+    expect(seen.some((request) => request.body.includes('You are the reviewer'))).toBe(true);
+
+    const history = auditHistoryLines(settings, task, 'G');
+    expect(history).toHaveLength(1);
+    expect(JSON.parse(history[0] ?? '{}')).toMatchObject({ verdict: 'APPROVE', malformed: false });
+  });
+
+  it('charges the audit to the same run budget, so G spends more than D for the same task', async () => {
+    const { task } = corpus();
+    const gSeen: Seen[] = [];
+    const dSeen: Seen[] = [];
+    const g = await run(
+      options({ transport: gTransport(gSeen), router: ROUTER_RULES }),
+      task,
+      configuration('G'),
+    );
+    const d = await run(
+      options({ transport: gTransport(dSeen), router: ROUTER_RULES }),
+      task,
+      configuration('D'),
+    );
+    expect(g.outcome).toBe('succeeded');
+    expect(d.outcome).toBe('succeeded');
+    expect(d.finalAudit).toBeUndefined();
+    expect(g.promptHash).not.toBe(d.promptHash);
+    // The audit call is priced by the gateway and lands in the same ledger: the gate is not free.
+    expect(g.efficiency.costUsd).toBeGreaterThan(d.efficiency.costUsd);
+    expect(g.efficiency.tokensIn + g.efficiency.tokensOut).toBeGreaterThan(
+      d.efficiency.tokensIn + d.efficiency.tokensOut,
+    );
+  });
+
+  it('ends unresolved, never succeeded, when the audit keeps rejecting', async () => {
+    const { task } = corpus();
+    const seen: Seen[] = [];
+    const settings = options({ transport: gTransport(seen, 'REJECT'), router: ROUTER_RULES });
+    const record = await run(settings, task, configuration('G'));
+
+    expect(record.outcome).toBe('unresolved');
+    expect(record.finalAudit).toMatchObject({
+      status: 'unresolved',
+      attempts: 2,
+      audits: 2,
+      finalVerdict: 'REJECT',
+    });
+    expect(record.audit).toEqual({ eventsRecorded: 2, eventsExpected: 2 });
+    expect(record.nullReason).toContain('audit budget');
+    expect(auditHistoryLines(settings, task, 'G')).toHaveLength(2);
+  });
+
+  it('refuses a same-family auditor and never reaches it', async () => {
+    const { task } = corpus();
+    const seen: Seen[] = [];
+    const record = await run(
+      options({
+        transport: gTransport(seen),
+        router: ROUTER_RULES,
+        reviewer: { ...REVIEWER, family: CODER.family },
+      }),
+      task,
+      configuration('G'),
+    );
+    expect(record.outcome).toBe('unresolved');
+    expect(record.finalAudit).toBeUndefined();
+    expect(record.nullReason).toMatch(/not independent/);
+    expect(seen.some((request) => request.body.includes('You are the final auditor'))).toBe(false);
   });
 });

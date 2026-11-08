@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import type { PathModelSlot } from './agent-path.js';
-import { AUDIT_QUESTIONS, evaluateAudit, parseAuditSubmission, runFinalAudit } from './final-audit.js';
+import {
+  AUDIT_QUESTIONS,
+  deterministicAuditEvidence,
+  evaluateAudit,
+  parseAuditSubmission,
+  redactSecrets,
+  runFinalAudit,
+} from './final-audit.js';
 import type { AuditQuestionId, AuditSubmission, DeterministicAuditEvidence } from './final-audit.js';
 import { StageOutcome } from './stage-outcome.js';
 
@@ -144,6 +151,37 @@ describe('evaluateAudit', () => {
     expect(decision.issues.some((issue) => issue.kind === 'uncertainty')).toBe(true);
   });
 
+  it('does not treat a description of an unknown input as uncertainty', () => {
+    const partial = submission();
+    const answers = partial.answers.map((answer, index) =>
+      index === 3
+        ? {
+            ...answer,
+            answer:
+              'invalidate on an unknown tag returns early, and removeKey is a no-op for unknown keys',
+          }
+        : answer,
+    );
+    const decision = evaluateAudit({ ...partial, answers }, evidence());
+    expect(decision.verdict).toBe('APPROVE');
+  });
+
+  it('rejects explicit uncertainty about the result', () => {
+    for (const text of [
+      'the outcome is still unknown',
+      'unknown whether the loader is called twice',
+      'the result is unknown',
+    ]) {
+      const partial = submission();
+      const answers = partial.answers.map((answer, index) =>
+        index === 3 ? { ...answer, answer: text } : answer,
+      );
+      const decision = evaluateAudit({ ...partial, answers }, evidence());
+      expect(decision.verdict, text).toBe('REJECT');
+      expect(decision.issues.some((issue) => issue.kind === 'uncertainty'), text).toBe(true);
+    }
+  });
+
   it('rejects when a secret-like pattern was found, without ever naming the value', () => {
     const decision = evaluateAudit(
       submission(),
@@ -188,6 +226,86 @@ describe('parseAuditSubmission', () => {
     expect(() =>
       parseAuditSubmission(JSON.stringify({ ...reject, feedback: [] }), 'stop'),
     ).toThrow(/actionable feedback/);
+  });
+
+  it('reads a question echoed as "<id>: <text>" as the id, without relaxing the rest', () => {
+    const echoed = {
+      verdict: 'APPROVE',
+      answers: submission().answers.map((answer) => ({
+        ...answer,
+        question: `${answer.question}: ${AUDIT_QUESTIONS.find((question) => question.id === answer.question)?.question ?? ''}`,
+      })),
+      feedback: [],
+    };
+    const parsed = parseAuditSubmission(JSON.stringify(echoed), 'stop');
+    expect(parsed.answers.map((answer) => answer.question)).toEqual(
+      AUDIT_QUESTIONS.map((question) => question.id),
+    );
+  });
+
+  it('still refuses an unknown question, and a duplicate after normalisation', () => {
+    const unknown = {
+      verdict: 'APPROVE',
+      answers: submission().answers.map((answer, index) =>
+        index === 0 ? { ...answer, question: 'not-a-question: something' } : answer,
+      ),
+      feedback: [],
+    };
+    expect(() => parseAuditSubmission(JSON.stringify(unknown), 'stop')).not.toThrow();
+    // Parsing is not judging: the unknown id is preserved and `evaluateAudit` rejects it.
+    const parsed = parseAuditSubmission(JSON.stringify(unknown), 'stop');
+    expect(evaluateAudit(parsed, evidence()).verdict).toBe('REJECT');
+
+    const duplicate = {
+      verdict: 'APPROVE',
+      answers: submission().answers.map((answer, index) =>
+        index === 1 ? { ...answer, question: 'acceptance-criteria: the same question twice' } : answer,
+      ),
+      feedback: [],
+    };
+    expect(() => parseAuditSubmission(JSON.stringify(duplicate), 'stop')).toThrow(/more than once/);
+  });
+});
+
+describe('deterministicAuditEvidence never carries a secret value', () => {
+  const key = 'sk-live-abcdefghijklmnop';
+  const current = new Map([['src/total.ts', `export const key = "${key}";\n`]]);
+
+  function evidenceWithSecret(): DeterministicAuditEvidence {
+    return deterministicAuditEvidence({
+      acceptanceCriteria: ['store no credential'],
+      baseline: new Map([['src/total.ts', 'export const total = 0;\n']]),
+      current,
+      diff: `+++ src/total.ts\n+export const key = "${key}";`,
+      checks: [
+        {
+          name: 'check-1',
+          command: `node test.js --key ${key}`,
+          exitCode: 0,
+          timedOut: false,
+          passed: true,
+          stdout: `ok ${key}`,
+          stderr: '',
+        },
+      ],
+      checksRanAfterLastWrite: true,
+      policy: { decisions: 1, denied: 0, deniedActions: [] },
+    });
+  }
+
+  it('names the path and the pattern, and redacts the value everywhere in the evidence', () => {
+    const evidence = evidenceWithSecret();
+    expect(evidence.secretFindings).toEqual([{ path: 'src/total.ts', pattern: 'openai-style-key' }]);
+    const text = JSON.stringify(evidence);
+    expect(text).not.toContain(key);
+    expect(text).toContain('[redacted:openai-style-key]');
+    // The auditor still sees the change it must judge.
+    expect(evidence.diff).toContain('src/total.ts');
+    expect(evidence.acceptanceCriteria).toEqual(['store no credential']);
+  });
+
+  it('leaves text with no secret-like value unchanged', () => {
+    expect(redactSecrets('a normal sentence about a total')).toBe('a normal sentence about a total');
   });
 });
 

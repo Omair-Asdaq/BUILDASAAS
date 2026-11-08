@@ -5,7 +5,7 @@ import type { SandboxRunRequest, SandboxRunResult, SandboxRunner } from '@builda
 import type { PathCompletionRequest, PathModelSlot, WorkspacePort } from './agent-path.js';
 import { AUDIT_QUESTIONS } from './final-audit.js';
 import type { AuditQuestionId } from './final-audit.js';
-import { runSingleAgentWithFinalAudit } from './single-agent-audit.js';
+import { runSingleAgentBaseline, runSingleAgentWithFinalAudit } from './single-agent-audit.js';
 import type { AuditHistoryEntry, SingleAgentAuditDeps } from './single-agent-audit.js';
 import type { Authorizer } from './types.js';
 
@@ -221,5 +221,28 @@ describe('the single agent with a mandatory final audit', () => {
     const report = await runSingleAgentWithFinalAudit(deps);
     expect(report.status).toBe('succeeded');
     expect(report.audits).toBe(1);
+  });
+});
+
+describe('standalone single-agent baseline', () => {
+  it('uses the coding loop and checks without calling an auditor', async () => {
+    const { deps, history } = makeDeps({ audit: () => { throw new Error('auditor called'); } });
+    const report = await runSingleAgentBaseline(deps);
+    expect(report.status).toBe('succeeded');
+    expect(report.attempts).toBe(1);
+    expect(report.audits).toBe(0);
+    expect(report.checks[0]?.passed).toBe(true);
+    expect(history).toHaveLength(0);
+  });
+  it('retries failed checks when the coder is not done and stops unresolved', async () => {
+    const { deps } = makeDeps({ runner: new FakeRunner(1), code: () => CODE_REPLY.replace('"done":true', '"done":false') });
+    const report = await runSingleAgentBaseline(deps);
+    expect(report.status).toBe('unresolved');
+    expect(report.attempts).toBe(2);
+    expect(report.audits).toBe(0);
+  });
+  it('refuses a same-family final auditor at the runtime boundary', async () => {
+    const { deps } = makeDeps();
+    await expect(runSingleAgentWithFinalAudit({ ...deps, auditor: { ...deps.auditor, family: deps.coder.family } })).rejects.toThrow(/different family/);
   });
 });
