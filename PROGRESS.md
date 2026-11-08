@@ -8,8 +8,8 @@ record is `docs/`.
 |---|---|
 | Last updated | 2026-11-08 |
 | Branch | `feat/config-g-independent-final-audit` |
-| Commit | this pass is committed locally on `feat/config-g-independent-final-audit` (parent `0e58ac6`) |
-| Working tree | clean after this pass's local commit; pushed to `origin/feat/config-g-independent-final-audit` |
+| Commit | `e1f4b92` on `feat/config-g-independent-final-audit` (parent `0e58ac6`); pushed to `origin` |
+| Working tree | clean after this pass's commit and push |
 | Toolchain | Node 24.15, pnpm 12.6.0, Turbo 2.11.4 |
 
 ## Configuration G: adaptive orchestration with a mandatory final audit (2026-11-08)
