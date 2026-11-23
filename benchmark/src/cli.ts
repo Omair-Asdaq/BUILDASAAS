@@ -59,6 +59,7 @@ import { renderOfflineRoutes, routeTasksOffline } from './offline-route.js';
 import { fitFromRecords, outcomesOf, renderFit, renderOutcomes } from './outcomes.js';
 import { PASS_LEDGER_FILE, addToPassLedger, passPreflight, readPassLedger, writePassLedger } from './pass-budget.js';
 import { renderReport, writeReports } from './reporter.js';
+import { describeProtocol } from './protocol.js';
 import { applyScore, runSplit } from './runner.js';
 import type { TaskRunRecord } from './types.js';
 import { runHarnessSelfTest } from './self-test.js';
@@ -167,6 +168,8 @@ function usage(): string {
     '                           paired per-task difference, bootstrap 95% interval, sign test; each criterion MET, NOT MET',
     '                           or (left rate at the ceiling) NOT MEASURABLE',
     '  route --rules <file> [--sets a,b]   where a router rules file sends each dev task, offline: no model, no run',
+    '  protocol                 the pre-registered semester protocol: categories, actual sizes, arm→configuration',
+    '                           mapping (C-revised = adaptive D) and the criteria, without running anything',
     '  outcomes --in <results.json>[,...] [--fit <out.json>]   what the routes of C and D runs led to, per router;',
     '                           --fit writes a learned router table fitted on dev records only (LIVE_LEARNED_ROUTER)',
     '  self-test                run the harness self-test; exit 1 on any failure',
@@ -1193,6 +1196,37 @@ function commandOutcomes(root: string, flags: Map<string, string>): number {
   return 0;
 }
 
+function commandProtocol(at: CorpusAt): number {
+  const tasks = loadTasks(at.dir, at.corpus);
+  const split = readJsonFile<RecordedSplit>(join(at.dir, SPLIT_FILE));
+  const description = describeProtocol(split, tasks);
+  const lines: string[] = [
+    `Protocol ${description.id} — pre-registered ${description.preRegisteredAt}. Nothing is run by this command.`,
+    '',
+    'Provenance (historical labels are preserved, never rewritten):',
+    `  historical C  = ${description.provenance.historicalC}`,
+    `  historical D  = ${description.provenance.historicalD}`,
+    `  C (revised)   = ${description.provenance.prospectiveCRevised}`,
+    '',
+    'Arms:',
+    ...description.arms.map(
+      (arm) => `  ${arm.arm.padEnd(10)} runs configuration ${arm.configurationId}${arm.ablations.length === 0 ? '' : ` (ablations: ${arm.ablations.join(', ')})`}`,
+    ),
+    '',
+    'Categories (planned / actual):',
+    ...description.sets.map((set) => {
+      const actual = description.actual.bySet[set];
+      return `  ${set.padEnd(24)} ${String(description.planned[set]).padStart(3)} / ${String(actual.total).padStart(3)}  (dev ${String(actual.dev)}, test ${String(actual.test)})`;
+    }),
+    `  ${'total'.padEnd(24)} ${String(Object.values(description.planned).reduce((sum, n) => sum + n, 0)).padStart(3)} / ${String(description.actual.total).padStart(3)}  (dev ${String(description.actual.dev.length)}, test ${String(description.actual.test.length)})`,
+    '',
+    'Criteria (fixed before the first protocol run):',
+    ...description.criteria.map((criterion, index) => `  ${String(index + 1)}. ${criterion}`),
+  ];
+  console.log(lines.join('\n'));
+  return 0;
+}
+
 function commandLint(at: CorpusAt): number {
   const report = lintCorpus(at.dir, { corpus: at.corpus });
   console.log(renderLint(report));
@@ -1249,6 +1283,8 @@ async function main(): Promise<number> {
       return commandCompare(flags);
     case 'route':
       return commandRoute(root, flags);
+    case 'protocol':
+      return commandProtocol(at);
     case 'outcomes':
       return commandOutcomes(root, flags);
     case 'train':

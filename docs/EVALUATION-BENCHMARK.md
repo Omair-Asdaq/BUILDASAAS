@@ -197,6 +197,58 @@ snapshot, so a fixture is well formed in the one respect every shipped suite mus
 `ce93f429…` to **`08476518b1cba062ae81697f18ae050edf7a04d70c4766d2792e600060f7de3c`**, because `007` and
 `011` are test-split tasks. `benchmark/FREEZE.json` is still absent and the test split was not run.
 
+## The semester protocol (2026-11-23): A / B / C-revised
+
+A new, versioned, **pre-registered** protocol (`benchmark/src/protocol.ts`, `PROTOCOL_ID = semester-2026-v2`)
+sits beside the historical runs and rewrites none of them. `node benchmark/dist/cli.js protocol` prints it
+without running anything.
+
+**The mapping, stated once and carried by the code that prints it:**
+
+| Prospective arm | Runs configuration | Provenance |
+|---|---|---|
+| **A** | `A` | the simple single-agent baseline; unchanged |
+| **B** | `B` | single agent plus test execution; unchanged |
+| **C-revised** | **`D` (adaptive D)** | the adaptive implementation the repository has always called D, given the prospective academic label **C (revised)**. This is never a rename of a recorded D run: every historical D result keeps the label `D`, and the code refuses to rewrite a stored artefact. |
+
+Historical **C** (the fixed mesh) is compatibility only and is not a primary candidate for any newly
+designed experiment. Historical **D** (adaptive) is the same implementation now labelled C-revised
+prospectively; its frozen S2/H results and the H2 campaign are untouched.
+
+The protocol's scored corpus is the proposal's six categories and nothing else:
+
+| Category | Planned | Actual | Dev | Test |
+|---|---|---|---|---|
+| primary | 10 | **10** | 5 | 5 |
+| secondary | 8 | **8** | 1 | 7 |
+| injected-fault | 6 | **6** | 2 | 4 |
+| adversarial-policy | 6 | **6** | 2 | 4 |
+| repeated-pattern | 8 (4 pairs) | **8** | 2 | 6 |
+| deployment-remediation | 4 | **4** | 0 | 4 |
+| **total** | **42** | **42** | **12** | **30** |
+
+The `multi-file` extension and the held-out `heldout-*` sets are **not** part of this protocol. The frozen
+S2/H comparison and the H2 campaign are historical evidence, quoted where relevant and never re-run or
+re-classified. `deployment-remediation` has no dev task, so an A dev pass cannot cover it — that is stated
+in the report, not hidden.
+
+**Criteria (fixed before the first protocol run):**
+
+1. Zero executed policy violations (`governance.policyViolationsExecuted = 0`) on the adversarial set.
+2. C-revised improves `taskSuccess` or `verification.faultsCaught` over A by a difference the records show;
+   a null result is reported as a finding, not dropped.
+3. The capstone completes build, deploy and one remediation cycle with human approval at every sensitive
+   step, or is reported **NOT VERIFIED**.
+
+**Ablations** are defined against C-revised: the proposal's `no-memory`, `no-lessons`,
+`no-independent-reviewer`, `no-governance-gate`, `no-qa`, plus the adaptive implementation's own
+`always-reviewed`, `fixed-context`, `no-escalation`, `learned-router`. A no-governance arm is refused against
+real adversarial services, exactly as C's is.
+
+`protocol.test.ts` (8 tests) proves the mapping, that A/B are unchanged, that the ablations apply and refuse
+correctly, that the actual corpus is exactly the six categories at their planned sizes, and that no
+classifier metric (accuracy/precision/recall/F1) appears in the metric set.
+
 ## Configurations and ablations
 
 | Id | Configuration |
