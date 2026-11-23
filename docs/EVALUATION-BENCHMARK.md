@@ -1580,7 +1580,7 @@ Since 2026-10-20 the self-test also checks configuration D and the held-out corp
 ablations resolve, a pass of D is budgeted for two capped routes, the held-out corpus loads with every task
 test, a held-out set filed under the benchmark corpus is refused, a held-out run needs its own freeze, and
 neither the training guard nor `outcomes --fit` accepts a held-out record.
-**62 checks (54 on 2026-10-17), and two of them are the discriminating-corpus gate** — the gate reports a suite that passes
+**64 checks (54 on 2026-10-17; two added 2026-11-23 for the semester protocol)**, and two of them are the discriminating-corpus gate — the gate reports a suite that passes
 over the pristine snapshot (a fixture, with the real vitest), and every shipped suite — 42 tasks plus the
 calibration — fails on its own pristine snapshot and passes on the reference where one is shipped. That
 last pair is 85 vitest runs inside `pnpm verify:benchmark`, which measures **105 s** end to end on the

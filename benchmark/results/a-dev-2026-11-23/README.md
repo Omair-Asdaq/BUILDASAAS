@@ -122,3 +122,19 @@ node benchmark/dist/cli.js compare --left benchmark/results/a-dev-2026-11-23/res
 
 A test-split or held-out run additionally requires a freeze marker, the owner's `--confirm-test`, and three
 repeats; it was **not** attempted.
+
+## Separate deploy/operate evidence gathered the same day
+
+The A pass is a benchmark, not a capstone, so its records show `deployment`/`remediation` as `no data`. The
+deploy→operate→improve seam was proven **separately**, against real Docker and live Postgres:
+
+| What | Command | Result |
+|---|---|---|
+| Real image build → Compose deploy → digest identity → health → redeploy rollback | `DEPLOYMENT_DOCKER=1 vitest src/docker-compose.integration.test.ts src/image-builder.integration.test.ts` | **4/4** |
+| Alert → rollback → verify → knowledge, against live Postgres | `DATABASE_URL=… vitest src/remediation.integration.test.ts` | **3/3** |
+| Agent path through the worker (plan/code/test/review, 4 effects) | `DATABASE_URL=… REDIS_URL=… vitest src/agent-path.integration.test.ts` | **3/3** |
+| Phases 1–8 persisted through the running worker | `DATABASE_URL=… REDIS_URL=… vitest src/phase-path.integration.test.ts` | **1/1** |
+
+These prove each half of the loop with real infrastructure. They do **not** prove a single run that goes
+build → deploy → operate → remediate end to end; that is **NOT VERIFIED** as one run, and is reported as
+such rather than claimed.

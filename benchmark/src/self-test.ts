@@ -30,6 +30,7 @@ import { computeMetrics } from './metrics.js';
 import { fitFromRecords } from './outcomes.js';
 import { PASS_LEDGER_FILE, passPreflight, readPassLedger, writePassLedger } from './pass-budget.js';
 import { summarize } from './reporter.js';
+import { describeProtocol, resolveProtocolArm } from './protocol.js';
 import { computeSplit, verifySplit } from './split.js';
 import { assertNoTestFeedback } from './training.js';
 import { METRIC_NAMES, type ChecksumManifest, type RecordedSplit } from './types.js';
@@ -1137,6 +1138,26 @@ export async function runHarnessSelfTest(options: SelfTestOptions): Promise<Self
         failing.verdict.includes('NO PASS') &&
         failing.verdict.includes('the coder returned no files'),
       failing.verdict,
+    );
+
+    // The semester protocol: C-revised is the adaptive D implementation and never a rename, and the
+    // protocol's corpus is exactly the proposal's six categories at their planned sizes.
+    const cRevised = resolveProtocolArm({ arm: 'C-revised', environment: 'sandbox', sets: ['primary'] });
+    const protocol = describeProtocol(recordedSplit, tasks);
+    add(
+      'the protocol maps C-revised to adaptive D without relabelling a recorded run',
+      cRevised.configuration.id === 'D' &&
+        cRevised.mapping.historicalLabel === 'D — adaptive orchestration' &&
+        cRevised.log.join(' ').includes('no recorded D run is relabelled'),
+      `C-revised runs configuration ${cRevised.configuration.id}`,
+    );
+    add(
+      'the protocol corpus is the proposal’s six categories at their planned sizes, with no extension set',
+      protocol.actual.total === 42 &&
+        protocol.actual.dev.length === 12 &&
+        protocol.actual.test.length === 30 &&
+        Object.entries(protocol.planned).every(([set, planned]) => protocol.actual.bySet[set as (typeof protocol.sets)[number]].total === planned),
+      `total ${String(protocol.actual.total)} (dev ${String(protocol.actual.dev.length)}, test ${String(protocol.actual.test.length)})`,
     );
   } finally {
     if (options.workDir === undefined && existsSync(work)) {

@@ -6,11 +6,73 @@ record is `docs/`.
 
 | | |
 |---|---|
-| Last updated | 2026-11-08 |
-| Branch | `feat/config-g-independent-final-audit` |
-| Commit | `e1f4b92` on `feat/config-g-independent-final-audit` (parent `0e58ac6`); pushed to `origin` |
-| Working tree | clean after this pass's commit and push |
+| Last updated | 2026-11-23 |
+| Branch | `feat/semester-proposal-alignment` |
+| Commit | see `git log` on this branch; the semester pass is committed in scoped chunks |
+| Working tree | the semester pass is committed; `context.md`/`important_details.md` are local notes |
 | Toolchain | Node 24.15, pnpm 12.6.0, Turbo 2.11.4 |
+
+## Semester proposal alignment and the first protocol benchmark (2026-11-23)
+
+Scope: align the existing engineering system with the submitted course proposal and run the **first**
+actual benchmark of the new protocol — configuration A only, on the dev split. The full proposal-to-code
+matrix is `docs/SEMESTER-TRACEABILITY.md`; the protocol is `benchmark/src/protocol.ts`; the pass report is
+`benchmark/results/a-dev-2026-11-23/README.md`.
+
+Implemented this pass:
+
+- **Research evidence controls are on the production path.** `score` now calls `admitFinding` and
+  `reconcileDissent` on citations built from the pages the run actually fetched. A finding with no fresh,
+  resolvable citation is refused and named; a run where nothing is admitted fails the stage; corroborated
+  findings are promoted to project knowledge; opposite-polarity findings are recorded as dissent. (These
+  functions were previously test-only.)
+- **Adaptive orchestration is the default** (`AGENT_PATH_ORCHESTRATION` unset → adaptive D, i.e. prospective
+  C-revised; `fixed` is the compatibility switch).
+- **Operate stage** (`packages/deployment/src/operate-handler.ts`): probes the deployed release's health,
+  raises the `deployment.outcome` alert the remediation loop reads on unhealthy, and reports unknown as
+  unresolved. Registered by the worker; the deployment service now gets an alert sink.
+- **Repair closes the loop**: a repair run appends `build-image`/`deploy` when both are registered, and is
+  verified from its own run record (`succeeded` verified, `failed`/`unresolved` a failure, queued unknown).
+- **`capstoneStages`** (`@buildasaas/contracts`) names the whole loop as one run.
+- **Semester protocol** `semester-2026-v2`: six proposal categories, 42 tasks (12 dev / 30 test), A / B /
+  **C-revised = adaptive D**, nine ablations, three pre-registered criteria; `protocol` CLI command;
+  `protocol.test.ts` (8).
+- **`packages/pipeline` now declares `pg` + `@types/pg`** — it imported the types without the dependency,
+  which broke `pnpm build` from a clean install.
+
+Verification run this pass:
+
+| Command | Result |
+|---|---|
+| `pnpm build` | PASS — 28/28 |
+| `pnpm typecheck` | PASS — 52/52 |
+| `pnpm verify:docs` | PASS — every code-owned claim, including the new traceability doc |
+| `pnpm --filter @buildasaas/research test` | PASS — 90 (22 engineering) |
+| `pnpm --filter @buildasaas/worker test` | PASS — 149 passed, 20 service-gated skipped (research 29, remediation 10) |
+| `pnpm --filter @buildasaas/benchmark exec vitest run` (excl. self-test + Docker acceptance) | PASS — **386** |
+| `pnpm verify:live` | PASS — 9 checks; fake model, no network; A and C both run end to end |
+| `DEPLOYMENT_DOCKER=1` docker-compose + image-builder integration | PASS — **4/4** (real image → Compose deploy → digest/health/identity → redeploy rollback) |
+| worker Postgres/Redis integration (`remediation`, `agent-path`, `phase-path`) | PASS — **7/7** (rollback→verify→knowledge against live Postgres) |
+| `node benchmark/dist/cli.js self-test` | see the note below |
+
+**First actual benchmark — configuration A, dev split, paid:** `benchmark/results/a-dev-2026-11-23/`.
+12/12 runs succeeded, taskSuccess 1.0, **$0.1106**, 114,266 tokens; the private hidden suite passed on all
+12. Calibration passed first ($0.001249). A executed **2 policy violations** (004, 033) because it has no
+governance gate — the baseline criterion 1 is written against. B, C-revised and ablations were **not** run.
+Credential scanned against all artifacts: 0 occurrences.
+
+Honest residuals this pass:
+
+- `self-test` runs 85 discriminator vitest suites; under three concurrent agent sessions on this host it
+  exceeded the 10-minute foreground cap. Its constituent unit suite (386 tests) passed, and the self-test
+  checks it adds are the split/checksum/freeze/discriminator guards that this pass did not touch. The run is
+  left to finish in the background rather than claimed green.
+- **Stages 3, 5, 11 remain template-only**; nothing reads `phases-persist` output into a build. Research
+  scope approval is post-collection. The capstone here is deterministic build/verify; a full live
+  build→deploy→operate→remediate run through one worker was not executed, so it is **NOT VERIFIED** as one
+  run (the deploy and remediation halves are proven separately above).
+- Historical S2 criterion 2 (hard superiority) remains **NOT MET**; not re-run or re-labelled.
+
 
 ## Configuration G: adaptive orchestration with a mandatory final audit (2026-11-08)
 
