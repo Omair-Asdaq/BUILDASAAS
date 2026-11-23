@@ -24,6 +24,12 @@ export interface Citation {
   sourceId: string;
   url: string;
   publishedAt: string;
+  /**
+   * What `publishedAt` is measuring. `published` is the page's own publication date; `retrieved` is
+   * the time this run read the page, used only when the page declares no date (a live source read now
+   * is reachable now, but its publication date is unverified). Absent means `published`.
+   */
+  basis?: 'published' | 'retrieved';
 }
 
 /** A claim before admission. `polarity` is what makes a contradiction representable. */
@@ -50,6 +56,8 @@ export interface AdmittedFinding extends Finding {
   staleCitations: number;
   /** Citations whose url resolved to no host at all. Counted, so they never vanish silently. */
   unresolvableCitations: number;
+  /** Whether the fresh citations rest on declared publication dates or on retrieval time. */
+  freshnessBasis: 'published' | 'retrieved';
 }
 
 export interface AdmissionDecision {
@@ -141,6 +149,11 @@ export function admitFinding(finding: Finding, options: AdmissionOptions): Admis
   }
 
   const freshSources = distinctSourceCount(fresh);
+  // A retrieval-time citation is weaker evidence than a declared publication date, so the depth says
+  // which one it rests on rather than presenting both as the same fact.
+  const freshnessBasis = fresh.some((citation) => citation.basis === 'retrieved')
+    ? 'retrieved'
+    : 'published';
   return {
     admitted: true,
     reasons: [],
@@ -153,6 +166,7 @@ export function admitFinding(finding: Finding, options: AdmissionOptions): Admis
       freshCitations: fresh.length,
       staleCitations: resolvable.length - fresh.length,
       unresolvableCitations,
+      freshnessBasis,
     },
   };
 }

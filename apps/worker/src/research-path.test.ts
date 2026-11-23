@@ -673,6 +673,86 @@ describe('autonomous source discovery', () => {
     expect(report?.findings[0]?.title).toContain('Invoicing is slow and manual');
     expect(report?.findings[0]?.quotes[0]?.quote).toBe('invoicing is slow and manual');
   });
+
+  it('admits each finding against the evidence rules and records its admission depth', async () => {
+    const observed: Observation[] = [];
+    const handlers = createResearchHandlers(researchConfig(), {
+      fetcher: fetcher(),
+      model: model(),
+      policy: allowWeb,
+      now: () => Date.parse('2026-10-17T00:00:00.000Z'),
+      knowledge: {
+        observe: (input) => {
+          observed.push(input);
+          return Promise.resolve({} as KnowledgeItem);
+        },
+      },
+    });
+    let score = '';
+    for (const stage of RESEARCH_STAGES) {
+      score = (await handlers[stage].run(context('run-admit', stage, { ...params, projectId: 'p-1' }))).detail;
+    }
+    // Both findings rest on pages the run read, so both are admitted and the detail names the depth.
+    expect(score).toContain('2 admitted by the evidence rules');
+    expect(score).toContain('corroborated across distinct hosts');
+    // Freshness is recorded as the weaker retrieval basis, so it is never presented as a declared date.
+    expect(score).toContain('freshness basis: retrieved');
+    const item = observed[0];
+    expect(item?.tags).toEqual(
+      expect.arrayContaining(['admission:corroborated', 'freshness:retrieved', 'fresh-sources:2']),
+    );
+    // Confidence reflects admission depth.
+    expect(item?.confidence).toBe(0.7);
+  });
+
+  it('fails the score stage rather than reporting a sourced list when every citation is stale', async () => {
+    // The pages are read at time T (the injected clock), so a `now` more than the 180-day admission
+    // horizon later makes every citation stale. A finding whose only citations have expired is refused,
+    // and the stage fails instead of writing it or reporting the list as sourced.
+    let clock = Date.parse('2026-10-17T00:00:00.000Z');
+    const handlers = createResearchHandlers(researchConfig(), {
+      fetcher: fetcher(),
+      model: model(),
+      policy: allowWeb,
+      now: () => clock,
+      knowledge: { observe: () => Promise.resolve({} as KnowledgeItem) },
+    });
+    const session = { ...params, projectId: 'p-1' };
+    for (const stage of ['scope', 'discover', 'collect', 'normalize'] as const) {
+      await handlers[stage].run(context('run-stale', stage, session));
+    }
+    // Advance 200 days between the fetch and the scoring, so the retrieval-time citations expire.
+    clock += 200 * 24 * 60 * 60 * 1000;
+    const error = await handlers.score
+      .run(context('run-stale', 'score', session))
+      .then(() => null)
+      .catch((caught: unknown) => caught);
+    expect((error as StageOutcome).message).toMatch(/no ranked problem passed the evidence rules/);
+  });
+
+  it('records a corroborated finding as project knowledge through promote when the port offers it', async () => {
+    const promoted: { item: KnowledgeItem; target: string }[] = [];
+    const handlers = createResearchHandlers(researchConfig(), {
+      fetcher: fetcher(),
+      model: model(),
+      policy: allowWeb,
+      now: () => Date.parse('2026-10-17T00:00:00.000Z'),
+      knowledge: {
+        observe: () => Promise.resolve({ id: 'k1' } as KnowledgeItem),
+        promote: (item, target) => {
+          promoted.push({ item, target });
+          return Promise.resolve({ ...item, status: 'project_knowledge' } as KnowledgeItem);
+        },
+      },
+    });
+    let score = '';
+    for (const stage of RESEARCH_STAGES) {
+      score = (await handlers[stage].run(context('run-promote', stage, { ...params, projectId: 'p-1' }))).detail;
+    }
+    expect(promoted.length).toBeGreaterThan(0);
+    expect(promoted[0]?.target).toBe('project_knowledge');
+    expect(score).toContain('promoted to project knowledge');
+  });
 });
 
 describe('a product run has a handler for every stage it plans', () => {

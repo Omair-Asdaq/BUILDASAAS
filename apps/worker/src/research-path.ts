@@ -4,20 +4,25 @@ import { join } from 'node:path';
 
 import {
   ResearchPipeline,
+  admitFinding,
   buildSearchProviders,
   canonicalizeUrl,
   clusterComplaints,
   draftSpecification,
   extractWithModel,
   planQueries,
+  reconcileDissent,
   renderSpecification,
   searchProviderChain,
   searchWithFallback,
   selectSources,
 } from '@buildasaas/research';
 import type {
+  AdmittedFinding,
   AxisDeriver,
+  Citation,
   ExtractionModel,
+  Finding,
   Opportunity,
   Problem,
   RawDoc,
@@ -32,7 +37,12 @@ import type {
   WebFetcher,
   WebFetchResult,
 } from '@buildasaas/research';
-import type { KnowledgeItem, Observation } from '@buildasaas/memory';
+import type {
+  KnowledgeItem,
+  Observation,
+  PromotionSignals,
+  ReconcileInput,
+} from '@buildasaas/memory';
 import { StageOutcome } from '@buildasaas/runtime';
 import type {
   ApprovalHandoff,
@@ -357,11 +367,21 @@ export interface ResearchPorts {
   policy: Authorizer;
   now?: () => number;
   /**
-   * When present, each ranked problem is recorded as knowledge — an **unverified** `discovery` with its
-   * quotes and source URLs as evidence — so a later stage (a spec, a build) can cite what research found
-   * rather than re-reading the event log. `MemoryGovernor` satisfies it.
+   * When present, each ranked problem is admitted by the evidence rules and recorded as knowledge — a
+   * `discovery` with its quotes and source URLs as evidence — so a later stage (a spec, a build) can cite
+   * what research found rather than re-reading the event log. A finding with no fresh, resolvable citation
+   * is refused and reported, never written. `MemoryGovernor` satisfies the port; `promote` and `contradict`
+   * are used when present so a corroborated finding advances and a disagreement is kept rather than merged.
    */
-  knowledge?: { observe(input: Observation): Promise<KnowledgeItem> };
+  knowledge?: {
+    observe(input: Observation): Promise<KnowledgeItem>;
+    promote?(
+      item: KnowledgeItem,
+      target: 'project_knowledge',
+      signals: PromotionSignals,
+    ): Promise<KnowledgeItem>;
+    contradict?(a: KnowledgeItem, b: KnowledgeItem, input: ReconcileInput): Promise<unknown>;
+  };
   /** Where a drafted scope is raised for a human to approve; without it, no scope is ever approved. */
   approvals?: ApprovalHandoff;
   /**
@@ -411,6 +431,8 @@ interface Ranking {
   /** The opportunity's verified quotes, most confident first, each with the page it was read on. */
   evidenceOf(opportunity: Opportunity, max: number): { quote: string; url: string | null }[];
   urlsOf(opportunity: Opportunity): string[];
+  /** The records the opportunity was built from, kept so admission can see their kind as well as their text. */
+  recordsOf(opportunity: Opportunity): ResearchRecord[];
 }
 
 function sourceId(url: string): string {
@@ -495,10 +517,21 @@ export function createResearchHandlers(
   };
 
   /**
-   * Records the top ranked problems as unverified discoveries, each with its quotes and URLs. A finding is
-   * a user's claim read on a page, not a verified fact, so it enters memory as evidence and never as
-   * knowledge to rely on. A failed write is reported in the stage's detail and never fails the research.
-   * `null` when no knowledge port is configured.
+   * Admits the top ranked problems against the evidence rules, then records only the admitted ones.
+   *
+   * A finding is a user's claim read on a page, not a verified fact, so it enters memory as evidence and
+   * never as knowledge to rely on. But it must first survive admission: at least one citation that
+   * resolves, and at least one that is fresh. Freshness is measured from the time this run read the page
+   * (`basis: 'retrieved'`) because a fetched page rarely declares a publication date; the basis is
+   * recorded so the weaker reading is never presented as a declared date. Corroboration is counted over
+   * distinct hosts, so two pages on one host are one source. A finding with no admissible citation is
+   * refused and named in the stage detail rather than written. A corroborated finding is promoted to
+   * project knowledge through the governor when the port offers promotion; opposite-polarity findings on
+   * one topic are recorded as dissent, both sides kept.
+   *
+   * Admission always runs, even with no knowledge port, so a run whose every finding is unsupported can
+   * fail the gate instead of reporting a clean list. A failed write is reported and never fails the
+   * research.
    */
   const recordFindings = async (
     context: StageContext,
@@ -509,28 +542,91 @@ export function createResearchHandlers(
       quotes: string[];
       urls: string[];
     },
-  ): Promise<string | null> => {
+  ): Promise<{ detail: string | null; admitted: number }> => {
     const knowledge = ports.knowledge;
-    if (knowledge === undefined) {
-      return null;
-    }
-    const at = new Date((ports.now ?? Date.now)()).toISOString();
+    const nowMs = (ports.now ?? Date.now)();
+    const at = new Date(nowMs).toISOString();
     const projectId =
       typeof context.params.projectId === 'string' && context.params.projectId.trim() !== ''
         ? context.params.projectId.trim()
         : undefined;
+
+    // A citation is built only from a page this run actually read. The source map is keyed by both the
+    // stored URL and its canonical form, because discovery may hand back either.
+    const docsByUrl = new Map<string, RawDoc>();
+    for (const doc of session.docs ?? []) {
+      docsByUrl.set(doc.url, doc);
+      const canonical = canonicalizeUrl(doc.url);
+      if (canonical !== null && !docsByUrl.has(canonical)) {
+        docsByUrl.set(canonical, doc);
+      }
+    }
+    const citationFor = (url: string): Citation | null => {
+      const canonical = canonicalizeUrl(url);
+      const doc = docsByUrl.get(url) ?? (canonical === null ? undefined : docsByUrl.get(canonical));
+      if (doc === undefined) {
+        return null;
+      }
+      return {
+        sourceId: sourceId(url),
+        url,
+        publishedAt: new Date(doc.fetchedAt).toISOString(),
+        basis: 'retrieved',
+      };
+    };
+
+    let admittedCount = 0;
     let recorded = 0;
+    let corroborated = 0;
+    let singleSource = 0;
+    let refused = 0;
+    let promoted = 0;
+    let dissents = 0;
     const failed: string[] = [];
+    const refusalReasons: string[] = [];
+    const admittedFindings: AdmittedFinding[] = [];
+    const admittedItems: { finding: AdmittedFinding; item: KnowledgeItem }[] = [];
+
     for (const opportunity of ranked.slice(0, RESEARCH_FINDINGS_RECORDED)) {
       const { problem, quotes, urls } = detailOf(opportunity);
+      const citations = urls
+        .map(citationFor)
+        .filter((citation): citation is Citation => citation !== null);
+      const finding: Finding = {
+        id: opportunity.id,
+        statement:
+          `${session.params.market}: users report "${opportunity.title}" ` +
+          `(${String(problem?.frequency ?? 0)} mention(s), severity ${(problem?.severity ?? 0).toFixed(2)})`,
+        topic: `research:${session.params.market}`,
+        // A ranked problem is a complaint about the present state, so it refutes the premise that the
+        // need is already met. A future extractor that records a support claim on the same topic makes
+        // `reconcileDissent` below produce a dissent instead of silently picking a winner.
+        polarity: 'refutes',
+        citations,
+      };
+      const decision = admitFinding(finding, { now: nowMs });
+      if (!decision.admitted || decision.finding === undefined) {
+        refused += 1;
+        refusalReasons.push(`${opportunity.title}: ${decision.reasons.join('; ')}`);
+        continue;
+      }
+      admittedCount += 1;
+      const admittedFinding = decision.finding;
+      admittedFindings.push(admittedFinding);
+      if (admittedFinding.validation === 'corroborated') {
+        corroborated += 1;
+      } else {
+        singleSource += 1;
+      }
+      if (knowledge === undefined) {
+        continue;
+      }
       const first = urls[0];
       try {
-        await knowledge.observe({
+        const item = await knowledge.observe({
           kind: 'discovery',
-          statement:
-            `${session.params.market}: users report "${opportunity.title}" ` +
-            `(${String(problem?.frequency ?? 0)} mention(s), severity ${(problem?.severity ?? 0).toFixed(2)})`,
-          topic: `research:${session.params.market}`,
+          statement: admittedFinding.statement,
+          topic: admittedFinding.topic,
           scope: 'project',
           ...(projectId === undefined ? {} : { projectId }),
           provenance: {
@@ -541,8 +637,15 @@ export function createResearchHandlers(
               ? {}
               : { externalRef: { url: first, authority: new URL(first).hostname } }),
           },
-          confidence: 0.5,
-          tags: ['research', 'problem', `run:${context.runId}`],
+          confidence: admittedFinding.validation === 'corroborated' ? 0.7 : 0.5,
+          tags: [
+            'research',
+            'problem',
+            `run:${context.runId}`,
+            `admission:${admittedFinding.validation}`,
+            `fresh-sources:${String(admittedFinding.freshSources)}`,
+            `freshness:${admittedFinding.freshnessBasis}`,
+          ],
           evidence: [
             ...quotes.map((quote) => ({
               kind: 'quote',
@@ -564,16 +667,71 @@ export function createResearchHandlers(
           at,
         });
         recorded += 1;
+        admittedItems.push({ finding: admittedFinding, item });
+        if (
+          knowledge.promote !== undefined &&
+          projectId !== undefined &&
+          admittedFinding.validation === 'corroborated'
+        ) {
+          try {
+            await knowledge.promote(item, 'project_knowledge', {
+              independentObservations: admittedFinding.freshSources,
+              projects: [projectId],
+              reproducible: true,
+              authoritativeSupport: false,
+              contradictedByAuthority: false,
+            });
+            promoted += 1;
+          } catch (error) {
+            failed.push(`promote failed — ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
       } catch (error) {
         failed.push(error instanceof Error ? error.message : String(error));
       }
     }
-    return (
-      `Recorded ${String(recorded)} finding(s) in memory as unverified discoveries, each with its quotes and sources.` +
-      (failed.length === 0
-        ? ''
-        : ` ${String(failed.length)} could not be recorded: ${failed[0] ?? ''}`)
-    );
+
+    if (knowledge?.contradict !== undefined) {
+      for (const dissent of reconcileDissent(admittedFindings, at)) {
+        const a = admittedItems.find((entry) => entry.finding.id === dissent.a)?.item;
+        const b = admittedItems.find((entry) => entry.finding.id === dissent.b)?.item;
+        if (a === undefined || b === undefined) {
+          continue;
+        }
+        try {
+          await knowledge.contradict(a, b, {
+            conditions: dissent.conditions,
+            rationale: dissent.rationale,
+            at: dissent.at,
+            resolution: 'unresolved',
+          });
+          dissents += 1;
+        } catch (error) {
+          failed.push(`dissent not recorded — ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+    }
+
+    if (knowledge === undefined) {
+      return { detail: null, admitted: admittedCount };
+    }
+    const detail = [
+      `Recorded ${String(recorded)} finding(s) in memory as unverified discoveries, each with its quotes and sources.`,
+      `${String(admittedCount)} admitted by the evidence rules: ${String(corroborated)} corroborated across distinct hosts, ` +
+        `${String(singleSource)} single-source (freshness basis: retrieved).`,
+      ...(refused === 0
+        ? []
+        : [
+            `${String(refused)} finding(s) refused: ${refusalReasons.slice(0, 3).join(' | ')}` +
+              (refusalReasons.length > 3 ? `; and ${String(refusalReasons.length - 3)} more` : ''),
+          ]),
+      ...(promoted === 0 ? [] : [`${String(promoted)} promoted to project knowledge.`]),
+      ...(dissents === 0 ? [] : [`${String(dissents)} dissent(s) recorded, both sides kept.`]),
+      ...(failed.length === 0
+        ? []
+        : [`${String(failed.length)} could not be recorded: ${failed[0] ?? ''}`]),
+    ].join(' ');
+    return { detail, admitted: admittedCount };
   };
 
   const sessionFor = (context: StageContext): Session => {
@@ -1096,6 +1254,7 @@ export function createResearchHandlers(
       grouping,
       gate,
       problemOf: (opportunity) => byProblem.get(opportunity.problemIds[0] ?? ''),
+      recordsOf,
       evidenceOf: (opportunity, max) =>
         recordsOf(opportunity)
           .filter((record) => record.quote !== undefined)
@@ -1327,6 +1486,13 @@ export function createResearchHandlers(
           quotes: ranking.evidenceOf(opportunity, 2).map((item) => item.quote),
           urls: ranking.urlsOf(opportunity),
         }));
+        if (findings.admitted === 0) {
+          throw new StageOutcome(
+            'failed',
+            'research: no ranked problem passed the evidence rules — every finding lacked a fresh, resolvable citation. ' +
+              'The list is not reported as sourced because nothing on it is.',
+          );
+        }
         const lines = opportunities.slice(0, 10).map((opportunity, index) => {
           const problem = ranking.problemOf(opportunity);
           const urls = ranking.urlsOf(opportunity);
@@ -1344,7 +1510,7 @@ export function createResearchHandlers(
             gate.evidenceComplete
               ? 'Gate: every claim is backed by at least one source that was actually read.'
               : `Gate NOT met: ${String(gate.unsourced)} claim(s) have no source that was read.`,
-            ...(findings === null ? [] : [findings]),
+            ...(findings.detail === null ? [] : [findings.detail]),
             ...(reportProblem === null ? [] : [reportProblem]),
           ].join('\n'),
         };
