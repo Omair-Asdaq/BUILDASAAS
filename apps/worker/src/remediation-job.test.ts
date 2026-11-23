@@ -9,7 +9,7 @@ import { PolicyEngine } from '@buildasaas/policy';
 import { AGENT_PATH_STAGE_SPECS } from '@buildasaas/runtime';
 import { describe, expect, it } from 'vitest';
 
-import { REMEDIATION_STAGES, runAlertRemediation } from './remediation-job.js';
+import { REMEDIATION_STAGES, repairStages, runAlertRemediation } from './remediation-job.js';
 import type { RepairQueue, RemediationJobDeps } from './remediation-job.js';
 
 /** A complete deployment record, so the store fakes satisfy the real store's structural type. */
@@ -335,6 +335,59 @@ describe('the alert consumer wiring', () => {
     expect(started[0]?.stages).toEqual(REMEDIATION_STAGES.map((stage) => stage.key));
     // A repair task cannot be verified from here, so it is never reported as a success.
     expect(report.results[0]?.outcome).toBe('unresolved');
+  });
+
+  it('appends build-image and deploy to a repair run when both are registered, so the loop can close', () => {
+    expect(repairStages({ buildImage: ['build-image'], deploy: ['deploy'] }).map((stage) => stage.key)).toEqual([
+      'plan',
+      'code',
+      'test',
+      'review',
+      'build-image',
+      'deploy',
+    ]);
+    // With no redeploy wiring the repair is the agent path exactly, unchanged.
+    expect(repairStages(undefined).map((stage) => stage.key)).toEqual(['plan', 'code', 'test', 'review']);
+  });
+
+  it('verifies a repair from its run record: succeeded is verified, a settled failure is failed, queued is unresolved', async () => {
+    const verifiedLog = new FakeLog();
+    await verifiedLog.raise('span.error', 'span.error: code');
+    const verified = await runAlertRemediation({
+      ...base(verifiedLog),
+      repair: {
+        request: () => Promise.resolve(),
+        start: () => Promise.resolve(),
+        runStatus: () => Promise.resolve('succeeded'),
+      },
+    });
+    expect(verified.results[0]?.outcome).toBe('remediated');
+    expect(verified.results[0]?.detail).toMatch(/repair run remediation-1-1 succeeded/);
+
+    const pendingLog = new FakeLog();
+    await pendingLog.raise('span.error', 'span.error: code');
+    const pending = await runAlertRemediation({
+      ...base(pendingLog),
+      repair: {
+        request: () => Promise.resolve(),
+        start: () => Promise.resolve(),
+        runStatus: () => Promise.resolve('running'),
+      },
+    });
+    // A queued repair is unknown, never a success.
+    expect(pending.results[0]?.outcome).toBe('unresolved');
+
+    const failedLog = new FakeLog();
+    await failedLog.raise('span.error', 'span.error: code');
+    const failed = await runAlertRemediation({
+      ...base(failedLog),
+      repair: {
+        request: () => Promise.resolve(),
+        start: () => Promise.resolve(),
+        runStatus: () => Promise.resolve('failed'),
+      },
+    });
+    expect(failed.results[0]?.outcome).toBe('failed');
   });
 
   it('records the outcome as knowledge through the governor, labelled untrusted', async () => {

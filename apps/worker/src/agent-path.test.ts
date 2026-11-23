@@ -329,7 +329,7 @@ describe('agent-path worker configuration', () => {
     );
   });
 
-  it('takes the fixed path unless AGENT_PATH_ORCHESTRATION is adaptive, routing then by router@1 or a named rules file', () => {
+  it('takes the adaptive path by default, routing by router@1 or a named rules file, and the fixed path only when asked', () => {
     const base = {
       AGENT_PATH_ROOT: '.',
       AGENT_PATH_IMAGE: 'node:20',
@@ -337,7 +337,7 @@ describe('agent-path worker configuration', () => {
       AGENT_PATH_CODER_FAMILY: 'a',
       AGENT_PATH_REVIEWER_FAMILY: 'b',
     };
-    expect(loadAgentPathWorkerConfig(base)?.adaptive).toBeUndefined();
+    expect(loadAgentPathWorkerConfig(base)?.adaptive?.router).toEqual(ROUTER_V1);
     expect(
       loadAgentPathWorkerConfig({ ...base, AGENT_PATH_ORCHESTRATION: 'fixed' })?.adaptive,
     ).toBeUndefined();
@@ -359,9 +359,17 @@ describe('agent-path worker configuration', () => {
     expect(() => loadAgentPathWorkerConfig({ ...base, AGENT_PATH_ORCHESTRATION: 'smart' })).toThrow(
       /AGENT_PATH_ORCHESTRATION must be fixed or adaptive/,
     );
-    expect(() => loadAgentPathWorkerConfig({ ...base, AGENT_PATH_ROUTER_RULES: rules })).toThrow(
-      /AGENT_PATH_ORCHESTRATION is not adaptive/,
-    );
+    // A rules file alone selects the adaptive path, because adaptive is the default.
+    expect(
+      loadAgentPathWorkerConfig({ ...base, AGENT_PATH_ROUTER_RULES: rules })?.adaptive?.router.version,
+    ).toBe('router@ops');
+    expect(() =>
+      loadAgentPathWorkerConfig({
+        ...base,
+        AGENT_PATH_ORCHESTRATION: 'fixed',
+        AGENT_PATH_ROUTER_RULES: rules,
+      }),
+    ).toThrow(/the fixed path does not route/);
     const incomplete = join(root(), 'incomplete.json');
     writeFileSync(incomplete, JSON.stringify({ version: 'router@half' }), 'utf8');
     expect(() =>

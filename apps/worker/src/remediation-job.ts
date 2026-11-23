@@ -23,7 +23,7 @@ import type {
 } from '@buildasaas/operations';
 import { AGENT_PATH_STAGE_SPECS } from '@buildasaas/runtime';
 import type { Authorizer, RunRequest, StageSpec } from '@buildasaas/runtime';
-import type { RunKind } from '@buildasaas/shared-types';
+import type { RunKind, RunStatus } from '@buildasaas/shared-types';
 import { BullMqEngine } from '@buildasaas/workflow';
 
 import { coveringApproval } from './approval-covers.js';
@@ -47,10 +47,43 @@ export const REMEDIATION_STAGES: readonly StageSpec[] = AGENT_PATH_STAGE_SPECS.m
   ...spec,
 }));
 
+/**
+ * Extra stages appended to a repair run so the loop can close `diagnose → patch → re-verify → approved
+ * redeploy` rather than stopping at a patched workspace nothing ships. Each is registered by another
+ * subsystem and is only appended when that subsystem is actually configured on this worker: a stage
+ * with no handler would fail the repair run, which is worse than an honest patch-only repair.
+ */
+export interface RepairDeploymentStages {
+  /** The image-build stage names this worker registers (`IMAGE_BUILD_STAGES`, default `build-image`). */
+  buildImage: readonly string[];
+  /** The deployment stage names this worker registers (`DEPLOYMENT_STAGES`, default `deploy`). */
+  deploy: readonly string[];
+}
+
+/** The stages a repair run executes: the agent path, plus redeploy when it is wired. */
+export function repairStages(deployment: RepairDeploymentStages | undefined): readonly StageSpec[] {
+  if (deployment === undefined) {
+    return REMEDIATION_STAGES;
+  }
+  return [
+    ...REMEDIATION_STAGES,
+    ...deployment.buildImage.map((key) => ({ key, action: 'write', resource: 'image', retrySafe: false })),
+    ...deployment.deploy.map((key) => ({ key, action: 'deploy', resource: 'release', retrySafe: false })),
+  ];
+}
+
 /** The producer steps a repair run needs: the intent row first (R55), then the immutable request. */
 export interface RepairQueue {
   request(input: { runId: string; kind: RunKind; actor: string }): Promise<void>;
   start(input: { runId: string; request: RunRequest }): Promise<void>;
+  /** Redeploy wiring, present only when this worker registers both an image build and a deploy stage. */
+  deployment?: RepairDeploymentStages;
+  /**
+   * The repair run's final status, read from the durable run record. Present, a repair is verified only
+   * when the run is `succeeded`; absent, a queued repair is reported `unknown` as before — never as a
+   * success, because a queue is not a result.
+   */
+  runStatus?: (runId: string) => Promise<RunStatus | null>;
 }
 
 export interface RemediationJobDeps {
@@ -146,7 +179,9 @@ function remediationDeps(deps: RemediationJobDeps): RemediationDeps {
     actor,
     killSwitches: killSwitchesOf(deps.killSwitches),
     ...(deps.knowledge === undefined ? {} : { knowledge: knowledgeSink(deps.knowledge) }),
-    ...(deps.rollback === undefined ? {} : { verify: rollbackVerifier(deps.rollback) }),
+    ...(deps.rollback === undefined && deps.repair === undefined
+      ? {}
+      : { verify: outcomeVerifier(deps.rollback, deps.repair) }),
     ...(Object.keys(actions).length === 0 ? {} : { actions }),
   };
 }
@@ -297,46 +332,85 @@ function repairAction(repair: RepairQueue): (input: ActionInput) => Promise<Acti
   return async (input) => {
     const runId = `remediation-${String(input.alert.seq)}-${String(input.attempt)}`;
     const spec = `Repair the failure reported by alert '${input.alert.rule}': ${input.alert.message}`;
+    const stages = repairStages(repair.deployment);
     const request: RunRequest = {
       runId,
       actor: input.actor,
       kind: 'build',
-      stages: REMEDIATION_STAGES.map((stage) => ({ ...stage, params: { spec } })),
+      stages: stages.map((stage) => ({ ...stage, params: { spec } })),
     };
     await repair.request({ runId, kind: 'build', actor: input.actor });
     await repair.start({ runId, request });
     return {
       status: 'applied',
-      detail: `repair run '${runId}' queued`,
+      detail:
+        repair.deployment === undefined
+          ? `repair run '${runId}' queued`
+          : `repair run '${runId}' queued; it patches, re-verifies and redeploys when the path passes`,
       reference: runId,
     };
   };
 }
 
 /**
- * Verification for a rollback: the deployment record is the answer, because the deployment subsystem
- * already treats "the environment says so" as the verdict. A record that has not settled is
- * `unknown`, which the loop reports as `unresolved` — never as success.
- *
- * A repair task is deliberately **not** verified here: it is queued, not finished, and claiming
- * otherwise would assert something this loop cannot see. It is reported `unknown`, and the loop
- * records the outcome as `unresolved`.
+ * Verification for a rollback or a repair, from a record each subsystem already keeps: the deployment
+ * record for a rollback (`the environment says so` is the verdict), the run record for a repair (a
+ * `succeeded` repair run has passed the path's own gates). A record that has not settled is `unknown`,
+ * which the loop reports as `unresolved` — never as success. A repair nothing can read is `unknown`,
+ * because a queue is not a result.
  */
-function rollbackVerifier(
-  rollback: NonNullable<RemediationJobDeps['rollback']>,
+function outcomeVerifier(
+  rollback: RemediationJobDeps['rollback'],
+  repair: RepairQueue | undefined,
 ): (input: { outcome: ActionOutcome; action: RemediationAction }) => Promise<Verification> {
   return async (input) => {
-    if (input.action !== 'rollback') {
+    if (input.action === 'repair-task') {
+      // A repair is verified from the durable run record, when this worker can read one: a `succeeded`
+      // repair run has been through the agent path's own test/review gates and, when redeploy is
+      // configured, the deploy stage's verification too. A repair still queued is `unknown` (never a
+      // success); one that finished failed or unresolved is a failed remediation.
+      const status = repair?.runStatus;
+      const reference = input.outcome.reference;
+      if (status === undefined || reference === undefined) {
+        return {
+          outcome: 'unknown',
+          detail: 'the repair run is queued, not finished, and no run record is readable here',
+        };
+      }
+      const settled = await status(reference);
+      if (settled === null) {
+        return { outcome: 'unknown', detail: `no run record '${reference}' yet` };
+      }
+      if (settled === 'succeeded') {
+        return { outcome: 'verified', detail: `repair run ${reference} succeeded` };
+      }
+      if (settled === 'failed' || settled === 'unresolved') {
+        return { outcome: 'failed', detail: `repair run ${reference} is ${settled}` };
+      }
+      return { outcome: 'unknown', detail: `repair run ${reference} is ${settled}, not settled` };
+    }
+    if (input.action !== 'rollback' || rollback === undefined) {
       return {
         outcome: 'unknown',
-        detail: 'only the rollback path can be verified from the deployment record',
+        detail: 'only the rollback and repair paths can be verified from a record',
       };
     }
-    const reference = input.outcome.reference;
-    if (reference === undefined) {
-      return { outcome: 'unknown', detail: 'the rollback produced no deployment record to check' };
-    }
-    const record = await rollback.store.get(reference);
+    return verifyRollback(rollback, input);
+  };
+}
+
+function verifyRollback(
+  rollback: NonNullable<RemediationJobDeps['rollback']>,
+  input: { outcome: ActionOutcome },
+): Promise<Verification> {
+  const reference = input.outcome.reference;
+  if (reference === undefined) {
+    return Promise.resolve({
+      outcome: 'unknown',
+      detail: 'the rollback produced no deployment record to check',
+    });
+  }
+  return rollback.store.get(reference).then((record): Verification => {
     if (record === null) {
       return { outcome: 'unknown', detail: `no deployment record '${reference}'` };
     }
@@ -353,7 +427,7 @@ function rollbackVerifier(
       outcome: 'unknown',
       detail: `deployment ${reference} is ${record.state}, not settled`,
     };
-  };
+  });
 }
 
 /**

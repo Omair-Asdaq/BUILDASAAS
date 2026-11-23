@@ -10,6 +10,7 @@ import {
   imageBuildStageHandlers,
   loadDeploymentConfigIfConfigured,
   loadImageBuildConfigIfConfigured,
+  operateStageHandlers,
 } from '@buildasaas/deployment';
 import type { DeploymentConfig, DeploymentServiceDeps, Environment } from '@buildasaas/deployment';
 import {
@@ -355,6 +356,11 @@ export async function bootstrapWorker(
       handlers[stage] = handler;
     }
 
+    // The stage names a repair run may append after the agent path, taken from the handlers this worker
+    // actually registered rather than from the config: a name with no handler would fail the repair run.
+    const imageBuildStageNames = Object.keys(imageBuild ?? {});
+    const deploymentStageNames = Object.keys(deployment?.handlers ?? {});
+
     const executor = new RunExecutor({
       tracer: new Tracer(),
       policy,
@@ -405,7 +411,26 @@ export async function bootstrapWorker(
                 : { provenanceId: deployment.provenanceId }),
             },
           }),
-      ...(agentPath === undefined ? {} : { repair: repairQueue }),
+      ...(agentPath === undefined
+        ? {}
+        : {
+            repair: {
+              ...repairQueue,
+              // The repair is only reported verified once its run record says `succeeded`; otherwise a
+              // queued repair is `unresolved`, which is what a queue honestly is.
+              runStatus: (runId: string) => runs.statusOf(runId),
+              // Redeploy is appended to the repair run only when both halves are registered on this
+              // worker: a patched workspace can be shipped, and an image built from it can be deployed.
+              ...(deployment === undefined || imageBuild === undefined
+                ? {}
+                : {
+                    deployment: {
+                      buildImage: imageBuildStageNames,
+                      deploy: deploymentStageNames,
+                    },
+                  }),
+            },
+          }),
     };
 
     const namedJobs: Record<string, () => Promise<void>> = {
@@ -597,6 +622,7 @@ function buildDeployment(
   const deployments = new PostgresDeploymentStore(pool);
   const allowed = readEnvironments(env.DEPLOYMENT_ENVIRONMENTS);
   const stages = readList(env.DEPLOYMENT_STAGES);
+  const operateStages = readList(env.DEPLOYMENT_OPERATE_STAGES);
 
   const deps: DeploymentServiceDeps = {
     provider,
@@ -613,6 +639,11 @@ function buildDeployment(
     // "approved something" is not "approved this".
     approvals: async ({ runId, operations }) =>
       coveringApproval(await approvalStore.listByRun(runId), operations),
+    // Where a release that did not verify is announced. Without this sink a `deployment.outcome` alert
+    // is never raised, so the remediation loop's rollback rule is unreachable in production: the loop
+    // would only ever see `span.error`. The alert is appended to the same hash-chained log the loop
+    // reads, so the handoff from Deploy/Operate to Improve is real rather than designed.
+    alerts: eventLogAlertSink(eventLog),
   };
 
   // One service instance for the whole process: `DeploymentService` is stateless (every fact it reads
@@ -625,14 +656,28 @@ function buildDeployment(
     deployments,
     service,
     ...(config.provenanceId === undefined ? {} : { provenanceId: config.provenanceId }),
-    handlers: deploymentStageHandlers(deps, {
-      stages: stages.length === 0 ? ['deploy'] : stages,
-      actor: config.actor,
-      ...(config.provenanceId === undefined ? {} : { provenanceId: config.provenanceId }),
-      ...(artifactsForRun === undefined ? {} : { artifactsForRun }),
-      service,
-      approvals: handoff,
-    }),
+    handlers: {
+      ...deploymentStageHandlers(deps, {
+        stages: stages.length === 0 ? ['deploy'] : stages,
+        actor: config.actor,
+        ...(config.provenanceId === undefined ? {} : { provenanceId: config.provenanceId }),
+        ...(artifactsForRun === undefined ? {} : { artifactsForRun }),
+        service,
+        approvals: handoff,
+      }),
+      // The Operate stage: probe the release the deploy stage shipped, and raise the same
+      // `deployment.outcome` alert the remediation loop reads. Without it a verified deploy is never
+      // watched, and the loop's rollback rule is unreachable from a healthy-looking release that later
+      // fails. `DEPLOYMENT_OPERATE_STAGES` names the key(s); default `operate`.
+      ...operateStageHandlers({
+        deployments,
+        provider,
+        alerts: eventLogAlertSink(eventLog),
+        events: eventLog,
+        actor: config.actor,
+        ...(operateStages.length === 0 ? {} : { stages: operateStages }),
+      }),
+    },
   };
 }
 

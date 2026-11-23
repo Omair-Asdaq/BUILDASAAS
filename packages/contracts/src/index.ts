@@ -259,6 +259,36 @@ export function productStages(request: ResearchRequestInput): z.infer<typeof Sta
   return [...researchStages(request, { draftSpec: true }), ...adoptedScopeStages()];
 }
 
+/**
+ * The full capstone loop as one run: research → an approved scope → the agent path builds it (plan,
+ * code, test, review — verify) → the workspace becomes an immutable image → the image is deployed →
+ * the release is operated (health probed, and an unhealthy one raises the alert the remediation loop
+ * reads). Every irreversible step is still gated by the existing policy and approval paths: this
+ * function only names the stages, it does not grant anything.
+ *
+ * The deploy and operate stages are included only when their names are supplied, because a worker that
+ * does not register them would fail the run — naming a stage is not configuring it.
+ */
+export function capstoneStages(
+  request: ResearchRequestInput,
+  options: { imageBuild?: string; deploy?: string; operate?: string } = {},
+): z.infer<typeof StageSpecSchema>[] {
+  const build = adoptedScopeStages();
+  return [
+    ...researchStages(request, { draftSpec: true }),
+    ...build,
+    ...(options.imageBuild === undefined
+      ? []
+      : [{ key: options.imageBuild, action: 'write' as const, resource: 'image', retrySafe: false, params: {} }]),
+    ...(options.deploy === undefined
+      ? []
+      : [{ key: options.deploy, action: 'deploy' as const, resource: 'release', retrySafe: false, params: {} }]),
+    ...(options.operate === undefined
+      ? []
+      : [{ key: options.operate, action: 'read' as const, resource: 'deployment:health', retrySafe: true, params: {} }]),
+  ];
+}
+
 export const RunSchema = z.object({
   runId: z.string(),
   kind: z.string(),

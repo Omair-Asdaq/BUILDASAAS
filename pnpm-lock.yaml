@@ -653,10 +653,16 @@ importers:
       '@buildasaas/verification':
         specifier: workspace:*
         version: link:../verification
+      pg:
+        specifier: ^8.13.0
+        version: 8.23.0
     devDependencies:
       '@types/node':
         specifier: ^22.10.0
         version: 22.20.4
+      '@types/pg':
+        specifier: ^8.11.10
+        version: 8.23.1
 
   packages/policy:
     dependencies:

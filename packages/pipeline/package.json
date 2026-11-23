@@ -29,9 +29,11 @@
     "@buildasaas/runtime": "workspace:*",
     "@buildasaas/sandbox": "workspace:*",
     "@buildasaas/spec": "workspace:*",
-    "@buildasaas/verification": "workspace:*"
+    "@buildasaas/verification": "workspace:*",
+    "pg": "^8.13.0"
   },
   "devDependencies": {
-    "@types/node": "^22.10.0"
+    "@types/node": "^22.10.0",
+    "@types/pg": "^8.11.10"
   }
 }

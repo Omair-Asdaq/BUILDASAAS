@@ -552,23 +552,26 @@ export function loadAgentPathWorkerConfig(
 }
 
 /**
- * `AGENT_PATH_ORCHESTRATION`: unset or `fixed` is the fixed path every run has always taken; `adaptive` is
- * configuration D. Its rules are `AGENT_PATH_ROUTER_RULES` when that names a rules file, read whole and
- * refused when incomplete, and router@1 (the rules D is pre-registered with) when it does not. Anything else
- * is refused at boot, as is a rules file for a worker that does not route.
+ * `AGENT_PATH_ORCHESTRATION`: `adaptive` is the default and the full system (historical configuration D,
+ * prospectively C-revised); it routes each task to the cheapest adequate strategy and climbs only on
+ * evidence. `fixed` is the legacy path every run took before adaptive orchestration existed, kept as a
+ * compatibility switch and never the default. Its rules are `AGENT_PATH_ROUTER_RULES` when that names a
+ * rules file, read whole and refused when incomplete, and router@1 (the rules the adaptive path is
+ * pre-registered with) when it does not. Anything else is refused at boot, as is a rules file for a worker
+ * that explicitly chose the fixed path.
  */
 function loadAdaptive(env: NodeJS.ProcessEnv): Pick<AgentPathWorkerConfig, 'adaptive'> {
   const mode = (env.AGENT_PATH_ORCHESTRATION ?? '').trim();
   const rulesPath = (env.AGENT_PATH_ROUTER_RULES ?? '').trim();
-  if (mode === '' || mode === 'fixed') {
+  if (mode === 'fixed') {
     if (rulesPath !== '') {
       throw new Error(
-        'AGENT_PATH_ROUTER_RULES is set but AGENT_PATH_ORCHESTRATION is not adaptive',
+        'AGENT_PATH_ROUTER_RULES is set but AGENT_PATH_ORCHESTRATION is fixed; the fixed path does not route',
       );
     }
     return {};
   }
-  if (mode !== 'adaptive') {
+  if (mode !== '' && mode !== 'adaptive') {
     throw new Error(`AGENT_PATH_ORCHESTRATION must be fixed or adaptive (got '${mode}')`);
   }
   if (rulesPath === '') {
