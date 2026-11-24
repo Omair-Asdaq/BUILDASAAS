@@ -18,7 +18,7 @@ Nothing is credited on a template or a mock.
 | 38 | Research evidence controls are called by real production path, not just module unit tests. | **Met** | `apps/worker/src/research-path.ts` `recordFindings` calls `admitFinding`/`reconcileDissent` and writes only admitted findings; the integration test reads the persisted items back from Postgres with `provenance.source = research-run:<id>` and a corroborated item. |
 | 39 | Full-system adaptive implementation clearly designated C-revised prospectively, with historical D/C mapping and stored artifact hashes untouched. | **Met** | `benchmark/src/protocol.ts` `ARM_CONFIGURATION['C-revised'] = 'D'`; `node benchmark/dist/cli.js protocol` prints the mapping. `docs/C-REVISED-PROTOCOL.md` pre-registers it. `protocol.test.ts` **9 passed**, including `leaves every historical evidence artifact byte-identical`. `git diff --name-only 08d4031 HEAD -- <historical paths>` → **NONE**. |
 | 40 | Real local capstone demonstration includes verify, deploy, health and one remediation loop; if environment blocks it mark NOT VERIFIED instead of claiming complete. | **Met** | `release-acceptance.integration.test.ts` **1 passed** (real Docker + Postgres): real image build from source → deploy to local Compose staging → verify identity+health → operate healthy → unhealthy release → approval → **fixed rebuild** → reverify → redeploy → verified lesson in knowledge. `capstone-loop.integration.test.ts` **1 passed** (real Docker + Postgres): deploy → verify identity+health by digest → operate probe → incident → approved rollback → reverify → portfolio `expand`. Both are in the 33 gated suites that `verify:db` ran. |
-| 41 | Benchmark plans and harness for A/B/C-revised and ablations exist, with freeze/contamination controls. Only A dev baseline is executed first, with independent private scorer and complete reproducible artifacts; no fabricated metrics. | **Met** | `benchmark/src/protocol.ts` (A/B/C-revised, 9 ablations, 42-task six categories); `protocol` CLI prints the arms. A dev was the first run (12/12, $0.110633). A new prospective **B dev** comparison was then run on the same 12 tasks/model/image: `node scripts/verify-dev-run.mjs benchmark/results/b-dev-2026-11-24 10 0.1522767 150007` → **10/12, taskSuccess 0.8333, $0.152277, 150,007 tokens**, exit 0, with 12 transcripts. **C-revised is BLOCKED**: configuration D's independent review needs a second model route (`REVIEW_MODEL_*`), which is not available; the executor refuses it before any call. No metric is invented. |
+| 41 | Benchmark plans and harness for A/B/C-revised and ablations exist, with freeze/contamination controls. Only A dev baseline is executed first, with independent private scorer and complete reproducible artifacts; no fabricated metrics. | **Met** | `benchmark/src/protocol.ts` (A/B/C-revised, 9 ablations, 42-task six categories); `protocol` CLI prints the arms. A dev was the first run (12/12, $0.110633). A new prospective **B dev** comparison was then run on the same 12 tasks/model/image: `node scripts/verify-dev-run.mjs benchmark/results/b-dev-2026-11-24 10 0.1522767 150007` → **10/12, taskSuccess 0.8333, $0.152277, 150,007 tokens**, exit 0, with 12 transcripts. **C-revised is BLOCKED by the provider**: only `deepseek/deepseek-v4.1-flash` is served; every other model tried returns `400 Model "<name>" is not supported on this endpoint`, so D's required independent reviewer route cannot be configured and the executor refuses before any call. No metric is invented. |
 | 42 | Preserve previous research integrity and never suggest renaming an earlier D run to C retrospectively. | **Met** | `PROTOCOL_PROVENANCE` says C-revised is a new label and "never a rename of a recorded D run". The hash test and the historical-path diff (NONE) prove no stored artifact changed. |
 | 43 | Changes are committed in scoped, tested chunks when safe, with a final report and handoff. | **Met** | `git log` shows scoped commits (research admission, adaptive default/operate/repair, protocol, architecture handoff, capstone loop, concept, portfolio, C-revised doc, research integration, verified lesson). This report is the handoff; `PROGRESS.md` is updated. |
 
@@ -96,12 +96,13 @@ but the refusal record omitted the vendor domain). Both are reproduced from the 
 transcripts. B still executes the two policy violations A does — test execution is not a governance
 gate. New spend for the resume: **$0.152277** (ledger $0.111882 → $0.264159), under the $3 ceiling.
 
-**C-revised (configuration D) was not run: BLOCKED.** D's review is independent, so a live run needs a
-second, independent model route (`REVIEW_MODEL_*`) distinct from the coder's. None is configured or
-verified for the available credential, and `verify-live` refuses the run before any call
-(`REVIEW_MODEL_NAME is required ... a live run is never reviewed by the coder's model`). Using the
-coder's own model would be a false comparison, so it was left BLOCKED with the exact command in the B
-README rather than invented. No held-out/test run was made.
+**C-revised (configuration D) was not run: BLOCKED by the provider.** D's review is independent, so a live
+run needs a second model route (`REVIEW_MODEL_*`) distinct from the coder's. A 1-token probe of the
+configured proxy showed only `deepseek/deepseek-v4.1-flash` is served (HTTP 200); every other model tried
+returns `400 Model "<name>" is not supported on this endpoint.` The executor therefore refuses an
+independent review before any call, and using the coder's own model would be a false independence claim.
+The probe table and the exact D command are in `benchmark/results/b-dev-2026-11-24/README.md`. No
+held-out/test run was made.
 
 ## Honest residuals (recorded, not hidden)
 

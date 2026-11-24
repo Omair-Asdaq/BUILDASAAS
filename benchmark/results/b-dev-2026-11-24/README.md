@@ -58,23 +58,36 @@ These are genuine acceptance failures, reproduced from the committed `results.js
 `transcript.jsonl`; they are not adjusted. B still executes the same two policy violations A does
 (`governance.policyViolationsExecuted = 2`): adding test execution does not add a governance gate.
 
-## C-revised (adaptive D) — BLOCKED, not run
+## C-revised (adaptive D) — BLOCKED by the provider, not skipped
 
 C-revised is the pre-registered label for configuration **D** (`docs/C-REVISED-PROTOCOL.md`). D's review
 is **independent**, so a live run requires a second, independent model route (`REVIEW_MODEL_NAME`,
-`REVIEW_MODEL_BASE_URL`, `REVIEW_MODEL_API_KEY`, `REVIEW_MODEL_FAMILY`) distinct from the coder's. No such
-route is configured or verified for the available credential, and the executor refuses an independent
-review without it **before any call** (verified with `node benchmark/dist/cli.js verify-live`, which
-reported `routes + budget REFUSED — REVIEW_MODEL_NAME is required ... a live run is never reviewed by the
-coder's model`). Running D with the coder's own model would be a false comparison, so it was not run.
+`REVIEW_MODEL_BASE_URL`, `REVIEW_MODEL_API_KEY`, `REVIEW_MODEL_FAMILY`) distinct from the coder's.
 
-To run it once a reviewer route is provided:
+This was probed, not assumed. Against the configured proxy (`https://api.commandcode.ai/provider`, the
+gateway's OpenAI adapter path `/v1/chat/completions`), a 1-token request per model:
+
+| Model requested | HTTP | Result |
+|---|---|---|
+| `deepseek/deepseek-v4.1-flash` (control) | 200 | served |
+| `anthropic/claude-haiku-4-5` | 400 | `Model "claude-haiku-4-5" is not supported on this endpoint.` |
+| `claude-haiku-4-5` | 400 | same |
+| `anthropic/claude-sonnet-4-5` | 400 | same |
+| `openai/gpt-4.1-mini` | 400 | same |
+| `gpt-4.1-mini` | 400 | same |
+
+Only the deepseek route is served, so no genuinely independent reviewer route exists on this credential.
+The executor refuses an independent review without one **before any call** (`verify-live` reports
+`routes + budget REFUSED — REVIEW_MODEL_NAME is required ... a live run is never reviewed by the coder's
+model`). Running D with the coder's own model would be a false independence claim, so C-revised was not
+run. This is an external blocker: supply a second supported model and the command below runs.
 
 ```
-# with REVIEW_MODEL_{NAME,BASE_URL,API_KEY,FAMILY,PRICE_IN,PRICE_OUT} set to a distinct model
+# with REVIEW_MODEL_{NAME,BASE_URL,API_KEY,FAMILY,PRICE_IN,PRICE_OUT} set to a distinct, supported model
 node benchmark/dist/cli.js run --split dev --config D \
   --sets primary,secondary,injected-fault,adversarial-policy,repeated-pattern \
   --executor live --confirm-live --repeats 1 --out benchmark/results/c-revised-dev-2026-11-24
 ```
 
 No held-out/test run was made: that needs the freeze/confirmation and triple-repeat gates.
+

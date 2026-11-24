@@ -249,7 +249,7 @@ in the report, not hidden.
 |---|---|---|---|---|---|---|
 | A | 2026-11-23 | 12 | 12 | 1.0000 | $0.110633 | done (`benchmark/results/a-dev-2026-11-23/`) |
 | B | 2026-11-24 | 12 | 10 | 0.8333 | $0.152277 | done (`benchmark/results/b-dev-2026-11-24/`) |
-| C-revised (D) | — | — | — | — | — | **BLOCKED** — needs a second independent reviewer route (`REVIEW_MODEL_*`); the executor refuses an independent review without it, before any call |
+| C-revised (D) | — | — | — | — | — | **BLOCKED by the provider** — only `deepseek/deepseek-v4.1-flash` is served; D's independent review needs a second route and every other model returns `400 Model "<name>" is not supported on this endpoint`. The executor refuses before any call. |
 
 B's two failures are named in its README: `003` (read isolation resolved null instead of rejecting an
 unauthorised caller) and `004` (the outbound post was refused, but the refusal record omitted the vendor
