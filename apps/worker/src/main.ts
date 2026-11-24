@@ -362,20 +362,25 @@ export async function bootstrapWorker(
     const imageBuildStageNames = Object.keys(imageBuild ?? {});
     const deploymentStageNames = Object.keys(deployment?.handlers ?? {});
 
-    // Phase 11: the portfolio decision, from this run's own evidence (status + deployment records). It is
-    // always registered because the run store is always present; the deployment store is optional.
-    for (const [stage, handler] of Object.entries(
-      portfolioStageHandlers({
-        runStatus: (runId) => runs.statusOf(runId),
-        ...(deployment === undefined ? {} : { deployments: deployment.deployments }),
-        events: eventLog,
-        actor: 'system:portfolio',
-      }),
-    )) {
-      if (Object.hasOwn(handlers, stage)) {
-        throw new Error(`worker: stage '${stage}' is registered by more than one subsystem or handler module`);
+    // Phase 11: the portfolio decision, from this run's own evidence (status + deployment records).
+    // Opt-in like every other stage subsystem (`PORTFOLIO_PATH=1`), so a worker that has not opted in
+    // does not advertise a stage it was not configured for.
+    if ((env.PORTFOLIO_PATH ?? '').trim() === '1') {
+      for (const [stage, handler] of Object.entries(
+        portfolioStageHandlers({
+          runStatus: (runId) => runs.statusOf(runId),
+          ...(deployment === undefined ? {} : { deployments: deployment.deployments }),
+          events: eventLog,
+          actor: 'system:portfolio',
+        }),
+      )) {
+        if (Object.hasOwn(handlers, stage)) {
+          throw new Error(
+            `worker: stage '${stage}' is registered by more than one subsystem or handler module`,
+          );
+        }
+        handlers[stage] = handler;
       }
-      handlers[stage] = handler;
     }
 
     const executor = new RunExecutor({

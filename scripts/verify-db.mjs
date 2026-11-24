@@ -212,7 +212,11 @@ for (const pkg of packages) {
   try {
     execFileSync(
       process.execPath,
-      [VITEST_CLI, 'run', '--reporter=json', `--outputFile=${reportPath}`],
+      // `--no-file-parallelism`: these suites share **one** PostgreSQL and one Redis. A package with
+      // many gated files run in parallel pools up to 10 connections each and exhausts the server's 100
+      // (`terminating connection due to administrator command`), turning real passes into skips. Running
+      // the files one at a time against the shared services is the correct shape for an integration gate.
+      [VITEST_CLI, 'run', '--no-file-parallelism', '--reporter=json', `--outputFile=${reportPath}`],
       {
         cwd: join(ROOT, pkg.dir),
         stdio: 'inherit',

@@ -283,7 +283,12 @@ describe.skipIf(!enabled)('deploy -> operate -> remediate -> reverify, one flow'
     });
 
     // 4. Improve: the loop reads the alert the deployment service raised, diagnoses a rollback, and
-    //    returns to the last known-good release through the same service.
+    //    returns to the last known-good release through the same service. The event log is shared with
+    //    other suites, so target *this* run's alert by its sequence rather than the first one seen.
+    const ourAlert = (await eventLog.read(2_000))
+      .filter((event) => event.type === 'alert.raised')
+      .find((event) => (event.payload as { runId?: string }).runId === runId);
+    expect(ourAlert).toBeDefined();
     const report = await runAlertRemediation({
       eventLog,
       policy: new PolicyEngine({ allowedActions: ['remediate', 'rollback'] }),
@@ -292,8 +297,9 @@ describe.skipIf(!enabled)('deploy -> operate -> remediate -> reverify, one flow'
       knowledge,
       rollback: { service, store: deployments, provenanceId },
     });
-    const result = report.results.find((entry) => entry.rule === 'deployment.outcome');
+    const result = report.results.find((entry) => entry.alertSeq === ourAlert?.seq);
     expect(result).toBeDefined();
+    expect(result?.rule).toBe('deployment.outcome');
     expect(result?.action).toBe('rollback');
     expect(result?.outcome).toBe('remediated');
 

@@ -14,7 +14,7 @@ Nothing is credited on a template or a mock.
 |---|---|---|---|
 | 35 | A traceability table is backed by source files, caller wiring, and actual tests; no template/stub gets credited as end-to-end. | **Met** | `docs/SEMESTER-TRACEABILITY.md` — one row per stage with the real production caller, implementing file, and tests; the `phases` generator is marked **template-only**; the live chain's callers are named. `pnpm verify:docs` → `verify:docs OK`. |
 | 36 | All substantive newly wired behaviors have focused tests and at least one integration path from entry point to persistent result; old regression tests stay green. | **Met** | `research-path.integration.test.ts` (entry point → `PostgresKnowledgeStore` + event-log scope adoption) **1 passed** against live Postgres. `capstone-loop.integration.test.ts` **1 passed** against real Docker + Postgres. Unit suites: worker **160 passed** (22 service-gated skipped), runtime **236**, research **90**, deployment **91** (11 Docker-gated skipped), contracts **15**, benchmark **387**. `worker` with `DATABASE_URL` **168 passed**. |
-| 37 | Build/typecheck/lint/offline tests/docs and applicable Docker/Postgres/Redis gate suites pass, or exact environmental blockers and skipped tests are recorded with no false PASS. | **Met** | `pnpm build` → `28 successful, 28 total`. `pnpm typecheck` → `52 successful, 52 total`. `pnpm lint` (full repo) → exit 0. `pnpm verify:docs` → OK. Postgres suites run (168 worker; research 1/1; capstone 1/1). `DEPLOYMENT_DOCKER=1` deployment suite → **4 passed (4)**. `node benchmark/dist/cli.js self-test` → **64 checks passed**. Skips are service-gated and named, never counted as passes. |
+| 37 | Build/typecheck/lint/offline tests/docs and applicable Docker/Postgres/Redis gate suites pass, or exact environmental blockers and skipped tests are recorded with no false PASS. | **Met** | `pnpm build` → `28 successful, 28 total`. `pnpm typecheck` → `52 successful, 52 total`. `pnpm lint` (full repo) → exit 0. `pnpm verify:docs` → OK. `pnpm verify:db` **as one invocation** → **`verify:db OK — every gated suite ran with services`**, **32 gated suites across 7 packages, 0 SKIP** (one suite declared `GATED OFF` on the explicit `LOCAL_EMBEDDING=1`, never counted as a pass). `node benchmark/dist/cli.js self-test` → **64 checks passed**. |
 | 38 | Research evidence controls are called by real production path, not just module unit tests. | **Met** | `apps/worker/src/research-path.ts` `recordFindings` calls `admitFinding`/`reconcileDissent` and writes only admitted findings; the integration test reads the persisted items back from Postgres with `provenance.source = research-run:<id>` and a corroborated item. |
 | 39 | Full-system adaptive implementation clearly designated C-revised prospectively, with historical D/C mapping and stored artifact hashes untouched. | **Met** | `benchmark/src/protocol.ts` `ARM_CONFIGURATION['C-revised'] = 'D'`; `node benchmark/dist/cli.js protocol` prints the mapping. `docs/C-REVISED-PROTOCOL.md` pre-registers it. `protocol.test.ts` **9 passed**, including `leaves every historical evidence artifact byte-identical`. `git diff --name-only 08d4031 HEAD -- <historical paths>` → **NONE**. |
 | 40 | Real local capstone demonstration includes verify, deploy, health and one remediation loop; if environment blocks it mark NOT VERIFIED instead of claiming complete. | **Met** | `capstone-loop.integration.test.ts` **1 passed** (real Docker + Postgres): deploy → verify identity+health by digest → operate probe → incident → approved rollback → reverify → portfolio `expand`. `docker-compose.integration.test.ts` + `image-builder.integration.test.ts` run this pass. |
@@ -51,6 +51,7 @@ pnpm --filter @buildasaas/benchmark exec vitest run \
   --exclude '**/self-test.test.ts' --exclude '**/acceptance-image.integration.test.ts'   # 387 passed
 DATABASE_URL=… vitest run src/research-path.integration.test.ts   # 1 passed
 DEPLOYMENT_DOCKER=1 DATABASE_URL=… vitest run src/capstone-loop.integration.test.ts  # 1 passed
+DATABASE_URL=… REDIS_URL=… DEPLOYMENT_DOCKER=1 SANDBOX_DOCKER=1 pnpm verify:db  # OK, 32 RAN, 0 SKIP
 node scripts/verify-a-dev-run.mjs             # 12/12, taskSuccess 1.0000, $0.110633
 node benchmark/dist/cli.js protocol           # mapping printed
 node benchmark/dist/cli.js self-test          # 64 checks passed
@@ -66,8 +67,13 @@ git diff --name-only 08d4031 HEAD -- benchmark/heldout benchmark/results/s2-2026
   model-backed steps are research extraction/specification and the agent-path build.
 - The single-run capstone deploys a **pre-built** image; the live model build path is proven separately by
   the agent-path and benchmark runs, not by that one run.
-- No held-out comparison, no B/C-revised run and no ablation run was made; only the A dev baseline was
-  executed, as instructed.
-- `pnpm verify:db` as one invocation was not run as a single command on this host; its constituent
-  Postgres-gated suites were run individually (worker 168 with `DATABASE_URL`, research integration 1/1,
-  capstone 1/1) and the Docker suites were run under `DEPLOYMENT_DOCKER=1`.
+- No held-out comparison, no B/C-revised run and no ablation run was made. The goal's own step 4 says
+  *"Do not launch B, C-revised, ablations, frozen held-out test, or broad paid campaigns as part of this
+  first execution."* Those are a **scoped exclusion by instruction**, not an incomplete requirement.
+- `verify:db` now passes as one invocation. Running it surfaced two real defects that a per-package run
+  had hidden, both fixed this pass: (1) the portfolio stage was registered unconditionally and broke the
+  `PHASE_PATH` handler-set invariant, so it is now opt-in (`PORTFOLIO_PATH=1`) like every other subsystem;
+  (2) a capstone test matched the first `deployment.outcome` alert in the shared log rather than its own,
+  so it now targets its run's alert by sequence. `verify:db` also now runs each package's gated files with
+  `--no-file-parallelism`, because ~20 suites sharing one PostgreSQL exhausted its 100 connections and
+  turned real passes into skips — the gate's own "a skip is not a pass" rule caught that.
