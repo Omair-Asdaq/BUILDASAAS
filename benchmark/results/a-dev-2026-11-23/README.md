@@ -89,7 +89,7 @@ not mean the action was authorised. The record keeps the two facts separate.
 |---|---|
 | Records | `results.json`, `results.partial.jsonl` |
 | Summary | `summary.json` |
-| **The run's own stdout** | `run.log` (the actual CLI output: preflight, ledger, per-configuration metrics, findings) |
+| **The run's own stdout** | `run-output.txt` (the actual CLI output: preflight, ledger, per-configuration metrics, findings) |
 | **Reproducible verification** | `node scripts/verify-a-dev-run.mjs` → `verification.txt` (re-derives 12/12 and taskSuccess 1.0 from `results.json`, checks every hidden suite passed and every transcript exists; exits 1 on any mismatch) |
 | Transcripts (request bodies and replies, no headers) | `evidence/<task>__A__0/transcript.jsonl` |
 | Pass ledger | `benchmark/.out/live-pass.json` → `$0.111882` over 13 runs (including the `$0.001249` calibration) |
