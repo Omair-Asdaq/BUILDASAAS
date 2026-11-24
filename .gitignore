@@ -3,6 +3,9 @@ dist/
 .turbo/
 coverage/
 *.log
+# Raw verification evidence is committed on purpose: a verifier must be able to read the captured gate
+# output without re-running it. Secrets never appear in a gate's output (a scan asserts it).
+!docs/evidence/**/*.log
 
 # benchmark run output: results, summaries and training artefacts (never source)
 .out/

@@ -1,0 +1,19 @@
+﻿=== gate: focused-tests ===
+start: 2026-11-24T23:32:03.5008204+05:00
+command: pnpm --filter @buildasaas/worker exec vitest run src/research-path.test.ts src/portfolio-stage.test.ts src/remediation-job.test.ts
+--- output ---
+
+[1m[7m[36m RUN [39m[27m[22m [36mv2.1.9 [39m[90mC:/Users/abort/Desktop/projectts/AI SAAS BUILDER/BUILDASAAS-semester-alignment/apps/worker[39m
+
+ [32mÔ£ô[39m src/portfolio-stage.test.ts [2m([22m[2m4 tests[22m[2m)[22m[90m 5[2mms[22m[39m
+ [32mÔ£ô[39m src/remediation-job.test.ts [2m([22m[2m10 tests[22m[2m)[22m[90m 8[2mms[22m[39m
+ [32mÔ£ô[39m src/research-path.test.ts [2m([22m[2m31 tests[22m[2m)[22m[90m 156[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m3 passed[39m[22m[90m (3)[39m
+[2m      Tests [22m [1m[32m45 passed[39m[22m[90m (45)[39m
+[2m   Start at [22m 23:32:04
+[2m   Duration [22m 5.90s[2m (transform 1.44s, setup 0ms, collect 8.83s, tests 169ms, environment 1ms, prepare 486ms)[22m
+
+--- end ---
+end: 2026-11-24T23:32:10.0090226+05:00
+exitCode: 0

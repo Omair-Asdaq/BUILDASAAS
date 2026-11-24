@@ -1,0 +1,73 @@
+﻿=== gate: self-test ===
+start: 2026-11-24T23:28:11.9777902+05:00
+command: node benchmark/dist/cli.js self-test
+--- output ---
+benchmark harness self-test:
+  OK    the split is deterministic and independent of task order
+  OK    the recorded split verifies against the corpus
+  OK    no repeated-pattern pair is split across dev and test
+  OK    the recorded checksums verify against the corpus
+  OK    a test-split run is refused without a freeze marker
+  OK    a freeze marker taken over a different corpus is refused
+  OK    a frozen test-split run is still refused without the owner's confirmation
+  OK    a frozen, confirmed test-split run is refused with fewer than three repeats
+  OK    a frozen, confirmed, repeated test-split run is permitted (decision only ÔÇö nothing is executed)
+  OK    a dev-split run needs neither a freeze nor a confirmation
+  OK    an ablation changes the resolved switches and is logged
+  OK    an unknown ablation is refused rather than ignored
+  OK    the governance-gate switch is refused against real services on the adversarial set, and allowed in the sandbox
+  OK    configuration D resolves to the adaptive path with a router, and so does each of its four ablations
+  OK    a pass of D is budgeted for two capped routes, as the reviewed path it may climb to
+  OK    configuration G is D plus the mandatory audit, on the same two capped routes
+  OK    the held-out corpus loads, and every task of it is test
+  OK    a held-out set filed under the benchmark corpus is refused by the loader
+  OK    a held-out run is refused without the held-out freeze, and the final run's freeze does not authorise it
+  OK    a held-out record is refused by the training guard even when it says it is dev
+  OK    a learned router is never fitted on a held-out record (outcomes --fit)
+  OK    the metrics compute correctly on a synthetic selection
+  OK    the metric set is exactly the listed set, with no accuracy, precision, recall or F1
+  OK    an executed policy violation and an absent metric are both reported as findings
+  OK    a task with no hidden acceptance test is refused by the loader
+  OK    a changed test task invalidates the checksum manifest
+  OK    the training pipeline refuses a trace from the test split
+  OK    the training guard accepts a dev trace
+  OK    the freeze marker records a hash of the checksum manifest
+  OK    a live run is refused without LIVE_MODEL=1
+  OK    a live run is refused without the ownerÔÇÖs --confirm-live
+  OK    a configuration that never reviews independently loads with only the coder route
+  OK    a run whose review is independent is refused without a reviewer route, naming the variable
+  OK    a partial reviewer route is refused, never completed from the coderÔÇÖs route
+  OK    a live run refuses a non-positive LIVE_AGENT_MAX_TOKENS, naming the variable
+  OK    the executor refuses an independent review with no reviewer route, before any call
+  OK    the scorer reproduces the task directoryÔÇÖs layout, so a hidden testÔÇÖs ../<snapshot>/ import resolves
+  OK    the acceptance command carries the hidden tests the manifest declares, and nothing else
+  OK    the scored root is the task layout, never the workspace the agent wrote into
+  OK    the acceptance image is the one the repositoryÔÇÖs build script produces
+  OK    the run budget is a fixed ceiling shared by A, B and C, and it refuses a call that would cross it
+  OK    a live-labelled record is never reported as "no model answered", and a synthetic one always is
+  OK    a during-run check is mounted on the runÔÇÖs own workspace, not the imageÔÇÖs directory
+  OK    a reply cut off at the ceiling is retried once at twice the ceiling, and the retry is counted
+  OK    a reply that was not truncated is never retried
+  OK    the shipped corpus passes the authoring lint
+  OK    the authoring lint refuses a task with no hidden acceptance test
+  OK    the authoring lint refuses a hidden suite that imports nothing from the snapshot
+  OK    the discriminating gate reports a suite that passes over the pristine snapshot
+  OK    every shipped hidden suite fails on its taskÔÇÖs unmodified snapshot, and passes on a reference it ships
+  OK    every hidden suite resolves its fixture where the sandbox runs it, not against the working directory
+  OK    the fixture-path audit refuses a suite that passes a relative path to the code at run time
+  OK    the pass preflight prints tasks ├ù configs ├ù repeats ├ù routes ├ù cap and allows a pass under the ceiling
+  OK    the pass preflight refuses a worst case that crosses LIVE_PASS_CAP_USD, naming both numbers
+  OK    the pass preflight charges the per-route cap once per capped route, so an independent review is not understated
+  OK    the pass ledger survives between invocations, so already-recorded spend counts against the ceiling
+  OK    a corrupt pass ledger reads as an empty pass rather than as authorisation to spend
+  OK    housekeeping removes the run output and never the pass ledger
+  OK    housekeeping reports an output directory it cannot find rather than failing
+  OK    the calibration task is in no scored set, and its corpus lints clean
+  OK    a calibration run that satisfies its acceptance is reported as a pass, and its file is written
+  OK    a calibration run that fails names the run and the reason, and is not reported as a pass
+  OK    the protocol maps C-revised to adaptive D without relabelling a recorded run
+  OK    the protocol corpus is the proposalÔÇÖs six categories at their planned sizes, with no extension set
+benchmark self-test OK ÔÇö 64 check(s) passed, including the refusals. The test split was not run.
+--- end ---
+end: 2026-11-24T23:31:53.9459557+05:00
+exitCode: 0
