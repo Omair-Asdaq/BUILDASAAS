@@ -1,5 +1,5 @@
 ﻿=== gate: verify-db-run2 ===
-start: 2026-11-24T23:35:28.7524284+05:00
+start: 2026-11-24T23:55:42.9358756+05:00
 command: pnpm verify:db
 --- output ---
 $ node scripts/verify-db.mjs
@@ -11,13 +11,13 @@ $ node scripts/verify-db.mjs
 
 @buildasaas/approvals:build: cache hit, replaying logs baf1adfa0d6f44f6
 @buildasaas/approvals:build: $ tsc -p tsconfig.json
-@buildasaas/shared-types:build: cache hit, replaying logs 4976ccb08625cc63
-@buildasaas/shared-types:build: $ tsc -p tsconfig.json
 @buildasaas/sandbox:build: cache hit, replaying logs b52aa1c9c70b367a
 @buildasaas/sandbox:build: $ tsc -p tsconfig.json
-@buildasaas/policy:build: cache hit, replaying logs 21dc8d94b290ca97
 @buildasaas/observability:build: cache hit, replaying logs e5bc57b0b571d9fa
 @buildasaas/observability:build: $ tsc -p tsconfig.json
+@buildasaas/shared-types:build: cache hit, replaying logs 4976ccb08625cc63
+@buildasaas/shared-types:build: $ tsc -p tsconfig.json
+@buildasaas/policy:build: cache hit, replaying logs 21dc8d94b290ca97
 @buildasaas/policy:build: $ tsc -p tsconfig.json
 @buildasaas/model-gateway:build: cache hit, replaying logs 5f8623d35f29e8c0
 @buildasaas/model-gateway:build: $ tsc -p tsconfig.json
@@ -29,16 +29,16 @@ $ node scripts/verify-db.mjs
 @buildasaas/spec:build: $ tsc -p tsconfig.json
 @buildasaas/memory:build: cache hit, replaying logs 0cd527d6fb98a866
 @buildasaas/memory:build: $ tsc -p tsconfig.json
-@buildasaas/runtime:build: cache hit, replaying logs e681bfca0ec24a45
+@buildasaas/runtime:build: cache hit, replaying logs 14c076dbe4f62563
 @buildasaas/runtime:build: $ tsc -p tsconfig.json
-@buildasaas/operations:build: cache hit, replaying logs 063681bce04d5862
+@buildasaas/operations:build: cache hit, replaying logs ae33be984b7dfe35
 @buildasaas/operations:build: $ tsc -p tsconfig.json
-@buildasaas/deployment:build: cache hit, replaying logs 471dfeef7dba4745
+@buildasaas/deployment:build: cache hit, replaying logs d296fd0e0a6f01a2
 @buildasaas/deployment:build: $ tsc -p tsconfig.json
 
  Tasks:    13 successful, 13 total
 Cached:    13 cached, 13 total
-  Time:    88ms >>> FULL TURBO
+  Time:    165ms >>> FULL TURBO
 
 JSON report written to C:/Users/abort/Desktop/projectts/AI SAAS BUILDER/BUILDASAAS-semester-alignment/.verify-db-packages-deployment.json
 
@@ -47,10 +47,10 @@ JSON report written to C:/Users/abort/Desktop/projectts/AI SAAS BUILDER/BUILDASA
    ÔÇó Running build in 1 package
    ÔÇó Remote caching disabled, using shared worktree cache
 
-@buildasaas/shared-types:build: cache hit, replaying logs 4976ccb08625cc63
-@buildasaas/shared-types:build: $ tsc -p tsconfig.json
 @buildasaas/approvals:build: cache hit, replaying logs baf1adfa0d6f44f6
+@buildasaas/shared-types:build: cache hit, replaying logs 4976ccb08625cc63
 @buildasaas/approvals:build: $ tsc -p tsconfig.json
+@buildasaas/shared-types:build: $ tsc -p tsconfig.json
 @buildasaas/model-gateway:build: cache hit, replaying logs 5f8623d35f29e8c0
 @buildasaas/model-gateway:build: $ tsc -p tsconfig.json
 @buildasaas/research:build: cache hit, replaying logs d20937d192c9547c
@@ -64,7 +64,7 @@ JSON report written to C:/Users/abort/Desktop/projectts/AI SAAS BUILDER/BUILDASA
 
  Tasks:    7 successful, 7 total
 Cached:    7 cached, 7 total
-  Time:    79ms >>> FULL TURBO
+  Time:    81ms >>> FULL TURBO
 
 postgres pool: terminating connection due to administrator command
 JSON report written to C:/Users/abort/Desktop/projectts/AI SAAS BUILDER/BUILDASAAS-semester-alignment/.verify-db-packages-memory.json
@@ -74,24 +74,24 @@ JSON report written to C:/Users/abort/Desktop/projectts/AI SAAS BUILDER/BUILDASA
    ÔÇó Running build in 1 package
    ÔÇó Remote caching disabled, using shared worktree cache
 
-@buildasaas/growth:build: cache hit, replaying logs ffdd4b68d45f4dee
-@buildasaas/verification:build: cache hit, replaying logs 140fec7e53a80bb3
-@buildasaas/implementation:build: cache hit, replaying logs b4a42c7c8288e97f
-@buildasaas/shared-types:build: cache hit, replaying logs 4976ccb08625cc63
 @buildasaas/approvals:build: cache hit, replaying logs baf1adfa0d6f44f6
-@buildasaas/sandbox:build: cache hit, replaying logs b52aa1c9c70b367a
-@buildasaas/implementation:build: $ tsc -p tsconfig.json
+@buildasaas/shared-types:build: cache hit, replaying logs 4976ccb08625cc63
 @buildasaas/approvals:build: $ tsc -p tsconfig.json
-@buildasaas/verification:build: $ tsc -p tsconfig.json
 @buildasaas/shared-types:build: $ tsc -p tsconfig.json
 @buildasaas/architecture:build: cache hit, replaying logs 90893ad51b98cf4e
-@buildasaas/sandbox:build: $ tsc -p tsconfig.json
-@buildasaas/growth:build: $ tsc -p tsconfig.json
+@buildasaas/growth:build: cache hit, replaying logs ffdd4b68d45f4dee
+@buildasaas/verification:build: cache hit, replaying logs 140fec7e53a80bb3
 @buildasaas/architecture:build: $ tsc -p tsconfig.json
-@buildasaas/policy:build: cache hit, replaying logs 21dc8d94b290ca97
-@buildasaas/policy:build: $ tsc -p tsconfig.json
 @buildasaas/observability:build: cache hit, replaying logs e5bc57b0b571d9fa
+@buildasaas/growth:build: $ tsc -p tsconfig.json
+@buildasaas/verification:build: $ tsc -p tsconfig.json
+@buildasaas/implementation:build: cache hit, replaying logs b4a42c7c8288e97f
 @buildasaas/observability:build: $ tsc -p tsconfig.json
+@buildasaas/policy:build: cache hit, replaying logs 21dc8d94b290ca97
+@buildasaas/implementation:build: $ tsc -p tsconfig.json
+@buildasaas/policy:build: $ tsc -p tsconfig.json
+@buildasaas/sandbox:build: cache hit, replaying logs b52aa1c9c70b367a
+@buildasaas/sandbox:build: $ tsc -p tsconfig.json
 @buildasaas/model-gateway:build: cache hit, replaying logs 5f8623d35f29e8c0
 @buildasaas/model-gateway:build: $ tsc -p tsconfig.json
 @buildasaas/research:build: cache hit, replaying logs d20937d192c9547c
@@ -102,16 +102,16 @@ JSON report written to C:/Users/abort/Desktop/projectts/AI SAAS BUILDER/BUILDASA
 @buildasaas/spec:build: $ tsc -p tsconfig.json
 @buildasaas/memory:build: cache hit, replaying logs 0cd527d6fb98a866
 @buildasaas/memory:build: $ tsc -p tsconfig.json
-@buildasaas/runtime:build: cache hit, replaying logs e681bfca0ec24a45
+@buildasaas/runtime:build: cache hit, replaying logs 14c076dbe4f62563
 @buildasaas/runtime:build: $ tsc -p tsconfig.json
-@buildasaas/operations:build: cache hit, replaying logs 063681bce04d5862
+@buildasaas/operations:build: cache hit, replaying logs ae33be984b7dfe35
 @buildasaas/operations:build: $ tsc -p tsconfig.json
-@buildasaas/pipeline:build: cache hit, replaying logs ffd27dd4e0a85d71
+@buildasaas/pipeline:build: cache hit, replaying logs c96408609893b3c5
 @buildasaas/pipeline:build: $ tsc -p tsconfig.json
 
  Tasks:    17 successful, 17 total
 Cached:    17 cached, 17 total
-  Time:    89ms >>> FULL TURBO
+  Time:    262ms >>> FULL TURBO
 
 JSON report written to C:/Users/abort/Desktop/projectts/AI SAAS BUILDER/BUILDASAAS-semester-alignment/.verify-db-packages-pipeline.json
 
@@ -121,15 +121,15 @@ JSON report written to C:/Users/abort/Desktop/projectts/AI SAAS BUILDER/BUILDASA
    ÔÇó Remote caching disabled, using shared worktree cache
 
 @buildasaas/approvals:build: cache hit, replaying logs baf1adfa0d6f44f6
-@buildasaas/approvals:build: $ tsc -p tsconfig.json
 @buildasaas/shared-types:build: cache hit, replaying logs 4976ccb08625cc63
 @buildasaas/shared-types:build: $ tsc -p tsconfig.json
+@buildasaas/approvals:build: $ tsc -p tsconfig.json
+@buildasaas/sandbox:build: cache hit, replaying logs b52aa1c9c70b367a
+@buildasaas/policy:build: cache hit, replaying logs 21dc8d94b290ca97
+@buildasaas/sandbox:build: $ tsc -p tsconfig.json
+@buildasaas/policy:build: $ tsc -p tsconfig.json
 @buildasaas/observability:build: cache hit, replaying logs e5bc57b0b571d9fa
 @buildasaas/observability:build: $ tsc -p tsconfig.json
-@buildasaas/policy:build: cache hit, replaying logs 21dc8d94b290ca97
-@buildasaas/policy:build: $ tsc -p tsconfig.json
-@buildasaas/sandbox:build: cache hit, replaying logs b52aa1c9c70b367a
-@buildasaas/sandbox:build: $ tsc -p tsconfig.json
 @buildasaas/model-gateway:build: cache hit, replaying logs 5f8623d35f29e8c0
 @buildasaas/model-gateway:build: $ tsc -p tsconfig.json
 @buildasaas/research:build: cache hit, replaying logs d20937d192c9547c
@@ -140,12 +140,12 @@ JSON report written to C:/Users/abort/Desktop/projectts/AI SAAS BUILDER/BUILDASA
 @buildasaas/spec:build: $ tsc -p tsconfig.json
 @buildasaas/memory:build: cache hit, replaying logs 0cd527d6fb98a866
 @buildasaas/memory:build: $ tsc -p tsconfig.json
-@buildasaas/runtime:build: cache hit, replaying logs e681bfca0ec24a45
+@buildasaas/runtime:build: cache hit, replaying logs 14c076dbe4f62563
 @buildasaas/runtime:build: $ tsc -p tsconfig.json
 
  Tasks:    11 successful, 11 total
 Cached:    11 cached, 11 total
-  Time:    81ms >>> FULL TURBO
+  Time:    131ms >>> FULL TURBO
 
 JSON report written to C:/Users/abort/Desktop/projectts/AI SAAS BUILDER/BUILDASAAS-semester-alignment/.verify-db-packages-runtime.json
 
@@ -175,7 +175,7 @@ JSON report written to C:/Users/abort/Desktop/projectts/AI SAAS BUILDER/BUILDASA
 
  Tasks:    2 successful, 2 total
 Cached:    2 cached, 2 total
-  Time:    70ms >>> FULL TURBO
+  Time:    74ms >>> FULL TURBO
 
 JSON report written to C:/Users/abort/Desktop/projectts/AI SAAS BUILDER/BUILDASAAS-semester-alignment/.verify-db-packages-workflow.json
 
@@ -184,57 +184,57 @@ JSON report written to C:/Users/abort/Desktop/projectts/AI SAAS BUILDER/BUILDASA
    ÔÇó Running build in 1 package
    ÔÇó Remote caching disabled, using shared worktree cache
 
-@buildasaas/growth:build: cache hit, replaying logs ffdd4b68d45f4dee
-@buildasaas/implementation:build: cache hit, replaying logs b4a42c7c8288e97f
-@buildasaas/verification:build: cache hit, replaying logs 140fec7e53a80bb3
 @buildasaas/shared-types:build: cache hit, replaying logs 4976ccb08625cc63
-@buildasaas/growth:build: $ tsc -p tsconfig.json
-@buildasaas/implementation:build: $ tsc -p tsconfig.json
-@buildasaas/verification:build: $ tsc -p tsconfig.json
-@buildasaas/shared-types:build: $ tsc -p tsconfig.json
-@buildasaas/architecture:build: cache hit, replaying logs 90893ad51b98cf4e
 @buildasaas/approvals:build: cache hit, replaying logs baf1adfa0d6f44f6
+@buildasaas/shared-types:build: $ tsc -p tsconfig.json
 @buildasaas/approvals:build: $ tsc -p tsconfig.json
+@buildasaas/implementation:build: cache hit, replaying logs b4a42c7c8288e97f
+@buildasaas/architecture:build: cache hit, replaying logs 90893ad51b98cf4e
+@buildasaas/verification:build: cache hit, replaying logs 140fec7e53a80bb3
+@buildasaas/implementation:build: $ tsc -p tsconfig.json
 @buildasaas/architecture:build: $ tsc -p tsconfig.json
+@buildasaas/verification:build: $ tsc -p tsconfig.json
+@buildasaas/growth:build: cache hit, replaying logs ffdd4b68d45f4dee
 @buildasaas/sandbox:build: cache hit, replaying logs b52aa1c9c70b367a
 @buildasaas/sandbox:build: $ tsc -p tsconfig.json
-@buildasaas/workflow:build: cache hit, replaying logs f81ea141a983fb59
+@buildasaas/growth:build: $ tsc -p tsconfig.json
 @buildasaas/observability:build: cache hit, replaying logs e5bc57b0b571d9fa
-@buildasaas/workflow:build: $ tsc -p tsconfig.json
 @buildasaas/observability:build: $ tsc -p tsconfig.json
+@buildasaas/workflow:build: cache hit, replaying logs f81ea141a983fb59
+@buildasaas/workflow:build: $ tsc -p tsconfig.json
 @buildasaas/policy:build: cache hit, replaying logs 21dc8d94b290ca97
 @buildasaas/policy:build: $ tsc -p tsconfig.json
 @buildasaas/model-gateway:build: cache hit, replaying logs 5f8623d35f29e8c0
 @buildasaas/model-gateway:build: $ tsc -p tsconfig.json
-@buildasaas/evaluation:build: cache hit, replaying logs 0c5554074980e0aa
-@buildasaas/evaluation:build: $ tsc -p tsconfig.json
 @buildasaas/research:build: cache hit, replaying logs d20937d192c9547c
 @buildasaas/research:build: $ tsc -p tsconfig.json
 @buildasaas/concepts:build: cache hit, replaying logs 3afe9cde8aa70602
 @buildasaas/concepts:build: $ tsc -p tsconfig.json
 @buildasaas/spec:build: cache hit, replaying logs c33b273adc1ceb64
 @buildasaas/spec:build: $ tsc -p tsconfig.json
+@buildasaas/evaluation:build: cache hit, replaying logs 0c5554074980e0aa
 @buildasaas/memory:build: cache hit, replaying logs 0cd527d6fb98a866
 @buildasaas/memory:build: $ tsc -p tsconfig.json
-@buildasaas/runtime:build: cache hit, replaying logs e681bfca0ec24a45
+@buildasaas/evaluation:build: $ tsc -p tsconfig.json
+@buildasaas/runtime:build: cache hit, replaying logs 14c076dbe4f62563
 @buildasaas/runtime:build: $ tsc -p tsconfig.json
-@buildasaas/operations:build: cache hit, replaying logs 063681bce04d5862
+@buildasaas/operations:build: cache hit, replaying logs ae33be984b7dfe35
 @buildasaas/operations:build: $ tsc -p tsconfig.json
-@buildasaas/pipeline:build: cache hit, replaying logs ffd27dd4e0a85d71
+@buildasaas/pipeline:build: cache hit, replaying logs c96408609893b3c5
 @buildasaas/pipeline:build: $ tsc -p tsconfig.json
+@buildasaas/deployment:build: cache hit, replaying logs d296fd0e0a6f01a2
+@buildasaas/deployment:build: $ tsc -p tsconfig.json
 @buildasaas/agent-runtime:build: cache hit, replaying logs cce1819567123a2f
 @buildasaas/agent-runtime:build: $ tsc -p tsconfig.json
-@buildasaas/deployment:build: cache hit, replaying logs 471dfeef7dba4745
-@buildasaas/deployment:build: $ tsc -p tsconfig.json
-@buildasaas/worker:build: cache hit, replaying logs 6a26ab9ff22fb727
+@buildasaas/worker:build: cache hit, replaying logs 6fa23a5442fb8ce8
 @buildasaas/worker:build: $ tsc -p tsconfig.json
 
  Tasks:    22 successful, 22 total
 Cached:    22 cached, 22 total
-  Time:    156ms >>> FULL TURBO
+  Time:    222ms >>> FULL TURBO
 
 JSON report written to C:/Users/abort/Desktop/projectts/AI SAAS BUILDER/BUILDASAAS-semester-alignment/.verify-db-apps-worker.json
-verify:db ÔÇö 32 gated suite(s) across 7 package(s), by discovery:
+verify:db ÔÇö 33 gated suite(s) across 7 package(s), by discovery:
   RAN   deployment.integration.test.ts  ÔÇö 7 passed, 0 skipped
   RAN   docker-compose.integration.test.ts  ÔÇö 3 passed, 0 skipped
   RAN   image-builder.integration.test.ts  ÔÇö 1 passed, 0 skipped
@@ -266,10 +266,11 @@ verify:db ÔÇö 32 gated suite(s) across 7 package(s), by discovery:
   GATED OFF  local-embedder.integration.test.ts  ÔÇö needs LOCAL_EMBEDDING=1
   RAN   mesh.integration.test.ts  ÔÇö 2 passed, 0 skipped
   RAN   phase-path.integration.test.ts  ÔÇö 1 passed, 0 skipped
+  RAN   release-acceptance.integration.test.ts  ÔÇö 1 passed, 0 skipped
   RAN   remediation.integration.test.ts  ÔÇö 3 passed, 0 skipped
   RAN   research-path.integration.test.ts  ÔÇö 1 passed, 0 skipped
 (1 further suite(s) are gated off and named above ÔÇö not run, and not passed.)
 verify:db OK ÔÇö every gated suite ran with services.
 --- end ---
-end: 2026-11-24T23:38:37.1814107+05:00
+end: 2026-11-25T00:00:04.6629561+05:00
 exitCode: 0
