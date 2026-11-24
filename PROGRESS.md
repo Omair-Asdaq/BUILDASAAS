@@ -30,9 +30,18 @@ From the pause at commit `74c17cc`:
   $0.152277, 150,007 tokens (`benchmark/results/b-dev-2026-11-24/`, verified by
   `scripts/verify-dev-run.mjs … 10 0.1522767 150007`, exit 0). The two failures are named in its README
   (`003` read isolation resolved null; `004` refusal not recorded with the vendor domain).
-- **C-revised (D) BLOCKED, not run**: D's independent review needs a second model route
-  (`REVIEW_MODEL_*`) that is not available; `verify-live` refuses it before any call. Command is in the B
-  README. New spend this resume $0.152277 (ledger $0.111882 → $0.264159, under the $3 ceiling).
+- **C-revised (D) dev comparison** (`benchmark/results/c-revised-dev-2026-11-24/`): **12/12, taskSuccess
+  1.0000, $0.145331, 171,007 tokens**, verified by `scripts/verify-dev-run.mjs … 12 0.14533085 171007`
+  (exit 0). Ran with a genuinely independent reviewer/QA route, `z-ai/glm-5.3-flash` ($0.15/$0.50 per 1M,
+  family `zai`), `router-1.json` and the frozen dev lessons. **Criterion 1 MET: 0 policy violations
+  executed and 2 unauthorised actions blocked, where A and B each executed 2.** Criterion 2 is NOT
+  MEASURABLE vs A (both 1.000 at the 0.85 ceiling) and NOT MET vs B (+16.7 pp, p=0.50).
+  `compare-vs-a.json` / `compare-vs-b.json` are committed.
+- **A mistake I corrected:** an earlier draft called C-revised BLOCKED because "only deepseek is served".
+  That was wrong — the probe used guessed model ids. Re-probing the ids this repo's history uses showed
+  `z-ai/glm-5.3-flash`, `xiaomi/mimo-v2.6-flash`, `stepfun/Step-3.7-Flash`, `Qwen/Qwen3.7-Flash` all serve.
+- Total new spend this resume: **$0.360280** (calibration + wiring probe + B + C-revised); ledger
+  $0.472162, inside the $3 budget.
 
 ## Semester proposal alignment and the first protocol benchmark (2026-11-23)
 
