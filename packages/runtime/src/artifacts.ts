@@ -217,13 +217,44 @@ export interface ResearchReportArtifact {
   grouping: string;
 }
 
+/**
+ * The provenance chain from research to the build specification: which research run, which ranked
+ * opportunities, which concept was selected, which requirement ids the specification produced and which
+ * architecture components carry them, bound to the exact brief an operator approved by its digest.
+ *
+ * It is machine-readable on purpose: the handoff from Concept through Specification and Architecture to
+ * Build is otherwise only prose in the brief, which a verifier cannot check. This artifact is the chain.
+ */
+export interface ProductHandoffArtifact {
+  kind: 'product-handoff';
+  v: typeof ARTIFACT_VERSION;
+  generatedAt: string;
+  researchRunId: string;
+  productId: string;
+  goal: string;
+  market: string;
+  /** The ranked opportunities the selected concept was drawn from (ids, in rank order). */
+  opportunityIds: string[];
+  /** The selected concept, or `null` when none survived the hard filters (the top problem seeded it). */
+  concept: { id: string; title: string; opportunityId: string; tamUsd: number } | null;
+  /** One entry per requirement in the approved brief, with the source URLs its evidence came from. */
+  requirements: { id: string; text: string; evidenceUrls: string[] }[];
+  /** The architecture scaffold over those requirement ids, and its own gate (reported, not verification). */
+  architecture: { componentIds: string[]; requirementIds: string[]; gate: Record<string, boolean> };
+  /** `sha256` of the exact brief the operator approved. */
+  briefDigest: string;
+  /** The operation the operator approved, so the artifact names the approval it rests on. */
+  operation: string;
+}
+
 export type StageArtifact =
   | PlanArtifact
   | BuildArtifact
   | VerificationArtifact
   | ImageArtifact
   | ResearchDiscoveryArtifact
-  | ResearchReportArtifact;
+  | ResearchReportArtifact
+  | ProductHandoffArtifact;
 export type ArtifactKind = StageArtifact['kind'];
 export type ArtifactOf<K extends ArtifactKind> = Extract<StageArtifact, { kind: K }>;
 
@@ -570,9 +601,47 @@ export function readArtifact(value: unknown): StageArtifact | null {
       return isResearchReportArtifact(record)
         ? (record as unknown as ResearchReportArtifact)
         : null;
+    case 'product-handoff':
+      return isProductHandoffArtifact(record)
+        ? (record as unknown as ProductHandoffArtifact)
+        : null;
     default:
       return null;
   }
+}
+
+/** The provenance chain's own shape: a stored chain is only read back if every link is present. */
+function isProductHandoffArtifact(record: Record<string, unknown>): boolean {
+  const concept = (record.concept ?? null) as Record<string, unknown> | null;
+  const architecture = (record.architecture ?? {}) as Record<string, unknown>;
+  const gate = (architecture.gate ?? {}) as Record<string, unknown>;
+  return (
+    typeof record.generatedAt === 'string' &&
+    typeof record.researchRunId === 'string' &&
+    typeof record.productId === 'string' &&
+    typeof record.goal === 'string' &&
+    typeof record.market === 'string' &&
+    isStringArray(record.opportunityIds) &&
+    (concept === null ||
+      (typeof concept.id === 'string' &&
+        typeof concept.title === 'string' &&
+        typeof concept.opportunityId === 'string' &&
+        typeof concept.tamUsd === 'number')) &&
+    Array.isArray(record.requirements) &&
+    record.requirements.every((entry) => {
+      const requirement = (entry ?? {}) as Record<string, unknown>;
+      return (
+        typeof requirement.id === 'string' &&
+        typeof requirement.text === 'string' &&
+        isStringArray(requirement.evidenceUrls)
+      );
+    }) &&
+    isStringArray(architecture.componentIds) &&
+    isStringArray(architecture.requirementIds) &&
+    Object.values(gate).every((value) => typeof value === 'boolean') &&
+    typeof record.briefDigest === 'string' &&
+    typeof record.operation === 'string'
+  );
 }
 
 function isCoverage(value: unknown): boolean {

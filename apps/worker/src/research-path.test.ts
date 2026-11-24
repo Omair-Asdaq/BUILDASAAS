@@ -463,6 +463,7 @@ describe('a build scope drafted from the research (Phase 4)', () => {
 
   it('records the approved brief so a build can adopt exactly it, and nothing when declined', async () => {
     const approvals = inbox('approved');
+    const artifacts = new InMemoryArtifactStore();
     const adopted: ScopeAdoption[] = [];
     const scopes = {
       adopt: (adoption: ScopeAdoption) => {
@@ -472,7 +473,14 @@ describe('a build scope drafted from the research (Phase 4)', () => {
     };
     const handlers = createResearchHandlers(
       researchConfig(),
-      { fetcher: fetcher(), model: drafting(draft), policy: allowWeb, approvals, scopes },
+      {
+        fetcher: fetcher(),
+        model: drafting(draft),
+        policy: allowWeb,
+        approvals,
+        scopes,
+        artifacts,
+      },
     );
     const { detail } = await specify(handlers, 'run-a');
 
@@ -483,6 +491,29 @@ describe('a build scope drafted from the research (Phase 4)', () => {
     expect(adopted[0]?.operation).toBe(operation);
     expect(operation).toContain(`sha256:${briefDigest(adopted[0]?.brief ?? '').slice(0, 16)}`);
     expect(adopted[0]?.brief).toBe(approvals.raised[0]?.evidence?.[0]);
+
+    // The provenance chain is recorded machine-readably, not only in the brief's prose: the same
+    // research run, the concept, the requirement ids, the architecture over those ids, and the digest
+    // of the exact brief the operator approved.
+    const handoff = await artifacts.latest('run-a', 'product-handoff');
+    expect(handoff).not.toBeNull();
+    expect(handoff?.researchRunId).toBe('run-a');
+    expect(handoff?.briefDigest).toBe(briefDigest(adopted[0]?.brief ?? ''));
+    expect(handoff?.operation).toBe(operation);
+    expect(handoff?.opportunityIds.length).toBeGreaterThan(0);
+    if (handoff?.concept !== null && handoff?.concept !== undefined) {
+      expect(handoff.opportunityIds).toContain(handoff.concept.opportunityId);
+      expect(handoff.concept.tamUsd).toBeGreaterThan(0);
+    }
+    const requirementIds = handoff?.requirements.map((requirement) => requirement.id) ?? [];
+    expect(requirementIds.length).toBeGreaterThan(0);
+    expect(new Set(requirementIds).size).toBe(requirementIds.length);
+    expect(handoff?.architecture.requirementIds).toEqual(requirementIds);
+    expect(handoff?.architecture.componentIds.length).toBeGreaterThan(0);
+    // Every requirement in the chain cites at least one verified source URL.
+    expect(handoff?.requirements.every((requirement) => requirement.evidenceUrls.length > 0)).toBe(
+      true,
+    );
 
     const declinedAdoptions: ScopeAdoption[] = [];
     const declined = createResearchHandlers(

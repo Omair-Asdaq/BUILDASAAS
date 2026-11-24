@@ -60,6 +60,24 @@ git diff --name-only 08d4031 HEAD -- benchmark/heldout benchmark/results/s2-2026
   benchmark/checksums.json benchmark/tasks    # no output
 ```
 
+## Provenance-preserving handoff (research → concept → spec → architecture → build)
+
+The `specify` stage, once an operator's approval is recorded, writes a machine-readable
+`product-handoff` artifact for the run (`ProductHandoffArtifact` in `@buildasaas/runtime`). It records:
+
+- the research run id and the ranked opportunity ids the run scored (in rank order);
+- the selected concept (its id, title, opportunity id and TAM estimate), or `null` when none survived;
+- one entry per requirement in the approved brief, with the requirement id and the verified source URLs
+  its evidence came from;
+- the architecture's component ids and the exact requirement ids it was built over;
+- the `sha256` of the brief the operator approved, and the operation the operator approved — so the
+  chain names the approval it rests on and can never refer to a different brief.
+
+A build adopts the same brief, whose digest the approval names, so what is built is what this chain
+describes. `research-path.test.ts` asserts the chain's internal consistency; the Postgres-backed
+`research-path.integration.test.ts` re-reads the artifact **from disk through a fresh store** and checks
+it against the brief the event log resolves, so the handoff is durable, not held in memory.
+
 ## Honest residuals (recorded, not hidden)
 
 - Concept, architecture and portfolio are **deterministic scaffolds**: their gates are reported in the

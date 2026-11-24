@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import type { ApprovalRecord } from '@buildasaas/approvals';
 import {
@@ -11,7 +14,6 @@ import {
 } from '@buildasaas/memory';
 import { PolicyEngine } from '@buildasaas/policy';
 import { Tracer } from '@buildasaas/observability';
-import { InMemoryArtifactStore } from '@buildasaas/runtime';
 import type { ExtractionModel, WebFetcher, WebFetchResult } from '@buildasaas/research';
 import type { StageContext } from '@buildasaas/runtime';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -21,11 +23,12 @@ import {
   RESEARCH_PLAN_GATE,
   RESEARCH_SCOPE_GATE,
   RESEARCH_SPEC_STAGE,
+  ResearchArtifactStore,
   createResearchHandlers,
 } from './research-path.js';
 import type { ResearchWorkerConfig } from './research-path.js';
 import { DurableApprovalHandoff } from './approval-handoff.js';
-import { EventLogScopes } from './adopted-scope.js';
+import { EventLogScopes, briefDigest } from './adopted-scope.js';
 import { integrationGate } from './integration.js';
 
 /**
@@ -200,6 +203,9 @@ describe.skipIf(!gate.enabled)('the research path <-> postgres (entry point to p
 
     try {
       const started = Date.now();
+      // The production artifact store writes to the run's own workspace on disk; a fresh instance
+      // re-reads it, so the handoff is proven durable rather than held in memory.
+      const artifactsRoot = mkdtempSync(join(tmpdir(), 'research-handoff-'));
       const handlers = createResearchHandlers(config, {
         fetcher: fetcher(),
         model: model(),
@@ -208,7 +214,7 @@ describe.skipIf(!gate.enabled)('the research path <-> postgres (entry point to p
         knowledge,
         approvals: handoff,
         scopes: new EventLogScopes(eventLog, approvals),
-        artifacts: new InMemoryArtifactStore(),
+        artifacts: new ResearchArtifactStore(artifactsRoot),
       });
 
       // scope: raises `research.plan` and, with the scripted approver, proceeds.
@@ -249,6 +255,35 @@ describe.skipIf(!gate.enabled)('the research path <-> postgres (entry point to p
       expect(adopted.title).toBe('Quick invoices');
       expect(adopted.brief).toContain('## Concept');
       expect(adopted.brief).toContain('## Architecture (deterministic scaffold');
+
+      // --- persistent result 3: the research→concept→spec→architecture handoff, re-read from disk ---
+      const handoffArtifact = await new ResearchArtifactStore(artifactsRoot).latest(
+        runId,
+        'product-handoff',
+      );
+      expect(handoffArtifact).not.toBeNull();
+      expect(handoffArtifact?.researchRunId).toBe(runId);
+      // It is bound to the very brief the operator approved, by digest, and its operation names it.
+      expect(handoffArtifact?.briefDigest).toBe(briefDigest(adopted.brief));
+      expect(handoffArtifact?.operation).toContain(
+        `sha256:${briefDigest(adopted.brief).slice(0, 16)}`,
+      );
+      // The selected concept is one of the ranked opportunities the run scored.
+      expect(handoffArtifact?.opportunityIds.length).toBeGreaterThan(0);
+      if (handoffArtifact?.concept !== null && handoffArtifact?.concept !== undefined) {
+        expect(handoffArtifact.opportunityIds).toContain(handoffArtifact.concept.opportunityId);
+      }
+      // The specification's requirement ids and the architecture over them are the same chain.
+      const handoffRequirementIds =
+        handoffArtifact?.requirements.map((requirement) => requirement.id) ?? [];
+      expect(handoffRequirementIds.length).toBeGreaterThan(0);
+      expect(handoffArtifact?.architecture.requirementIds).toEqual(handoffRequirementIds);
+      expect(handoffArtifact?.architecture.componentIds.length).toBeGreaterThan(0);
+      // Every requirement in the chain cites at least one verified source URL.
+      expect(
+        handoffArtifact?.requirements.every((requirement) => requirement.evidenceUrls.length > 0),
+      ).toBe(true);
+      rmSync(artifactsRoot, { recursive: true, force: true });
 
       // The approval that authorised it is durable and names the exact operation.
       const scopeApprovals = (await approvals.listByRun(runId)).filter(

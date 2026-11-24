@@ -1,9 +1,9 @@
 ﻿=== gate: docs ===
-start: 2026-11-24T23:39:58.8986787+05:00
+start: 2026-11-24T23:47:11.6275620+05:00
 command: pnpm verify:docs
 --- output ---
 $ node scripts/verify-docs.mjs
 verify:docs OK ÔÇö every code-owned claim in the docs checks out.
 --- end ---
-end: 2026-11-24T23:39:59.5942656+05:00
+end: 2026-11-24T23:47:11.9208697+05:00
 exitCode: 0

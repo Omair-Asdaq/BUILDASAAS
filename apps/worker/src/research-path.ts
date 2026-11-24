@@ -47,13 +47,14 @@ import type {
   PromotionSignals,
   ReconcileInput,
 } from '@buildasaas/memory';
-import { StageOutcome } from '@buildasaas/runtime';
+import { ARTIFACT_VERSION, StageOutcome } from '@buildasaas/runtime';
 import type {
   ApprovalHandoff,
   ArtifactKind,
   ArtifactOf,
   ArtifactStore,
   Authorizer,
+  ProductHandoffArtifact,
   ResearchDiscoveryArtifact,
   ResearchDiscoveryCandidate,
   ResearchDiscoverySource,
@@ -64,7 +65,7 @@ import type {
   StageHandler,
 } from '@buildasaas/runtime';
 
-import { SCOPE_GATE, adoptionOperation } from './adopted-scope.js';
+import { SCOPE_GATE, adoptionOperation, briefDigest } from './adopted-scope.js';
 import type { ScopeRecorder } from './adopted-scope.js';
 import { runWorkspaceSegment } from './agent-path.js';
 import { ARTIFACTS_FILE, FileArtifactStore } from './artifact-file.js';
@@ -1747,6 +1748,48 @@ export function createResearchHandlers(
           brief: spec,
           operation,
         });
+        // Record the machine-readable provenance chain: research run → ranked opportunities → selected
+        // concept → requirement ids → architecture components, bound to the approved brief's digest. The
+        // prose brief cannot be verified; this artifact can, and the build reads the same brief.
+        const requirementIds = architectureRequirementIds(productId, drafted.spec.requirements.length);
+        const handoff: ProductHandoffArtifact = {
+          kind: 'product-handoff',
+          v: ARTIFACT_VERSION,
+          generatedAt: new Date((ports.now ?? Date.now)()).toISOString(),
+          researchRunId: context.runId,
+          productId,
+          goal: session.params.goal,
+          market: session.params.market,
+          opportunityIds: ranking.opportunities.map((opportunity) => opportunity.id),
+          concept:
+            selected === null
+              ? null
+              : {
+                  id: selected.id,
+                  title: selected.title,
+                  opportunityId: selected.opportunityId,
+                  tamUsd: selected.tamUsd,
+                },
+          requirements: drafted.spec.requirements.map((requirement, index) => ({
+            id: requirementIds[index] ?? `${productId}:req-${String(index + 1)}`,
+            text: requirement.text,
+            evidenceUrls: [
+              ...new Set(
+                requirement.evidence
+                  .map((item) => item.url)
+                  .filter((url): url is string => url !== null),
+              ),
+            ],
+          })),
+          architecture: {
+            componentIds: architecture.spec.components.map((component) => component.id),
+            requirementIds,
+            gate: { ...architecture.gate },
+          },
+          briefDigest: briefDigest(spec),
+          operation,
+        };
+        await ports.artifacts?.append(context.runId, handoff);
         return {
           detail: `Scope approved by an operator and adopted: a build may now use it as its specification.${dropped}\n\n${spec}`,
         };
