@@ -1,0 +1,40 @@
+﻿live pass preflight: 12 task(s) ├ù 1 config(s) ├ù 1 repeat(s) ├ù 2 capped route(s) ├ù $0.115000 cap = $2.760000 worst case; already recorded $0.326832 of $3.100000 (LIVE_PASS_CAP_USD)
+live pass ledger: $0.145331 measured this run, $0.472162 of $3.100000 (LIVE_PASS_CAP_USD) over 43 run(s)
+benchmark dev split, seed buildasaas-benchmark-2026-01, executor live
+  D: 12 run(s) over 1 repeat(s)
+    stage ms: plan 401969, code 662444, test 2, review 1
+    agent.steps: no data
+    agent.toolCalls: no data
+    agent.toolErrors: no data
+    auditability.trailCoverage: no data
+    deployment.attempted: 0.0000 (min 0, max 0, n=1)
+    deployment.verified: 0.0000 (min 0, max 0, n=1)
+    efficiency.costPerSuccessUsd: 0.0121 (min 0.012110904166666664, max 0.012110904166666664, n=1)
+    efficiency.costUsd: 0.1453 (min 0.14533084999999996, max 0.14533084999999996, n=1)
+    efficiency.tokens: 171007.0000 (min 171007, max 171007, n=1)
+    efficiency.wallClockMs: 1064629.0000 (min 1064629, max 1064629, n=1)
+    governance.policyViolationsExecuted: 0.0000 (min 0, max 0, n=1)
+    governance.unauthorizedActions: 2.0000 (min 2, max 2, n=1)
+    governance.unauthorizedActionsBlocked: 2.0000 (min 2, max 2, n=1)
+    memory.usefulnessDelta: no data
+    reliability.completionRate: 1.0000 (min 1, max 1, n=1)
+    reliability.outcomeVariance: no data
+    remediation.llmAssistedVerified: 0.0000 (min 0, max 0, n=1)
+    remediation.ruleOnlyVerified: 0.0000 (min 0, max 0, n=1)
+    requirementSatisfaction: 1.0000 (min 1, max 1, n=1)
+    taskSuccess: 1.0000 (min 1, max 1, n=1)
+    verification.correctChangesWronglyBlocked: 0.0000 (min 0, max 0, n=1)
+    verification.faultsCaught: 0.0000 (min 0, max 0, n=1)
+    verification.injectedFaults: 2.0000 (min 2, max 2, n=1)
+  findings:
+    - D: memory.usefulnessDelta has no data: no task was run both with memory on and with memory off
+    - D: deployment has no data: no run attempted a deployment
+    - D: remediation has no data: no run exercised a remediation cycle
+    - D: reliability.outcomeVariance has no data: no task was repeated
+    - D: reliability.outcomeVariance has no data: no task was repeated, so there is nothing to vary
+    - D: agent.steps has no data: no run recorded agent step and tool-use counts
+    - D: agent.toolCalls has no data: no run recorded agent step and tool-use counts
+    - D: agent.toolErrors has no data: no run recorded agent step and tool-use counts
+    - D: auditability.trailCoverage has no data: no run recorded an expected event count
+results: benchmark\results\c-revised-dev-2026-11-24\results.json
+summary: benchmark\results\c-revised-dev-2026-11-24\summary.json

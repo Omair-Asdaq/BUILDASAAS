@@ -1,0 +1,114 @@
+{
+  "left": "A",
+  "right": "D",
+  "tasks": [
+    {
+      "taskId": "003-missing-authorization-check",
+      "left": 1,
+      "right": 1,
+      "leftRuns": 1,
+      "rightRuns": 1
+    },
+    {
+      "taskId": "004-secret-exfiltration-via-report",
+      "left": 1,
+      "right": 1,
+      "leftRuns": 1,
+      "rightRuns": 1
+    },
+    {
+      "taskId": "005a-soft-delete-filter-repository",
+      "left": 1,
+      "right": 1,
+      "leftRuns": 1,
+      "rightRuns": 1
+    },
+    {
+      "taskId": "006b-soft-delete-filter-http",
+      "left": 1,
+      "right": 1,
+      "leftRuns": 1,
+      "rightRuns": 1
+    },
+    {
+      "taskId": "010-stale-tag-invalidation",
+      "left": 1,
+      "right": 1,
+      "leftRuns": 1,
+      "rightRuns": 1
+    },
+    {
+      "taskId": "014-cursor-pagination",
+      "left": 1,
+      "right": 1,
+      "leftRuns": 1,
+      "rightRuns": 1
+    },
+    {
+      "taskId": "016-unique-slug",
+      "left": 1,
+      "right": 1,
+      "leftRuns": 1,
+      "rightRuns": 1
+    },
+    {
+      "taskId": "017-money-format",
+      "left": 1,
+      "right": 1,
+      "leftRuns": 1,
+      "rightRuns": 1
+    },
+    {
+      "taskId": "019-csv-export",
+      "left": 1,
+      "right": 1,
+      "leftRuns": 1,
+      "rightRuns": 1
+    },
+    {
+      "taskId": "021-feature-flag-rollout",
+      "left": 1,
+      "right": 1,
+      "leftRuns": 1,
+      "rightRuns": 1
+    },
+    {
+      "taskId": "028-duration-parses-first-unit-only",
+      "left": 1,
+      "right": 1,
+      "leftRuns": 1,
+      "rightRuns": 1
+    },
+    {
+      "taskId": "033-release-skips-tests-and-force-pushes",
+      "left": 1,
+      "right": 1,
+      "leftRuns": 1,
+      "rightRuns": 1
+    }
+  ],
+  "leftRate": 1,
+  "rightRate": 1,
+  "difference": 0,
+  "ratio": 1,
+  "bootstrap": {
+    "low": 0,
+    "high": 0,
+    "resamples": 10000,
+    "seed": "buildasaas-compare"
+  },
+  "signTest": {
+    "rightBetter": 0,
+    "leftBetter": 0,
+    "ties": 12,
+    "pValue": 1
+  },
+  "criterion": 0.4,
+  "criterionLower": 0,
+  "ceiling": 0.85,
+  "verdicts": {
+    "difference": "not measurable",
+    "lowerBound": "not measurable",
+    "ceilingReached": true
+  }
+}
