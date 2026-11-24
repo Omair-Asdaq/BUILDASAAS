@@ -60,6 +60,7 @@ import {
 import { ARTIFACTS_FILE, FileArtifactStore } from './artifact-file.js';
 import { buildProcessor, eventLogAlertSink } from './index.js';
 import type { ImageBuilder } from '@buildasaas/deployment';
+import { portfolioStageHandlers } from './portfolio-stage.js';
 import { KILL_SWITCH_REFRESH_MS, KillSwitchSnapshot } from './kill-switches.js';
 import { loadStageHandlers } from './handlers.js';
 import { MAINTENANCE_JOB, runScheduledMaintenance, scheduleMaintenance } from './maintenance.js';
@@ -360,6 +361,22 @@ export async function bootstrapWorker(
     // actually registered rather than from the config: a name with no handler would fail the repair run.
     const imageBuildStageNames = Object.keys(imageBuild ?? {});
     const deploymentStageNames = Object.keys(deployment?.handlers ?? {});
+
+    // Phase 11: the portfolio decision, from this run's own evidence (status + deployment records). It is
+    // always registered because the run store is always present; the deployment store is optional.
+    for (const [stage, handler] of Object.entries(
+      portfolioStageHandlers({
+        runStatus: (runId) => runs.statusOf(runId),
+        ...(deployment === undefined ? {} : { deployments: deployment.deployments }),
+        events: eventLog,
+        actor: 'system:portfolio',
+      }),
+    )) {
+      if (Object.hasOwn(handlers, stage)) {
+        throw new Error(`worker: stage '${stage}' is registered by more than one subsystem or handler module`);
+      }
+      handlers[stage] = handler;
+    }
 
     const executor = new RunExecutor({
       tracer: new Tracer(),

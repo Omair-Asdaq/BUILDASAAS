@@ -28,6 +28,7 @@ import type { StageContext } from '@buildasaas/runtime';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { eventLogAlertSink } from './index.js';
+import { portfolioStageHandlers, PORTFOLIO_STAGE } from './portfolio-stage.js';
 import { runAlertRemediation } from './remediation-job.js';
 
 /**
@@ -302,5 +303,22 @@ describe.skipIf(!enabled)('deploy -> operate -> remediate -> reverify, one flow'
     expect(observed.kind).toBe('running');
     expect(observed.release?.digest).toBe(stable.digest);
     expect(observed.release?.digest).not.toBe(broken.digest);
+
+    // 6. Portfolio: the final stage decides from this run's own evidence — a verified deployment exists —
+    //    and records the decision with the traceability backbone. It is not a literal.
+    const portfolio = portfolioStageHandlers({
+      deployments,
+      runStatus: () => Promise.resolve('succeeded'),
+      events: eventLog,
+    })[PORTFOLIO_STAGE];
+    const portfolioDetail = await portfolio!.run({
+      runId,
+      stageKey: PORTFOLIO_STAGE,
+      params: { productId: target.projectId, requirementIds: [`${target.projectId}:req-1`] },
+      span: new Tracer().startTrace(runId).root(PORTFOLIO_STAGE),
+    });
+    expect(portfolioDetail.detail).toContain('Portfolio decision');
+    expect(portfolioDetail.detail).toContain('expand');
+    expect(portfolioDetail.detail).toContain('backbone link(s)');
   }, 600_000);
 });
