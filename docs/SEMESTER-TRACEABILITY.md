@@ -51,7 +51,7 @@ A `template-only` or `library-only` row is **never** credited as end-to-end.
 | Workforce: model budget accounting | gateway | `@buildasaas/model-gateway` | **wired** | gateway tests; live-pass ledger |
 | Governance: deny-by-default + durable approvals | executor, deployment, remediation | `@buildasaas/policy`, `@buildasaas/approvals`, `approval-handoff.ts` | **wired** | policy tests, `executor.test.ts`, `approval-handoff.test.ts` |
 | Deploy/Operate/Maintain: verified build → image → staging → health → incident → patch → reverify → approved redeploy | deploy + `build-image` + `operate` (**new**) + `REMEDIATION_JOB` + repair run redeploy (**new**) | deployment + remediation-job `repairStages` (**new**) | **wired-gated** — local Compose staging only; production deploy never attempted | deployment/operate/remediation tests |
-| Memory: verified lesson saved, project-scoped retrieval, no leakage | `MAINTENANCE_JOB`, `knowledge.retrieve` | `MemoryGovernor`, `retrieval.ts` | **wired** | memory tests (retrieval is project-scoped, R62) |
+| Memory: verified lesson saved, project-scoped retrieval, no leakage | agent-path `code` on acceptance (**new** `recordVerifiedLesson`); `MAINTENANCE_JOB`, `knowledge.retrieve` | `MemoryGovernor`, `retrieval.ts`, `agent-path.ts` | **wired** | `agent-path.test.ts` (a verified lesson is saved with `independently-verified` provenance, retrievable on the same project and not another); memory tests (retrieval is project-scoped, R62) |
 | Documentation and UI: no stale overclaims | `pnpm verify:docs` | `docs/`, `README.md` | **wired** (gate can fail) | `scripts/verify-docs.mjs` |
 
 ## Benchmark / evaluation

@@ -1743,6 +1743,57 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
   };
 
   /**
+   * A **verified lesson** saved only after a candidate passed its checks and (where required) an
+   * independent review. Unlike the rejected-revision failure records, this is positive knowledge with a
+   * `verified` provenance: a later run in the same project retrieves it as a lesson it can rely on, which
+   * is the proposal's "save a verified lesson after the fix passes" requirement. It is persisted (a
+   * discovery with a lasting value) and scoped to the project, so it cannot leak across projects. Memory
+   * is advisory: a write that fails never fails the stage.
+   */
+  const recordVerifiedLesson = async (candidate: Candidate, evidence: TestEvidence): Promise<void> => {
+    if (deps.memory === undefined) {
+      return;
+    }
+    const changed = [...new Set(candidate.files.map((file) => file.path))].sort();
+    const observation: Observation = {
+      kind: 'discovery',
+      statement: `Verified change for '${deps.runId}': ${candidate.summary}`.slice(0, 500),
+      topic: 'agent-path/verified',
+      scope: 'project',
+      ...(deps.projectId === undefined ? {} : { projectId: deps.projectId }),
+      confidence: 0.8,
+      provenance: {
+        source: `agent-path:${deps.coder.family}`,
+        date: isoTimestamp(now),
+        ...(deps.projectId === undefined ? {} : { projectId: deps.projectId }),
+        files: changed,
+        tests: evidence.checks.filter((check) => check.status === 'passed').map((check) => check.name).sort(),
+        // Verified, unlike a rejected revision: the change passed its checks (and, where required, an
+        // independent review) before it was saved, so its provenance is not `unverified`.
+        verificationStatus: 'independently-verified',
+      },
+      tags: ['agent-path', 'verified', `run:${deps.runId}`],
+      evidence: [
+        {
+          kind: 'test',
+          summary: evidence.detail.slice(0, 300),
+          provenance: null,
+          trustLabel: 'untrusted' as const,
+          observedAt: isoTimestamp(now),
+        },
+      ],
+      lastingValueReason:
+        'a change that passed its checks and review, so a later run can reuse the approach instead of rediscovering it',
+      at: isoTimestamp(now),
+    };
+    try {
+      await deps.memory.observe(observation);
+    } catch {
+      // Memory is advisory everywhere: a write failure must not fail the stage.
+    }
+  };
+
+  /**
    * The reviewer sees only the diff, the spec, the repository's stated rules and the test evidence. It
    * never sees the plan, the coder's prompt or the workspace, so it cannot reward the reasoning it is
    * meant to check. The rules are the baseline's: what the repository expected before the change.
@@ -2768,6 +2819,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
               session.verdict = null;
               session.acceptedOnChecks = true;
               await reportToMemory(true, session);
+              await recordVerifiedLesson(candidate, evidence);
               trace.add({
                 stage: 'code',
                 event: 'accepted',
@@ -2838,6 +2890,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
 
         if (evidence.passed && verdict !== null && verdict.accepted && verdict.independent) {
           await reportToMemory(true, session);
+          await recordVerifiedLesson(candidate, evidence);
           trace.add({
             stage: 'code',
             event: 'accepted',

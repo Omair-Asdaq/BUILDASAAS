@@ -53,6 +53,10 @@ Implemented this pass:
   (`lessons.json`, `router-1.json`, `split.json`, `checksums.json`, the held-out freeze/checksums/split) and
   proves them byte-identical to the pre-work baseline `08d4031`. `protocol.test.ts` enforces the same hashes,
   so a change to any historical artifact fails the suite.
+- **Memory: a verified lesson is saved after a change passes.** The agent path's accepted-completion paths
+  call `recordVerifiedLesson`, which writes a `discovery` with `independently-verified` provenance and a
+  lasting value, scoped to the project; a later retrieval on the same project sees it and another project
+  does not. Before this only rejected revisions were recorded.
 - **`packages/pipeline` now declares `pg` + `@types/pg`** — it imported the types without the dependency,
   which broke `pnpm build` from a clean install.
 

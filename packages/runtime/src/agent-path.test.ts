@@ -1420,6 +1420,38 @@ describe('lessons from memory reach the planner and the coder', () => {
     expect(plain).not.toContain('Lessons from earlier work');
     expect(quiet).not.toContain('Lessons from earlier work');
   });
+
+  it('saves a verified lesson after the change passes, retrievable on a later project-scoped run', async () => {
+    const store = new InMemoryKnowledgeStore();
+    const memory = new MemoryGovernor({ store, now: () => Date.parse(at) });
+    const projectId = 'proj-verified';
+    // A run that passes its checks and its independent review: it should save positive knowledge.
+    const { handlers } = buildAgentPath(
+      base({
+        spec: 'Filter soft-deleted rows out of the repository module.',
+        memory,
+        projectId,
+      }),
+    );
+    const ctx = (stageKey: string) => ({ runId: 'run-verified', stageKey, params: {}, span: span() });
+    for (const stage of ['plan', 'code', 'test', 'review'] as const) {
+      await handlers[stage].run(ctx(stage));
+    }
+
+    // The verified lesson is persistent, project-scoped, and marked verified — not a bare failure record.
+    const saved = await store.scopedItems(projectId);
+    const verified = saved.find((item) => item.tags.includes('verified'));
+    expect(verified).toBeDefined();
+    expect(verified?.provenance.verificationStatus).toBe('independently-verified');
+    expect(verified?.provenance.source).toMatch(/^agent-path:/);
+    expect(verified?.topic).toBe('agent-path/verified');
+
+    // A later retrieval on the same project surfaces it; another project cannot see it.
+    const here = await memory.retrieve({ task: 'filter soft-deleted rows in the repository', projectId, role: 'coding' });
+    expect(here.items.some((entry) => entry.item.id === verified?.id)).toBe(true);
+    const otherProject = await memory.retrieve({ task: 'filter soft-deleted rows in the repository', projectId: 'proj-other', role: 'coding' });
+    expect(otherProject.items.some((entry) => entry.item.id === verified?.id)).toBe(false);
+  });
 });
 
 describe('the QA specialist writes the tests first', () => {
