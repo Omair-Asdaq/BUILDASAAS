@@ -53,7 +53,8 @@ Verification run this pass:
 | `pnpm verify:live` | PASS — 9 checks; fake model, no network; A and C both run end to end |
 | `DEPLOYMENT_DOCKER=1` docker-compose + image-builder integration | PASS — **4/4** (real image → Compose deploy → digest/health/identity → redeploy rollback) |
 | worker Postgres/Redis integration (`remediation`, `agent-path`, `phase-path`) | PASS — **7/7** (rollback→verify→knowledge against live Postgres) |
-| `node benchmark/dist/cli.js self-test` | see the note below |
+| `node benchmark/dist/cli.js self-test` | PASS — **64 checks**, including the two new protocol checks (C-revised→D mapping; corpus = the six categories at their sizes). A first run under three concurrent sessions flaked on one discriminator suite via the documented `0xC0000142` host-launch limitation; a direct `discriminate` was 59/59 and the clean rerun passed 64/64. |
+| `node benchmark/dist/cli.js discriminate` | PASS — 59 suites: 59 discriminating, 0 non-discriminating, 0 unmeasurable, 0 reference failures |
 
 **First actual benchmark — configuration A, dev split, paid:** `benchmark/results/a-dev-2026-11-23/`.
 12/12 runs succeeded, taskSuccess 1.0, **$0.1106**, 114,266 tokens; the private hidden suite passed on all
