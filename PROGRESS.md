@@ -53,6 +53,7 @@ Verification run this pass:
 | `pnpm verify:live` | PASS — 9 checks; fake model, no network; A and C both run end to end |
 | `DEPLOYMENT_DOCKER=1` docker-compose + image-builder integration | PASS — **4/4** (real image → Compose deploy → digest/health/identity → redeploy rollback) |
 | worker Postgres/Redis integration (`remediation`, `agent-path`, `phase-path`) | PASS — **7/7** (rollback→verify→knowledge against live Postgres) |
+| **single end-to-end loop** (`capstone-loop.integration.test.ts`, `DEPLOYMENT_DOCKER=1` + `DATABASE_URL`) | **PASS — 1/1**: deploy a stable release → verify identity+health by digest → the operate stage probes it healthy → deploy a broken release whose health fails (recorded not-succeeded, alert raised) → an operator approval → the remediation loop rolls back → the running release is the stable digest again. Real Docker + real Postgres, one flow. |
 | `node benchmark/dist/cli.js self-test` | PASS — **64 checks**, including the two new protocol checks (C-revised→D mapping; corpus = the six categories at their sizes). A first run under three concurrent sessions flaked on one discriminator suite via the documented `0xC0000142` host-launch limitation; a direct `discriminate` was 59/59 and the clean rerun passed 64/64. |
 | `node benchmark/dist/cli.js discriminate` | PASS — 59 suites: 59 discriminating, 0 non-discriminating, 0 unmeasurable, 0 reference failures |
 
@@ -64,14 +65,16 @@ Credential scanned against all artifacts: 0 occurrences.
 
 Honest residuals this pass:
 
-- `self-test` runs 85 discriminator vitest suites; under three concurrent agent sessions on this host it
-  exceeded the 10-minute foreground cap. Its constituent unit suite (386 tests) passed, and the self-test
-  checks it adds are the split/checksum/freeze/discriminator guards that this pass did not touch. The run is
-  left to finish in the background rather than claimed green.
-- **Stages 3, 5, 11 remain template-only**; nothing reads `phases-persist` output into a build. Research
-  scope approval is post-collection. The capstone here is deterministic build/verify; a full live
-  build→deploy→operate→remediate run through one worker was not executed, so it is **NOT VERIFIED** as one
-  run (the deploy and remediation halves are proven separately above).
+- `self-test` runs 85 discriminator vitest suites and is slow on a loaded host; a clean rerun passed
+  **64/64**, and a direct `discriminate` reported 59/59 discriminating. A first run under three concurrent
+  agent sessions flaked on one suite via the documented `0xC0000142` host-launch limitation — recorded, not
+  hidden.
+- **Stages 3 and 11 remain template-only** and stage 5 is a deterministic scaffold carried in the approved
+  brief; nothing reads `phases-persist` output into a build. Research scope approval is post-collection.
+- The **single build→deploy→operate→remediate loop is now proven as one run** against real Docker +
+  Postgres (`capstone-loop.integration.test.ts`), not only as separate halves. The deploy half uses real
+  images and a real Compose provider; the code patch/build step in that run is the deploy of a pre-built
+  image, not a live model build — the model build path is proven separately by the agent-path tests.
 - Historical S2 criterion 2 (hard superiority) remains **NOT MET**; not re-run or re-labelled.
 
 

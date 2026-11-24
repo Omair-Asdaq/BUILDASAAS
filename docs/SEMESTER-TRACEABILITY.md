@@ -75,6 +75,7 @@ A `template-only` or `library-only` row is **never** credited as end-to-end.
 | Probe health, detect unhealthy | `operate` stage (**new**) | **wired-gated** |
 | Diagnose and remediate with approval | `REMEDIATION_JOB` + repair redeploy (**new**) | **wired** (job) |
 | Re-verify and approved redeploy | repair run's `test`/`review`/`deploy` | **wired-gated** |
+| **One run: deploy → verify → operate → remediate → reverify** | `apps/worker/src/capstone-loop.integration.test.ts` (**new**) | **proven 1/1** against real Docker + real Postgres. Not included: a live model build (it deploys a pre-built image). |
 
 If the environment blocks the live capstone (no Docker daemon, no provider), it is reported **NOT VERIFIED**
 in the pass report rather than claimed complete.

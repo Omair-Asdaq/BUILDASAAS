@@ -135,6 +135,11 @@ deploy→operate→improve seam was proven **separately**, against real Docker a
 | Agent path through the worker (plan/code/test/review, 4 effects) | `DATABASE_URL=… REDIS_URL=… vitest src/agent-path.integration.test.ts` | **3/3** |
 | Phases 1–8 persisted through the running worker | `DATABASE_URL=… REDIS_URL=… vitest src/phase-path.integration.test.ts` | **1/1** |
 
-These prove each half of the loop with real infrastructure. They do **not** prove a single run that goes
-build → deploy → operate → remediate end to end; that is **NOT VERIFIED** as one run, and is reported as
-such rather than claimed.
+These prove each half of the loop with real infrastructure. A **single run** that goes
+deploy → verify → operate → remediate → reverify is proven by
+`apps/worker/src/capstone-loop.integration.test.ts` (`DEPLOYMENT_DOCKER=1` + `DATABASE_URL`): it deploys a
+stable release, verifies identity and health by digest, probes it through the `operate` stage, deploys a
+release whose health fails (recorded not-succeeded, `deployment.outcome` raised), records an operator
+approval, runs the remediation loop to roll back, and observes the stable digest running again. It passed
+1/1 against real Docker and real Postgres. What that run does **not** include is a live model build — it
+deploys a pre-built image; the model build path is proven separately by `agent-path.integration.test.ts`.
