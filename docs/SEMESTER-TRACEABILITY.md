@@ -23,9 +23,9 @@ A `template-only` or `library-only` row is **never** credited as end-to-end.
 
 | # | Stage | Production caller | Implementation | Outcome | Tests on the production path | Gate can fail? |
 |---|---|---|---|---|---|---|
-| 1 | Research | `RESEARCH_PATH=1` → `apps/worker/src/research-path.ts` | `@buildasaas/research` (pipeline, web, search, extractor, query-planner, spec-draft, **engineering**) | **wired** | `apps/worker/src/research-path.test.ts` (29) | yes — policy refuse, quote-not-in-page, **admission refuses a stale/unresolvable citation**, `specify` approval |
+| 1 | Research | `RESEARCH_PATH=1` → `apps/worker/src/research-path.ts` | `@buildasaas/research` (pipeline, web, search, extractor, query-planner, spec-draft, **engineering**) | **wired** | `apps/worker/src/research-path.test.ts` (31) | yes — policy refuse, quote-not-in-page, **admission refuses a stale/unresolvable citation**, **plan approval before collection**, `specify` approval |
 | 2 | Opportunity | inside `phases` stage (`PHASE_PATH=1`) + research `score` | `@buildasaas/research` `buildOpportunities`, `scoreSignals` | **wired** (as part of research) / `phases` is **template-only** | research-path tests; `packages/pipeline` tests | research: yes (admission); `phases`: no |
-| 3 | Concept | inside `phases` (`PHASE_PATH=1`) | `@buildasaas/concepts` `ConceptPipeline` | **template-only** (real analyst optional via `PHASE_MODEL_ANALYSIS=1`) | `packages/pipeline/src/pipeline.test.ts` | only "no concept survived" |
+| 3 | Concept | research `concept` stage (`RESEARCH_PATH=1`, **new**) between `score` and `specify` | `@buildasaas/concepts` `ConceptPipeline` | **wired** (research chain) / template-only (`phases`) | `research-path.test.ts` (generate/filter/score/select; the selected concept is in the approved brief) | the scaffold's own gate is reported; it verifies nothing |
 | 4 | Specification | research `specify` stage (`RESEARCH_PATH=1`) — **real**; `phases` — template | `@buildasaas/research/spec-draft`, `@buildasaas/spec` | **wired-gated** (research specify) / template-only (phases) | research-path.test.ts (approval approve/deny/timeout) | **yes** — a denied scope fails the run |
 | 5 | Architecture | inside `phases` (`PHASE_PATH=1`); **also** appended to the real approved specification (`specify`, `RESEARCH_PATH=1`) | `@buildasaas/architecture` | **wired** (specify handoff) / template-only (`phases`) | research-path tests (the approved brief carries the scaffold and its gate) | the scaffold's own gate is printed; it verifies nothing |
 | 6 | Build | `AGENT_PATH_ROOT` → `apps/worker/src/agent-path.ts` (plan/code/test/review); adaptive by default | `@buildasaas/runtime` agent-path, `@buildasaas/sandbox`, `@buildasaas/agent-runtime` | **wired** | `agent-path.test.ts` (52), `agent-path.integration.test.ts` (Postgres-backed) | **yes** — checks, review independence, revision bound |
@@ -33,7 +33,7 @@ A `template-only` or `library-only` row is **never** credited as end-to-end.
 | 8 | Deploy | `DEPLOYMENT_PROVIDER` → `packages/deployment/src/config.ts`, `packages/deployment/src/handler.ts` | `@buildasaas/deployment` service, verify, docker-compose provider | **wired-gated** (needs `DEPLOYMENT_PROVIDER` + a provider) | `deployment.integration.test.ts` (Postgres), `docker-compose.integration.test.ts` + `image-builder.integration.test.ts` (Docker) | **yes** — immutability, digest identity, health, approval, provenance |
 | 9 | Operate | `DEPLOYMENT_PROVIDER` → `operate` stage (**new**) + `DEPLOYMENT_RECONCILE_JOB` + alert sink | `packages/deployment/src/operate-handler.ts` (**new**), `packages/deployment/src/reconcile.ts` | **wired-gated** (new) | `packages/deployment/src/operate-handler.test.ts` (5) | **yes** — unhealthy raises `deployment.outcome`; unknown is unresolved |
 | 10 | Improve | `REMEDIATION_JOB` (`alerts.remediate`, every 5 min) + `MAINTENANCE_JOB` (daily) | `@buildasaas/operations/remediation`, `apps/worker/src/remediation-job.ts` | **wired** (job) | `remediation-job.test.ts` (10), `remediation.integration.test.ts` (Postgres) | **yes** — deny-by-default, breaker, kill switch, **repair verified from its run record** |
-| 11 | Portfolio | inside `phases` (`PHASE_PATH=1`) | `packages/growth/src/pipeline.ts` | **template-only** (literal decision) | `packages/pipeline` | no |
+| 11 | Portfolio | `portfolio` stage (**new**), always registered by the worker | `apps/worker/src/portfolio-stage.ts`, `@buildasaas/growth` `buildTraceLinks` | **wired** — decides `expand`/`maintain` from the run's status and deployment records, records the backbone | `portfolio-stage.test.ts` (4) + `capstone-loop.integration.test.ts` (real Docker+Postgres) | **yes** — unresolved when no evidence is readable; no literal |
 
 ## Cross-cutting requirements
 
@@ -82,13 +82,16 @@ in the pass report rather than claimed complete.
 
 ## What remains honestly unfinished
 
-- **Stages 3 and 11** are template-only. Stage 5 (architecture) is now appended to the **real** approved
-  specification, so specification → architecture → build is one artifact chain the operator approves as a
-  whole; the architecture is deterministic scaffolding whose gate is printed and never counted as
-  verification. No production path reads `phases-persist` output into a build, so the *full*
-  concept → architecture → build chain over generated concepts is not end-to-end; the real chain is
-  research → *approved spec (with architecture)* → build. This is stated in `docs/ROADMAP.md` and must not
-  be read as complete.
+- **All 11 stages have a real production caller in the live chain**: research (`scope`→`discover`→`collect`→
+  `normalize`→`score`), opportunity (`score`), concept (`concept`), specification (`specify`), architecture
+  (appended to the approved brief), build/verify (agent path), deploy, operate, improve (remediation),
+  portfolio (`portfolio`). The separate `phases`/`phases-persist` generator still exists and is
+  **template-only**; the live chain no longer depends on it. Concept, architecture and portfolio are
+  deterministic scaffolds whose gates are reported, never counted as verification of an implementation.
+- **What is not proven**: the live chain's model-backed steps are the research extraction/specification and
+  the agent-path build; concept/architecture/portfolio are deterministic. A single production run that also
+  drives a live model build through image → deploy → operate was not executed (the deploy/operate/remediate/
+  portfolio run uses a pre-built image; the model build path is proven separately). Stated, not claimed.
 - **Research scope approval is now pre-collection**: `scope` raises `research.plan` and a denial fails the
   run before any search or fetch. `specify` separately gates adopting the drafted brief.
 - **No hard-superiority claim for adaptive D.** The frozen S2 comparison reported criterion 2 NOT MET; that

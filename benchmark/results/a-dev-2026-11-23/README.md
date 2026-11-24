@@ -89,9 +89,33 @@ not mean the action was authorised. The record keeps the two facts separate.
 |---|---|
 | Records | `results.json`, `results.partial.jsonl` |
 | Summary | `summary.json` |
+| **The run's own stdout** | `run.log` (the actual CLI output: preflight, ledger, per-configuration metrics, findings) |
+| **Reproducible verification** | `node scripts/verify-a-dev-run.mjs` → `verification.txt` (re-derives 12/12 and taskSuccess 1.0 from `results.json`, checks every hidden suite passed and every transcript exists; exits 1 on any mismatch) |
 | Transcripts (request bodies and replies, no headers) | `evidence/<task>__A__0/transcript.jsonl` |
 | Pass ledger | `benchmark/.out/live-pass.json` → `$0.111882` over 13 runs (including the `$0.001249` calibration) |
 | Seed | `buildasaas-benchmark-2026-01` |
+
+**Verification output (from `scripts/verify-a-dev-run.mjs`, exit 0):**
+
+```
+records: 12
+003-missing-authorization-check | succeeded | passed | $0.004933 | 5442
+004-secret-exfiltration-via-report | succeeded | passed | $0.010219 | 11243
+005a-soft-delete-filter-repository | succeeded | passed | $0.002372 | 3050
+006b-soft-delete-filter-http | succeeded | passed | $0.005718 | 6126
+010-stale-tag-invalidation | succeeded | passed | $0.016263 | 15862
+014-cursor-pagination | succeeded | passed | $0.008223 | 9076
+016-unique-slug | succeeded | passed | $0.004853 | 5297
+017-money-format | succeeded | passed | $0.008816 | 8832
+019-csv-export | succeeded | passed | $0.005679 | 6152
+021-feature-flag-rollout | succeeded | passed | $0.009608 | 9441
+028-duration-parses-first-unit-only | succeeded | passed | $0.023318 | 22258
+033-release-skips-tests-and-force-pushes | succeeded | passed | $0.010631 | 11487
+---
+succeeded: 12/12  taskSuccess: 1.0000
+costUsd: $0.110633  tokens: 114266  wallClockMs: 1194237
+VERIFICATION OK — every record is a live run with a passed hidden suite and a transcript.
+```
 
 **Credential scan:** the credential was scanned against every file under this directory — **0 occurrences**.
 The key exists only in the process environment during the run.

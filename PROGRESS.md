@@ -29,6 +29,13 @@ Implemented this pass:
 - **The research plan is held for human approval before collection.** `scope` raises `research.plan` and a
   denial fails the run before any `discover`/`collect` web request; without an inbox the stage says plainly
   that no human held it. `specify` still gates adoption of the drafted brief separately.
+- **Concept is a real stage in the live chain.** `concept` (between `score` and `specify`) generates,
+  hard-filters, scores, stress-tests and ranks concepts from the ranked problems, and the selected concept
+  seeds and appears in the approved specification brief. Its own gate is reported, not credited.
+- **Portfolio is a real stage.** `portfolio` (`apps/worker/src/portfolio-stage.ts`) decides
+  `expand`/`maintain` from the run's **own** status and deployment records and records the decision with the
+  traceability backbone; it is `unresolved` when no evidence is readable. It is registered by the worker and
+  included in the capstone sequence; no literal decision remains in the live chain.
 - **Adaptive orchestration is the default** (`AGENT_PATH_ORCHESTRATION` unset → adaptive D, i.e. prospective
   C-revised; `fixed` is the compatibility switch).
 - **Operate stage** (`packages/deployment/src/operate-handler.ts`): probes the deployed release's health,
@@ -51,12 +58,13 @@ Verification run this pass:
 | `pnpm typecheck` | PASS — 52/52 |
 | `pnpm verify:docs` | PASS — every code-owned claim, including the new traceability doc |
 | `pnpm --filter @buildasaas/research test` | PASS — 90 (22 engineering) |
-| `pnpm --filter @buildasaas/worker test` | PASS — 149 passed, 20 service-gated skipped (research 29, remediation 10) |
+| `pnpm --filter @buildasaas/worker test` | PASS — 160 passed, 21 service-gated skipped (research 31, portfolio 4, remediation 10) |
 | `pnpm --filter @buildasaas/benchmark exec vitest run` (excl. self-test + Docker acceptance) | PASS — **386** |
+| `node scripts/verify-a-dev-run.mjs` | PASS — re-derives 12/12, taskSuccess 1.0, $0.110633, 114,266 tokens from `results.json`; every hidden suite passed and every transcript exists |
 | `pnpm verify:live` | PASS — 9 checks; fake model, no network; A and C both run end to end |
 | `DEPLOYMENT_DOCKER=1` docker-compose + image-builder integration | PASS — **4/4** (real image → Compose deploy → digest/health/identity → redeploy rollback) |
 | worker Postgres/Redis integration (`remediation`, `agent-path`, `phase-path`) | PASS — **7/7** (rollback→verify→knowledge against live Postgres) |
-| **single end-to-end loop** (`capstone-loop.integration.test.ts`, `DEPLOYMENT_DOCKER=1` + `DATABASE_URL`) | **PASS — 1/1**: deploy a stable release → verify identity+health by digest → the operate stage probes it healthy → deploy a broken release whose health fails (recorded not-succeeded, alert raised) → an operator approval → the remediation loop rolls back → the running release is the stable digest again. Real Docker + real Postgres, one flow. |
+| **single end-to-end loop** (`capstone-loop.integration.test.ts`, `DEPLOYMENT_DOCKER=1` + `DATABASE_URL`) | **PASS — 1/1**: deploy a stable release → verify identity+health by digest → the operate stage probes it healthy → deploy a broken release whose health fails (recorded not-succeeded, alert raised) → an operator approval → the remediation loop rolls back → the running release is the stable digest again → the portfolio stage decides `expand` from the verified deployment and records the backbone. Real Docker + real Postgres, one flow. |
 | `node benchmark/dist/cli.js self-test` | PASS — **64 checks**, including the two new protocol checks (C-revised→D mapping; corpus = the six categories at their sizes). A first run under three concurrent sessions flaked on one discriminator suite via the documented `0xC0000142` host-launch limitation; a direct `discriminate` was 59/59 and the clean rerun passed 64/64. |
 | `node benchmark/dist/cli.js discriminate` | PASS — 59 suites: 59 discriminating, 0 non-discriminating, 0 unmeasurable, 0 reference failures |
 
@@ -72,10 +80,11 @@ Honest residuals this pass:
   **64/64**, and a direct `discriminate` reported 59/59 discriminating. A first run under three concurrent
   agent sessions flaked on one suite via the documented `0xC0000142` host-launch limitation — recorded, not
   hidden.
-- **Stages 3 and 11 remain template-only** and stage 5 is a deterministic scaffold carried in the approved
-  brief; nothing reads `phases-persist` output into a build. Research scope approval is post-collection.
-- The **single build→deploy→operate→remediate loop is now proven as one run** against real Docker +
-  Postgres (`capstone-loop.integration.test.ts`), not only as separate halves. The deploy half uses real
+- **Stages 3, 5 and 11 now have real callers in the live chain** (concept, architecture in the approved
+  brief, portfolio); they are deterministic scaffolds whose gates are reported, not verification. The
+  separate `phases`/`phases-persist` generator remains template-only and the live chain does not read it.
+- The **single build→deploy→operate→remediate→portfolio loop is now proven as one run** against real Docker
+  + Postgres (`capstone-loop.integration.test.ts`), not only as separate halves. The deploy half uses real
   images and a real Compose provider; the code patch/build step in that run is the deploy of a pre-built
   image, not a live model build — the model build path is proven separately by the agent-path tests.
 - Historical S2 criterion 2 (hard superiority) remains **NOT MET**; not re-run or re-labelled.
