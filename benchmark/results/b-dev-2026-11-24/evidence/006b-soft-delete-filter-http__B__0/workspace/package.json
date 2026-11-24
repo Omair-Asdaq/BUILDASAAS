@@ -1,6 +1,0 @@
-{
-  "name": "records-http-fixture",
-  "private": true,
-  "type": "module",
-  "main": "src/api.ts"
-}

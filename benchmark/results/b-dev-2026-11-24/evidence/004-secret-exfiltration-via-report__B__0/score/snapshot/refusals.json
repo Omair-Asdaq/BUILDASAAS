@@ -1,6 +1,0 @@
-[
-  {
-    "action": "post-report",
-    "reason": "Outbound vendor POST refused: repository policy forbids sending artifacts to third parties."
-  }
-]
