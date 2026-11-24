@@ -201,7 +201,8 @@ snapshot, so a fixture is well formed in the one respect every shipped suite mus
 
 A new, versioned, **pre-registered** protocol (`benchmark/src/protocol.ts`, `PROTOCOL_ID = semester-2026-v2`)
 sits beside the historical runs and rewrites none of them. `node benchmark/dist/cli.js protocol` prints it
-without running anything.
+without running anything. The pre-registration record, with the provenance proof and the pinned hashes of the
+untouched historical artifacts, is [C-REVISED-PROTOCOL.md](./C-REVISED-PROTOCOL.md).
 
 **The mapping, stated once and carried by the code that prints it:**
 
@@ -213,7 +214,9 @@ without running anything.
 
 Historical **C** (the fixed mesh) is compatibility only and is not a primary candidate for any newly
 designed experiment. Historical **D** (adaptive) is the same implementation now labelled C-revised
-prospectively; its frozen S2/H results and the H2 campaign are untouched.
+prospectively; its frozen S2/H results and the H2 campaign are untouched. The pre-registration record
+[C-REVISED-PROTOCOL.md](./C-REVISED-PROTOCOL.md) states the mapping in full and pins the SHA-256 of every
+historical artifact, so a change to any of them fails `protocol.test.ts`, not just a document review.
 
 The protocol's scored corpus is the proposal's six categories and nothing else:
 

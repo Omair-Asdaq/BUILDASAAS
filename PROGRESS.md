@@ -46,7 +46,13 @@ Implemented this pass:
 - **`capstoneStages`** (`@buildasaas/contracts`) names the whole loop as one run.
 - **Semester protocol** `semester-2026-v2`: six proposal categories, 42 tasks (12 dev / 30 test), A / B /
   **C-revised = adaptive D**, nine ablations, three pre-registered criteria; `protocol` CLI command;
-  `protocol.test.ts` (8).
+  `protocol.test.ts` (8 → 9).
+- **C-revised is prospectively documented with historical labels retained.** `docs/C-REVISED-PROTOCOL.md`
+  pre-registers the mapping (historical C = fixed mesh, compatibility only; historical D = adaptive = the
+  full system, prospectively C-revised; never a rename), pins the SHA-256 of every historical artifact
+  (`lessons.json`, `router-1.json`, `split.json`, `checksums.json`, the held-out freeze/checksums/split) and
+  proves them byte-identical to the pre-work baseline `08d4031`. `protocol.test.ts` enforces the same hashes,
+  so a change to any historical artifact fails the suite.
 - **`packages/pipeline` now declares `pg` + `@types/pg`** — it imported the types without the dependency,
   which broke `pnpm build` from a clean install.
 

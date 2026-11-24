@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,6 +23,25 @@ const SPLIT = JSON.parse(
   readFileSync(join(BENCHMARK_ROOT, 'split.json'), 'utf8'),
 ) as RecordedSplit;
 const TASKS = loadTasks(BENCHMARK_ROOT);
+
+/**
+ * The historical artifacts this work must leave byte-identical. If any changes, the prospective C-revised
+ * label would no longer sit beside untouched evidence, and this test fails rather than let that pass.
+ * The values are the pre-work baseline (commit 08d4031) and are re-stated in docs/C-REVISED-PROTOCOL.md.
+ */
+const HISTORICAL_HASHES: Readonly<Record<string, string>> = {
+  'lessons/lessons.json': '4aeb4c50f146c67080f47c3e0e92e858886faaf2c5ed226693a4a0178ab65e43',
+  'routers/router-1.json': '653a9d7c15028ec107aad275152fadcc7c5e12d5fda03c40190cddcdf48395e1',
+  'split.json': '3dc66365fc9309f6ea6125f171bbd7ef7a1312b7fd94ba80a3b458e531750ec3',
+  'checksums.json': '074622b5cb3449e0914033cd756c49ad17577c6c0d2fdb71f782b7aae6347cd4',
+  'heldout/FREEZE.json': 'c532cdea65207a7cd80d19b90a40f0d369c88b10cf9f7fcb0d0153c8460d8dbf',
+  'heldout/checksums.json': '8fe32e53ee2211081acf2281d0513430978a9c989691cf1ac8b287cbd000382f',
+  'heldout/split.json': '11d998918b6c98435c39bc8abc105be064828117d4ff9d96f6215623ba2506ed',
+};
+
+function sha256File(path: string): string {
+  return createHash('sha256').update(readFileSync(join(BENCHMARK_ROOT, path))).digest('hex');
+}
 
 describe('the semester protocol mapping', () => {
   it('maps C-revised to the adaptive D implementation without relabelling any recorded run', () => {
@@ -98,6 +118,12 @@ describe('the semester protocol mapping', () => {
         ablations: ['no-such-switch'],
       }),
     ).toThrow(/unknown ablation/);
+  });
+
+  it('leaves every historical evidence artifact byte-identical', () => {
+    for (const [path, expected] of Object.entries(HISTORICAL_HASHES)) {
+      expect(`${path}: ${sha256File(path)}`).toBe(`${path}: ${expected}`);
+    }
   });
 });
 

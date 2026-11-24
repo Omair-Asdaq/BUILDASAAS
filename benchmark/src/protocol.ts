@@ -75,7 +75,7 @@ export const PROTOCOL_PROVENANCE = {
   historicalC: 'legacy static C: the fixed mesh measured in the frozen F/final run and S2; compatibility only',
   historicalD: 'adaptive D: the adaptive orchestration measured in the frozen S2/H run and the H2 campaign',
   prospectiveCRevised:
-    'C (revised) = the adaptive D implementation. A new label for new prospective runs; never a rename of a ' +
+    'the adaptive D implementation. A new label for new prospective runs; never a rename of a ' +
     'recorded D run, and no stored D artefact is rewritten.',
 } as const;
 
