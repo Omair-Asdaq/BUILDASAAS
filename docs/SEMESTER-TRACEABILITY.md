@@ -27,7 +27,7 @@ A `template-only` or `library-only` row is **never** credited as end-to-end.
 | 2 | Opportunity | inside `phases` stage (`PHASE_PATH=1`) + research `score` | `@buildasaas/research` `buildOpportunities`, `scoreSignals` | **wired** (as part of research) / `phases` is **template-only** | research-path tests; `packages/pipeline` tests | research: yes (admission); `phases`: no |
 | 3 | Concept | inside `phases` (`PHASE_PATH=1`) | `@buildasaas/concepts` `ConceptPipeline` | **template-only** (real analyst optional via `PHASE_MODEL_ANALYSIS=1`) | `packages/pipeline/src/pipeline.test.ts` | only "no concept survived" |
 | 4 | Specification | research `specify` stage (`RESEARCH_PATH=1`) — **real**; `phases` — template | `@buildasaas/research/spec-draft`, `@buildasaas/spec` | **wired-gated** (research specify) / template-only (phases) | research-path.test.ts (approval approve/deny/timeout) | **yes** — a denied scope fails the run |
-| 5 | Architecture | inside `phases` (`PHASE_PATH=1`) | `@buildasaas/architecture` | **template-only** | `packages/pipeline` | no |
+| 5 | Architecture | inside `phases` (`PHASE_PATH=1`); **also** appended to the real approved specification (`specify`, `RESEARCH_PATH=1`) | `@buildasaas/architecture` | **wired** (specify handoff) / template-only (`phases`) | research-path tests (the approved brief carries the scaffold and its gate) | the scaffold's own gate is printed; it verifies nothing |
 | 6 | Build | `AGENT_PATH_ROOT` → `apps/worker/src/agent-path.ts` (plan/code/test/review); adaptive by default | `@buildasaas/runtime` agent-path, `@buildasaas/sandbox`, `@buildasaas/agent-runtime` | **wired** | `agent-path.test.ts` (52), `agent-path.integration.test.ts` (Postgres-backed) | **yes** — checks, review independence, revision bound |
 | 7 | Verify | agent-path `test` + `review`; `build-image` gated on a verification artifact | `@buildasaas/runtime`, `@buildasaas/deployment/build-handler` | **wired** (agent path) / template-only (`VerificationPipeline`) | runtime + deployment tests | **yes** — a skip is not a pass; no verification ⇒ no image |
 | 8 | Deploy | `DEPLOYMENT_PROVIDER` → `packages/deployment/src/config.ts`, `packages/deployment/src/handler.ts` | `@buildasaas/deployment` service, verify, docker-compose provider | **wired-gated** (needs `DEPLOYMENT_PROVIDER` + a provider) | `deployment.integration.test.ts` (Postgres), `docker-compose.integration.test.ts` + `image-builder.integration.test.ts` (Docker) | **yes** — immutability, digest identity, health, approval, provenance |
@@ -81,9 +81,13 @@ in the pass report rather than claimed complete.
 
 ## What remains honestly unfinished
 
-- **Stages 3, 5, 11** are template-only. No production path reads `phases-persist` output into a build, so
-  "concept → architecture → build" is not an end-to-end chain; the real chain is research → *approved spec*
-  → build. This is stated in `docs/ROADMAP.md` and must not be read as complete.
+- **Stages 3 and 11** are template-only. Stage 5 (architecture) is now appended to the **real** approved
+  specification, so specification → architecture → build is one artifact chain the operator approves as a
+  whole; the architecture is deterministic scaffolding whose gate is printed and never counted as
+  verification. No production path reads `phases-persist` output into a build, so the *full*
+  concept → architecture → build chain over generated concepts is not end-to-end; the real chain is
+  research → *approved spec (with architecture)* → build. This is stated in `docs/ROADMAP.md` and must not
+  be read as complete.
 - **Research scope approval is post-collection** (`specify` runs after `score`), not before collection.
 - **No hard-superiority claim for adaptive D.** The frozen S2 comparison reported criterion 2 NOT MET; that
   historical result stands and is not re-run or re-labelled here.

@@ -16,6 +16,7 @@
     "@buildasaas/agent-runtime": "workspace:*",
     "@huggingface/transformers": "^4.3.2",
     "@buildasaas/approvals": "workspace:*",
+    "@buildasaas/architecture": "workspace:*",
     "@buildasaas/deployment": "workspace:*",
     "@buildasaas/memory": "workspace:*",
     "@buildasaas/model-gateway": "workspace:*",

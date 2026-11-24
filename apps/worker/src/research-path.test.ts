@@ -386,10 +386,18 @@ describe('a build scope drafted from the research (Phase 4)', () => {
       /Evidence: \u201c[^\u201d]*slow and manual[^\u201d]*\u201d \(https:\/\/[a-z.]+\/[a-z]+\)/,
     );
     expect(detail).not.toContain('crypto');
+    // Specification → architecture: the approved brief carries a deterministic architecture scaffold, and
+    // its gate is reported as a plan, never credited as verification.
+    expect(detail).toContain('## Architecture (deterministic scaffold');
+    expect(detail).toContain('Components:');
+    expect(detail).toContain('Endpoints:');
+    expect(detail).toMatch(/Architecture gate: (every check passes over the scaffold|NOT met)/);
     expect(approvals.raised).toHaveLength(1);
     expect(approvals.raised[0]).toMatchObject({ gateKey: RESEARCH_SCOPE_GATE, stageId: 'specify' });
     expect(approvals.raised[0]?.operations[0]).toContain('adopt "Quick invoices"');
     expect(approvals.raised[0]?.evidence?.[0]).toContain('# Quick invoices');
+    // The architecture a build adopts is inside the exact text the operator approved.
+    expect(approvals.raised[0]?.evidence?.[0]).toContain('## Architecture (deterministic scaffold');
   });
 
   it('records the approved brief so a build can adopt exactly it, and nothing when declined', async () => {

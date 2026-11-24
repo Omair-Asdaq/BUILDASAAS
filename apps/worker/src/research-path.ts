@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { ArchitecturePipeline } from '@buildasaas/architecture';
+import type { Phase4Result } from '@buildasaas/architecture';
 import {
   ResearchPipeline,
   admitFinding,
@@ -437,6 +439,34 @@ interface Ranking {
 
 function sourceId(url: string): string {
   return `src-${createHash('sha256').update(url).digest('hex').slice(0, 12)}`;
+}
+
+/**
+ * The architecture step between a drafted specification and the build that follows it.
+ *
+ * The pipeline is deterministic scaffolding — components, endpoints, tables and a security baseline for
+ * named requirement ids — so this is a **plan, not a verification**. Its own gate is reported and never
+ * credited as end-to-end proof: the brief that a human approves and a build adopts now carries the
+ * architecture, so specification → architecture → build is one artifact chain with a traceable requirement
+ * id per requirement.
+ */
+export function renderArchitectureSection(result: Phase4Result): string {
+  const gate = Object.entries(result.gate) as [string, boolean][];
+  const unmet = gate.filter(([, ok]) => ok !== true).map(([check]) => check);
+  return [
+    '## Architecture (deterministic scaffold — a plan, not a verification)',
+    `Components: ${result.spec.components.map((component) => `${component.id} (${component.name})`).join(', ')}`,
+    `Endpoints: ${result.spec.apis.map((api) => `${api.method} ${api.path}`).join(', ')}`,
+    `Data tables: ${result.spec.tables.map((table) => table.name).join(', ')}`,
+    gate.length === 0 || unmet.length === 0
+      ? 'Architecture gate: every check passes over the scaffold. This is the generator’s own gate; it does not verify an implementation.'
+      : `Architecture gate: NOT met (${unmet.join(', ')}). Reported, never credited as a pass.`,
+  ].join('\n');
+}
+
+/** Requirement ids of the form `<product>:req-<n>`, so each maps to an architecture component. */
+export function architectureRequirementIds(productId: string, count: number): string[] {
+  return Array.from({ length: count }, (_value, index) => `${productId}:req-${String(index + 1)}`);
 }
 
 /** One requested source as a `Source`. Operator-supplied pages are trusted slightly more than found ones. */
@@ -1550,7 +1580,20 @@ export function createResearchHandlers(
             `research: the drafted specification cited no quote the research verified (${String(drafted.dropped)} requirement(s) dropped), so there is nothing to approve`,
           );
         }
-        const spec = renderSpecification(drafted.spec, `research run ${context.runId}`);
+        // Specification → architecture: the approved brief now carries a deterministic architecture
+        // scaffold over the drafted requirements, with one traceable requirement id per requirement. Its
+        // gate is printed in the brief and is never treated as verification of an implementation.
+        const productId =
+          typeof context.params.projectId === 'string' && context.params.projectId.trim() !== ''
+            ? context.params.projectId.trim()
+            : 'product';
+        const architecture = new ArchitecturePipeline().run({
+          productId,
+          requirementIds: architectureRequirementIds(productId, drafted.spec.requirements.length),
+        });
+        const spec =
+          `${renderSpecification(drafted.spec, `research run ${context.runId}`)}\n\n` +
+          renderArchitectureSection(architecture);
         const dropped =
           drafted.dropped === 0
             ? ''
