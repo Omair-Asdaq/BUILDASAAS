@@ -9,6 +9,7 @@ import type { StageOutcome } from '@buildasaas/runtime';
 import type { StageContext } from '@buildasaas/runtime';
 
 import {
+  RESEARCH_CONCEPT_STAGE,
   RESEARCH_PLAN_GATE,
   RESEARCH_SCOPE_GATE,
   RESEARCH_SPEC_STAGE,
@@ -413,6 +414,20 @@ describe('a build scope drafted from the research (Phase 4)', () => {
   const specify = (handlers: ReturnType<typeof createResearchHandlers>, runId: string) =>
     handlers[RESEARCH_SPEC_STAGE].run(context(runId, RESEARCH_SPEC_STAGE));
 
+  it('generates, filters, scores and selects a concept from the ranked problems', async () => {
+    const handlers = createResearchHandlers(
+      researchConfig(),
+      { fetcher: fetcher(), model: model(), policy: allowWeb },
+    );
+    const { detail } = await handlers[RESEARCH_CONCEPT_STAGE].run(
+      context('run-c', RESEARCH_CONCEPT_STAGE),
+    );
+    expect(detail).toMatch(/\d+ candidate concept\(s\), \d+ filtered out, \d+ scored\./);
+    expect(detail).toContain('Selected concept:');
+    expect(detail).toContain('Concept gate:');
+    expect(detail).toContain('reported, not verification');
+  });
+
   it('drafts a brief whose every requirement cites the research, and adopts it only when approved', async () => {
     const approvals = inbox('approved');
     const handlers = createResearchHandlers(
@@ -429,6 +444,9 @@ describe('a build scope drafted from the research (Phase 4)', () => {
       /Evidence: \u201c[^\u201d]*slow and manual[^\u201d]*\u201d \(https:\/\/[a-z.]+\/[a-z]+\)/,
     );
     expect(detail).not.toContain('crypto');
+    // Concept is a real step in the chain: the selected concept is in the approved brief.
+    expect(detail).toContain('## Concept');
+    expect(detail).toContain('Selected from');
     // Specification → architecture: the approved brief carries a deterministic architecture scaffold, and
     // its gate is reported as a plan, never credited as verification.
     expect(detail).toContain('## Architecture (deterministic scaffold');
@@ -815,13 +833,19 @@ describe('a product run has a handler for every stage it plans', () => {
       'collect',
       'normalize',
       'score',
+      'concept',
       'specify',
       'plan',
       'code',
       'test',
       'review',
     ];
-    const registered: string[] = [...RESEARCH_STAGES, RESEARCH_SPEC_STAGE, ...AGENT_PATH_STAGES];
+    const registered: string[] = [
+      ...RESEARCH_STAGES,
+      RESEARCH_CONCEPT_STAGE,
+      RESEARCH_SPEC_STAGE,
+      ...AGENT_PATH_STAGES,
+    ];
     expect(product.filter((stage) => !registered.includes(stage))).toEqual([]);
   });
 });

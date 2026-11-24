@@ -109,6 +109,7 @@ describe('contracts', () => {
       'collect',
       'normalize',
       'score',
+      'concept',
       'specify',
       'plan',
       'code',
@@ -116,7 +117,7 @@ describe('contracts', () => {
       'review',
     ]);
     // The build stages carry no task of their own: the approved brief is the only specification.
-    for (const entry of stages.slice(6)) {
+    for (const entry of stages.slice(7)) {
       expect(entry.params).toEqual({ adoptedScope: true });
     }
     expect(stages.find((entry) => entry.key === 'code')?.retrySafe).toBe(false);

@@ -402,9 +402,15 @@ importers:
       '@buildasaas/architecture':
         specifier: workspace:*
         version: link:../../packages/architecture
+      '@buildasaas/concepts':
+        specifier: workspace:*
+        version: link:../../packages/concepts
       '@buildasaas/deployment':
         specifier: workspace:*
         version: link:../../packages/deployment
+      '@buildasaas/growth':
+        specifier: workspace:*
+        version: link:../../packages/growth
       '@buildasaas/memory':
         specifier: workspace:*
         version: link:../../packages/memory

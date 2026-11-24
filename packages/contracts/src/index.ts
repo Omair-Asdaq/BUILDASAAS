@@ -222,6 +222,13 @@ export function researchStages(
     ...(options.draftSpec === true
       ? [
           {
+            key: 'concept',
+            action: 'generate',
+            resource: 'concepts',
+            retrySafe: true,
+            params,
+          },
+          {
             key: 'specify',
             action: 'generate',
             resource: 'research:specification',
@@ -271,7 +278,7 @@ export function productStages(request: ResearchRequestInput): z.infer<typeof Sta
  */
 export function capstoneStages(
   request: ResearchRequestInput,
-  options: { imageBuild?: string; deploy?: string; operate?: string } = {},
+  options: { imageBuild?: string; deploy?: string; operate?: string; portfolio?: string } = {},
 ): z.infer<typeof StageSpecSchema>[] {
   const build = adoptedScopeStages();
   return [
@@ -286,6 +293,9 @@ export function capstoneStages(
     ...(options.operate === undefined
       ? []
       : [{ key: options.operate, action: 'read' as const, resource: 'deployment:health', retrySafe: true, params: {} }]),
+    ...(options.portfolio === undefined
+      ? []
+      : [{ key: options.portfolio, action: 'read' as const, resource: 'portfolio:decision', retrySafe: true, params: {} }]),
   ];
 }
 

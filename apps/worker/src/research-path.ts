@@ -4,6 +4,8 @@ import { join } from 'node:path';
 
 import { ArchitecturePipeline } from '@buildasaas/architecture';
 import type { Phase4Result } from '@buildasaas/architecture';
+import { ConceptPipeline } from '@buildasaas/concepts';
+import type { Concept, Phase2Result } from '@buildasaas/concepts';
 import {
   ResearchPipeline,
   admitFinding,
@@ -95,8 +97,15 @@ import { ARTIFACTS_FILE, FileArtifactStore } from './artifact-file.js';
 export const RESEARCH_STAGES = ['scope', 'discover', 'collect', 'normalize', 'score'] as const;
 
 /**
- * The optional fifth stage: a build brief drafted from the top ranked problem, every requirement citing
- * the quotes it rests on, and raised for a human to approve as a scope. Registered beside the four, and
+ * The optional stage between `score` and `specify`: a concept is generated from the ranked problems,
+ * hard-filtered, scored on the concept axes and ranked, and the top one seeds the specification that
+ * follows. This is the proposal's Concept stage in the real chain, not the separate `phases` generator.
+ */
+export const RESEARCH_CONCEPT_STAGE = 'concept';
+
+/**
+ * The optional final stage: a build brief drafted from the selected concept, every requirement citing
+ * the quotes it rests on, and raised for a human to approve as a scope. Registered beside the others, and
  * run only when a research request asks for it.
  */
 export const RESEARCH_SPEC_STAGE = 'specify';
@@ -425,6 +434,9 @@ interface Session {
   records: ResearchRecord[] | null;
   extraction: { unsupported: number; malformed: number; truncated: number; failed: string[] };
   ranking: Ranking | null;
+  /** Phase 2: the generated concepts and the one selected to seed the specification. */
+  conceptResult: Phase2Result | null;
+  selectedConcept: Concept | null;
   /** The search queries actually run, kept for the stage detail when a query plan is planned. */
   queries: { query: string; category: string; rationale: string }[];
   /** True once the report artifact has been written, so a retried `score` does not write twice. */
@@ -536,7 +548,10 @@ function describeDiscovery(artifact: ResearchDiscoveryArtifact): string[] {
 export function createResearchHandlers(
   config: ResearchWorkerConfig,
   ports: ResearchPorts,
-): Record<(typeof RESEARCH_STAGES)[number] | typeof RESEARCH_SPEC_STAGE, StageHandler> {
+): Record<
+  (typeof RESEARCH_STAGES)[number] | typeof RESEARCH_CONCEPT_STAGE | typeof RESEARCH_SPEC_STAGE,
+  StageHandler
+> {
   const sessions = new Map<string, Session>();
 
   const authorize = (actor: string, action: string, resource: string): void => {
@@ -796,6 +811,8 @@ export function createResearchHandlers(
       records: null,
       extraction: { unsupported: 0, malformed: 0, truncated: 0, failed: [] },
       ranking: null,
+      conceptResult: null,
+      selectedConcept: null,
       queries: [],
       reported: false,
     };
@@ -1312,6 +1329,38 @@ export function createResearchHandlers(
   };
 
   /**
+   * Phase 2 in the real chain: generate concepts from the ranked problems, hard-filter, score, stress and
+   * rank them, and select the top one. The TAM is a deterministic estimate from the demand signal (the
+   * opportunity's score), so it is reproducible and stated as an estimate rather than a measurement. The
+   * concept's own gate is reported and never treated as verification.
+   *
+   * The selection is cached on the session, so `concept` and `specify` agree on one concept even when the
+   * stages run in different orders or one is redelivered.
+   */
+  const selectConcept = async (
+    context: StageContext,
+    session: Session,
+  ): Promise<{ result: Phase2Result; selected: Concept | null }> => {
+    if (session.conceptResult !== null) {
+      return { result: session.conceptResult, selected: session.selectedConcept };
+    }
+    const ranking = await rank(context, session);
+    const pipeline = new ConceptPipeline((opportunity, index) =>
+      Math.round((opportunity.score + 1) * 5_000_000) + index,
+    );
+    const result = await pipeline.run(ranking.opportunities);
+    const byId = new Map(result.concepts.map((concept) => [concept.id, concept]));
+    const rankedId =
+      result.shortlist[0] ??
+      [...result.scores].sort((a, b) => b.total - a.total)[0]?.conceptId ??
+      undefined;
+    const selected = rankedId === undefined ? null : (byId.get(rankedId) ?? null);
+    session.conceptResult = result;
+    session.selectedConcept = selected;
+    return { result, selected };
+  };
+
+  /**
    * The run's outcome as the Sources tab reads it: per-source fetch outcomes with the exact reason,
    * the verified findings with their quotes and pages, the extraction counts and the gate.
    *
@@ -1580,6 +1629,24 @@ export function createResearchHandlers(
         };
       },
     },
+    [RESEARCH_CONCEPT_STAGE]: {
+      run: async (context) => {
+        const session = sessionFor(context);
+        const { result, selected } = await selectConcept(context, session);
+        const gate = Object.entries(result.gate)
+          .map(([check, ok]) => `${check}=${String(ok)}`)
+          .join(', ');
+        return {
+          detail: [
+            `${String(result.counters.candidates)} candidate concept(s), ${String(result.counters.filtered)} filtered out, ${String(result.counters.scored)} scored.`,
+            selected === null
+              ? 'No concept survived the hard filters, so there is nothing to specify.'
+              : `Selected concept: ${selected.title} — ${selected.valueProp} (TAM estimate $${selected.tamUsd.toLocaleString('en-US')}).`,
+            `Concept gate: ${gate}. A deterministic scaffold's own gate; reported, not verification.`,
+          ].join('\n'),
+        };
+      },
+    },
     [RESEARCH_SPEC_STAGE]: {
       run: async (context) => {
         const session = sessionFor(context);
@@ -1591,13 +1658,18 @@ export function createResearchHandlers(
             'research: nothing to specify — the research ranked no problem',
           );
         }
+        // The specification is seeded by the selected concept, so Concept is a real step in the chain
+        // rather than a separate generator. If no concept survived, the top problem seeds it and the
+        // brief says so.
+        const { result: conceptResult, selected } = await selectConcept(context, session);
+        const seedProblem = selected?.title ?? top.title;
         let drafted: Awaited<ReturnType<typeof draftSpecification>>;
         try {
           drafted = await draftSpecification(
             {
               goal: session.params.goal,
               market: session.params.market,
-              problem: top.title,
+              problem: seedProblem,
               evidence: ranking.evidenceOf(top, 12),
             },
             ports.model,
@@ -1625,8 +1697,18 @@ export function createResearchHandlers(
           productId,
           requirementIds: architectureRequirementIds(productId, drafted.spec.requirements.length),
         });
+        const conceptSection =
+          selected === null
+            ? '## Concept\nNo concept survived the hard filters; the top problem seeds this brief.\n'
+            : [
+                '## Concept',
+                `${selected.title} — ${selected.valueProp}`,
+                `Why now: ${selected.whyNow}`,
+                `Selected from ${String(conceptResult.counters.candidates)} candidate(s), ${String(conceptResult.counters.filtered)} filtered out, ${String(conceptResult.counters.scored)} scored (TAM estimate $${selected.tamUsd.toLocaleString('en-US')}).`,
+                `Concept gate: ${Object.entries(conceptResult.gate).map(([check, ok]) => `${check}=${String(ok)}`).join(', ')}. Deterministic scaffold; reported, not verification.`,
+              ].join('\n');
         const spec =
-          `${renderSpecification(drafted.spec, `research run ${context.runId}`)}\n\n` +
+          `${conceptSection}\n\n${renderSpecification(drafted.spec, `research run ${context.runId}`)}\n\n` +
           renderArchitectureSection(architecture);
         const dropped =
           drafted.dropped === 0
