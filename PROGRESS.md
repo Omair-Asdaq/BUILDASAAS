@@ -26,6 +26,9 @@ Implemented this pass:
   resolvable citation is refused and named; a run where nothing is admitted fails the stage; corroborated
   findings are promoted to project knowledge; opposite-polarity findings are recorded as dissent. (These
   functions were previously test-only.)
+- **The research plan is held for human approval before collection.** `scope` raises `research.plan` and a
+  denial fails the run before any `discover`/`collect` web request; without an inbox the stage says plainly
+  that no human held it. `specify` still gates adoption of the drafted brief separately.
 - **Adaptive orchestration is the default** (`AGENT_PATH_ORCHESTRATION` unset → adaptive D, i.e. prospective
   C-revised; `fixed` is the compatibility switch).
 - **Operate stage** (`packages/deployment/src/operate-handler.ts`): probes the deployed release's health,

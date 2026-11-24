@@ -9,6 +9,7 @@ import type { StageOutcome } from '@buildasaas/runtime';
 import type { StageContext } from '@buildasaas/runtime';
 
 import {
+  RESEARCH_PLAN_GATE,
   RESEARCH_SCOPE_GATE,
   RESEARCH_SPEC_STAGE,
   RESEARCH_STAGES,
@@ -333,6 +334,48 @@ describe('the research path', () => {
     );
     const score = (await handlers.score.run(context('run-fresh', 'score'))).detail;
     expect(score).toContain('Invoicing is slow and manual.');
+  });
+
+  it('holds the research plan for human approval before collection when an inbox is wired', async () => {
+    const raised: { gateKey: string; operations: string[]; evidence?: string[] }[] = [];
+    const approving = createResearchHandlers(researchConfig(), {
+      fetcher: fetcher(),
+      model: model(),
+      policy: allowWeb,
+      approvals: {
+        raise: (input) => {
+          raised.push(input);
+          return Promise.resolve({ record: { outcome: 'approved' } });
+        },
+      },
+    });
+    const approved = (await approving.scope.run(context('run-plan-a', 'scope'))).detail;
+    expect(raised).toHaveLength(1);
+    expect(raised[0]?.gateKey).toBe(RESEARCH_PLAN_GATE);
+    expect(raised[0]?.operations[0]).toContain('collect sources for "invoicing software"');
+    expect(approved).toContain('Scope approved by an operator before collection.');
+
+    const denying = createResearchHandlers(researchConfig(), {
+      fetcher: fetcher(),
+      model: model(),
+      policy: allowWeb,
+      approvals: { raise: () => Promise.resolve({ record: { outcome: 'denied' } }) },
+    });
+    const denied = await denying.scope
+      .run(context('run-plan-d', 'scope'))
+      .then(() => null)
+      .catch((caught: unknown) => caught);
+    expect((denied as StageOutcome).outcome).toBe('failed');
+    expect((denied as StageOutcome).message).toMatch(/denied by an operator; no source was collected/);
+
+    // With no inbox the scope proceeds but says plainly that no human held it.
+    const without = createResearchHandlers(researchConfig(), {
+      fetcher: fetcher(),
+      model: model(),
+      policy: allowWeb,
+    });
+    const detail = (await without.scope.run(context('run-plan-n', 'scope'))).detail;
+    expect(detail).toContain('Scope NOT held for human approval');
   });
 });
 

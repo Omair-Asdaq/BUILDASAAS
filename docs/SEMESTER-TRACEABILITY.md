@@ -39,7 +39,7 @@ A `template-only` or `library-only` row is **never** credited as end-to-end.
 
 | Requirement | Real caller | Implementation | Outcome | Evidence |
 |---|---|---|---|---|
-| Research: human-approved scope **before** collection | `scope` then `specify` | `research-path.ts` `scope` (no gate) / `specify` (approval, **after** score) | **partial** — approval exists but is post-collection; stated, not silently claimed | research-path.test.ts approval tests |
+| Research: human-approved scope **before** collection | `scope` (**new gate**) then `specify` | `research-path.ts` `scope` raises `research.plan` and stops on a denial, **before** `discover`/`collect`; `specify` separately gates adopting the brief | **wired** | research-path.test.ts (approve / deny / no-inbox) | **yes** — a denial fails the run before any web request |
 | Research: real source discovery + fetch | `discover`, `collect` | search providers, `HttpSourceFetcher`, `PoliteFetcher` | **wired** | `search.test.ts` (33), `web.test.ts` (13) |
 | Research: quote-level evidence | `normalize` | `model-extractor.ts` (quote must be verbatim) | **wired** | `model-extractor.test.ts` (3), research-path.test.ts |
 | Research: **freshness / corroboration / dissent admission** | `score` (**new**) | `@buildasaas/research/engineering.ts` `admitFinding`, `reconcileDissent` | **wired** (was library-only) | `engineering.test.ts` (22) + research-path.test.ts (admission depth, stale refusal, promote) |
@@ -89,7 +89,8 @@ in the pass report rather than claimed complete.
   concept → architecture → build chain over generated concepts is not end-to-end; the real chain is
   research → *approved spec (with architecture)* → build. This is stated in `docs/ROADMAP.md` and must not
   be read as complete.
-- **Research scope approval is post-collection** (`specify` runs after `score`), not before collection.
+- **Research scope approval is now pre-collection**: `scope` raises `research.plan` and a denial fails the
+  run before any search or fetch. `specify` separately gates adopting the drafted brief.
 - **No hard-superiority claim for adaptive D.** The frozen S2 comparison reported criterion 2 NOT MET; that
   historical result stands and is not re-run or re-labelled here.
 - **Embeddings** use the local model; the provider has no embeddings route.

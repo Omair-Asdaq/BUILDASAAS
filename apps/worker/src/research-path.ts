@@ -104,6 +104,14 @@ export const RESEARCH_SPEC_STAGE = 'specify';
 /** The approval gate a drafted scope is raised under. */
 export const RESEARCH_SCOPE_GATE = SCOPE_GATE;
 
+/**
+ * The approval gate the **research plan** is raised under, before any source is collected. This is the
+ * proposal's "human approves the scope before collection" rule: the operator approves what will be read,
+ * not only the brief that is drafted afterwards. Without this, a denial could only arrive after the system
+ * had already searched and fetched.
+ */
+export const RESEARCH_PLAN_GATE = 'research.plan';
+
 export const SOURCE_CATEGORIES: readonly SourceCategory[] = [
   'market',
   'industry',
@@ -1412,21 +1420,47 @@ export function createResearchHandlers(
           .filter((entry) => entry.count === 0)
           .map((entry) => entry.category);
         const mode = session.params.discovery.mode;
+        const detail = [
+          `Goal: ${plan.goal}`,
+          `Market: ${session.params.market}${plan.geography.length > 0 ? ` (${plan.geography.join(', ')})` : ''}`,
+          `Question: ${plan.questions.join(' ')}`,
+          `Sources: ${mode === 'supplied' ? 'the list supplied for this run' : mode === 'mixed' ? 'the supplied seeds plus a search the agent runs itself' : 'found by the agent (it plans the queries and searches)'}`,
+          ...(mode === 'supplied'
+            ? [
+                `${String(session.sources.length)} source(s) covering ${String(covered.length)} of 8 categories (${covered.join(', ')})`,
+                ...(missing.length === 0
+                  ? []
+                  : [`Not covered: ${missing.join(', ')} — the coverage gate is not met`]),
+              ]
+            : ['Coverage is reported once `discover` has chosen the sources.']),
+        ].join('\n');
+
+        // Human-approved scope *before* collection. When an approval inbox is wired, the plan must be
+        // approved before `discover`/`collect` run; a denial stops the run here, before any web request.
+        if (ports.approvals !== undefined) {
+          const raised = await ports.approvals.raise({
+            runId: context.runId,
+            stageId: 'scope',
+            gateKey: RESEARCH_PLAN_GATE,
+            operations: [`collect sources for "${session.params.market}" (research run ${context.runId})`],
+            evidence: [detail],
+          });
+          if (raised.record.outcome === 'denied') {
+            throw new StageOutcome(
+              'failed',
+              'The research scope was denied by an operator; no source was collected.',
+            );
+          }
+          if (raised.record.outcome !== 'approved' && raised.record.outcome !== 'edited') {
+            throw new StageOutcome(
+              'unresolved',
+              `The research scope was not approved (${raised.record.outcome}); no source was collected.`,
+            );
+          }
+          return Promise.resolve({ detail: `${detail}\nScope approved by an operator before collection.` });
+        }
         return Promise.resolve({
-          detail: [
-            `Goal: ${plan.goal}`,
-            `Market: ${session.params.market}${plan.geography.length > 0 ? ` (${plan.geography.join(', ')})` : ''}`,
-            `Question: ${plan.questions.join(' ')}`,
-            `Sources: ${mode === 'supplied' ? 'the list supplied for this run' : mode === 'mixed' ? 'the supplied seeds plus a search the agent runs itself' : 'found by the agent (it plans the queries and searches)'}`,
-            ...(mode === 'supplied'
-              ? [
-                  `${String(session.sources.length)} source(s) covering ${String(covered.length)} of 8 categories (${covered.join(', ')})`,
-                  ...(missing.length === 0
-                    ? []
-                    : [`Not covered: ${missing.join(', ')} — the coverage gate is not met`]),
-                ]
-              : ['Coverage is reported once `discover` has chosen the sources.']),
-          ].join('\n'),
+          detail: `${detail}\nScope NOT held for human approval: no approval inbox is configured.`,
         });
       },
     },
