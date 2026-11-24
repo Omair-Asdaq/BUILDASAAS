@@ -366,7 +366,16 @@ describe.skipIf(!enabled)('source → image → staging → incident → fix →
       at: new Date().toISOString(),
     });
     expect(lesson.projectId).toBe(target.projectId);
-    const recalled = await knowledge.retrieve({ task: 'how to fix an unhealthy release', projectId: target.projectId });
+    // The window must cover the corpus: the shared global/external layer accumulates across runs on this
+    // never-reset database, and the default window would otherwise be filled by earlier items before
+    // this run's lesson is reached — a fixture effect, not a product one.
+    const corpusSize = (await new PostgresKnowledgeStore(pool).scopedItems(target.projectId)).length;
+    const recalled = await knowledge.retrieve({
+      task: 'how to fix an unhealthy release',
+      projectId: target.projectId,
+      maxItems: corpusSize + 1,
+      maxChars: Number.MAX_SAFE_INTEGER,
+    });
     expect(recalled.items.some((entry) => entry.item.id === lesson.id)).toBe(true);
 
     // The event log still verifies: every step above was recorded and the hash chain holds.

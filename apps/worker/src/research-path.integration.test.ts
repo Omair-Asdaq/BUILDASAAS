@@ -237,7 +237,6 @@ describe.skipIf(!gate.enabled)('the research path <-> postgres (entry point to p
       expect(elapsed).toBeLessThan(30_000);
 
       // --- persistent result 1: findings are knowledge items in Postgres, project-scoped ---
-      const items = (await knowledge.retrieve({ task: 'invoice a client', projectId })).items;
       const allScoped = await new PostgresKnowledgeStore(pool).scopedItems(projectId);
       // `scopedItems` intentionally includes the shared global/external layers; the run's own findings
       // are the project-scoped ones whose provenance names this run.
@@ -246,7 +245,17 @@ describe.skipIf(!gate.enabled)('the research path <-> postgres (entry point to p
       expect(scored.every((item) => item.projectId === projectId)).toBe(true);
       // The corroborated finding was promoted to project knowledge by the score stage.
       expect(scored.some((item) => item.status === 'project_knowledge' || item.tags.includes('admission:corroborated'))).toBe(true);
-      // Retrieval through the governor's project-scoped read sees the run's own items.
+      // Retrieval through the governor's project-scoped read sees the run's own items. The window must
+      // cover the corpus: the shared global layer accumulates across runs (the database is not reset),
+      // and the default 12-item window would otherwise be filled by earlier runs' shared items before
+      // this run's project items are reached — a fixture effect, not a product one.
+      const items = (
+        await knowledge.retrieve({
+          task: 'invoice a client',
+          projectId,
+          maxItems: allScoped.length + 1,
+        })
+      ).items;
       expect(items.some((entry) => entry.item.provenance.source === `research-run:${runId}`)).toBe(true);
 
       // --- persistent result 2: the adopted scope is on the event log and resolves only with the approval ---

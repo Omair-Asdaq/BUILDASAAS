@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { Pool } from 'pg';
 
@@ -62,21 +64,24 @@ describeDb('memory <-> postgres integration', () => {
 
   it('round-trips memory and finds it by similarity', async () => {
     const store = new PostgresMemoryStore(pool);
-    // A distinctive direction, so the record is the nearest neighbour on its own merits rather than by
-    // a tie with a sibling suite's row. `search` reads the whole table (it is not project-scoped), so
-    // the assertion is about *this* record being found, not about it being the global first row.
-    const axis = VECTOR_DIMS - 1;
-    const vector = Array.from({ length: VECTOR_DIMS }, (_, index) => (index === axis ? 1 : 0));
+    // A direction no other run of this suite shares. The database is never reset between runs, so a
+    // fixed one-hot vector ties with every earlier run's identical row; with `LIMIT 10` and equal
+    // distances, the newest row can then legitimately fall outside the window and the test fails for a
+    // reason that is about the fixture, not the product. A random unit vector gives this row a distance
+    // of ~0 to itself and ~1 to everything else, so it is genuinely the nearest neighbour.
+    const raw = Array.from({ length: VECTOR_DIMS }, () => Math.random() - 0.5);
+    const norm = Math.sqrt(raw.reduce((total, value) => total + value * value, 0));
+    const vector = raw.map((value) => value / norm);
     const record = await store.remember({
       kind: 'semantic',
-      summary: 'invoice export is a top request',
+      summary: `invoice export is a top request (${randomUUID()})`,
       trustLabel: 'trusted',
       embedding: vector,
       embeddingModel: 'test',
     });
 
     expect(record.pii).toBe(false);
-    expect(await store.get(record.id)).toMatchObject({ summary: 'invoice export is a top request' });
+    expect(await store.get(record.id)).toMatchObject({ summary: record.summary });
 
     const results = await store.search(vector, 10);
     const mine = results.find((entry) => entry.id === record.id);

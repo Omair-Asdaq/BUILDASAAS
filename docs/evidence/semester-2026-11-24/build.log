@@ -1,5 +1,5 @@
 ﻿=== gate: build ===
-start: 2026-11-25T00:30:14.2836906+05:00
+start: 2026-11-25T01:59:01.7142549+05:00
 command: pnpm build
 --- output ---
 $ turbo run build
@@ -11,9 +11,9 @@ $ turbo run build
 
 @buildasaas/contracts:build: cache hit, replaying logs 306611853b1c9891
 @buildasaas/contracts:build: $ tsc -p tsconfig.json
-@buildasaas/control-ui:build: cache hit, replaying logs 805dc6e758f28ed4
 @buildasaas/shared-types:build: cache hit, replaying logs d65c0d4e61e7f790
 @buildasaas/shared-types:build: $ tsc -p tsconfig.json
+@buildasaas/control-ui:build: cache hit, replaying logs 805dc6e758f28ed4
 @buildasaas/control-ui:build: $ vite build
 @buildasaas/control-ui:build: [36mvite v6.4.3 [32mbuilding for production...[36m[39m
 @buildasaas/control-ui:build: transforming...
@@ -36,24 +36,24 @@ $ turbo run build
 @buildasaas/control-ui:build: [2mdist/[22m[35massets/index-DG3gnotW.css  [39m[1m[2m  6.03 kB[22m[1m[22m[2m Ôöé gzip:   1.92 kB[22m
 @buildasaas/control-ui:build: [2mdist/[22m[36massets/index-C8vhp5rW.js   [39m[1m[2m359.85 kB[22m[1m[22m[2m Ôöé gzip: 110.71 kB[22m
 @buildasaas/control-ui:build: [32mÔ£ô built in 3.59s[39m
-@buildasaas/verification:build: cache hit, replaying logs 35cb3f340e633850
-@buildasaas/verification:build: $ tsc -p tsconfig.json
 @buildasaas/implementation:build: cache hit, replaying logs f7e132014938a1f7
 @buildasaas/implementation:build: $ tsc -p tsconfig.json
-@buildasaas/approvals:build: cache hit, replaying logs 5f99b145a904029e
-@buildasaas/approvals:build: $ tsc -p tsconfig.json
-@buildasaas/architecture:build: cache hit, replaying logs 63ba7c37ed1c70ca
-@buildasaas/architecture:build: $ tsc -p tsconfig.json
+@buildasaas/verification:build: cache hit, replaying logs 35cb3f340e633850
+@buildasaas/verification:build: $ tsc -p tsconfig.json
 @buildasaas/growth:build: cache hit, replaying logs 5039e6097f2440e0
 @buildasaas/growth:build: $ tsc -p tsconfig.json
-@buildasaas/policy:build: cache hit, replaying logs 381238eeda8abd75
+@buildasaas/architecture:build: cache hit, replaying logs 63ba7c37ed1c70ca
+@buildasaas/architecture:build: $ tsc -p tsconfig.json
+@buildasaas/approvals:build: cache hit, replaying logs 5f99b145a904029e
+@buildasaas/approvals:build: $ tsc -p tsconfig.json
 @buildasaas/workflow:build: cache hit, replaying logs 0c5504075068ce2c
 @buildasaas/workflow:build: $ tsc -p tsconfig.json
+@buildasaas/policy:build: cache hit, replaying logs 381238eeda8abd75
 @buildasaas/policy:build: $ tsc -p tsconfig.json
-@buildasaas/evaluation:build: cache hit, replaying logs 7702f1be5df28023
-@buildasaas/evaluation:build: $ tsc -p tsconfig.json
 @buildasaas/sandbox:build: cache hit, replaying logs d71c1286a22257b1
 @buildasaas/sandbox:build: $ tsc -p tsconfig.json
+@buildasaas/evaluation:build: cache hit, replaying logs 7702f1be5df28023
+@buildasaas/evaluation:build: $ tsc -p tsconfig.json
 @buildasaas/observability:build: cache hit, replaying logs 93cc1b47d8d6d7d9
 @buildasaas/observability:build: $ tsc -p tsconfig.json
 @buildasaas/model-gateway:build: cache hit, replaying logs a8903d3fd1ecc0fb
@@ -64,35 +64,30 @@ $ turbo run build
 @buildasaas/concepts:build: $ tsc -p tsconfig.json
 @buildasaas/spec:build: cache hit, replaying logs f6f8b3ad850f496a
 @buildasaas/spec:build: $ tsc -p tsconfig.json
-@buildasaas/memory:build: cache hit, replaying logs aa1312a4f311eb9b
+@buildasaas/memory:build: cache miss, executing 2e545a3f0e23a795
 @buildasaas/memory:build: $ tsc -p tsconfig.json
-@buildasaas/agent-runtime:build: cache hit, replaying logs 1ee4ab59f4c01a24
+@buildasaas/agent-runtime:build: cache miss, executing 448080bc00396e39
+@buildasaas/runtime:build: cache miss, executing 7a79466d73c9468d
 @buildasaas/agent-runtime:build: $ tsc -p tsconfig.json
-@buildasaas/runtime:build: cache hit, replaying logs 333a4b9199a2e8ea
 @buildasaas/runtime:build: $ tsc -p tsconfig.json
-@buildasaas/benchmark:build: cache miss, executing dafc96c6d8942a6a
-@buildasaas/orchestrator:build: cache hit, replaying logs a7b8c167d5c6c807
-@buildasaas/orchestrator:build: $ tsc -p tsconfig.json
-@buildasaas/api:build: cache miss, executing 026b289cb3088165
-@buildasaas/operations:build: cache hit, replaying logs c49e08879133ee70
+@buildasaas/operations:build: cache miss, executing 9aeba0ab8716bb7f
+@buildasaas/orchestrator:build: cache miss, executing 8e1b40a2199c4cbc
+@buildasaas/benchmark:build: cache miss, executing 151d5d286cfc4a52
 @buildasaas/operations:build: $ tsc -p tsconfig.json
+@buildasaas/orchestrator:build: $ tsc -p tsconfig.json
 @buildasaas/benchmark:build: $ tsc -p tsconfig.json
-@buildasaas/api:build: $ tsc -p tsconfig.json
-@buildasaas/pipeline:build: cache hit, replaying logs ba46e3b9e8b2a997
+@buildasaas/pipeline:build: cache miss, executing 1fdd7c85ce1db40c
+@buildasaas/deployment:build: cache miss, executing 9363be27eb34d2b4
 @buildasaas/pipeline:build: $ tsc -p tsconfig.json
-@buildasaas/deployment:build: cache hit, replaying logs 71d3dd14965c5e75
 @buildasaas/deployment:build: $ tsc -p tsconfig.json
-@buildasaas/worker:build: cache miss, executing d15c4cce35ed7429
+@buildasaas/api:build: cache miss, executing c91458128f273a2c
+@buildasaas/api:build: $ tsc -p tsconfig.json
+@buildasaas/worker:build: cache miss, executing 1646e64dab63b3d4
 @buildasaas/worker:build: $ tsc -p tsconfig.json
-@buildasaas/harness-desktop:build: cache miss, executing a1f27e6309f4ab26
+@buildasaas/harness-desktop:build: cache miss, executing a55eeb19e0687f24
 @buildasaas/harness-desktop:build: $ tsc -p tsconfig.main.json && vite build
 @buildasaas/harness-desktop:build: [36mvite v6.4.3 [32mbuilding for production...[36m[39m
 @buildasaas/harness-desktop:build: transforming...
-@buildasaas/harness-desktop:build: [33m../../node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/core/util.js (400:0): A comment
-@buildasaas/harness-desktop:build: 
-@buildasaas/harness-desktop:build: "// Wrapped in a `@__PURE__` IIFE: esbuild never tree-shakes a top-level initializer that contains a member access on `Number`, so the bare object literal survived into every bundle."
-@buildasaas/harness-desktop:build: 
-@buildasaas/harness-desktop:build: in "../../node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/core/util.js" contains an annotation that Rollup cannot interpret due to the position of the comment. The comment will be removed to avoid issues.[39m
 @buildasaas/harness-desktop:build: [33m../../node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/core/regexes.js (74:0): A comment
 @buildasaas/harness-desktop:build: 
 @buildasaas/harness-desktop:build: "/** Anchors a pattern source. The interpolation lives here rather than at the call site because
@@ -100,23 +95,28 @@ $ turbo run build
 @buildasaas/harness-desktop:build:  * will drop `anchor(dateSource)`. Keeping it inline pinned `date` into every bundle. */"
 @buildasaas/harness-desktop:build: 
 @buildasaas/harness-desktop:build: in "../../node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/core/regexes.js" contains an annotation that Rollup cannot interpret due to the position of the comment. The comment will be removed to avoid issues.[39m
+@buildasaas/harness-desktop:build: [33m../../node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/core/util.js (400:0): A comment
+@buildasaas/harness-desktop:build: 
+@buildasaas/harness-desktop:build: "// Wrapped in a `@__PURE__` IIFE: esbuild never tree-shakes a top-level initializer that contains a member access on `Number`, so the bare object literal survived into every bundle."
+@buildasaas/harness-desktop:build: 
+@buildasaas/harness-desktop:build: in "../../node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/core/util.js" contains an annotation that Rollup cannot interpret due to the position of the comment. The comment will be removed to avoid issues.[39m
 @buildasaas/harness-desktop:build: [32mÔ£ô[39m 213 modules transformed.
 @buildasaas/harness-desktop:build: rendering chunks...
 @buildasaas/harness-desktop:build: computing gzip size...
 @buildasaas/harness-desktop:build: [2mdist/renderer/[22m[32mindex.html                 [39m[1m[2m  0.96 kB[22m[1m[22m[2m Ôöé gzip:   0.52 kB[22m
 @buildasaas/harness-desktop:build: [2mdist/renderer/[22m[35massets/index-BEtXQmT0.css  [39m[1m[2m 39.35 kB[22m[1m[22m[2m Ôöé gzip:   7.93 kB[22m
+@buildasaas/harness-desktop:build: [2mdist/renderer/[22m[36massets/index-BaSeVpE4.js   [39m[1m[33m635.16 kB[39m[22m[2m Ôöé gzip: 183.91 kB[22m[2m Ôöé map: 2,542.15 kB[22m
 @buildasaas/harness-desktop:build: [33m
 @buildasaas/harness-desktop:build: (!) Some chunks are larger than 500 kB after minification. Consider:
 @buildasaas/harness-desktop:build: - Using dynamic import() to code-split the application
 @buildasaas/harness-desktop:build: - Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
 @buildasaas/harness-desktop:build: - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.[39m
-@buildasaas/harness-desktop:build: [2mdist/renderer/[22m[36massets/index-BaSeVpE4.js   [39m[1m[33m635.16 kB[39m[22m[2m Ôöé gzip: 183.91 kB[22m[2m Ôöé map: 2,542.15 kB[22m
-@buildasaas/harness-desktop:build: [32mÔ£ô built in 2.71s[39m
+@buildasaas/harness-desktop:build: [32mÔ£ô built in 3.72s[39m
 
  Tasks:    28 successful, 28 total
-Cached:    24 cached, 28 total
-  Time:    15.607s 
+Cached:    17 cached, 28 total
+  Time:    24.105s 
 
 --- end ---
-end: 2026-11-25T00:30:31.0446115+05:00
+end: 2026-11-25T01:59:26.9053897+05:00
 exitCode: 0

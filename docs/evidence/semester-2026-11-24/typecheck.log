@@ -1,5 +1,5 @@
 ﻿=== gate: typecheck ===
-start: 2026-11-25T00:30:31.0887684+05:00
+start: 2026-11-25T01:59:27.1118965+05:00
 command: pnpm typecheck
 --- output ---
 $ turbo run typecheck
@@ -9,115 +9,115 @@ $ turbo run typecheck
    ÔÇó Running typecheck in 28 packages
    ÔÇó Remote caching disabled, using shared worktree cache
 
-@buildasaas/contracts:build: cache hit, replaying logs 306611853b1c9891
-@buildasaas/contracts:build: $ tsc -p tsconfig.json
 @buildasaas/shared-types:build: cache hit, replaying logs d65c0d4e61e7f790
 @buildasaas/shared-types:build: $ tsc -p tsconfig.json
-@buildasaas/implementation:build: cache hit, replaying logs f7e132014938a1f7
-@buildasaas/implementation:build: $ tsc -p tsconfig.json
-@buildasaas/verification:build: cache hit, replaying logs 35cb3f340e633850
-@buildasaas/verification:build: $ tsc -p tsconfig.json
-@buildasaas/approvals:build: cache hit, replaying logs 5f99b145a904029e
-@buildasaas/approvals:build: $ tsc -p tsconfig.json
-@buildasaas/sandbox:build: cache hit, replaying logs d71c1286a22257b1
-@buildasaas/sandbox:build: $ tsc -p tsconfig.json
-@buildasaas/observability:build: cache hit, replaying logs 93cc1b47d8d6d7d9
-@buildasaas/observability:build: $ tsc -p tsconfig.json
-@buildasaas/architecture:build: cache hit, replaying logs 63ba7c37ed1c70ca
-@buildasaas/architecture:build: $ tsc -p tsconfig.json
+@buildasaas/growth:typecheck: cache hit, replaying logs 4fccb0c2417f636e
 @buildasaas/growth:build: cache hit, replaying logs 5039e6097f2440e0
 @buildasaas/growth:build: $ tsc -p tsconfig.json
-@buildasaas/implementation:typecheck: cache hit, replaying logs e28cade7d0ac07d0
+@buildasaas/approvals:build: cache hit, replaying logs 5f99b145a904029e
+@buildasaas/approvals:build: $ tsc -p tsconfig.json
+@buildasaas/architecture:build: cache hit, replaying logs 63ba7c37ed1c70ca
+@buildasaas/observability:build: cache hit, replaying logs 93cc1b47d8d6d7d9
+@buildasaas/architecture:build: $ tsc -p tsconfig.json
+@buildasaas/observability:build: $ tsc -p tsconfig.json
+@buildasaas/sandbox:build: cache hit, replaying logs d71c1286a22257b1
+@buildasaas/sandbox:build: $ tsc -p tsconfig.json
+@buildasaas/implementation:build: cache hit, replaying logs f7e132014938a1f7
+@buildasaas/implementation:build: $ tsc -p tsconfig.json
 @buildasaas/shared-types:typecheck: cache hit, replaying logs 57a071b668668c68
-@buildasaas/architecture:typecheck: cache hit, replaying logs 2be4809887734f1d
-@buildasaas/growth:typecheck: cache hit, replaying logs 4fccb0c2417f636e
-@buildasaas/contracts:typecheck: cache hit, replaying logs f418f7f178e8bcac
+@buildasaas/contracts:build: cache hit, replaying logs 306611853b1c9891
 @buildasaas/growth:typecheck: $ tsc -p tsconfig.json --noEmit
-@buildasaas/shared-types:typecheck: $ tsc -p tsconfig.json --noEmit
-@buildasaas/contracts:typecheck: $ tsc -p tsconfig.json --noEmit
+@buildasaas/contracts:build: $ tsc -p tsconfig.json
+@buildasaas/verification:build: cache hit, replaying logs 35cb3f340e633850
+@buildasaas/verification:build: $ tsc -p tsconfig.json
 @buildasaas/verification:typecheck: cache hit, replaying logs 8fc7b2ce2ee0f071
-@buildasaas/architecture:typecheck: $ tsc -p tsconfig.json --noEmit
-@buildasaas/implementation:typecheck: $ tsc -p tsconfig.json --noEmit
-@buildasaas/verification:typecheck: $ tsc -p tsconfig.json --noEmit
+@buildasaas/contracts:typecheck: cache hit, replaying logs f418f7f178e8bcac
 @buildasaas/approvals:typecheck: cache hit, replaying logs 34554771899ee031
+@buildasaas/contracts:typecheck: $ tsc -p tsconfig.json --noEmit
+@buildasaas/verification:typecheck: $ tsc -p tsconfig.json --noEmit
 @buildasaas/approvals:typecheck: $ tsc -p tsconfig.json --noEmit
-@buildasaas/observability:typecheck: cache hit, replaying logs eb62bfc1f1a7a585
+@buildasaas/shared-types:typecheck: $ tsc -p tsconfig.json --noEmit
+@buildasaas/evaluation:typecheck: cache hit, replaying logs 11dd7692f943ac4b
+@buildasaas/evaluation:typecheck: $ tsc -p tsconfig.json --noEmit
 @buildasaas/workflow:build: cache hit, replaying logs 0c5504075068ce2c
 @buildasaas/workflow:build: $ tsc -p tsconfig.json
-@buildasaas/observability:typecheck: $ tsc -p tsconfig.json --noEmit
 @buildasaas/policy:build: cache hit, replaying logs 381238eeda8abd75
+@buildasaas/architecture:typecheck: cache hit, replaying logs 2be4809887734f1d
 @buildasaas/policy:build: $ tsc -p tsconfig.json
 @buildasaas/sandbox:typecheck: cache hit, replaying logs 00e0780cfaf773c5
+@buildasaas/implementation:typecheck: cache hit, replaying logs e28cade7d0ac07d0
+@buildasaas/architecture:typecheck: $ tsc -p tsconfig.json --noEmit
 @buildasaas/sandbox:typecheck: $ tsc -p tsconfig.json --noEmit
-@buildasaas/model-gateway:build: cache hit, replaying logs a8903d3fd1ecc0fb
-@buildasaas/model-gateway:build: $ tsc -p tsconfig.json
-@buildasaas/control-ui:typecheck: cache hit, replaying logs 04f85fdad0829938
-@buildasaas/control-ui:typecheck: $ tsc -p tsconfig.json --noEmit
+@buildasaas/implementation:typecheck: $ tsc -p tsconfig.json --noEmit
 @buildasaas/evaluation:build: cache hit, replaying logs 7702f1be5df28023
-@buildasaas/evaluation:build: $ tsc -p tsconfig.json
-@buildasaas/model-gateway:typecheck: cache hit, replaying logs dc943fbc1baa90d7
 @buildasaas/workflow:typecheck: cache hit, replaying logs 3ae27216a32315bc
-@buildasaas/model-gateway:typecheck: $ tsc -p tsconfig.json --noEmit
-@buildasaas/evaluation:typecheck: cache hit, replaying logs 11dd7692f943ac4b
-@buildasaas/research:build: cache hit, replaying logs c9ddef3335fe615b
-@buildasaas/research:build: $ tsc -p tsconfig.json
+@buildasaas/evaluation:build: $ tsc -p tsconfig.json
+@buildasaas/observability:typecheck: cache hit, replaying logs eb62bfc1f1a7a585
+@buildasaas/model-gateway:typecheck: cache hit, replaying logs dc943fbc1baa90d7
 @buildasaas/workflow:typecheck: $ tsc -p tsconfig.json --noEmit
-@buildasaas/evaluation:typecheck: $ tsc -p tsconfig.json --noEmit
+@buildasaas/model-gateway:typecheck: $ tsc -p tsconfig.json --noEmit
+@buildasaas/observability:typecheck: $ tsc -p tsconfig.json --noEmit
+@buildasaas/control-ui:typecheck: cache hit, replaying logs 04f85fdad0829938
+@buildasaas/model-gateway:build: cache hit, replaying logs a8903d3fd1ecc0fb
 @buildasaas/policy:typecheck: cache hit, replaying logs 93cd02012b8e02a1
-@buildasaas/concepts:build: cache hit, replaying logs 0016597bed699886
-@buildasaas/concepts:build: $ tsc -p tsconfig.json
+@buildasaas/model-gateway:build: $ tsc -p tsconfig.json
 @buildasaas/policy:typecheck: $ tsc -p tsconfig.json --noEmit
-@buildasaas/spec:build: cache hit, replaying logs f6f8b3ad850f496a
-@buildasaas/spec:build: $ tsc -p tsconfig.json
+@buildasaas/control-ui:typecheck: $ tsc -p tsconfig.json --noEmit
 @buildasaas/research:typecheck: cache hit, replaying logs 7bf0f994de79036c
 @buildasaas/research:typecheck: $ tsc -p tsconfig.json --noEmit
-@buildasaas/memory:build: cache hit, replaying logs aa1312a4f311eb9b
-@buildasaas/memory:build: $ tsc -p tsconfig.json
+@buildasaas/research:build: cache hit, replaying logs c9ddef3335fe615b
+@buildasaas/research:build: $ tsc -p tsconfig.json
+@buildasaas/concepts:build: cache hit, replaying logs 0016597bed699886
+@buildasaas/concepts:build: $ tsc -p tsconfig.json
 @buildasaas/concepts:typecheck: cache hit, replaying logs 747d8fc1affb9843
 @buildasaas/concepts:typecheck: $ tsc -p tsconfig.json --noEmit
+@buildasaas/spec:build: cache hit, replaying logs f6f8b3ad850f496a
+@buildasaas/spec:build: $ tsc -p tsconfig.json
+@buildasaas/memory:typecheck: cache miss, executing fabef00adf0276c2
 @buildasaas/spec:typecheck: cache hit, replaying logs 3e29e839fc9ee5f5
 @buildasaas/spec:typecheck: $ tsc -p tsconfig.json --noEmit
-@buildasaas/agent-runtime:build: cache hit, replaying logs 1ee4ab59f4c01a24
+@buildasaas/memory:build: cache hit, replaying logs 2e545a3f0e23a795
+@buildasaas/memory:build: $ tsc -p tsconfig.json
+@buildasaas/agent-runtime:typecheck: cache miss, executing 665a5d6406ef4e98
+@buildasaas/runtime:typecheck: cache miss, executing aa0786f837b3a418
+@buildasaas/agent-runtime:build: cache hit, replaying logs 448080bc00396e39
 @buildasaas/agent-runtime:build: $ tsc -p tsconfig.json
-@buildasaas/memory:typecheck: cache hit, replaying logs 2d26a6fafca78d63
-@buildasaas/memory:typecheck: $ tsc -p tsconfig.json --noEmit
-@buildasaas/runtime:typecheck: cache hit, replaying logs db996543f6f4ddff
-@buildasaas/runtime:build: cache hit, replaying logs 333a4b9199a2e8ea
+@buildasaas/runtime:build: cache hit, replaying logs 7a79466d73c9468d
 @buildasaas/runtime:build: $ tsc -p tsconfig.json
-@buildasaas/agent-runtime:typecheck: cache hit, replaying logs 66307c77c0a476b1
-@buildasaas/benchmark:typecheck: cache miss, executing 368aaaf68be5c275
-@buildasaas/runtime:typecheck: $ tsc -p tsconfig.json --noEmit
-@buildasaas/agent-runtime:typecheck: $ tsc -p tsconfig.json --noEmit
-@buildasaas/operations:build: cache hit, replaying logs c49e08879133ee70
+@buildasaas/memory:typecheck: $ tsc -p tsconfig.json --noEmit
+@buildasaas/orchestrator:typecheck: cache miss, executing f7bd10a0dc473883
+@buildasaas/operations:typecheck: cache miss, executing 7129939e1bb5b84a
+@buildasaas/benchmark:typecheck: cache miss, executing b0d58b9cd3d2568d
+@buildasaas/operations:build: cache hit, replaying logs 9aeba0ab8716bb7f
 @buildasaas/operations:build: $ tsc -p tsconfig.json
-@buildasaas/orchestrator:build: cache hit, replaying logs a7b8c167d5c6c807
+@buildasaas/deployment:typecheck: cache miss, executing 2ff7c44ccbe95fbc
+@buildasaas/pipeline:typecheck: cache miss, executing 7fe49c25cb49cb39
+@buildasaas/orchestrator:build: cache hit, replaying logs 8e1b40a2199c4cbc
 @buildasaas/orchestrator:build: $ tsc -p tsconfig.json
-@buildasaas/benchmark:build: cache hit, replaying logs dafc96c6d8942a6a
+@buildasaas/benchmark:build: cache hit, replaying logs 151d5d286cfc4a52
 @buildasaas/benchmark:build: $ tsc -p tsconfig.json
-@buildasaas/operations:typecheck: cache hit, replaying logs 105cc0fc011171cc
-@buildasaas/orchestrator:typecheck: cache hit, replaying logs 0ddd8014cc67c62c
-@buildasaas/operations:typecheck: $ tsc -p tsconfig.json --noEmit
+@buildasaas/agent-runtime:typecheck: $ tsc -p tsconfig.json --noEmit
+@buildasaas/runtime:typecheck: $ tsc -p tsconfig.json --noEmit
 @buildasaas/orchestrator:typecheck: $ tsc -p tsconfig.json --noEmit
-@buildasaas/harness-desktop:typecheck: cache miss, executing 085b9db3c77925c0
-@buildasaas/pipeline:build: cache hit, replaying logs ba46e3b9e8b2a997
+@buildasaas/operations:typecheck: $ tsc -p tsconfig.json --noEmit
+@buildasaas/benchmark:typecheck: $ tsc -p tsconfig.json --noEmit
+@buildasaas/pipeline:build: cache hit, replaying logs 1fdd7c85ce1db40c
 @buildasaas/pipeline:build: $ tsc -p tsconfig.json
-@buildasaas/deployment:build: cache hit, replaying logs 71d3dd14965c5e75
+@buildasaas/api:typecheck: cache miss, executing 018e9f3b06165f9c
+@buildasaas/deployment:build: cache hit, replaying logs 9363be27eb34d2b4
 @buildasaas/deployment:build: $ tsc -p tsconfig.json
-@buildasaas/api:typecheck: cache hit, replaying logs 42368fb13fbf3f5b
-@buildasaas/pipeline:typecheck: cache hit, replaying logs 1bbdd3f67bb63947
-@buildasaas/deployment:typecheck: cache hit, replaying logs 652b0502b24b886d
+@buildasaas/harness-desktop:typecheck: cache miss, executing 4a6e0b99d46563a5
+@buildasaas/deployment:typecheck: $ tsc -p tsconfig.json --noEmit
 @buildasaas/api:typecheck: $ tsc -p tsconfig.json --noEmit
 @buildasaas/pipeline:typecheck: $ tsc -p tsconfig.json --noEmit
-@buildasaas/deployment:typecheck: $ tsc -p tsconfig.json --noEmit
-@buildasaas/worker:typecheck: cache miss, executing 53d1c2fd9a6c3ecc
-@buildasaas/benchmark:typecheck: $ tsc -p tsconfig.json --noEmit
 @buildasaas/harness-desktop:typecheck: $ tsc -p tsconfig.json --noEmit && tsc -p tsconfig.main.json --noEmit
+@buildasaas/worker:typecheck: cache miss, executing e612619076271dfc
 @buildasaas/worker:typecheck: $ tsc -p tsconfig.json --noEmit
 
  Tasks:    52 successful, 52 total
-Cached:    49 cached, 52 total
-  Time:    11.654s 
+Cached:    41 cached, 52 total
+  Time:    32.365s 
 
 --- end ---
-end: 2026-11-25T00:30:42.9529263+05:00
+end: 2026-11-25T01:59:59.8483397+05:00
 exitCode: 0
