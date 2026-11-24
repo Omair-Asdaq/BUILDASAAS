@@ -1,0 +1,6 @@
+{
+  "name": "tagged-cache",
+  "private": true,
+  "type": "module",
+  "main": "src/cache.ts"
+}

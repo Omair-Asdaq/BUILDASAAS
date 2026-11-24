@@ -1,0 +1,6 @@
+{
+  "name": "rows-fixture",
+  "private": true,
+  "type": "module",
+  "main": "src/rows.ts"
+}

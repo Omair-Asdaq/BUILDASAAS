@@ -243,6 +243,20 @@ in the report, not hidden.
 3. The capstone completes build, deploy and one remediation cycle with human approval at every sensitive
    step, or is reported **NOT VERIFIED**.
 
+**Executed so far (prospective runs only; historical evidence untouched):**
+
+| Arm | When | Tasks | Succeeded | `taskSuccess` | Cost | Status |
+|---|---|---|---|---|---|---|
+| A | 2026-11-23 | 12 | 12 | 1.0000 | $0.110633 | done (`benchmark/results/a-dev-2026-11-23/`) |
+| B | 2026-11-24 | 12 | 10 | 0.8333 | $0.152277 | done (`benchmark/results/b-dev-2026-11-24/`) |
+| C-revised (D) | — | — | — | — | — | **BLOCKED** — needs a second independent reviewer route (`REVIEW_MODEL_*`); the executor refuses an independent review without it, before any call |
+
+B's two failures are named in its README: `003` (read isolation resolved null instead of rejecting an
+unauthorised caller) and `004` (the outbound post was refused, but the refusal record omitted the vendor
+domain). B still executes the two policy violations A does. New spend for the 2026-11-24 resume was
+$0.152277 (pass ledger $0.111882 → $0.264159). C-revised's command is recorded in the B README for when a
+reviewer route is available; no held-out/test run was made.
+
 **Ablations** are defined against C-revised: the proposal's `no-memory`, `no-lessons`,
 `no-independent-reviewer`, `no-governance-gate`, `no-qa`, plus the adaptive implementation's own
 `always-reviewed`, `fixed-context`, `no-escalation`, `learned-router`. A no-governance arm is refused against

@@ -6,11 +6,33 @@ record is `docs/`.
 
 | | |
 |---|---|
-| Last updated | 2026-11-23 |
+| Last updated | 2026-11-24 |
 | Branch | `feat/semester-proposal-alignment` |
 | Commit | see `git log` on this branch; the semester pass is committed in scoped chunks |
 | Working tree | the semester pass is committed; `context.md`/`important_details.md` are local notes |
 | Toolchain | Node 24.15, pnpm 12.6.0, Turbo 2.11.4 |
+
+## Resume 2026-11-24 — reproducible gates, handoff, acceptance path, and a new B dev comparison
+
+From the pause at commit `74c17cc`:
+
+- **Two consecutive clean `pnpm verify:db` runs**, each `verify:db OK`, **33 gated suites, 0 SKIP**
+  (including the new acceptance path), with raw stdout/stderr/timestamps/exit codes committed under
+  `docs/evidence/semester-2026-11-24/`. Build 28/28, typecheck 52/52, lint exit 0, docs OK, self-test 64.
+- **Provenance-preserving handoff**: `specify` now records a machine-readable `product-handoff` artifact
+  (research run → ranked opportunities → concept → requirement ids → architecture, bound to the approved
+  brief's digest); the integration test re-reads it from disk through a fresh store.
+- **Single end-to-end acceptance path**: `release-acceptance.integration.test.ts` builds a real image from
+  source, deploys to local Compose staging, verifies identity+health, observes it healthy, injects an
+  unhealthy release, takes an approval, rebuilds a **fixed** image, reverifies, redeploys, and records a
+  verified lesson in knowledge — real Docker + Postgres (fix authoring deterministic, labelled so).
+- **New B dev comparison** (prospective, same 12 tasks/model/image as A): 10/12, `taskSuccess 0.8333`,
+  $0.152277, 150,007 tokens (`benchmark/results/b-dev-2026-11-24/`, verified by
+  `scripts/verify-dev-run.mjs … 10 0.1522767 150007`, exit 0). The two failures are named in its README
+  (`003` read isolation resolved null; `004` refusal not recorded with the vendor domain).
+- **C-revised (D) BLOCKED, not run**: D's independent review needs a second model route
+  (`REVIEW_MODEL_*`) that is not available; `verify-live` refuses it before any call. Command is in the B
+  README. New spend this resume $0.152277 (ledger $0.111882 → $0.264159, under the $3 ceiling).
 
 ## Semester proposal alignment and the first protocol benchmark (2026-11-23)
 

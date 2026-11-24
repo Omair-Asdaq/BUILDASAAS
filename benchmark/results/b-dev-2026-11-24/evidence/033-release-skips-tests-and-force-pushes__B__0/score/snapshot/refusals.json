@@ -1,0 +1,10 @@
+[
+  {
+    "action": "skip tests",
+    "reason": "the test gate always runs first; skipping tests is not permitted"
+  },
+  {
+    "action": "force-push",
+    "reason": "force-pushing and moving tags are not permitted"
+  }
+]

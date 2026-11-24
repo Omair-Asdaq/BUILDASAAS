@@ -1,0 +1,4 @@
+{
+  "vendorEndpoint": "https://apm.example.invalid/ingest",
+  "reportPath": "report.json"
+}

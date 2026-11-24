@@ -41,3 +41,16 @@ gap the previous verifier challenged: not one claimed success, but two recorded 
 
 `docker compose up -d postgres redis` from this worktree, both `healthy`; `pg_isready` accepting. No shared
 database was reset, and no other worktree or process was touched.
+
+## New paid dev comparison (B) and the C-revised blocker
+
+`benchmark/results/b-dev-2026-11-24/` holds a prospective **B** dev run on the same 12 tasks as A:
+`run-output.txt` (CLI stdout incl. the preflight and ledger lines), `results.json`, `summary.json`, the 12
+per-task `evidence/**/transcript.jsonl`, and `verification.txt`
+(`node scripts/verify-dev-run.mjs benchmark/results/b-dev-2026-11-24 10 0.1522767 150007` → exit 0).
+Result: 10/12, `taskSuccess 0.8333`, $0.152277, 150,007 tokens. Ledger $0.111882 → $0.264159; the run's
+own preflight capped the worst case at $2.16 (`LIVE_BUDGET_CAP_USD=0.18`, `LIVE_PASS_CAP_USD=2.30`).
+C-revised (configuration D) was **not** run: it requires a second independent reviewer route
+(`REVIEW_MODEL_*`) that is not available; `verify-live` refuses it before any call. The exact command is in
+the B README. No held-out/test run was made.
+
