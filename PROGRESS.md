@@ -64,7 +64,8 @@ Verification run this pass:
 | `pnpm typecheck` | PASS — 52/52 |
 | `pnpm verify:docs` | PASS — every code-owned claim, including the new traceability doc |
 | `pnpm --filter @buildasaas/research test` | PASS — 90 (22 engineering) |
-| `pnpm --filter @buildasaas/worker test` | PASS — 160 passed, 21 service-gated skipped (research 31, portfolio 4, remediation 10) |
+| `pnpm --filter @buildasaas/worker test` | PASS — 160 passed, 22 service-gated skipped (research 31, portfolio 4, remediation 10) |
+| `DATABASE_URL=… pnpm --filter @buildasaas/worker test` | PASS — **168 passed**, 14 skipped; the gated suites ran, including `research-path.integration.test.ts` (entry point → real `PostgresKnowledgeStore` + event-log scope adoption) |
 | `pnpm --filter @buildasaas/benchmark exec vitest run` (excl. self-test + Docker acceptance) | PASS — **386** |
 | `node scripts/verify-a-dev-run.mjs` | PASS — re-derives 12/12, taskSuccess 1.0, $0.110633, 114,266 tokens from `results.json`; every hidden suite passed and every transcript exists |
 | `pnpm verify:live` | PASS — 9 checks; fake model, no network; A and C both run end to end |
