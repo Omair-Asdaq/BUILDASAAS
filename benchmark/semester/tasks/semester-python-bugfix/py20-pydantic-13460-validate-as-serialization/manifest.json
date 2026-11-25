@@ -1,0 +1,23 @@
+{
+  "id": "py20-pydantic-13460-validate-as-serialization",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pydantic/pydantic #13460 — ValidateAs does not serialise with the target type",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pydantic/pydantic#13460 (https://github.com/pydantic/pydantic/issues/13460), merged fix PR #13487; broken revision f3a41a2c2c81758ce0e96df8788ed95db042946c, fixed revision 92c882024cc5b6fd13010b6948cdf36c8f159a36; ValidateAs extracted verbatim from pydantic/functional_validators.py",
+    "license": "MIT (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "pydantic/pydantic",
+    "upstreamUrl": "https://github.com/pydantic/pydantic/issues/13460",
+    "issueNumber": 13460,
+    "brokenRevision": "f3a41a2c2c81758ce0e96df8788ed95db042946c",
+    "fixedRevision": "92c882024cc5b6fd13010b6948cdf36c8f159a36",
+    "licenseSpdx": "MIT"
+  },
+  "seed": false,
+  "group": "pydantic-validate-as"
+}
