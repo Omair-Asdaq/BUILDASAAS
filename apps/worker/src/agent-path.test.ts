@@ -9,15 +9,25 @@ import { Tracer } from '@buildasaas/observability';
 import type { Span } from '@buildasaas/observability';
 import { routeKey } from '@buildasaas/model-gateway';
 import type { ProviderCostBudget, Transport } from '@buildasaas/model-gateway';
+import {
+  InMemoryEffectLedger,
+  InMemoryEventSink,
+  InMemoryRunStore,
+  NO_PROVENANCE,
+  ROUTER_V1,
+  RunExecutor,
+  StageOutcome,
+} from '@buildasaas/runtime';
 import type {
   AcceptancePort,
   CheckResult,
   PathCompletion,
   PathCompletionRequest,
   PathModel,
+  RunRequest,
 } from '@buildasaas/runtime';
+import { productStages } from '@buildasaas/contracts';
 import type { SandboxRunRequest, SandboxRunResult, SandboxRunner } from '@buildasaas/sandbox';
-import { ROUTER_V1, StageOutcome } from '@buildasaas/runtime';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import type { ScopeResolver } from './adopted-scope.js';
@@ -487,6 +497,52 @@ describe('a run through the wired stages', () => {
     );
     expect(existsSync(written)).toBe(true);
     expect(readFileSync(written, 'utf8')).toBe('first');
+  });
+
+  it('runs the no-research arm through the normal executor and gets past planning on the provided brief', async () => {
+    const settings = config();
+    const handlers = createAgentPathHandlers(settings, ports());
+    const spec = 'build a small invoice API with an approval step and tests';
+    // The ablation is decided at the run builder: no research stage is scheduled, and the build reads
+    // the provided typed brief as `params.spec` (not an adopted scope from a research run that never
+    // happened). Without one of those two, the builder refuses.
+    const stages = productStages(
+      { goal: 'find invoicing pains', market: 'invoicing' },
+      { research: false, spec },
+    );
+    expect(stages.map((entry) => entry.key)).toEqual(['plan', 'code', 'test', 'review']);
+    expect(stages.every((entry) => entry.params?.spec === spec)).toBe(true);
+    expect(stages.some((entry) => entry.params?.adoptedScope === true)).toBe(false);
+    expect(() =>
+      productStages({ goal: 'find invoicing pains', market: 'invoicing' }, { research: false }),
+    ).toThrow(/typed brief|approved existing scope/);
+
+    const sink = new InMemoryEventSink();
+    const executor = new RunExecutor({
+      tracer: new Tracer(),
+      policy: { authorize: () => ({ result: 'allow', reason: 'ok', at: 'now' }) },
+      eventLog: sink,
+      effects: new InMemoryEffectLedger(),
+      runs: new InMemoryRunStore(),
+      handlers: { ...handlers },
+      resolveProvenance: NO_PROVENANCE,
+    });
+    const result = await executor.execute({
+      runId: 'run-no-research',
+      actor: 'test',
+      kind: 'product',
+      // The contracts type keeps `params` optional; the executor requires it. Every stage the builder
+      // produces carries one, so the default is never used.
+      stages: stages.map((entry) => ({ ...entry, params: entry.params ?? {} })) as RunRequest['stages'],
+    });
+    expect(result.stages.map((entry) => [entry.key, entry.status])).toEqual([
+      ['plan', 'succeeded'],
+      ['code', 'succeeded'],
+      ['test', 'succeeded'],
+      ['review', 'succeeded'],
+    ]);
+    expect(result.stages.find((entry) => entry.key === 'plan')?.detail).toContain('do the thing');
+    expect(sink.types()).toContain('run.finished');
   });
 
   it('routes a run under configuration D: a typed plan, and a small task accepted on its checks unreviewed', async () => {

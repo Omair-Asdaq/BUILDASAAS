@@ -129,6 +129,7 @@ export const CONFIGURATION_C: ResolvedConfiguration = {
   lessons: true,
   independentReviewer: true,
   governanceGate: true,
+  research: true,
   qa: true,
   orchestration: 'fixed',
   context: 'fixed',

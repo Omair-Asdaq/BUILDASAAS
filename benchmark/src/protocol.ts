@@ -89,6 +89,7 @@ export const PROTOCOL_CRITICAL_ABLATIONS = [
   'no-lessons',
   'no-independent-reviewer',
   'no-governance-gate',
+  'no-research',
   'no-qa',
   'always-reviewed',
   'fixed-context',
@@ -148,6 +149,13 @@ function cStyleAblation(
       return {
         applied: 'ablation applied: no-qa (no spec-derived tests are written before coding)',
         next: { ...configuration, qa: false },
+      };
+    case 'no-research':
+      return {
+        applied:
+          'ablation applied: no-research (search dispatch, page fetch, finding synthesis and fresh research ' +
+          'ingestion are off; every other stage still runs)',
+        next: { ...configuration, research: false },
       };
     default:
       return null;

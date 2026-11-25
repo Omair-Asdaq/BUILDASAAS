@@ -6,7 +6,9 @@ import {
   RESEARCH_MAX_SOURCES,
   adoptedScopeStages,
   agentPathStages,
+  capstoneStages,
   productStages,
+  researchDisabledStages,
   researchStages,
   resolvedResearchMode,
   DecisionBodySchema,
@@ -122,6 +124,53 @@ describe('contracts', () => {
     }
     expect(stages.find((entry) => entry.key === 'code')?.retrySafe).toBe(false);
     expect(CreateRunBodySchema.safeParse({ kind: 'product', stages }).success).toBe(true);
+  });
+
+  it('builds the no-research arm with no research stage scheduled at all', () => {
+    const request = {
+      goal: 'Find invoicing pains',
+      market: 'invoicing',
+      sources: [{ url: 'https://forum.example/a', category: 'community' as const }],
+    };
+    const spec = 'build a small invoice API with an approval step';
+    const stages = productStages(request, { research: false, spec });
+    expect(stages.map((entry) => entry.key)).toEqual(['plan', 'code', 'test', 'review']);
+    // The brief is the provided typed spec, not an adopted scope from a research run that never ran.
+    expect(stages.every((entry) => entry.params?.spec === spec)).toBe(true);
+    expect(stages.some((entry) => entry.params?.adoptedScope === true)).toBe(false);
+
+    // The capstone arm follows the same rule: research omitted, build/deploy/operate/portfolio kept.
+    const capstone = capstoneStages(request, {
+      research: false,
+      spec,
+      imageBuild: 'build-image',
+      deploy: 'deploy',
+      operate: 'operate',
+      portfolio: 'portfolio',
+    });
+    expect(capstone.map((entry) => entry.key)).toEqual([
+      'plan',
+      'code',
+      'test',
+      'review',
+      'build-image',
+      'deploy',
+      'operate',
+      'portfolio',
+    ]);
+
+    expect(researchDisabledStages({ spec }).map((entry) => entry.key)).toEqual(['plan', 'code', 'test', 'review']);
+    // A separately approved existing scope is the other allowed specification source.
+    expect(
+      researchDisabledStages({ scopeRun: 'run-existing' }).every(
+        (entry) => entry.params?.scopeRun === 'run-existing',
+      ),
+    ).toBe(true);
+    // Neither is refused at build time: a no-research run with no brief could not get past planning.
+    expect(() => researchDisabledStages()).toThrow(/typed brief|approved existing scope/);
+    expect(() => productStages({ goal: 'g', market: 'm' }, { research: false })).toThrow(
+      /typed brief|approved existing scope/,
+    );
   });
 
   it('builds from another run’s scope only by a valid run id', () => {

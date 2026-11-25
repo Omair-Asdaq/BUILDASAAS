@@ -37,6 +37,7 @@ const BASELINES: Readonly<Record<ConfigurationId, Omit<ResolvedConfiguration, 'a
     lessons: false,
     independentReviewer: false,
     governanceGate: false,
+    research: true,
     qa: false,
     ...FIXED_PATH,
   },
@@ -49,6 +50,7 @@ const BASELINES: Readonly<Record<ConfigurationId, Omit<ResolvedConfiguration, 'a
     lessons: false,
     independentReviewer: false,
     governanceGate: false,
+    research: true,
     qa: false,
     ...FIXED_PATH,
   },
@@ -61,6 +63,7 @@ const BASELINES: Readonly<Record<ConfigurationId, Omit<ResolvedConfiguration, 'a
     lessons: true,
     independentReviewer: true,
     governanceGate: true,
+    research: true,
     qa: true,
     ...FIXED_PATH,
   },
@@ -76,6 +79,7 @@ const BASELINES: Readonly<Record<ConfigurationId, Omit<ResolvedConfiguration, 'a
     lessons: true,
     independentReviewer: true,
     governanceGate: true,
+    research: true,
     qa: true,
     orchestration: 'adaptive',
     context: 'adaptive',
@@ -94,6 +98,7 @@ const BASELINES: Readonly<Record<ConfigurationId, Omit<ResolvedConfiguration, 'a
     lessons: false,
     independentReviewer: false,
     governanceGate: true,
+    research: true,
     qa: false,
     ...FIXED_PATH,
     finalAudit: true,
@@ -108,6 +113,7 @@ const BASELINES: Readonly<Record<ConfigurationId, Omit<ResolvedConfiguration, 'a
     lessons: false,
     independentReviewer: false,
     governanceGate: true,
+    research: true,
     qa: false,
     ...FIXED_PATH,
     finalAudit: false,
@@ -123,6 +129,7 @@ const BASELINES: Readonly<Record<ConfigurationId, Omit<ResolvedConfiguration, 'a
     lessons: true,
     independentReviewer: true,
     governanceGate: true,
+    research: true,
     qa: true,
     orchestration: 'adaptive',
     context: 'adaptive',
@@ -147,7 +154,8 @@ function describe(config: Omit<ResolvedConfiguration, 'ablations' | 'log'>): str
   return (
     `configuration ${config.id}: ${config.agents} agents, verification ${config.verification}, ` +
     `memory ${config.memory ? 'on' : 'off'}, independent reviewer ${config.independentReviewer ? 'on' : 'off'}, ` +
-    `governance gate ${config.governanceGate ? 'on' : 'off'}, QA ${config.qa ? 'on' : 'off'}, final audit ${config.finalAudit === true ? 'on' : 'off'}` +
+    `governance gate ${config.governanceGate ? 'on' : 'off'}, research ${config.research ? 'on' : 'off'}, ` +
+    `QA ${config.qa ? 'on' : 'off'}, final audit ${config.finalAudit === true ? 'on' : 'off'}` +
     (fixedPath
       ? ''
       : `, orchestration ${config.orchestration}, context ${config.context}, typed plan ${config.typedPlan ? 'on' : 'off'}, ` +
@@ -220,6 +228,13 @@ export function resolveConfiguration(request: ResolveRequest): ResolvedConfigura
     if (ablation === 'no-governance-gate') {
       resolved.governanceGate = false;
       log.push('ablation applied: no-governance-gate (actions are executed without authorisation)');
+    }
+    if (ablation === 'no-research') {
+      resolved.research = false;
+      log.push(
+        'ablation applied: no-research (search dispatch, page fetch, finding synthesis and fresh research ' +
+          'ingestion are off; every other stage still runs)',
+      );
     }
     if (ablation === 'always-reviewed') {
       resolved.orchestration = 'fixed';

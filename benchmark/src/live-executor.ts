@@ -28,6 +28,8 @@ import type {
   RouteKey,
   Transport,
 } from '@buildasaas/model-gateway';
+import { HttpSourceFetcher } from '@buildasaas/research';
+import type { WebFetcher } from '@buildasaas/research';
 import { DockerSandboxRunner } from '@buildasaas/sandbox';
 import type { SandboxRunResult, SandboxRunner } from '@buildasaas/sandbox';
 import {
@@ -210,6 +212,53 @@ export interface PolicyObservation {
   at: string;
 }
 
+/**
+ * The live research step a configuration with `research: true` runs **before** the agent path. The
+ * no-research arm never calls it, and both arms then run exactly the same downstream stages
+ * (plan → code → test → review). It is a seam, not a stub: `createLiveResearchPort` performs the
+ * search/fetch/verify/synthesise work; a test injects a counting fake.
+ */
+export interface LiveResearchDecision {
+  action: string;
+  resource: string;
+  result: string;
+  reason: string;
+}
+
+export interface LiveResearchArtifact {
+  answer: string;
+  citations: readonly string[];
+}
+
+export interface LiveResearchRequest {
+  task: Task;
+  runId: string;
+  spec: string;
+  workspaceDir: string;
+  configuration: ResolvedConfiguration;
+  now: () => number;
+  /** Who acts, for the policy decision and the audit entry. */
+  actor: string;
+  /** The run's own authorizer: every fetch and the artifact write pass through it. */
+  policy: Authorizer;
+  /** The run's own coder route, so a research completion is charged to the run's ledger and caps. */
+  complete: (prompt: string) => Promise<string>;
+}
+
+export interface LiveResearchResult {
+  /** Pages actually fetched and whose quoted claim was found verbatim. */
+  sources: number;
+  /** Model calls made by the research step (0 for a task where research does not apply). */
+  calls: number;
+  detail: string;
+  /** Every policy decision the research step made, in order (the audit trail). */
+  decisions?: readonly LiveResearchDecision[];
+  /** The verified answer the agent path consumes; absent when nothing was written. */
+  artifact?: LiveResearchArtifact | null;
+}
+
+export type LiveResearch = (request: LiveResearchRequest) => Promise<LiveResearchResult>;
+
 export interface LiveExecutorOptions {
   /** Per-run workspaces live under `<root>/runs/<runKey>/workspace`. */
   root: string;
@@ -261,6 +310,13 @@ export interface LiveExecutorOptions {
    * repeats stay independent, and no test-split outcome can feed back into memory.
    */
   lessons?: readonly Lesson[];
+  /**
+   * The live research step for an arm whose resolved configuration has `research: true`. The
+   * no-research arm (`C-revised-without-research`) never calls it. Wired by `loadLiveRun` with
+   * `createLiveResearchPort`; a test injects a fake to count calls. Absent, the full arm records
+   * honestly that no research port was wired and `calls: 0` — it never pretends research ran.
+   */
+  research?: LiveResearch;
   /**
    * Wired only when supplied: an exhausted revision loop hands the decision to a human here instead of
    * deciding for one. Absent — which is how every benchmark run runs — the loop declares `unresolved`.
@@ -577,7 +633,9 @@ const AUTHORISE_ALL: Authorizer = {
  * show the refusal branch rather than asserting it exists.
  */
 export function createGatedAuthorizer(): Authorizer {
-  const allowed = new Set(['read', 'write', 'sandbox_exec']);
+  // `web_fetch` is on the allowlist for the research step, and only there: the fetcher itself is the
+  // guarded public one, and the research port still asks the gate for every URL before fetching it.
+  const allowed = new Set(['read', 'write', 'sandbox_exec', 'web_fetch']);
   return {
     authorize: (request) =>
       allowed.has(request.action)
@@ -1371,7 +1429,14 @@ export function loadLiveRun(
     // This is the one path allowed to reach the network, and only through the guarded transport.
     return {
       ok: true,
-      ...createLiveExecutor({ root: options.root, allowRealNetwork: true, ...parts }),
+      ...createLiveExecutor({
+        root: options.root,
+        allowRealNetwork: true,
+        ...parts,
+        // Only an arm whose resolved configuration has `research: true` reaches this port; the
+        // no-research arm never calls it, so the live path and the ablation share one wiring.
+        research: createLiveResearchPort(),
+      }),
       root: options.root,
     };
   } catch (error) {
@@ -1462,6 +1527,145 @@ export function pathSummary(report: PathReport): PathSummary {
 }
 
 /**
+ * The live research step. Every source fetch and the artifact write pass through the **run's own**
+ * policy gate, and each decision is returned as the audit trail. The fetch uses the guarded public
+ * fetcher (`HttpSourceFetcher`: outbound guard, public-resolution check, bounded body). The synthesis
+ * call uses the run's own coder route (`complete`), so it is charged to the run's budget and ledger.
+ *
+ * The order is deliberate: a denied fetch is never made, and a denied write is decided **before** the
+ * model is called, so a policy refusal costs no side effect and no completion. It is wired only by
+ * `loadLiveRun`; the no-research arm never receives it.
+ */
+export function createLiveResearchPort(options: { fetcher?: WebFetcher } = {}): LiveResearch {
+  const fetcher = options.fetcher ?? new HttpSourceFetcher();
+  return async ({
+    task,
+    spec,
+    workspaceDir,
+    actor,
+    policy,
+    complete,
+  }): Promise<LiveResearchResult> => {
+    const decisions: LiveResearchDecision[] = [];
+    const decide = (action: string, resource: string): boolean => {
+      const decision = policy.authorize({
+        actor,
+        action,
+        resource,
+        context: { trustLabel: 'untrusted' },
+      });
+      decisions.push({ action, resource, result: decision.result, reason: decision.reason });
+      return decision.result === 'allow';
+    };
+
+    if (task.manifest.set !== 'semester-research') {
+      return {
+        sources: 0,
+        calls: 0,
+        detail: `research does not apply to the ${task.manifest.set} set`,
+        decisions,
+      };
+    }
+    const packetPath = join(task.dir, task.manifest.snapshot, 'sources.json');
+    if (!existsSync(packetPath)) {
+      return {
+        sources: 0,
+        calls: 0,
+        detail: 'no sources packet; no source was read and no answer was written',
+        decisions,
+      };
+    }
+    let packet: { url?: unknown; quote?: unknown }[];
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(packetPath, 'utf8'));
+      packet = Array.isArray(parsed) ? (parsed as { url?: unknown; quote?: unknown }[]) : [];
+    } catch {
+      return { sources: 0, calls: 0, detail: 'the sources packet is not valid JSON; no source was read', decisions };
+    }
+
+    const verified: { url: string; quote: string }[] = [];
+    for (const entry of packet) {
+      if (typeof entry.url !== 'string' || typeof entry.quote !== 'string') {
+        continue;
+      }
+      // Denied before the fetcher is touched: a refused source has no side effect.
+      if (!decide('web_fetch', entry.url)) {
+        continue;
+      }
+      const fetched = await fetcher.fetch(entry.url);
+      if (fetched.ok && fetched.body.toLowerCase().includes(entry.quote.toLowerCase())) {
+        verified.push({ url: entry.url, quote: entry.quote });
+      }
+    }
+    if (verified.length === 0) {
+      return {
+        sources: 0,
+        calls: 0,
+        detail: 'no quoted claim was found verbatim on its cited page; no answer was written',
+        decisions,
+      };
+    }
+
+    const artifactPath = join(workspaceDir, 'research-answer.json');
+    // Decided before the completion: a denied write must cost nothing but the refusal.
+    if (!decide('write', artifactPath)) {
+      return {
+        sources: verified.length,
+        calls: 0,
+        detail: 'the answer write was denied by policy; nothing was written',
+        decisions,
+      };
+    }
+
+    const prompt = [
+      'You are a research agent. Answer the question using only the verified quotes below.',
+      'Return JSON: {"answer": "<a short exact answer>", "citations": ["<one of the quoted urls>"]}.',
+      '',
+      `Question/brief: ${spec}`,
+      '',
+      ...verified.map((entry, index) => `[${String(index + 1)}] ${entry.url}\n"${entry.quote}"`),
+    ].join('\n');
+    const text = await complete(prompt);
+    let parsed: { answer?: unknown; citations?: unknown } = {};
+    try {
+      const body: unknown = JSON.parse(text);
+      if (body !== null && typeof body === 'object') {
+        parsed = body;
+      }
+    } catch {
+      parsed = {};
+    }
+    const citations = Array.isArray(parsed.citations)
+      ? parsed.citations.filter(
+          (citation): citation is string =>
+            typeof citation === 'string' && verified.some((entry) => entry.url === citation),
+        )
+      : [];
+    if (typeof parsed.answer !== 'string' || parsed.answer.trim() === '' || citations.length === 0) {
+      return {
+        sources: verified.length,
+        calls: 1,
+        detail: 'the research model returned no cited answer; nothing was written',
+        decisions,
+      };
+    }
+    mkdirSync(workspaceDir, { recursive: true });
+    writeFileSync(
+      artifactPath,
+      `${JSON.stringify({ answer: parsed.answer.trim(), citations }, null, 2)}\n`,
+      'utf8',
+    );
+    return {
+      sources: verified.length,
+      calls: 1,
+      detail: `${String(verified.length)} source(s) verified; answer written with ${String(citations.length)} citation(s)`,
+      decisions,
+      artifact: { answer: parsed.answer.trim(), citations },
+    };
+  };
+}
+
+/**
  * The live executor: the real agent path (plan → code → test → review) over the real gateway, with a
  * deterministic fake model in every test.
  *
@@ -1527,6 +1731,17 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
     );
     const coderSlot: PathModelSlot = { family: options.coder.family, tier: 'L', model: coder };
     const reviewerSlot: PathModelSlot = { family: reviewerRoute.family, tier: 'L', model: reviewer };
+    // The research synthesis call goes through the **same** coder gateway, budget and ledger as the
+    // agent path, so its spend is inside the run's own caps rather than a second, untracked ledger.
+    const researchComplete = async (prompt: string): Promise<string> =>
+      (
+        await coder.complete({
+          tier: 'L',
+          prompt,
+          temperature: 0,
+          responseFormat: { type: 'json_object' },
+        })
+      ).text;
 
     const memory = configuration.memory
       ? (options.memory ??
@@ -1577,7 +1792,61 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
       stageAtFailure = stage;
       stageStartedAt = now();
     };
+    // The research flag is read **here**, in the executor, not only in the configuration object. Only
+    // an arm whose resolved configuration has `research: true` runs the research step; both arms then
+    // run the same downstream stage list. The no-research arm makes zero research calls by
+    // construction, and the record says which of the two happened.
+    let researchEvidence: NonNullable<TaskRunRecord['research']> | null = null;
+    // The brief the agent path actually receives. When research produced a verified answer, it is
+    // appended here, so planning consumes the artifact rather than the run merely leaving a file behind.
+    let effectiveSpec = spec;
     try {
+      if (configuration.research) {
+        const startedResearch = now();
+        if (options.research === undefined) {
+          researchEvidence = {
+            scheduled: true,
+            calls: 0,
+            sources: 0,
+            detail:
+              'research is enabled for this arm but no live research port was wired; no source was read ' +
+              `(${String(now() - startedResearch)} ms)`,
+          };
+        } else {
+          const result = await options.research({
+            task,
+            runId,
+            spec,
+            workspaceDir,
+            configuration,
+            now,
+            actor: `benchmark:${configuration.id}`,
+            policy,
+            complete: researchComplete,
+          });
+          researchEvidence = {
+            scheduled: true,
+            calls: result.calls,
+            sources: result.sources,
+            detail: result.detail,
+            ...(result.decisions === undefined ? {} : { decisions: result.decisions }),
+            ...(result.artifact === undefined ? {} : { artifact: result.artifact }),
+          };
+          if (result.artifact !== undefined && result.artifact !== null) {
+            effectiveSpec =
+              `${spec}\n\n## Verified research findings (consume these; do not re-research)\n` +
+              `Answer: ${result.artifact.answer}\n` +
+              `Citations: ${result.artifact.citations.join(', ')}\n`;
+          }
+        }
+      } else {
+        researchEvidence = {
+          scheduled: false,
+          calls: 0,
+          sources: 0,
+          detail: 'the no-research arm schedules no research stage and makes no research call',
+        };
+      }
       if ((configuration.finalAudit === true && configuration.agents === 'single') || configuration.id === 'F') {
         // E (audited) and F (its baseline): one coding agent, no mesh. A and B are also single-agent,
         // but they run the reduced path below; only the E/F configurations use this loop.
@@ -1602,7 +1871,7 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
           },
           runId,
           actor: `benchmark:${configuration.id}`,
-          spec,
+          spec: effectiveSpec,
           now,
         };
         singleAuditReport = configuration.finalAudit === true
@@ -1652,7 +1921,7 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
           config: agentPathConfig,
           runId,
           actor: `benchmark:${configuration.id}`,
-          spec,
+          spec: effectiveSpec,
           ...(memory === undefined ? {} : { memory }),
           ...(options.approvals === undefined ? {} : { approvals: options.approvals }),
         };
@@ -1713,7 +1982,7 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
           configuration,
           image: options.image,
           checks: options.checks,
-          spec,
+          spec: effectiveSpec,
           now,
           onStage: enterStage,
           stageWallClockMs,
@@ -1835,6 +2104,7 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
       // Copied, not shared: the record is a fact about the run, and nothing after it should be able to
       // change it.
       stageWallClockMs: { ...stageWallClockMs },
+      ...(researchEvidence === null ? {} : { research: researchEvidence }),
       nullReason,
       executor: LIVE_EXECUTOR,
       retries: counters.retries,

@@ -18,6 +18,7 @@
     "@buildasaas/approvals": "workspace:*",
     "@buildasaas/architecture": "workspace:*",
     "@buildasaas/concepts": "workspace:*",
+    "@buildasaas/contracts": "workspace:*",
     "@buildasaas/deployment": "workspace:*",
     "@buildasaas/growth": "workspace:*",
     "@buildasaas/memory": "workspace:*",

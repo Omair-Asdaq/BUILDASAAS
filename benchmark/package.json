@@ -51,6 +51,7 @@
     "@buildasaas/approvals": "workspace:*",
     "@buildasaas/memory": "workspace:*",
     "@buildasaas/model-gateway": "workspace:*",
+    "@buildasaas/research": "workspace:*",
     "@buildasaas/runtime": "workspace:*",
     "@buildasaas/sandbox": "workspace:*"
   }

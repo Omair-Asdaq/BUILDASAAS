@@ -592,7 +592,10 @@ function buildResearchWiring(
   approvals: DurableApprovalHandoff,
   scopes: EventLogScopes,
 ): Record<string, StageHandler> | undefined {
-  if (config === undefined || gateways === undefined) {
+  // `RESEARCH_ENABLED=0` is the no-research arm at the worker's own boundary: the research handlers are
+  // not registered at all. The run builder (`productStages(..., { research: false })`) never schedules a
+  // research stage in that arm, so nothing needs to be refused mid-run.
+  if (config === undefined || gateways === undefined || config.enabled === false) {
     return undefined;
   }
   return createResearchHandlers(config, {
@@ -748,7 +751,7 @@ export function assertWorkerHasStages(
   if (
     Object.keys(handlers).length > 0 ||
     loadAgentPathWorkerConfig(env) !== undefined ||
-    loadResearchConfig(env) !== undefined ||
+    loadResearchConfig(env)?.enabled === true ||
     loadMeshConfigIfConfigured(env) !== undefined ||
     loadPhasePathConfig(env) !== undefined ||
     loadImageBuildConfigIfConfigured(env) !== undefined ||

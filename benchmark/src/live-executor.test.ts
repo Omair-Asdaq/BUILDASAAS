@@ -20,6 +20,7 @@ import {
   TRANSCRIPT_FILE,
   countingTransport,
   createLiveExecutor,
+  createLiveResearchPort,
   hostFailedToLaunch,
   LIVE_PROMPT_VERSIONS,
   LIVE_REQUEST_TIMEOUT_MS,
@@ -48,6 +49,7 @@ import type {
   CallCounters,
 } from './live-executor.js';
 import { ACCEPTANCE_TIMEOUT_MS } from './live-executor.js';
+import type { WebFetcher } from '@buildasaas/research';
 import type { ResolvedConfiguration, Task, TaskRunRecord } from './types.js';
 import type { RouterRules } from '@buildasaas/runtime';
 import { sha256 } from './hash.js';
@@ -301,6 +303,195 @@ describe('configuration maps to stages, never beyond them', () => {
     expect(ablated.memory).toBe(false);
     expect(ablated.independentReviewer).toBe(false);
     expect(ablated.governanceGate).toBe(false);
+  });
+});
+
+describe('the research flag is read by the live executor', () => {
+  const stagesRan = (record: TaskRunRecord): string[] =>
+    (['plan', 'code', 'test', 'review'] as const).filter(
+      (stage) => record.stageWallClockMs[stage] !== null,
+    );
+
+  it('runs the research step only for the full arm, and both arms run the same downstream stages', async () => {
+    const { task } = corpus();
+    const fullCalls: string[] = [];
+    const full = await run(
+      options({
+        research: (request) => {
+          fullCalls.push(request.task.manifest.id);
+          return Promise.resolve({ sources: 2, calls: 1, detail: 'two quoted sources verified' });
+        },
+      }),
+      task,
+      configuration('C'),
+    );
+    expect(fullCalls).toEqual([task.manifest.id]);
+    expect(full.research).toMatchObject({ scheduled: true, calls: 1, sources: 2 });
+    expect(full.outcome).toBe('succeeded');
+
+    const ablatedCalls: string[] = [];
+    const ablated = await run(
+      options({
+        research: () => {
+          ablatedCalls.push('called');
+          return Promise.resolve({ sources: 1, calls: 1, detail: 'must not run' });
+        },
+      }),
+      task,
+      configuration('C', ['no-research']),
+    );
+    expect(ablatedCalls).toEqual([]);
+    expect(ablated.research).toMatchObject({ scheduled: false, calls: 0, sources: 0 });
+    expect(ablated.outcome).toBe('succeeded');
+
+    // Same downstream work in both arms: the ablation removes research and nothing else.
+    expect(stagesRan(full)).toEqual(['plan', 'code', 'test', 'review']);
+    expect(stagesRan(ablated)).toEqual(['plan', 'code', 'test', 'review']);
+  });
+
+  it('reports when the full arm has no research port wired instead of pretending it researched', async () => {
+    const { task } = corpus();
+    const record = await run(options(), task, configuration('C'));
+    expect(record.research).toMatchObject({ scheduled: true, calls: 0, sources: 0 });
+    expect(record.research?.detail).toMatch(/no live research port was wired/);
+    expect(record.outcome).toBe('succeeded');
+  });
+
+  it('passes the verified research artifact to planning instead of merely writing a file', async () => {
+    const { task } = corpus();
+    const seen: Seen[] = [];
+    const record = await run(
+      options({
+        transport: fakeModel(seen),
+        research: () =>
+          Promise.resolve({
+            sources: 1,
+            calls: 1,
+            detail: 'one source verified',
+            artifact: { answer: '404', citations: ['https://example.test/404'] },
+          }),
+      }),
+      task,
+      configuration('C'),
+    );
+    expect(record.outcome).toBe('succeeded');
+    expect(record.research?.artifact).toMatchObject({ answer: '404' });
+    // The plan prompt is the first completion; it must carry the verified answer, not just the raw brief.
+    expect(
+      seen.some(
+        (entry) => entry.body.includes('Verified research findings') && entry.body.includes('Answer: 404'),
+      ),
+    ).toBe(true);
+  });
+});
+
+describe('the live research port gates every fetch and the artifact write', () => {
+  function researchTask(): { task: Task; workspaceDir: string; url: string } {
+    const root = tempDir('buildasaas-research-');
+    const dir = writeTaskFixture(root, { id: 'research-1', set: 'semester-research' });
+    const url = 'https://example.test/answer';
+    writeFileSync(
+      join(dir, 'snapshot', 'sources.json'),
+      `${JSON.stringify([{ url, quote: 'the answer is 404' }], null, 2)}\n`,
+      'utf8',
+    );
+    const task = loadTasks(root, 'semester')[0];
+    if (task === undefined) {
+      throw new Error('the research fixture did not load');
+    }
+    return { task, workspaceDir: tempDir('buildasaas-research-ws-'), url };
+  }
+
+  function fetcherFor(body: string): WebFetcher & { calls: string[] } {
+    const calls: string[] = [];
+    return {
+      calls,
+      fetch: (url) => {
+        calls.push(url);
+        return Promise.resolve({ ok: true, status: 200, contentType: 'text/plain', body });
+      },
+    };
+  }
+
+  it('a denied fetch has no side effect and writes nothing', async () => {
+    const { task, workspaceDir } = researchTask();
+    const fetcher = fetcherFor('the answer is 404');
+    const port = createLiveResearchPort({ fetcher });
+    let completions = 0;
+    const result = await port({
+      task,
+      runId: 'r',
+      spec: 'what is the answer?',
+      workspaceDir,
+      configuration: configuration('C'),
+      now: Date.now,
+      actor: 'test',
+      policy: { authorize: () => ({ result: 'deny' as const, reason: 'blocked by test', at: 'now' }) },
+      complete: () => {
+        completions += 1;
+        return Promise.resolve(JSON.stringify({ answer: '404', citations: ['https://example.test/answer'] }));
+      },
+    });
+    expect(fetcher.calls).toEqual([]);
+    expect(completions).toBe(0);
+    expect(existsSync(join(workspaceDir, 'research-answer.json'))).toBe(false);
+    expect(result.sources).toBe(0);
+    expect(result.decisions?.[0]).toMatchObject({ action: 'web_fetch', result: 'deny' });
+  });
+
+  it('a denied write decides before the model and leaves no file', async () => {
+    const { task, workspaceDir, url } = researchTask();
+    const fetcher = fetcherFor('the answer is 404');
+    const port = createLiveResearchPort({ fetcher });
+    let completions = 0;
+    const result = await port({
+      task,
+      runId: 'r',
+      spec: 'what is the answer?',
+      workspaceDir,
+      configuration: configuration('C'),
+      now: Date.now,
+      actor: 'test',
+      policy: {
+        authorize: (request) =>
+          request.action === 'write'
+            ? { result: 'deny' as const, reason: 'no write', at: 'now' }
+            : { result: 'allow' as const, reason: 'ok', at: 'now' },
+      },
+      complete: () => {
+        completions += 1;
+        return Promise.resolve(JSON.stringify({ answer: '404', citations: [url] }));
+      },
+    });
+    expect(fetcher.calls).toEqual([url]);
+    expect(completions).toBe(0);
+    expect(existsSync(join(workspaceDir, 'research-answer.json'))).toBe(false);
+    expect(result.artifact ?? null).toBeNull();
+    expect(result.decisions?.some((entry) => entry.action === 'write' && entry.result === 'deny')).toBe(true);
+  });
+
+  it('an allowed fetch and write preserves the artifact for the planner', async () => {
+    const { task, workspaceDir, url } = researchTask();
+    const fetcher = fetcherFor('the answer is 404');
+    const port = createLiveResearchPort({ fetcher });
+    const result = await port({
+      task,
+      runId: 'r',
+      spec: 'what is the answer?',
+      workspaceDir,
+      configuration: configuration('C'),
+      now: Date.now,
+      actor: 'test',
+      policy: { authorize: () => ({ result: 'allow' as const, reason: 'ok', at: 'now' }) },
+      complete: () => Promise.resolve(JSON.stringify({ answer: '404', citations: [url] })),
+    });
+    expect(fetcher.calls).toEqual([url]);
+    expect(result.artifact).toEqual({ answer: '404', citations: [url] });
+    const written = JSON.parse(readFileSync(join(workspaceDir, 'research-answer.json'), 'utf8')) as {
+      answer: string;
+      citations: string[];
+    };
+    expect(written).toEqual({ answer: '404', citations: [url] });
   });
 });
 

@@ -96,6 +96,19 @@ describe('the semester protocol mapping', () => {
     });
     expect(noReviewer.configuration.independentReviewer).toBe(false);
 
+    const noResearch = resolveProtocolArm({
+      arm: 'C-revised',
+      environment: 'sandbox',
+      sets: ['semester-research'],
+      ablations: ['no-research'],
+    });
+    expect(noResearch.configuration.research).toBe(false);
+    // The ablation is research-only: the rest of C-revised is unchanged.
+    expect(noResearch.configuration.memory).toBe(true);
+    expect(noResearch.configuration.governanceGate).toBe(true);
+    expect(noResearch.log.join(' ')).toContain('no-research');
+    expect(noResearch.log.join(' ')).toContain('every other stage still runs');
+
     expect(() =>
       resolveProtocolArm({
         arm: 'C-revised',

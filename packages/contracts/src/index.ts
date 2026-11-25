@@ -262,8 +262,45 @@ export function adoptedScopeStages(scopeRun?: string): z.infer<typeof StageSpecS
  * succeeds, and `specify` succeeds only on an approval, so a declined or timed-out scope ends the run
  * before anything is written.
  */
-export function productStages(request: ResearchRequestInput): z.infer<typeof StageSpecSchema>[] {
+export function productStages(
+  request: ResearchRequestInput,
+  options: { research?: boolean; spec?: string; scopeRun?: string } = {},
+): z.infer<typeof StageSpecSchema>[] {
+  // The no-research arm is decided **here**, when the run is built: its research stages are never
+  // scheduled. Refusing inside a scheduled `scope` would end the run and stop the planning/build/
+  // verification stages that must still run, and `specify` (which calls rank/selectConcept) would
+  // re-enter research anyway. Omitting the stages is the only way to guarantee zero research calls.
+  if (options.research === false) {
+    return researchDisabledStages({ ...(options.spec === undefined ? {} : { spec: options.spec }), ...(options.scopeRun === undefined ? {} : { scopeRun: options.scopeRun }) });
+  }
   return [...researchStages(request, { draftSpec: true }), ...adoptedScopeStages()];
+}
+
+/**
+ * The no-research arm's builder: a run that goes straight to the agent path (plan → code → test →
+ * review), with no research stage scheduled at all.
+ *
+ * The agent path needs a specification, and it resolves an `adoptedScope` from a research run. A
+ * no-research run has no such run, so `adoptedScopeStages()` with no `scopeRun` would make planning fail
+ * with "the brief it was told to build is missing". The arm therefore requires **exactly one** source:
+ * a provided typed brief (`spec`, carried as `params.spec` by every stage) or a separately approved
+ * existing scope (`scopeRun`). Supplying neither is refused here, at build time, rather than at plan time
+ * in a run that could not have worked. Existing knowledge retrieval remains available; nothing new is
+ * collected.
+ */
+export function researchDisabledStages(
+  options: { spec?: string; scopeRun?: string } = {},
+): z.infer<typeof StageSpecSchema>[] {
+  const spec = typeof options.spec === 'string' && options.spec.trim() !== '' ? options.spec : null;
+  const scopeRun =
+    typeof options.scopeRun === 'string' && options.scopeRun.trim() !== '' ? options.scopeRun : null;
+  if ((spec === null) === (scopeRun === null)) {
+    throw new Error(
+      'the no-research arm needs exactly one specification source: a typed brief (`spec`) or a ' +
+        'separately approved existing scope (`scopeRun`)',
+    );
+  }
+  return spec !== null ? agentPathStages(spec) : adoptedScopeStages(scopeRun ?? undefined);
 }
 
 /**
@@ -278,11 +315,28 @@ export function productStages(request: ResearchRequestInput): z.infer<typeof Sta
  */
 export function capstoneStages(
   request: ResearchRequestInput,
-  options: { imageBuild?: string; deploy?: string; operate?: string; portfolio?: string } = {},
+  options: {
+    imageBuild?: string;
+    deploy?: string;
+    operate?: string;
+    portfolio?: string;
+    /** False is the no-research arm: the research stages are not scheduled at all. */
+    research?: boolean;
+    /** The no-research arm's typed brief (exactly one of `spec` / `scopeRun` is required). */
+    spec?: string;
+    /** A separately approved existing scope for the no-research arm. */
+    scopeRun?: string;
+  } = {},
 ): z.infer<typeof StageSpecSchema>[] {
-  const build = adoptedScopeStages();
+  const build =
+    options.research === false
+      ? researchDisabledStages({
+          ...(options.spec === undefined ? {} : { spec: options.spec }),
+          ...(options.scopeRun === undefined ? {} : { scopeRun: options.scopeRun }),
+        })
+      : adoptedScopeStages();
   return [
-    ...researchStages(request, { draftSpec: true }),
+    ...(options.research === false ? [] : researchStages(request, { draftSpec: true })),
     ...build,
     ...(options.imageBuild === undefined
       ? []

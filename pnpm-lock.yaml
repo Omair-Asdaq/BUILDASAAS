@@ -405,6 +405,9 @@ importers:
       '@buildasaas/concepts':
         specifier: workspace:*
         version: link:../../packages/concepts
+      '@buildasaas/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       '@buildasaas/deployment':
         specifier: workspace:*
         version: link:../../packages/deployment
@@ -459,6 +462,9 @@ importers:
       '@buildasaas/model-gateway':
         specifier: workspace:*
         version: link:../packages/model-gateway
+      '@buildasaas/research':
+        specifier: workspace:*
+        version: link:../packages/research
       '@buildasaas/runtime':
         specifier: workspace:*
         version: link:../packages/runtime

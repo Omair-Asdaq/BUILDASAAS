@@ -152,6 +152,12 @@ export interface ResearchWorkerConfig {
   perHost: number;
   /** Where per-run artifacts are kept, when the worker has a writable root. */
   artifactsRoot: string | null;
+  /**
+   * The no-Research ablation switch (`RESEARCH_ENABLED=0`). Absent means enabled. When false, the
+   * research stages refuse before dispatching a search, fetching a page, synthesising a finding or
+   * ingesting anything into knowledge; every non-research stage still runs.
+   */
+  enabled?: boolean;
 }
 
 /**
@@ -241,7 +247,12 @@ export function loadResearchConfig(
   }
   const apiKey = (env.SEARCH_API_KEY ?? '').trim();
   const artifactsRoot = ((env.RESEARCH_ARTIFACT_ROOT ?? env.AGENT_PATH_ROOT) ?? '').trim();
+  const enabledRaw = (env.RESEARCH_ENABLED ?? '1').trim();
+  if (enabledRaw !== '0' && enabledRaw !== '1') {
+    throw new Error(`RESEARCH_ENABLED must be '0' or '1' (got '${enabledRaw}')`);
+  }
   return {
+    enabled: enabledRaw !== '0',
     maxSources,
     provider,
     searchApiKey: apiKey === '' ? null : apiKey,

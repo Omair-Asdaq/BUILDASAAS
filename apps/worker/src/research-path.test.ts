@@ -145,6 +145,18 @@ function researchConfig(): ResearchWorkerConfig {
   };
 }
 
+describe('the no-research switch', () => {
+  // The ablation itself is applied at the run builder (`productStages(..., { research: false })`): the
+  // research stages are never scheduled, so there is nothing to refuse mid-run. This only proves the
+  // worker's environment switch is parsed strictly.
+  it('loads RESEARCH_ENABLED=0 as the switch and refuses anything but 0 or 1', () => {
+    expect(loadResearchConfig({ RESEARCH_PATH: '1', RESEARCH_ENABLED: '0' })?.enabled).toBe(false);
+    expect(loadResearchConfig({ RESEARCH_PATH: '1' })?.enabled).toBe(true);
+    expect(loadResearchConfig({ RESEARCH_PATH: '1', RESEARCH_ENABLED: '1' })?.enabled).toBe(true);
+    expect(() => loadResearchConfig({ RESEARCH_PATH: '1', RESEARCH_ENABLED: 'yes' })).toThrow(/RESEARCH_ENABLED/);
+  });
+});
+
 describe('the research path', () => {
   it('runs scope → discover → collect → normalize → score and names a source for every ranked problem', async () => {
     const handlers = createResearchHandlers(

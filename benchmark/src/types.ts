@@ -195,6 +195,9 @@ export const ABLATION_IDS = [
   'no-independent-reviewer',
   'no-governance-gate',
   'no-qa',
+  // The proposal's fourth mandatory ablation: research dispatch, fetch, synthesis and fresh research
+  // ingestion are disabled while the other stages still run.
+  'no-research',
   // Configuration D's: each part of adaptive orchestration taken away on its own.
   'always-reviewed',
   'fixed-context',
@@ -207,7 +210,7 @@ export type AblationId = (typeof ABLATION_IDS)[number];
 export const ABLATIONS_OF: Readonly<Record<ConfigurationId, readonly AblationId[]>> = {
   A: [],
   B: [],
-  C: ['no-memory', 'no-lessons', 'no-independent-reviewer', 'no-governance-gate', 'no-qa'],
+  C: ['no-memory', 'no-lessons', 'no-independent-reviewer', 'no-governance-gate', 'no-qa', 'no-research'],
   D: ['always-reviewed', 'fixed-context', 'no-escalation', 'learned-router'],
   // E is a single agent with a mandatory final audit; its audit is the configuration, not an ablation.
   E: [],
@@ -232,6 +235,12 @@ export interface ResolvedConfiguration {
   lessons: boolean;
   independentReviewer: boolean;
   governanceGate: boolean;
+  /**
+   * The four-stage research path (dispatch/search, fetch, synthesis and fresh research ingestion) is
+   * active. `no-research` turns this off while every other stage runs; it is not the same as memory:
+   * existing knowledge can still be retrieved, but no new finding is collected or admitted.
+   */
+  research: boolean;
   /** The QA specialist writes spec-derived tests before the coder starts (C and D). */
   qa: boolean;
   /** `fixed` reviews every run (A–C, as frozen); `adaptive` routes each task to a strategy (D). */
@@ -374,6 +383,21 @@ export interface TaskRunRecord {
   retries: number;
   /** Provider responses whose body could not be read as the expected shape, measured the same way. */
   malformedOutputs: number;
+  /**
+   * The research step's own evidence. `scheduled` is false for the no-research arm; `calls`/`sources`
+   * are 0 there. When `scheduled` is true and `calls` is 0, no live research port was wired — stated
+   * rather than read as a successful research run.
+   */
+  research?: {
+    scheduled: boolean;
+    calls: number;
+    sources: number;
+    detail: string;
+    /** Every policy decision the research step made (fetch and artifact write). */
+    decisions?: readonly { action: string; resource: string; result: string; reason: string }[];
+    /** The verified answer the planning stage consumed; absent when nothing was written. */
+    artifact?: { answer: string; citations: readonly string[] } | null;
+  };
   /** What the agent path reported (C and D); absent for A and B, which do not run it. */
   path?: PathSummary;
   /** E's or G's audit result; absent for every other configuration. */

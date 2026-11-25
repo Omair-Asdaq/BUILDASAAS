@@ -74,6 +74,21 @@ describe('ablations', () => {
     });
     expect(gate.governanceGate).toBe(false);
     expect(gate.log.join(' ')).toContain('executed without authorisation');
+
+    const research = resolveConfiguration({
+      id: 'C',
+      environment: 'sandbox',
+      sets: ['semester-research'],
+      ablations: ['no-research'],
+    });
+    expect(research.research).toBe(false);
+    // It is research that is off, not the rest of the configuration.
+    expect(research.governanceGate).toBe(true);
+    expect(research.memory).toBe(true);
+    expect(research.log.join(' ')).toContain('no-research');
+    expect(research.log.join(' ')).toContain('every other stage still runs');
+    // C without the ablation still has research on.
+    expect(resolveConfiguration({ id: 'C', environment: 'sandbox', sets: ['primary'] }).research).toBe(true);
   });
 
   it('refuse an unknown switch rather than ignoring it', () => {
