@@ -1,0 +1,23 @@
+{
+  "id": "py26-pytest-10210-approx-nested",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pytest-dev/pytest #10210 — pytest.approx does not raise for a nested container of a different type",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pytest-dev/pytest#10210 (https://github.com/pytest-dev/pytest/issues/10210), merged fix PR #14934; broken revision 75e6815c55ac66dacf033ababa40c2a91b82e99c, fixed revision b0de7356b509ed01777a485662e05a9dc8e23c67; ApproxSequenceLike.__init__ and _is_nested_container extracted verbatim from src/_pytest/approx.py",
+    "license": "MIT (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "pytest-dev/pytest",
+    "upstreamUrl": "https://github.com/pytest-dev/pytest/issues/10210",
+    "issueNumber": 10210,
+    "brokenRevision": "75e6815c55ac66dacf033ababa40c2a91b82e99c",
+    "fixedRevision": "b0de7356b509ed01777a485662e05a9dc8e23c67",
+    "licenseSpdx": "MIT"
+  },
+  "seed": false,
+  "group": "pytest-approx-compare"
+}
