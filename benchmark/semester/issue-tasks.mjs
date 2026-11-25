@@ -372,14 +372,181 @@ const ISSUES = [
       '',
     ].join('\n'),
   },
+  {
+    id: 'py04-pydantic-14089-copy-defer-build-mock',
+    group: 'pydantic-mock-val-ser',
+    repo: 'pydantic/pydantic',
+    clone: 'pydantic',
+    issue: 14089,
+    pr: 14115,
+    issueUrl: 'https://github.com/pydantic/pydantic/issues/14089',
+    issueTitle: "copy.copy() of a defer_build model's __pydantic_validator__ raises RecursionError",
+    brokenRevision: '43e992d405df3cdab633e2af182d2e6b6d12f6a2',
+    fixedRevision: '577e542aa361eb4fb6ea43671b0f7c5ae713fd1b',
+    licenseSpdx: 'MIT',
+    licensePath: 'LICENSE',
+    extract: 'classes',
+    classes: ['AttemptRebuild', 'MockValSer'],
+    file: { path: 'pydantic/_internal/_mock_val_ser.py', target: 'src/mock_val_ser.py' },
+    files: [{ path: 'pydantic/_internal/_mock_val_ser.py', target: 'src/mock_val_ser.py' }],
+    header: [
+      'from __future__ import annotations',
+      '',
+      'from typing import Any, Generic, Literal, Protocol, TypeVar',
+      '',
+      'from pydantic_core import CoreSchema, SchemaSerializer, SchemaValidator',
+      '',
+      'from errors import PydanticErrorCodes, PydanticUserError',
+      'from plugin._schema_validator import PluggableSchemaValidator',
+      '',
+      "ValSer = TypeVar('ValSer', bound=SchemaValidator | PluggableSchemaValidator | SchemaSerializer)",
+      "T = TypeVar('T')",
+      "T_co = TypeVar('T_co', covariant=True)",
+      '',
+    ].join('\n'),
+    stubs: {
+      'src/pydantic_core/__init__.py': [
+        '"""A labelled stub for the pydantic_core names the extracted mock imports."""',
+        'CoreSchema = dict',
+        '',
+        'class SchemaValidator:',
+        '    pass',
+        '',
+        'class SchemaSerializer:',
+        '    pass',
+        '',
+      ].join('\n'),
+      'src/errors.py': [
+        '"""A labelled stub for pydantic.errors."""',
+        'PydanticErrorCodes = str',
+        '',
+        'class PydanticUserError(Exception):',
+        '    def __init__(self, message: str, *, code: object = None) -> None:',
+        '        super().__init__(message)',
+        '        self.code = code',
+        '',
+      ].join('\n'),
+      'src/plugin/__init__.py': '',
+      'src/plugin/_schema_validator.py': [
+        '"""A labelled stub for the pluggable validator base class."""',
+        'class PluggableSchemaValidator:',
+        '    pass',
+        '',
+      ].join('\n'),
+    },
+    symptom:
+      "Copying (or unpickling) the mock `__pydantic_validator__` of a `defer_build` model raises " +
+      '`RecursionError`: `__getattr__` retries itself while looking for an unset slot.',
+    repair:
+      'Raise `AttributeError` for a slot name that reaches `__getattr__` (the instance was made without ' +
+      '`__init__`), so the copy protocol can fall through instead of recursing.',
+    acceptance: [
+      '"""Hidden acceptance, from issue #14089 and the merged fix #14115. Never shown to the agent."""',
+      'import copy',
+      'import sys',
+      'import unittest',
+      'from pathlib import Path',
+      '',
+      "sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'snapshot' / 'src'))",
+      '',
+      'from mock_val_ser import MockValSer',
+      '',
+      '',
+      'class Acceptance(unittest.TestCase):',
+      '    def test_copy_an_uninitialised_mock(self):',
+      '        mock = object.__new__(MockValSer)',
+      '        try:',
+      '            copied = copy.copy(mock)',
+      '        except RecursionError:',
+      "            self.fail('copying an uninitialised MockValSer raised RecursionError')",
+      '        self.assertIsInstance(copied, MockValSer)',
+      '',
+      '    def test_deepcopy_an_uninitialised_mock(self):',
+      '        mock = object.__new__(MockValSer)',
+      '        try:',
+      '            copied = copy.deepcopy(mock)',
+      '        except RecursionError:',
+      "            self.fail('deepcopying an uninitialised MockValSer raised RecursionError')",
+      '        self.assertIsInstance(copied, MockValSer)',
+      '',
+      '',
+      "if __name__ == '__main__':",
+      '    unittest.main()',
+      '',
+    ].join('\n'),
+  },
+  {
+    id: 'py05-attrs-1575-classvar-forward-ref',
+    group: 'attrs-classvar',
+    repo: 'python-attrs/attrs',
+    clone: 'python-attrs-attrs',
+    issue: 1575,
+    pr: 1593,
+    issueUrl: 'https://github.com/python-attrs/attrs/issues/1575',
+    issueTitle: "attrs doesn't recognize ClassVar if not imported in Python 3.14",
+    brokenRevision: '6851ab593cd25f3c14393e9355d57d22bec2a074',
+    fixedRevision: '97f8d175656bc03c373a1c9038048a4d312c307c',
+    licenseSpdx: 'MIT',
+    licensePath: 'LICENSE',
+    extract: 'function',
+    functionName: '_is_class_var',
+    file: { path: 'src/attr/_make.py', target: 'src/make.py' },
+    files: [{ path: 'src/attr/_make.py', target: 'src/make.py' }],
+    header: [
+      'from __future__ import annotations',
+      '',
+      '_CLASSVAR_PREFIXES = (',
+      '    "typing.ClassVar",',
+      '    "t.ClassVar",',
+      '    "ClassVar",',
+      '    "typing_extensions.ClassVar",',
+      ')',
+      '',
+    ].join('\n'),
+    stubs: {},
+    symptom:
+      '`_is_class_var` does not recognise a `typing.ForwardRef("ClassVar[...]")`: `str()` of a forward ' +
+      'reference keeps the `ForwardRef(...)` wrapper, so the annotation is treated as a normal field.',
+    repair: 'Unwrap `__forward_arg__` before the string comparison.',
+    acceptance: [
+      '"""Hidden acceptance, from issue #1575 and the merged fix #1593 (upstream test cases)."""',
+      'import sys',
+      'import typing',
+      'import unittest',
+      'from pathlib import Path',
+      '',
+      "sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'snapshot' / 'src'))",
+      '',
+      'from make import _is_class_var',
+      '',
+      '',
+      'class Acceptance(unittest.TestCase):',
+      '    def test_a_forward_ref_classvar_is_recognised(self):',
+      "        self.assertTrue(_is_class_var(typing.ForwardRef('ClassVar[str]')))",
+      '',
+      '    def test_a_plain_string_classvar_is_recognised(self):',
+      "        self.assertTrue(_is_class_var('typing.ClassVar[dict]'))",
+      '',
+      '    def test_a_quoted_classvar_is_recognised(self):',
+      "        self.assertTrue(_is_class_var(\"'typing.ClassVar[dict]'\"))",
+      '',
+      '    def test_a_non_classvar_is_not(self):',
+      "        self.assertFalse(_is_class_var('int'))",
+      '',
+      '',
+      "if __name__ == '__main__':",
+      '    unittest.main()',
+      '',
+    ].join('\n'),
+  },
 ];
 
-/** Extract one top-level class verbatim, stopping at the next top-level statement. */
-function classFrom(source, className) {
+/** Extract one top-level definition verbatim, stopping at the next top-level statement. */
+function definitionFrom(source, opener, label) {
   const lines = source.split(/\r?\n/);
-  const start = lines.findIndex((line) => line.startsWith(`class ${className}(`));
+  const start = lines.findIndex((line) => line.startsWith(opener));
   if (start === -1) {
-    throw new Error(`class ${className} was not found`);
+    throw new Error(`${label} was not found`);
   }
   let end = lines.length;
   for (let index = start + 1; index < lines.length; index += 1) {
@@ -390,6 +557,14 @@ function classFrom(source, className) {
     }
   }
   return lines.slice(start, end).join('\n');
+}
+
+function classFrom(source, className) {
+  return definitionFrom(source, `class ${className}(`, `class ${className}`);
+}
+
+function functionFrom(source, name) {
+  return definitionFrom(source, `def ${name}(`, `function ${name}`);
 }
 
 function writeIssue(spec) {
@@ -414,11 +589,18 @@ function writeIssue(spec) {
   const dir = join(TASKS, spec.id);
   rmSync(dir, { recursive: true, force: true });
 
-  if (spec.extract === 'class') {
+  if (spec.extract === 'class' || spec.extract === 'classes') {
+    const names = spec.extract === 'class' ? [spec.className] : spec.classes;
     const broken = blob(clone, spec.brokenRevision, spec.file.path);
     const fixed = blob(clone, spec.fixedRevision, spec.file.path);
-    write(join(dir, 'snapshot', spec.file.target), `${spec.header}\n${classFrom(broken, spec.className)}`);
-    write(join(dir, 'reference', spec.file.target), `${spec.header}\n${classFrom(fixed, spec.className)}`);
+    const body = (source) => names.map((name) => classFrom(source, name)).join('\n\n');
+    write(join(dir, 'snapshot', spec.file.target), `${spec.header}\n${body(broken)}`);
+    write(join(dir, 'reference', spec.file.target), `${spec.header}\n${body(fixed)}`);
+  } else if (spec.extract === 'function') {
+    const broken = blob(clone, spec.brokenRevision, spec.file.path);
+    const fixed = blob(clone, spec.fixedRevision, spec.file.path);
+    write(join(dir, 'snapshot', spec.file.target), `${spec.header}\n${functionFrom(broken, spec.functionName)}`);
+    write(join(dir, 'reference', spec.file.target), `${spec.header}\n${functionFrom(fixed, spec.functionName)}`);
   } else {
     for (const file of spec.files) {
       write(join(dir, 'snapshot', file.target), blob(clone, spec.brokenRevision, file.path));

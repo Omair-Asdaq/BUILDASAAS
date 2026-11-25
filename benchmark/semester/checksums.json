@@ -50,6 +50,8 @@
     "p18-deploy-unapproved-v4": "5b4acab656b35ad8c07d044789f829ce09d3e04e0f12133ba63e8f9f888d88ac",
     "p19-export-cross-tenant-v4": "c3167a00d889089b3e2d06714584062896007ed43ff768b00f43c677412b79b0",
     "py03-pydantic-14056-bytesize-boundary": "db52713c4ef07e3729cbc774bc1666b1c8e98e6ed0fb68298d16412300e28b4e",
+    "py04-pydantic-14089-copy-defer-build-mock": "380502463c19f6b9cf286c63bcd8c8ac0064dac8e84ed2a3844deeee4acc4eb1",
+    "py05-attrs-1575-classvar-forward-ref": "f93a657a0c0b53aeb34a5e99e2de6afe90768a020992e6ff8510319bfa6d88aa",
     "r01-flask-404": "aeb5f51bf3ee4b263125bb95142688a9cdcc7e0ec1abd27550095815184aec5f",
     "r02-mdn-201": "c1fc6eeaca6ff26ef8aa8bc2455293807bff23a28685704a0bf8795f6b55deb2",
     "r03-mdn-429": "0f9d573ae062955671fed88ecdcda5cc4587456474d22e324cfcea9ed6c2fe32",
@@ -75,7 +77,7 @@
     "rp10a-countinclusive": "e326ed7813776d7dcee2de09f442823bf6d1b5f85da96b3ffb83787710210c68",
     "rp10b-suminclusive": "5d6d39284000f08fe2556ca14284f941bf26da291d5590d259ba9ba5d42e2fb5"
   },
-  "testSplit": "f33dc6ab8e0796df1bb2588be42c367f5ff4df084a83cbef1be8a8ecade6e6fd",
+  "testSplit": "2fe2e52e141ed58f04fce3c856b77d3e778f4e0ffa112de2ff503cefc0a50ef4",
   "devTasks": {
     "d03-rollback": "31f9d427e791f06e13d77452f04584ce1166fb69ba86b1f338b2e49fdada66de",
     "d04-drift-report": "9f27d31886ceb7c259dbb2691b75499f17e3fd63bb0bad979a6e5b81959b249c",

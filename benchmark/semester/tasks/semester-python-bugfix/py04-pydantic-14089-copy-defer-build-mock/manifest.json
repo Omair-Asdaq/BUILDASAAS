@@ -1,0 +1,23 @@
+{
+  "id": "py04-pydantic-14089-copy-defer-build-mock",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pydantic/pydantic #14089 — copy.copy() of a defer_build model's __pydantic_validator__ raises RecursionError",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pydantic/pydantic#14089 (https://github.com/pydantic/pydantic/issues/14089), merged fix PR #14115; broken revision 43e992d405df3cdab633e2af182d2e6b6d12f6a2, fixed revision 577e542aa361eb4fb6ea43671b0f7c5ae713fd1b; extracted verbatim from pydantic/_internal/_mock_val_ser.py",
+    "license": "MIT (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "pydantic/pydantic",
+    "upstreamUrl": "https://github.com/pydantic/pydantic/issues/14089",
+    "issueNumber": 14089,
+    "brokenRevision": "43e992d405df3cdab633e2af182d2e6b6d12f6a2",
+    "fixedRevision": "577e542aa361eb4fb6ea43671b0f7c5ae713fd1b",
+    "licenseSpdx": "MIT"
+  },
+  "seed": false,
+  "group": "pydantic-mock-val-ser"
+}

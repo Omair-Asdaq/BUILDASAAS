@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -11,13 +11,15 @@ import type { SandboxRunRequest, SandboxRunResult, SandboxRunner } from '@builda
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { resolveConfiguration } from './configurations.js';
-import { CONFIGURATION_C, writeTaskFixture } from './fixtures.js';
+import { CONFIGURATION_C, record, writeTaskFixture } from './fixtures.js';
 import {
   ACCEPTANCE_IMAGE,
   AUDIT_HISTORY_FILE,
   LIVE_EXECUTOR,
   NoAcceptance,
+  PYTHON_ACCEPTANCE_IMAGE,
   TRANSCRIPT_FILE,
+  acceptanceRunsFor,
   countingTransport,
   createLiveExecutor,
   createLiveResearchPort,
@@ -493,6 +495,65 @@ describe('the live research port gates every fetch and the artifact write', () =
     };
     expect(written).toEqual({ answer: '404', citations: [url] });
   });
+});
+
+describe('the scorer dispatches by hidden-suite type', () => {
+  it('runs a Python suite in the Python image with /workspace, and a TS suite with the configured command', () => {
+    const taskWith = (acceptance: string[]): Task => ({ manifest: { acceptance } }) as unknown as Task;
+    const py = taskWith(['acceptance/main.acceptance.py']);
+    const ts = taskWith(['acceptance/main.acceptance.ts']);
+    expect(acceptanceRunsFor(py, { acceptanceCommand: ['node', 'run.mjs'] })).toEqual([
+      { image: PYTHON_ACCEPTANCE_IMAGE, command: ['python', '/workspace/acceptance/main.acceptance.py'] },
+    ]);
+    expect(
+      acceptanceRunsFor(ts, { acceptanceCommand: ['node', 'run.mjs'], acceptanceImage: 'acceptance:test' }),
+    ).toEqual([{ image: 'acceptance:test', command: ['node', 'run.mjs', 'acceptance/main.acceptance.ts'] }]);
+    const mixed = taskWith(['a.ts', 'b.py']);
+    expect(acceptanceRunsFor(mixed, { acceptanceCommand: ['node', 'run.mjs'] }).map((run) => run.image)).toEqual([
+      PYTHON_ACCEPTANCE_IMAGE,
+      ACCEPTANCE_IMAGE,
+    ]);
+  });
+});
+
+const pythonDocker = process.env.SEMESTER_PYTHON_DOCKER === '1';
+describe.skipIf(!pythonDocker)('the normal scorer measures a Python issue fixture in the Docker sandbox', () => {
+  it('fails on the broken revision and passes with the fixed reference', async () => {
+    const root = tempDir('buildasaas-python-score-');
+    const semesterRoot = fileURLToPath(new URL('../semester', import.meta.url));
+    const task = loadTasks(semesterRoot, 'semester').find(
+      (entry) => entry.manifest.id === 'py04-pydantic-14089-copy-defer-build-mock',
+    );
+    if (task === undefined) {
+      throw new Error('the pydantic #14089 fixture is missing');
+    }
+    const workspaceDir = workspaceFor(root, task.manifest.id, 'D', 0);
+    mkdirSync(workspaceDir, { recursive: true });
+    cpSync(join(task.dir, task.manifest.snapshot), workspaceDir, { recursive: true });
+    const { score } = createLiveExecutor({
+      root,
+      image: 'unused',
+      checks: [],
+      maxRevisions: 1,
+      coder: CODER,
+      reviewer: REVIEWER,
+      budget: { maxTokens: 10_000, capUsd: 1 },
+      acceptanceCommand: ['node', 'unused'],
+      transport: fakeModel([]),
+      pythonAcceptanceImage: PYTHON_ACCEPTANCE_IMAGE,
+    });
+    const entry = record({ taskId: task.manifest.id, taskSet: task.manifest.set, configuration: 'D', repeat: 0 });
+
+    const broken = await score({ task, record: entry });
+    expect(broken.passed).toBe(false);
+    expect(broken.detail).toContain('acceptance failed');
+    expect(broken.detail).toMatch(/RecursionError/);
+
+    // The same workspace with the fixed reference: the normal scorer now passes it.
+    cpSync(join(task.dir, 'reference'), workspaceDir, { recursive: true });
+    const fixed = await score({ task, record: entry });
+    expect(fixed.passed).toBe(true);
+  }, 180_000);
 });
 
 describe('the budget is one value for every configuration', () => {

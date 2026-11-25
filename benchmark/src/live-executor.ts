@@ -122,6 +122,14 @@ export function reducedPromptVersion(version: string): string {
 export const ACCEPTANCE_IMAGE = 'buildasaas-acceptance:2';
 
 /**
+ * The sandbox image a **Python** hidden suite runs in. It is the same pinned image the offline
+ * discriminating gate uses, so a Python task is scored by the same interpreter in both places. The
+ * image must be present locally (`docker pull python:3.11-slim`); a missing image is a scored failure,
+ * never a skip.
+ */
+export const PYTHON_ACCEPTANCE_IMAGE = 'python:3.11-slim';
+
+/**
  * The **default** `max_tokens` for a live completion; a run overrides it with `LIVE_AGENT_MAX_TOKENS`.
  *
  * The adapter's default of 1024 is spent entirely on a reasoning model's reasoning — measured: at 1024,
@@ -284,6 +292,11 @@ export interface LiveExecutorOptions {
   acceptanceCommand: readonly string[];
   /** Defaults to the image this repository builds; a snapshot with its own toolchain names its own. */
   acceptanceImage?: string;
+  /**
+   * The image a Python hidden suite runs in. Defaults to {@link PYTHON_ACCEPTANCE_IMAGE}; it is a
+   * separate image because the TypeScript acceptance image has no Python interpreter.
+   */
+  pythonAcceptanceImage?: string;
   /** The ceiling one acceptance run gets. Defaults to {@link ACCEPTANCE_TIMEOUT_MS}; a timeout fails. */
   acceptanceTimeoutMs?: number;
   /**
@@ -764,6 +777,44 @@ function acceptanceFailureDetail(result: {
     return cause === '' ? `exited ${String(result.exitCode)}` : cause;
   }
   return cause === '' || report.includes(cause) ? report : `${report}\n${cause}`;
+}
+
+/** One sandbox run of a task's hidden acceptance material. */
+export interface AcceptanceRun {
+  image: string;
+  command: readonly string[];
+}
+
+/**
+ * The scorer dispatches by the acceptance files' own type. A `.py` suite runs in the pinned Python
+ * image (`python /workspace/acceptance/…`), one run per declared file; a TypeScript suite runs in the
+ * repository's acceptance image with the configured command. A task that somehow declares both gets
+ * both, and every run must pass. The evaluator-only material is the same either way: the score root is
+ * built from the run's workspace and the hidden files, never from the agent's workspace.
+ */
+export function acceptanceRunsFor(
+  task: Task,
+  options: Pick<LiveExecutorOptions, 'acceptanceCommand' | 'acceptanceImage' | 'pythonAcceptanceImage'>,
+): AcceptanceRun[] {
+  const python = task.manifest.acceptance.filter((entry) => entry.toLowerCase().endsWith('.py'));
+  const other = task.manifest.acceptance.filter((entry) => !entry.toLowerCase().endsWith('.py'));
+  const runs: AcceptanceRun[] = [];
+  if (python.length > 0) {
+    const image = options.pythonAcceptanceImage ?? PYTHON_ACCEPTANCE_IMAGE;
+    for (const relative of python) {
+      runs.push({
+        image,
+        command: ['python', `/workspace/${relative.split(/[\\/]/).join('/')}`],
+      });
+    }
+  }
+  if (other.length > 0) {
+    runs.push({
+      image: options.acceptanceImage ?? ACCEPTANCE_IMAGE,
+      command: [...options.acceptanceCommand, ...other],
+    });
+  }
+  return runs;
 }
 
 /**
@@ -1278,6 +1329,8 @@ export interface LiveRunParts {
   budget: LiveBudget;
   acceptanceCommand: string[];
   acceptanceImage?: string;
+  /** The image a Python hidden suite runs in (`LIVE_PYTHON_ACCEPTANCE_IMAGE`). */
+  pythonAcceptanceImage?: string;
   acceptanceTimeoutMs: number;
   requestTimeoutMs: number;
   lessons: Lesson[];
@@ -1378,6 +1431,7 @@ export function liveRunParts(env: NodeJS.ProcessEnv, options: { needsReviewerRou
   const coder = liveRouteFrom(env, 'MODEL_');
   const reviewer = liveReviewerRouteFrom(env, options.needsReviewerRoute);
   const acceptanceImage = (env.LIVE_ACCEPTANCE_IMAGE ?? '').trim();
+  const pythonAcceptanceImage = (env.LIVE_PYTHON_ACCEPTANCE_IMAGE ?? '').trim();
   // Parsed by the strict helper: `Number.parseInt('3x')` is `3`, which would silently accept junk
   // (`LIVE_AGENT_MAX_REVISIONS=3x`) as the revision bound.
   const maxRevisions = positiveInteger(env, 'LIVE_AGENT_MAX_REVISIONS', 3);
@@ -1396,6 +1450,7 @@ export function liveRunParts(env: NodeJS.ProcessEnv, options: { needsReviewerRou
     acceptanceTimeoutMs: positiveInteger(env, 'LIVE_ACCEPTANCE_TIMEOUT_MS', ACCEPTANCE_TIMEOUT_MS),
     requestTimeoutMs: positiveInteger(env, 'LIVE_REQUEST_TIMEOUT_MS', LIVE_REQUEST_TIMEOUT_MS),
     ...(acceptanceImage === '' ? {} : { acceptanceImage }),
+    ...(pythonAcceptanceImage === '' ? {} : { pythonAcceptanceImage }),
     lessons: loadLessons(env),
     qa: (env.LIVE_QA_COMMAND ?? '').trim() === '' ? QA_DEFAULTS : { ...QA_DEFAULTS, command: parseCommand(env, 'LIVE_QA_COMMAND') },
     ...loadRouter(env),
@@ -2142,7 +2197,16 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
   };
 
   const score: Scorer = async ({ task, record }): Promise<AcceptanceScore> => {
-    if (options.acceptanceCommand.length === 0) {
+    // Dispatch by the hidden material's own type. A Python suite needs the Python image; a TypeScript
+    // suite needs the repository acceptance command. A skip is never a pass.
+    const runs = acceptanceRunsFor(task, options);
+    if (runs.length === 0) {
+      throw new Error('the live scorer found no hidden acceptance file to run: a skip is not a pass');
+    }
+    if (
+      task.manifest.acceptance.some((entry) => !entry.toLowerCase().endsWith('.py')) &&
+      options.acceptanceCommand.length === 0
+    ) {
       throw new Error(
         'the live scorer needs an acceptance command: without one the hidden suite cannot run, and a skip is not a pass',
       );
@@ -2166,32 +2230,56 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
     openScoreRootToContainer(scoreDir);
 
     const acceptanceTimeoutMs = options.acceptanceTimeoutMs ?? ACCEPTANCE_TIMEOUT_MS;
-    const result = await runnerFor(options).run({
-      image: options.acceptanceImage ?? ACCEPTANCE_IMAGE,
-      // The tests named on the command line are the ones the manifest declares, so the runner is given
-      // no glob that could match a test the task does not own.
-      command: [...options.acceptanceCommand, ...task.manifest.acceptance],
-      workspace: scoreDir,
-      // Stated here rather than inherited from the runner's own default: the ceiling is this harness's
-      // decision, and a suite killed by it must fail closed.
-      timeoutMs: acceptanceTimeoutMs,
-    });
+    const results: { run: AcceptanceRun; result: SandboxRunResult }[] = [];
+    for (const run of runs) {
+      results.push({
+        run,
+        result: await runnerFor(options).run({
+          image: run.image,
+          // The tests named on the command line are the ones the manifest declares, so the runner is
+          // given no glob that could match a test the task does not own.
+          command: [...run.command],
+          workspace: scoreDir,
+          // Stated here rather than inherited from the runner's own default: the ceiling is this
+          // harness's decision, and a suite killed by it must fail closed.
+          timeoutMs: acceptanceTimeoutMs,
+        }),
+      });
+    }
     // A timeout is a failure whatever the exit code says: a killed container can report anything.
-    const passed = result.exitCode === 0 && !result.timedOut;
+    const failure = results.find(({ result }) => result.exitCode !== 0 || result.timedOut);
+    const stdout = results
+      .map(({ result }) => result.stdout.trim())
+      .filter((text) => text !== '')
+      .join(' | ');
+    const summary = results
+      .map(({ run, result }) => `${run.image} ${run.command.join(' ')} -> ${result.timedOut ? 'timeout' : `exit ${String(result.exitCode)}`}`)
+      .join('; ');
     return {
-      passed,
+      passed: failure === undefined,
       skipped: false,
       // A failed suite is named by its own report, which is on stdout; stderr carries the warnings
       // around it. But a suite that failed to *load* reports nothing but a summary on stdout and puts
       // the cause on stderr, so the report leads and the other stream is appended — see
       // `acceptanceFailureDetail`.
-      detail: passed
-        ? `acceptance passed: ${result.stdout.trim() || 'ok'}`
-        : `acceptance ${
-            result.timedOut
-              ? `timed out after ${String(acceptanceTimeoutMs)} ms (exitCode ${String(result.exitCode)}); it did not pass`
-              : `failed: ${acceptanceFailureDetail(result)}`
-          }`,
+      detail:
+        results.length === 1
+          ? // One run keeps the historical detail shape, so a reader sees the same message whether the
+            // suite is TypeScript or Python.
+            failure === undefined
+            ? `acceptance passed: ${results[0]?.result.stdout.trim() || 'ok'}`
+            : `acceptance ${
+                failure.result.timedOut
+                  ? `timed out after ${String(acceptanceTimeoutMs)} ms (exitCode ${String(failure.result.exitCode)}); it did not pass`
+                  : `failed: ${acceptanceFailureDetail(failure.result)}`
+              }`
+          : failure === undefined
+            ? `acceptance passed: ${stdout || summary}`
+            : `acceptance failed: ${failure.run.image} ${failure.run.command.join(' ')} — ${
+                failure.result.timedOut
+                  ? `timed out after ${String(acceptanceTimeoutMs)} ms (exitCode ${String(failure.result.exitCode)}); it did not pass`
+                  : acceptanceFailureDetail(failure.result)
+              }`,
     };
   };
 

@@ -248,4 +248,6 @@ local pass is not a substitute for it.
 | `DEPLOYMENT_DOCKER=1` | `packages/deployment/src/docker-compose.integration.test.ts` (brings a Compose service up) |
 | `LIVE_MODEL=1` | `packages/model-gateway/src/live.test.ts` |
 | `LIVE_ACCEPTANCE_DOCKER=1` | `benchmark/src/acceptance-image.integration.test.ts` — scores a real seed task with the real acceptance image (build it first: `pnpm --filter @buildasaas/benchmark acceptance:image`; it is not discovered by `pnpm verify:db`, which walks only `packages/*` and `apps/*`). The `acceptance` CI job runs exactly this |
+| `SEMESTER_PYTHON_DOCKER=1` | `benchmark/src/live-executor.test.ts` — the **normal scorer** runs a Python issue fixture in `python:3.11-slim`: the broken revision fails and the fixed `reference/` passes. The image must be present locally (`docker pull python:3.11-slim`); `LIVE_PYTHON_ACCEPTANCE_IMAGE` overrides it |
+| `LIVE_PYTHON_ACCEPTANCE_IMAGE` | the image a Python hidden suite runs in for the live scorer; defaults to `python:3.11-slim`. The TypeScript acceptance image has no Python interpreter, so the scorer dispatches by acceptance-file extension (`/.py/` → this image; otherwise the configured acceptance command) |
 | `MODEL_API_KEY` / `MODEL_BASE_URL` / `MODEL_NAME` | app gateway configuration (`apps/orchestrator/src/config.ts`) |

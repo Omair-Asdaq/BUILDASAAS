@@ -21,23 +21,24 @@ current pass.
 - **A third corpus, `benchmark/semester/`.** Planned at 151 tasks / 141 entries (a repeated-pattern pair
   is one entry, two tasks), eight sets: research 15, python bug-fix 40, feature 20, injected fault 20,
   policy 20, repeated-pattern 20 (10 pairs), deployment/maintenance 15, capstone 1. **Current disk
-  content is 114 tasks / 104 entries**: the seven authored sets are complete and the Python set holds 3
+  content is 116 tasks / 106 entries**: the seven authored sets are complete and the Python set holds 5
   true fixtures of 40. Its own `split.json`, `checksums.json` and future freeze marker; the historical
   benchmark and held-out H are untouched.
 - **Category-stratified split.** Each set is its own stratum; whole `group`s (repository, failure
-  family, pair) stay together. Recorded 41 dev / 73 test, policy 8 dev, Python 2 dev. The earlier
+  family, pair) stay together. Recorded 41 dev / 75 test, policy 8 dev, Python 2 dev. The earlier
   single-pool split had 0 of 20 policy tasks in dev.
 - **Sandboxed Python acceptance.** Python suites run only in Docker (`python:3.11-slim`,
   `--network none`, `--cap-drop ALL`, read-only root, bounded memory/pids), execute every declared
   acceptance file, are discriminating only on a real assertion, and require a clean reference pass.
   Host vitest runs with a minimal environment.
 - **Issue-sourced Python.** `issue-selected.json` holds 40 distinct repo+issue pairs whose issue/PR
-  pages and local broken/fixed revisions were validated. **Three true fixtures** are in the scored set,
+  pages and local broken/fixed revisions were validated. **Five true fixtures** are in the scored set,
   each extracted verbatim from its pinned broken revision and checked with the upstream test cases:
-  pydantic #13507 (pipeline constraints), #13653 (pipeline native length/ordering) and #14056
-  (`ByteSize.human_readable` boundary). All three discriminate in Docker with clean references. The
-  other 37 tasks are **missing**, not placeholders. The authored fixture families were rejected as
-  issue-sourced and are kept out of the scored set under `benchmark/semester/unscored/`.
+  pydantic #13507 (pipeline constraints), #13653 (pipeline native length/ordering), #14056
+  (`ByteSize.human_readable` boundary), #14089 (copy of a `defer_build` mock recurses) and attrs #1575
+  (`ClassVar` forward reference). All five discriminate in Docker with clean references. The other 35
+  tasks are **missing**, not placeholders. The authored fixture families were rejected as issue-sourced
+  and are kept out of the scored set under `benchmark/semester/unscored/`.
 - **No-Research is a run-builder decision.** `research: false` is on the resolved configuration and the
   `no-research` ablation of C. `productStages`/`capstoneStages` omit the research stages entirely; the
   arm requires a typed brief (`spec`) or a separately approved scope (`scopeRun`), so planning never
@@ -63,6 +64,12 @@ current pass.
   `--owner-authorization <freeze hash>`, the corpus freeze marker and `--confirm-test`; no test run was
   performed.
 
+- **The live scorer dispatches Python suites.** `acceptanceRunsFor` reads the hidden files' own
+  extension: a `.py` suite runs in `python:3.11-slim` as `python /workspace/acceptance/…`, one run per
+  declared file; a TypeScript suite keeps the configured acceptance command/image. With
+  `SEMESTER_PYTHON_DOCKER=1`, the normal `createLiveExecutor().score` measured the pydantic #14089
+  fixture: broken snapshot → `passed:false` (RecursionError), fixed `reference/` → `passed:true`, in
+  the Docker sandbox. The evaluator-only score root is unchanged.
 - **Capstone preflight.** `capstone-preflight --confirm-docker` runs one unique local Compose project
   (`node:22-alpine`): deploy, a benign port-mismatch failure, diagnosis from the **in-container**
   config plus the running port, deterministic repair, independent fixture review, scripted offline
@@ -87,10 +94,12 @@ Verification this pass (exit codes observed):
 | `node benchmark/dist/cli.js adapt … --evidence … --confirm-freeze --cap-usd 1` | final freeze written; mode `recorded-dev-evidence` |
 | `node benchmark/dist/cli.js adapt-preflight --freeze …` | ready to freeze true; ready for test false (dormant) |
 | `node benchmark/dist/cli.js run --corpus semester --split test …` | refused without a freeze; wrong owner hash refused; right hash then refused at the corpus freeze marker; nothing executed |
+| `node benchmark/dist/cli.js discriminate --corpus semester --sets semester-python-bugfix` | PASS — 5/5 true Python fixtures discriminating in Docker, references clean |
+| `SEMESTER_PYTHON_DOCKER=1 vitest run src/live-executor.test.ts -t "measures a Python issue fixture"` | PASS — the normal scorer dispatches to `python:3.11-slim`; broken #14089 fails, fixed reference passes |
 | `node benchmark/dist/cli.js capstone-preflight --confirm-docker` | PASS — real Compose, loopback only; deploy → benign failure → in-container diagnose → fixture repair → independent fixture review → scripted approval → verified redeploy → lesson; `docs/evidence/semester-2026-11-25/capstone-preflight-success.json` |
 | `pnpm verify:docs` | PASS |
 
-Honest residuals: 37 of the 40 Python tasks are still **missing** (no placeholders remain in the
+Honest residuals: 35 of the 40 Python tasks are still **missing** (no placeholders remain in the
 scored set; the authored fixtures are unscored); no approved live dev campaign has exercised the
 evidence port (the CLI check used a labelled fixture); the full semester evaluation and the final
 held-out run remain dormant; the model-assisted capstone wiring and the technical report/demo guide

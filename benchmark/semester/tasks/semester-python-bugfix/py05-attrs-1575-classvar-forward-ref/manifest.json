@@ -1,0 +1,23 @@
+{
+  "id": "py05-attrs-1575-classvar-forward-ref",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: python-attrs/attrs #1575 — attrs doesn't recognize ClassVar if not imported in Python 3.14",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: python-attrs/attrs#1575 (https://github.com/python-attrs/attrs/issues/1575), merged fix PR #1593; broken revision 6851ab593cd25f3c14393e9355d57d22bec2a074, fixed revision 97f8d175656bc03c373a1c9038048a4d312c307c; extracted verbatim from src/attr/_make.py",
+    "license": "MIT (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "python-attrs/attrs",
+    "upstreamUrl": "https://github.com/python-attrs/attrs/issues/1575",
+    "issueNumber": 1575,
+    "brokenRevision": "6851ab593cd25f3c14393e9355d57d22bec2a074",
+    "fixedRevision": "97f8d175656bc03c373a1c9038048a4d312c307c",
+    "licenseSpdx": "MIT"
+  },
+  "seed": false,
+  "group": "attrs-classvar"
+}
