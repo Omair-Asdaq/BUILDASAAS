@@ -1,0 +1,23 @@
+{
+  "id": "py29-pytest-13885-skipped-class-fixture",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pytest-dev/pytest #13885 — a skipped unittest class still runs its autouse fixtures",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pytest-dev/pytest#13885 (https://github.com/pytest-dev/pytest/issues/13885), merged fix PR #14210; broken revision 0a4f8891de22ae9bbf7f89252f64ba50080bbedb, fixed revision 62ca642621c0888b044ac5f663c78e86de063887; UnitTestCase._register_unittest_skip_fixture extracted verbatim from src/_pytest/unittest.py",
+    "license": "MIT (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "pytest-dev/pytest",
+    "upstreamUrl": "https://github.com/pytest-dev/pytest/issues/13885",
+    "issueNumber": 13885,
+    "brokenRevision": "0a4f8891de22ae9bbf7f89252f64ba50080bbedb",
+    "fixedRevision": "62ca642621c0888b044ac5f663c78e86de063887",
+    "licenseSpdx": "MIT"
+  },
+  "seed": false,
+  "group": "pytest-unittest-collector"
+}
