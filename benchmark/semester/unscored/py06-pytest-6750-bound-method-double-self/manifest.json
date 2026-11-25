@@ -1,0 +1,23 @@
+{
+  "id": "py06-pytest-6750-bound-method-double-self",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pytest-dev/pytest #6750 — getfuncargnames drops a bound method's first argument twice when cls is supplied",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pytest-dev/pytest#6750 (https://github.com/pytest-dev/pytest/issues/6750), merged fix PR #15058; broken revision 2950bc2392f521fc0fd5e889a6a9857bc9d3ffe8, fixed revision 59200df778adf8079df6125d60662908ac0a0646; extracted verbatim from src/_pytest/compat.py",
+    "license": "MIT (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "pytest-dev/pytest",
+    "upstreamUrl": "https://github.com/pytest-dev/pytest/issues/6750",
+    "issueNumber": 6750,
+    "brokenRevision": "2950bc2392f521fc0fd5e889a6a9857bc9d3ffe8",
+    "fixedRevision": "59200df778adf8079df6125d60662908ac0a0646",
+    "licenseSpdx": "MIT"
+  },
+  "seed": false,
+  "group": "pytest-compat-getfuncargnames"
+}

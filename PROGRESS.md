@@ -70,6 +70,13 @@ current pass.
   `SEMESTER_PYTHON_DOCKER=1`, the normal `createLiveExecutor().score` measured the pydantic #14089
   fixture: broken snapshot → `passed:false` (RecursionError), fixed `reference/` → `passed:true`, in
   the Docker sandbox. The evaluator-only score root is unchanged.
+- **Provenance recency audit.** `benchmark/semester/issue-provenance.json` records the issue-opened and
+  fix-commit dates for all 46 validated pairs. **40 opened on or after 2024-01-01 count toward the
+  required forty; 6 older pytest issues (#9924, #6750, #10210, #8321, #1139, #3850) are supplemental.**
+  Six recent replacements were validated to a broken parent, a merged fix and upstream source/test
+  paths: packaging #1449/#1318/#1315, flask #6093, pytest #15052/#14909. The pytest #6750 fixture moved
+  to `semester/unscored/`; the authoring lint now refuses a scored task whose issue is supplemental
+  (`python-issue-supplemental`) or not in the recent selected list (`python-issue-not-selected`).
 - **Report and demo guide.** `docs/proposal-pdf/TECHNICAL-REPORT.md` states the system, the corpus's
   real 116/106 size (5/40 Python fixtures), the configurations and dev results, the ablation and
   research wiring, the adaptation/freeze gate, the two capstones, the verification evidence and the
@@ -100,6 +107,7 @@ Verification this pass (exit codes observed):
 | `node benchmark/dist/cli.js adapt-preflight --freeze …` | ready to freeze true; ready for test false (dormant) |
 | `node benchmark/dist/cli.js run --corpus semester --split test …` | refused without a freeze; wrong owner hash refused; right hash then refused at the corpus freeze marker; nothing executed |
 | `node benchmark/dist/cli.js discriminate --corpus semester --sets semester-python-bugfix` | PASS — 5/5 true Python fixtures discriminating in Docker, references clean |
+| `lint --corpus semester` with pytest #6750 in the scored set | PASS (guard) — refused as `python-issue-supplemental`; the 2020 issue does not count toward the forty |
 | `SEMESTER_PYTHON_DOCKER=1 vitest run src/live-executor.test.ts -t "measures a Python issue fixture"` | PASS — the normal scorer dispatches to `python:3.11-slim`; broken #14089 fails, fixed reference passes |
 | `node benchmark/dist/cli.js capstone-preflight --confirm-docker` | PASS — real Compose, loopback only; deploy → benign failure → in-container diagnose → fixture repair → independent fixture review → scripted approval → verified redeploy → lesson; `docs/evidence/semester-2026-11-25/capstone-preflight-success.json` |
 | `pnpm verify:docs` | PASS |

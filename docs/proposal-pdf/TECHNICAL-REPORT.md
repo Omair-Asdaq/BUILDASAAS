@@ -59,10 +59,19 @@ pinned by tests.
   - attrs #1575 — `ClassVar` forward reference not recognised.
 
   Each pins the issue URL, broken revision, fixed revision and SPDX licence. The other **35 are
-  missing**, not placeholders. The earlier authored fixture families were rejected as issue-sourced and
-  are kept out of the scored set under `benchmark/semester/unscored/`; the loader never reads them.
-- **Issue selection.** `benchmark/semester/issue-selected.json` holds 40 distinct repo+issue pairs whose
-  issue/PR pages and local broken/fixed revisions were validated. A separate out-of-tree list names 17
+  missing**, not placeholders. A sixth valid reproduction — pytest #6750 — was extracted, but the issue
+  was **opened in February 2020**; it is kept under `benchmark/semester/unscored/` as **supplemental**
+  and is not counted toward the forty. The earlier authored fixture families were likewise rejected and
+  live outside the scored set; the loader never reads them.
+- **Issue selection and recency.** `benchmark/semester/issue-selected.json` records **46 validated
+  repo+issue pairs: 40 recent, counted toward the required forty, and 6 supplemental**. The cutoff is
+  an issue opened on or after **2024-01-01**; `benchmark/semester/issue-provenance.json` records both
+  the issue-open date and the fix-commit date for every pair. The six older pytest issues (#9924,
+  #6750, #10210, #8321, #1139, #3850) were replaced in the counted forty by recent pairs from
+  `pypa/packaging` (#1449, #1318, #1315), `pallets/flask` (#6093) and `pytest-dev/pytest` (#15052,
+  #14909), each validated to a broken parent, merged fix and upstream source/test paths. The authoring
+  lint refuses a scored Python task that is only supplemental (`python-issue-supplemental`) or absent
+  from the recent selected list (`python-issue-not-selected`). A separate out-of-tree list names 17
   candidates with exact upstream source and test paths; that list is the source for the remaining
   fixtures and is not a repository file.
 - **Provenance and evaluation-only tests.** Every task carries the source and licence; a Python task must
@@ -187,6 +196,7 @@ Commands were run in this worktree; exit codes were observed.
 | worker full suite, serial | PASS — 162; 23 service-gated skipped |
 | contracts | PASS — 16 |
 | `discriminate --corpus semester --sets semester-python-bugfix` | PASS — 5/5, references clean |
+| `lint --corpus semester` with pytest #6750 in the scored set | PASS (guard) — `python-issue-supplemental`; the 2020 issue is refused |
 | `SEMESTER_PYTHON_DOCKER=1` scorer test | PASS — broken fails, fixed reference passes |
 | `capstone-preflight --confirm-docker` | PASS — real Compose; loopback; in-container checks |
 | `adapt --confirm-freeze` without evidence | refused — exit 1 |

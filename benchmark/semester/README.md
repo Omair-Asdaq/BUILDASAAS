@@ -23,12 +23,14 @@ checksums and freeze markers, and are never read by a semester command.
 `semester/split.json`; `semester/checksums.json` covers the test split. No freeze marker is written by a
 normal command.
 
-**Current fill status:** the seven authored sets are complete; the Python set holds **5 of 40** true
-issue fixtures (pydantic #13507, #13653, #14056, #14089 and attrs #1575), each extracted verbatim from
-its pinned broken revision and checked against the upstream test cases. The other 35 are missing, not
-placeholders. The authored fixture families were rejected as issue-sourced and live under
-`semester/unscored/`; they are never loaded by the corpus. The planned 141-entry / 151-executable shape
-is therefore not yet reached.
+**Current fill status:** the seven authored sets are complete; the Python set holds **5 of 40** counted
+true issue fixtures (pydantic #13507, #13653, #14056, #14089 and attrs #1575), each extracted verbatim
+from its pinned broken revision and checked against the upstream test cases. The other 35 are missing,
+not placeholders. The authored fixture families were rejected as issue-sourced and live under
+`semester/unscored/`; they are never loaded by the corpus. A sixth valid reproduction — pytest #6750 —
+is also under `semester/unscored/` as **supplemental**: the issue was opened in February 2020, so it is
+not a recent issue and does not count toward the forty. The planned 141-entry / 151-executable shape is
+therefore not yet reached.
 
 ## Split
 
@@ -46,6 +48,15 @@ Every task carries `provenance.source` and `provenance.license`. A **public Pyth
 - `issueNumber` (the public issue, not the PR number),
 - `brokenRevision` (the fix commit's parent) and `fixedRevision` (the merged fix commit),
 - `licenseSpdx`.
+
+**Recency is part of the selection.** `issue-provenance.json` records both the issue's **opened** date
+and the fix commit's date for every candidate. A pair opened on or after **2024-01-01** counts toward
+the required forty; an older pair is a valid reproduction but supplemental. The current audit is
+**46 validated pairs: 40 recent (counted) and 6 supplemental**; the six older pytest issues (#9924,
+#6750, #10210, #8321, #1139, #3850) were replaced in the counted forty by recent pairs from
+`pypa/packaging`, `pallets/flask` and `pytest-dev/pytest` (all with upstream source and test paths).
+The authoring lint refuses a scored Python task whose pair is only supplemental
+(`python-issue-supplemental`) or absent from the recent `selected` list (`python-issue-not-selected`).
 
 `issue-tasks.mjs` writes validated issue tasks; `source-issues.mjs` is the research tool that finds
 candidates (it calls the network and is **not** part of a gate). `generate.mjs` writes the authored sets

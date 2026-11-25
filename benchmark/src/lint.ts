@@ -27,6 +27,8 @@ export type LintRule =
   | 'multi-file-below-rule'
   | 'heldout-hard-below-rule'
   | 'python-provenance-incomplete'
+  | 'python-issue-supplemental'
+  | 'python-issue-not-selected'
   | 'placeholder-task';
 
 export interface LintProblem {
@@ -263,6 +265,25 @@ function asString(value: unknown): string {
  * `options.split` overrides the computed split so the pair rule can be exercised without depending on
  * the seed; the real run always computes it.
  */
+/**
+ * The recency audit the proposal requires: an issue opened before 2024-01-01 stays a valid
+ * reproduction but is supplemental, and does not count toward the required forty. `issue-selected.json`
+ * records both classes with the issue-open and fix-commit dates; the lint refuses a scored Python task
+ * that is only in the supplemental list, so an old issue cannot silently fill the forty.
+ */
+interface IssueSelection {
+  selected: { repo: string; issue: number | string; recent?: boolean }[];
+  supplemental: { repo: string; issue: number | string }[];
+}
+
+function readIssueSelection(root: string): IssueSelection | null {
+  try {
+    return JSON.parse(readFileSync(join(root, 'issue-selected.json'), 'utf8')) as IssueSelection;
+  } catch {
+    return null;
+  }
+}
+
 export function lintCorpus(
   root: string,
   options: { split?: { dev: readonly string[] }; corpus?: Corpus } = {},
@@ -270,6 +291,13 @@ export function lintCorpus(
   const corpus = options.corpus ?? 'benchmark';
   const corpusSets = CORPUS_SETS[corpus];
   const tasksRoot = join(root, 'tasks');
+  const selection = corpus === 'semester' ? readIssueSelection(root) : null;
+  const selectedIssues = new Set(
+    (selection?.selected ?? []).map((entry) => `${entry.repo}#${String(entry.issue)}`),
+  );
+  const supplementalIssues = new Set(
+    (selection?.supplemental ?? []).map((entry) => `${entry.repo}#${String(entry.issue)}`),
+  );
   const problems: LintProblem[] = [];
   const counts = new Map<TaskSet, number>(corpusSets.map((set) => [set, 0]));
   const seen = new Map<string, string>();
@@ -354,6 +382,26 @@ export function lintCorpus(
               rule: 'python-provenance-incomplete',
               taskId: id,
               detail: `${field} must be a full 40-hex commit, not "${revision}"`,
+            });
+          }
+        }
+        // Recency is part of the provenance, not a note. The selection splits recent from
+        // supplemental, and a scored task may only be a recent issue.
+        const issueKey = `${asString(provenance?.repository)}#${String(provenance?.issueNumber ?? '')}`;
+        if (selection !== null) {
+          if (supplementalIssues.has(issueKey)) {
+            problems.push({
+              rule: 'python-issue-supplemental',
+              taskId: id,
+              detail:
+                `${issueKey} was opened before the recency cutoff in issue-selected.json; it is a valid ` +
+                'supplemental reproduction but does not count toward the required forty',
+            });
+          } else if (!selectedIssues.has(issueKey)) {
+            problems.push({
+              rule: 'python-issue-not-selected',
+              taskId: id,
+              detail: `${issueKey} is not in issue-selected.json's recent selected list`,
             });
           }
         }

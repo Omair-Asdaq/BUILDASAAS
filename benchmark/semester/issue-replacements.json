@@ -1,0 +1,134 @@
+[
+  {
+    "repo": "pypa/packaging",
+    "issue": 1449,
+    "pr": 1450,
+    "licenseSpdx": "Apache-2.0",
+    "fixedRevision": "4d7875f85e64aa9d56fe69af5eb017e796659fd1",
+    "brokenRevision": "7f97c257563e57a85627bb7e2d6b165ccee67fbf",
+    "changedPaths": [
+      "src/packaging/_parser.py",
+      "tests/test_markers.py",
+      "tests/test_requirements.py"
+    ],
+    "sourcePaths": [
+      "src/packaging/_parser.py"
+    ],
+    "testPaths": [
+      "tests/test_markers.py",
+      "tests/test_requirements.py"
+    ],
+    "provenanceValidated": true,
+    "regressionExecuted": false
+  },
+  {
+    "repo": "pypa/packaging",
+    "issue": 1318,
+    "pr": 1319,
+    "licenseSpdx": "Apache-2.0",
+    "fixedRevision": "d3e7f5d96da0c27103324cb9fb349b54e753a877",
+    "brokenRevision": "9a11fba3d53215dc2ff08d8e9d0d5780c08fbe8f",
+    "changedPaths": [
+      "src/packaging/version.py",
+      "tests/test_specifiers.py",
+      "tests/test_version.py"
+    ],
+    "sourcePaths": [
+      "src/packaging/version.py"
+    ],
+    "testPaths": [
+      "tests/test_specifiers.py",
+      "tests/test_version.py"
+    ],
+    "provenanceValidated": true,
+    "regressionExecuted": false
+  },
+  {
+    "repo": "pypa/packaging",
+    "issue": 1315,
+    "pr": 1316,
+    "licenseSpdx": "Apache-2.0",
+    "fixedRevision": "0a85b41e24c9b55b83f05ae696d73e8294a5b094",
+    "brokenRevision": "c4fb81ff6eba16fdd24d50e9d9d002fdbece6dd4",
+    "changedPaths": [
+      "src/packaging/markers.py",
+      "tests/test_markers.py"
+    ],
+    "sourcePaths": [
+      "src/packaging/markers.py"
+    ],
+    "testPaths": [
+      "tests/test_markers.py"
+    ],
+    "provenanceValidated": true,
+    "regressionExecuted": false
+  },
+  {
+    "repo": "pallets/flask",
+    "issue": 6093,
+    "pr": 6096,
+    "licenseSpdx": "BSD-3-Clause",
+    "fixedRevision": "05e9c6bd630ecf4ec0ec884b1fc7901663737bc7",
+    "brokenRevision": "514fc6b3e8402e4c646d5284e97a4f0ab50a7c4b",
+    "changedPaths": [
+      "src/flask/app.py",
+      "src/flask/testing.py",
+      "tests/test_basic.py",
+      "tests/test_testing.py"
+    ],
+    "sourcePaths": [
+      "src/flask/app.py",
+      "src/flask/testing.py"
+    ],
+    "testPaths": [
+      "tests/test_basic.py",
+      "tests/test_testing.py"
+    ],
+    "provenanceValidated": true,
+    "regressionExecuted": false
+  },
+  {
+    "repo": "pytest-dev/pytest",
+    "issue": 15052,
+    "pr": 15053,
+    "licenseSpdx": "MIT",
+    "fixedRevision": "56a92c19d4a71152c594726efc9deb5f0e126e99",
+    "brokenRevision": "99ab2acccff15f757260a1e1fbb0d2a47fc01041",
+    "changedPaths": [
+      "changelog/15052.bugfix.rst",
+      "src/_pytest/compat.py",
+      "testing/python/fixtures.py",
+      "testing/python/show_fixtures_per_test.py"
+    ],
+    "sourcePaths": [
+      "src/_pytest/compat.py"
+    ],
+    "testPaths": [
+      "testing/python/fixtures.py",
+      "testing/python/show_fixtures_per_test.py"
+    ],
+    "provenanceValidated": true,
+    "regressionExecuted": false
+  },
+  {
+    "repo": "pytest-dev/pytest",
+    "issue": 14909,
+    "pr": 14910,
+    "licenseSpdx": "MIT",
+    "fixedRevision": "ae777851d8b324de5eb3d0e860c28b219ce3fcd8",
+    "brokenRevision": "431f3e1f5fd70b9b0f8afa2d20a10421542e5c6a",
+    "changedPaths": [
+      "changelog/14909.bugfix.rst",
+      "src/_pytest/monkeypatch.py",
+      "testing/test_monkeypatch.py"
+    ],
+    "sourcePaths": [
+      "src/_pytest/monkeypatch.py"
+    ],
+    "testPaths": [
+      "testing/test_monkeypatch.py"
+    ],
+    "provenanceValidated": true,
+    "regressionExecuted": false
+  }
+]
