@@ -106,6 +106,10 @@ node benchmark/dist/cli.js capstone-live --confirm-docker --mode offline \
   --out docs/evidence/semester-2026-11-25/capstone-live-offline      # exit 0
 ```
 
+The first attempt in that output directory used `capUsd: 0` and was refused by the gateway's own budget
+check before any model output or image; it is preserved (`runs/capstone-1795639450140-…`, `phase: blocked`)
+rather than deleted. The successful run is `runs/capstone-1795639463183-…`.
+
 The run directory keeps `state.json`, `approvals.json`, `deployments.json`, `knowledge.json`, the
 compose file, the Dockerfile and the authored app. The `build-context/` staged copies are removed from
 the committed evidence: they are reproducible intermediates, and their Windows path length exceeded the
