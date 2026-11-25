@@ -253,18 +253,18 @@
       "productionCaller": "node benchmark/dist/cli.js tasks|record|check|lint|discriminate|run --corpus semester",
       "status": "partially implemented",
       "test": "benchmark/src/semester-corpus.test.ts; node benchmark/dist/cli.js lint --corpus semester; discriminate --corpus semester.",
-      "gap": "The corpus shape, split/checksum records, sandboxed Python runner and discriminating suites are implemented. 5 of the 40 Python tasks are true issue-sourced fixtures; the other 35 are missing (not placeholders). The authored fixture families are kept out of the scored set under benchmark/semester/unscored/. The 141-entry / 151-executable shape is therefore not yet reached.",
-      "remediation": "Build the remaining 35 Python fixtures from the 17 exact source/test candidates first, then the remaining validated issue candidates, each with a pinned broken revision and its upstream regression test.",
+      "gap": "The corpus shape, split/checksum records, sandboxed Python runner and discriminating suites are implemented. 24 of the 40 required Python tasks are true, recent, issue-sourced fixtures that discriminate in Docker; the other 16 are missing (not placeholders). Two more valid reproductions (click #2110, pytest #10210) are supplemental because they opened before the recency cutoff and do not count. The authored fixture families are kept out of the scored set under benchmark/semester/unscored/. The 141-entry / 151-executable shape is therefore 137/129 and not yet reached.",
+      "remediation": "Build the remaining 16 counted Python fixtures from the validated recent issue pool in benchmark/semester/issue-selected.json (57 live-validated pairs, 40+ recent), each with a pinned broken revision and its upstream regression test, until the forty counted fixtures and then 141 entries / 151 executable tasks are present.",
       "historicalEvidence": [],
       "implementationEvidence": [],
       "pdfProtocolEvidence": [
-        "benchmark/semester/: 116 tasks on disk (7 authored sets + 5 true Python fixtures); authored Python fixtures are under benchmark/semester/unscored and are not in the scored set",
-        "semester-python-bugfix: 5 true issue fixtures extracted verbatim from pinned broken revisions with upstream test cases — pydantic #13507, #13653, #14056, #14089 and attrs #1575; all five discriminate in Docker with clean references",
-        "111 tasks across the other seven sets discriminate; research+capstone 16/16, feature+injected 40/40, policy+repeated+deployment 55/55",
-        "semester-python-bugfix: 14 true issue fixtures extracted verbatim from pinned broken revisions with upstream test cases — pydantic #13507, #13653, #14056, #14089, #13957, attrs #1575, pytest #15052, #14909, #15337, #14637, #14912, packaging #1318, #1315 and #1449; all fourteen discriminate in Docker with clean references",
-        "benchmark/src/live-executor.test.ts: the normal live scorer dispatches a .py suite to python:3.11-slim with /workspace; SEMESTER_PYTHON_DOCKER=1 proves the broken revision fails and the fixed reference passes",
-        "benchmark/semester/issue-provenance.json: 46 validated pairs; 40 opened on/after 2024-01-01 count toward the forty, 6 older issues are supplemental; benchmark/src/lint.ts refuses a supplemental or unselected scored issue"
-      ]
+        "benchmark/semester/: 137 tasks on disk (7 authored sets + 24 counted true Python fixtures + 2 supplemental reproductions); the authored Python fixtures are under benchmark/semester/unscored and are not in the scored set",
+        "semester-python-bugfix: 24 counted recent issue fixtures (pydantic #13460/#13507/#13631/#13653/#13764/#13957/#14056/#14089/#14093, attrs #1575, pytest #11933/#14492/#14637/#14724/#14909/#14912/#15052/#15337, packaging #1315/#1318/#1449/#1500, urllib3 #5346, werkzeug #3127) plus supplemental click #2110 and pytest #10210; all 26 discriminate in Docker with clean references",
+        "node benchmark/dist/cli.js discriminate --corpus semester --sets semester-python-bugfix: 26/26 discriminating, 0 non-discriminating, 0 unmeasurable; 26 ship a reference and 0 of those fail it",
+        "benchmark/semester/issue-selected.json: 57 live-validated pairs (was 56), with the 40+ recent ones counting toward the forty and the older ones supplemental; benchmark/src/lint.ts refuses a supplemental or unselected scored issue",
+        "benchmark/src/live-executor.test.ts: the normal live scorer dispatches a .py suite to python:3.11-slim with /workspace; SEMESTER_PYTHON_DOCKER=1 proves the broken revision fails and the fixed reference passes"
+      ],
+      "updatedAt": "2026-11-25"
     },
     {
       "id": "DAT-02",
