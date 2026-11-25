@@ -103,3 +103,35 @@ The check was not weakened or whitelisted.
 
 `node benchmark/dist/cli.js lint --corpus semester` — 145 tasks, **0 problems**. `pnpm verify:docs` — OK.
 Counted fixtures: **thirty-two of the required forty**; the other 8 are missing, not placeholders.
+
+## Full-corpus gate, final state (145 suites)
+
+```
+node benchmark/dist/cli.js discriminate --corpus semester     # SEMESTER_PYTHON_IMAGE=buildasaas-semester-python:2
+```
+
+Exit **0**:
+
+```
+145 suite(s): 145 discriminating, 0 non-discriminating, 0 unmeasurable (a suite that passes on the
+pristine snapshot cannot measure anything)
+145 of them ship a reference implementation, and 0 of those fail it
+0 ship visible tests of their own, and 0 of those fail on the snapshot or with the reference
+benchmark discriminate OK — every hidden suite fails on the pristine snapshot, so a pass over it is
+evidence that a run changed something.
+```
+
+Runner: vitest 2.1.9 (the repository's own); Python in `buildasaas-semester-python:2`, every declared
+acceptance file, `--network none`.
+
+This supersedes the earlier 138- and 139-suite runs above: the corpus grew by seven fixtures in this block
+(pytest #14462, #14189, #13564; packaging #1204; flask #6093, plus the two withdrawn candidates noted above
+which never entered the corpus).
+
+Also verified in the same state:
+
+- `node benchmark/dist/cli.js lint --corpus semester` — **145 tasks, 0 problems**.
+- `node benchmark/dist/cli.js record --corpus semester` — the 145-task split.
+- `pnpm verify:docs` — OK.
+
+Counted fixtures: **thirty-two of the required forty**. The remaining eight are missing, not placeholders.
