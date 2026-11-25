@@ -1,0 +1,23 @@
+{
+  "id": "py10-packaging-1449-marker-nesting-limit",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pypa/packaging #1449 — deeply nested marker groups raise RecursionError instead of InvalidMarker",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pypa/packaging#1449 (https://github.com/pypa/packaging/issues/1449), merged fix PR #1450; broken revision 7f97c257563e57a85627bb7e2d6b165ccee67fbf, fixed revision 4d7875f85e64aa9d56fe69af5eb017e796659fd1; src/packaging copied verbatim (only _parser.py differs)",
+    "license": "Apache-2.0 OR BSD-2-Clause (upstream LICENSE, LICENSE.APACHE and LICENSE.BSD copied into the snapshot)",
+    "repository": "pypa/packaging",
+    "upstreamUrl": "https://github.com/pypa/packaging/issues/1449",
+    "issueNumber": 1449,
+    "brokenRevision": "7f97c257563e57a85627bb7e2d6b165ccee67fbf",
+    "fixedRevision": "4d7875f85e64aa9d56fe69af5eb017e796659fd1",
+    "licenseSpdx": "Apache-2.0 OR BSD-2-Clause"
+  },
+  "seed": false,
+  "group": "packaging-marker-parser"
+}
