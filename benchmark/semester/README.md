@@ -85,7 +85,7 @@ current status is printed by the lint and recorded in `docs/proposal-pdf/traceab
   start is **infrastructure** (`unmeasurable`), never a pass.
 
 ```bash
-node benchmark/dist/cli.js discriminate --corpus semester
+node benchmark/dist/cli.js discriminate --corpus semester   # 138/138 discriminating (docs/evidence/semester-2026-11-25/discriminate-138.md)
 node benchmark/dist/cli.js lint --corpus semester
 node benchmark/dist/cli.js record --corpus semester
 ```
