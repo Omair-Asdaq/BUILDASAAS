@@ -278,15 +278,16 @@
       "productionCaller": "computeSplit / verifySplit / authoriseRun; training guard.",
       "status": "partially implemented",
       "test": "benchmark/src/split.test.ts; benchmark/src/training.test.ts; corpus tests.",
-      "gap": "The split is recorded and category-balanced, but it covers 39 labelled placeholders in the Python set; the final split cannot be frozen until every placeholder is a validated issue task.",
+      "gap": "The split is recorded and category-balanced for the 138 tasks on disk. There are no placeholders left in the Python set: its 27 fixtures are 25 counted recent issue fixtures plus 2 supplemental reproductions. The split can be re-recorded at any time, but it cannot be frozen as final until the remaining 15 counted fixtures exist, because adding a task changes the manifest.",
       "remediation": "Record the semester split with repository/failure-family groups and verify 30/70 and pair cohesion.",
       "historicalEvidence": [],
       "implementationEvidence": [
         "benchmark/src/split.ts"
       ],
       "pdfProtocolEvidence": [
-        "benchmark/semester/split.json: 48 dev / 103 test (about 32%), category-stratified; every category has dev coverage (policy 8)",
-        "semester split algorithm records repository/failure-family `group`s; repeated-pattern pairs stay together"
+        "benchmark/semester/split.json: 48 dev / 90 test (34.8%, near the required 30%), category-stratified; every category has dev coverage (policy 8)",
+        "semester split algorithm records repository/failure-family `group`s; repeated-pattern pairs stay together",
+        "node benchmark/dist/cli.js record --corpus semester: re-recorded 138 tasks after nine fixtures were added; the test-split checksum is 4f861929eb159cb7fa225897f5860d68ea5ee183b5feb6feb05f408eefe800fa"
       ]
     },
     {
@@ -403,7 +404,7 @@
       "productionCaller": "run --repeats 3; compare; reporter.",
       "status": "partially implemented",
       "test": "benchmark/src/metrics.test.ts; compare.test.ts; reporter.test.ts.",
-      "gap": "The metric machinery, three-repeat runner and paired comparison exist. No semester-corpus evaluation exists, so no means/ranges over 141 entries can be reported. The held-out evaluation is dormant.",
+      "gap": "The metric machinery, three-repeat runner and paired comparison exist. No semester-corpus evaluation exists, so no means/ranges over the 138-task corpus can be reported. The held-out evaluation is dormant.",
       "remediation": "Report the measured dev evidence and mark the full semester evaluation dormant; never invent a number.",
       "historicalEvidence": [],
       "implementationEvidence": [
