@@ -310,7 +310,6 @@ const throughput = {
 
 const report = {
   schemaVersion: 1,
-  generatedAt: new Date().toISOString(),
   ok: problems.length === 0,
   problems,
   distinctions: {
