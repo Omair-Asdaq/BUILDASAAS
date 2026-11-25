@@ -1,0 +1,23 @@
+{
+  "id": "py28-pydantic-14064-self-generic",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pydantic/pydantic #14064 — typing.Self in a parametrized generic dataclass fails schema generation",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pydantic/pydantic#14064 (https://github.com/pydantic/pydantic/issues/14064), merged fix PR #14065; broken revision 26693b2a9bc361deed440a2b317895f35620eb01, fixed revision 27f3c351f9c62b22a11c6e6e7dc1a14921467dab; GenerateSchema._generate_schema_inner extracted verbatim from pydantic/_internal/_generate_schema.py",
+    "license": "MIT (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "pydantic/pydantic",
+    "upstreamUrl": "https://github.com/pydantic/pydantic/issues/14064",
+    "issueNumber": 14064,
+    "brokenRevision": "26693b2a9bc361deed440a2b317895f35620eb01",
+    "fixedRevision": "27f3c351f9c62b22a11c6e6e7dc1a14921467dab",
+    "licenseSpdx": "MIT"
+  },
+  "seed": false,
+  "group": "pydantic-generate-schema"
+}
