@@ -1,0 +1,69 @@
+
+[1m[7m[36m RUN [39m[27m[22m [36mv2.1.9 [39m[90mC:/Users/abort/Desktop/projectts/AI SAAS BUILDER/BUILDASAAS-pdf-proposal-completion/benchmark[39m
+
+ [32m✓[39m src/capstone-live.test.ts[2m > [22mcapstone-live: the production loop[2m > [22mruns build, benign failure, model repair, independent review, an offline approval, a verified redeploy and a retrievable lesson
+ [32m✓[39m src/capstone-live.test.ts[2m > [22mcapstone-live: the production loop[2m > [22mrecovers by rollback when the decision denies the repaired redeploy, and still writes a lesson
+ [32m✓[39m src/capstone-live.test.ts[2m > [22mcapstone-live: the production loop[2m > [22mrecovers by rolling back to the known-good artifact when the repaired release is unhealthy
+ [32m✓[39m src/capstone-live.test.ts[2m > [22mcapstone-live: the production loop[2m > [22mleaves a live approval pending and resumable, and never redeploys before a human decision
+ [32m✓[39m src/capstone-live.test.ts[2m > [22mcapstone-live: the production loop[2m > [22mrefuses to script a human decision in a live run
+ [32m✓[39m src/capstone-live.test.ts[2m > [22mcapstone-live: the production loop[2m > [22mrefuses a model-authored build that would spawn processes, before building any image
+ [31m×[39m src/capstone-live.test.ts[2m > [22mcapstone-live: the production loop[2m > [22mfeeds an independent build rejection back to the coder for a bounded revision
+[31m   → the independent reviewer did not accept the model-authored build after 3 attempt(s): expected false to be true // Object.is equality[39m
+ [31m×[39m src/capstone-live.test.ts[2m > [22mcapstone-live: the production loop[2m > [22mfeeds an independent repair rejection back to the coder for a bounded revision
+[31m   → the independent reviewer did not accept the repair after 2 attempt(s): expected false to be true // Object.is equality[39m
+ [32m✓[39m src/capstone-live.test.ts[2m > [22mcapstone-live: the production loop[2m > [22mstops after the build revision bound rather than accepting a rejected build
+ [32m✓[39m src/capstone-live.test.ts[2m > [22mcapstone-live: the production loop[2m > [22mstops after the repair revision bound rather than accepting a rejected repair
+ [32m✓[39m src/capstone-live.test.ts[2m > [22mcapstone-live: approvals and independence[2m > [22mrequires an approval only after the repair, and a recorded confirmation satisfies it
+ [32m✓[39m src/capstone-live.test.ts[2m > [22mcapstone-live: approvals and independence[2m > [22mrecords a role-checked durable decision and rejects an actor without the role
+ [32m✓[39m src/capstone-live.test.ts[2m > [22mcapstone-live: approvals and independence[2m > [22mrefuses a reviewer from the coder family without calling the model
+
+[31m⎯⎯⎯⎯⎯⎯⎯[1m[7m Failed Tests 2 [27m[22m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[31m[1m[7m FAIL [27m[22m[39m src/capstone-live.test.ts[2m > [22mcapstone-live: the production loop[2m > [22mfeeds an independent build rejection back to the coder for a bounded revision
+[31m[1mAssertionError[22m: the independent reviewer did not accept the model-authored build after 3 attempt(s): expected false to be true // Object.is equality[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- true[39m
+[31m+ false[39m
+
+[36m [2m❯[22m src/capstone-live.test.ts:[2m391:44[22m[39m
+    [90m389| [39m      scriptedDecision[33m:[39m { actor[33m:[39m [32m'owner@local'[39m[33m,[39m outcome[33m:[39m [32m'approved'[39m[33m,[39m r…
+    [90m390| [39m    })[33m;[39m
+    [90m391| [39m    [34mexpect[39m(report[33m.[39mok[33m,[39m report[33m.[39mreason [33m??[39m [32m''[39m)[33m.[39m[34mtoBe[39m([35mtrue[39m)[33m;[39m
+    [90m   | [39m                                           [31m^[39m
+    [90m392| [39m    [34mexpect[39m(report[33m.[39mstate[33m.[39mreviews[33m.[39m[34mfilter[39m((review) [33m=>[39m review[33m.[39mkind [33m===[39m [32m'bu[39m…
+    [90m393| [39m    [35mconst[39m buildPrompts [33m=[39m prompts[33m.[39m[34mfilter[39m((prompt) [33m=>[39m prompt[33m.[39m[34mincludes[39m([32m'C[39m…
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯[22m[39m
+
+[31m[1m[7m FAIL [27m[22m[39m src/capstone-live.test.ts[2m > [22mcapstone-live: the production loop[2m > [22mfeeds an independent repair rejection back to the coder for a bounded revision
+[31m[1mAssertionError[22m: the independent reviewer did not accept the repair after 2 attempt(s): expected false to be true // Object.is equality[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- true[39m
+[31m+ false[39m
+
+[36m [2m❯[22m src/capstone-live.test.ts:[2m422:44[22m[39m
+    [90m420| [39m      scriptedDecision[33m:[39m { actor[33m:[39m [32m'owner@local'[39m[33m,[39m outcome[33m:[39m [32m'approved'[39m[33m,[39m r…
+    [90m421| [39m    })[33m;[39m
+    [90m422| [39m    [34mexpect[39m(report[33m.[39mok[33m,[39m report[33m.[39mreason [33m??[39m [32m''[39m)[33m.[39m[34mtoBe[39m([35mtrue[39m)[33m;[39m
+    [90m   | [39m                                           [31m^[39m
+    [90m423| [39m    [34mexpect[39m(report[33m.[39mstate[33m.[39mreviews[33m.[39m[34mfilter[39m((review) [33m=>[39m review[33m.[39mkind [33m===[39m [32m're[39m…
+    [90m424| [39m    [35mconst[39m repairPrompts [33m=[39m prompts[33m.[39m[34mfilter[39m((prompt) [33m=>[39m prompt[33m.[39m[34mincludes[39m([32m'[39m…
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯[22m[39m
+
+[2m Test Files [22m [1m[31m1 failed[39m[22m[90m (1)[39m
+[2m      Tests [22m [1m[31m2 failed[39m[22m[2m | [22m[1m[32m11 passed[39m[22m[90m (13)[39m
+[2m   Start at [22m 02:37:30
+[2m   Duration [22m 2.49s[2m (transform 827ms, setup 0ms, collect 1.76s, tests 131ms, environment 0ms, prepare 163ms)[22m
+
+Error: ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL
+
+  × "pnpm recursive exec" failed in C:\Users\abort\Desktop\projectts\AI SAAS
+  │ BUILDER\BUILDASAAS-pdf-proposal-completion\benchmark
+

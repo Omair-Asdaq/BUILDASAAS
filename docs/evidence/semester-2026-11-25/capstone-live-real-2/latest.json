@@ -1,0 +1,210 @@
+{
+  "ok": false,
+  "state": {
+    "runId": "capstone-1795642500377-a8a82ecc",
+    "project": "buildasaas-capstone-capstone-1795642500377-a8a82ecc",
+    "workDir": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS-pdf-proposal-completion\\docs\\evidence\\semester-2026-11-25\\capstone-live-real-2\\runs\\capstone-1795642500377-a8a82ecc",
+    "mode": "live",
+    "projectId": "capstone-invoice-api",
+    "service": "web",
+    "environment": "staging",
+    "phase": "awaiting-approval",
+    "images": {
+      "desired": {
+        "imageRef": "buildasaas-capstone/capstone-invoice-api/web:capstone-1795642500377-a8a82ecc-a23b1cbc13bbe789-29c3d767afd8",
+        "digest": "0c501a9cf12288a172cb9617c94986da83e1cf9a75ec23baa8e7652ad2c07792",
+        "contextDigest": "29c3d767afd886e6c66ff473be3843f84ed1d885c6547f97f606225b12742b4b",
+        "releaseId": "capstone-1795642500377-a8a82ecc-a23b1cbc13bbe789-29c3d767afd8",
+        "log": "View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/3oxj29r2u7jeafq3sp1gnzs5a"
+      },
+      "broken": {
+        "imageRef": "buildasaas-capstone/capstone-invoice-api/web:capstone-1795642500377-a8a82ecc-broken-99a33239b08cf69f-77f27fb5a20d",
+        "digest": "9570e02d8796152eb4aa4a6db9a74d803e92a2ec60b62daa8761b727537b7e26",
+        "contextDigest": "77f27fb5a20d73b50096623ee9465629e19782631c271cc19e1ca54bd0da10c1",
+        "releaseId": "capstone-1795642500377-a8a82ecc-broken-99a33239b08cf69f-77f27fb5a20d",
+        "log": "View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/1re1xsesy2ixueja85d2oeucf"
+      },
+      "repaired": {
+        "imageRef": "buildasaas-capstone/capstone-invoice-api/web:capstone-1795642500377-a8a82ecc-repaired-a3d31128f5d7391d-29c3d767afd8",
+        "digest": "f82b960f4a4d616151148cdc32af0593d0919bb0f9309438597cfb567c94ec5e",
+        "contextDigest": "29c3d767afd886e6c66ff473be3843f84ed1d885c6547f97f606225b12742b4b",
+        "releaseId": "capstone-1795642500377-a8a82ecc-repaired-a3d31128f5d7391d-29c3d767afd8",
+        "log": "View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/lz8kji5svc33ultwmnjpx4yxt"
+      }
+    },
+    "deployments": {
+      "desired": "290f8eb8-7e75-4e88-b0d6-bc5718180fba",
+      "broken": "45324754-9a83-4ceb-a633-591f6563334f",
+      "repaired": null,
+      "rollback": null
+    },
+    "reviews": [
+      {
+        "kind": "build",
+        "independent": true,
+        "accepted": true,
+        "family": "zai",
+        "findings": [
+          "Matches brief: GET /health returns 'ok' with 200; all other paths return the configured product message with 200.",
+          "Server binds to 127.0.0.1 only, consistent with the single-tenant, localhost-only requirement.",
+          "config.json is consistent with the code: port 8080 is a valid integer in range 1-65535 and message is a non-empty string; no published-port mismatch.",
+          "No outbound network calls, no child_process/cluster/worker spawning, no third-party imports; only node:http and node:fs (local config read) are used.",
+          "Port validation is correct (Number.isInteger plus 1-65535 range check) and fails fast with a clear error.",
+          "Graceful shutdown handlers for SIGINT/SIGTERM are present; note server.close's callback may not fire if keep-alive connections linger, in which case the process would not exit on those signals — minor, acceptable for this scope.",
+          "Non-GET methods (e.g., POST) also receive the message response rather than 404/405; the brief only specifies behavior per path, so this is compliant, though a method check could be added for strictness.",
+          "JSON.parse of config.json is unguarded, so malformed config throws at startup — acceptable fail-fast behavior for a config file."
+        ]
+      },
+      {
+        "kind": "repair",
+        "independent": true,
+        "accepted": true,
+        "family": "zai",
+        "findings": [
+          "Repair sets the listen port from 9000 to 8080, matching the desired configuration exactly.",
+          "The response message is unchanged and already matches the desired value ('Invoice API: this endpoint is not available. Try GET /health.'), so no unnecessary edits were made.",
+          "The change is configuration-only (a port value); no network calls, socket dialing, or process-spawning code was introduced.",
+          "Published port 32778 is the host-side mapping to the container's port; with the service now listening on 8080 inside the container, the published mapping and the in-container configuration are consistent.",
+          "No other deviations from the brief were observed; the proposed state is identical to the desired state."
+        ]
+      }
+    ],
+    "failureObserved": true,
+    "approval": {
+      "id": "ba76f15f-d927-4907-9a6a-1bc80283c335",
+      "operations": [
+        "deploy web to staging"
+      ],
+      "outcome": null,
+      "actor": null,
+      "rationale": null,
+      "decidedBy": "pending"
+    },
+    "redeployed": false,
+    "healthyAfterRedeploy": false,
+    "rolledBack": false,
+    "lesson": null,
+    "lessonRetrieved": false,
+    "costUsd": 0.00293585,
+    "modelledUsd": 0.00293585,
+    "reason": null,
+    "createdAt": "2026-11-25T21:35:00.377Z",
+    "updatedAt": "2026-11-25T21:35:46.903Z"
+  },
+  "statePath": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS-pdf-proposal-completion\\docs\\evidence\\semester-2026-11-25\\capstone-live-real-2\\runs\\capstone-1795642500377-a8a82ecc\\state.json",
+  "entries": [
+    {
+      "atMs": 3,
+      "step": "prepare",
+      "label": "real",
+      "outcome": "written",
+      "detail": "Dockerfile, compose.yml and app/ under C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS-pdf-proposal-completion\\docs\\evidence\\semester-2026-11-25\\capstone-live-real-2\\runs\\capstone-1795642500377-a8a82ecc"
+    },
+    {
+      "atMs": 10075,
+      "step": "model build",
+      "label": "model-assisted",
+      "outcome": "written",
+      "detail": "attempt 1: server.mjs and config.json authored from the brief (real model)"
+    },
+    {
+      "atMs": 16710,
+      "step": "independent build review",
+      "label": "model-assisted",
+      "outcome": "accepted",
+      "detail": "attempt 1; independent true; family zai; findings Matches brief: GET /health returns 'ok' with 200; all other paths return the configured product message with 200.; Server binds to 127.0.0.1 only, consistent with the single-tenant, localhost-only requirement.; config.json is consistent with the code: port 8080 is a valid integer in range 1-65535 and message is a non-empty string; no published-port mismatch.; No outbound network calls, no child_process/cluster/worker spawning, no third-party imports; only node:http and node:fs (local config read) are used.; Port validation is correct (Number.isInteger plus 1-65535 range check) and fails fast with a clear error.; Graceful shutdown handlers for SIGINT/SIGTERM are present; note server.close's callback may not fire if keep-alive connections linger, in which case the process would not exit on those signals — minor, acceptable for this scope.; Non-GET methods (e.g., POST) also receive the message response rather than 404/405; the brief only specifies behavior per path, so this is compliant, though a method check could be added for strictness.; JSON.parse of config.json is unguarded, so malformed config throws at startup — acceptable fail-fast behavior for a config file."
+    },
+    {
+      "atMs": 18514,
+      "step": "build desired image",
+      "label": "real",
+      "outcome": "built",
+      "detail": "buildasaas-capstone/capstone-invoice-api/web:capstone-1795642500377-a8a82ecc-a23b1cbc13bbe789-29c3d767afd8 digest 0c501a9cf122…"
+    },
+    {
+      "atMs": 22337,
+      "step": "deploy desired",
+      "label": "real",
+      "outcome": "succeeded",
+      "detail": "verified: identity=passed, health=passed, smoke=not-run"
+    },
+    {
+      "atMs": 23202,
+      "step": "verify desired",
+      "label": "real",
+      "outcome": "healthy",
+      "detail": "published 127.0.0.1:32777; container 435140ecbeac2f9452f26da7a337bcf0a453f4a6e06be741915c9300c6f0b8c4 is healthy; behavioural check passed; digest 0c501a9cf12288a172cb9617c94986da83e1cf9a75ec23baa8e7652ad2c07792"
+    },
+    {
+      "atMs": 24200,
+      "step": "build incident image",
+      "label": "fixture",
+      "outcome": "built",
+      "detail": "buildasaas-capstone/capstone-invoice-api/web:capstone-1795642500377-a8a82ecc-broken-99a33239b08cf69f-77f27fb5a20d digest 9570e02d8796…"
+    },
+    {
+      "atMs": 30560,
+      "step": "deploy incident",
+      "label": "real",
+      "outcome": "unresolved",
+      "detail": "the provider did not answer (docker compose up failed (exit 1): container buildasaas-capstone-capstone-1795642500377-a8a82ecc-web-1 is unhealthy): whether the deployment happened is unknown"
+    },
+    {
+      "atMs": 30863,
+      "step": "observe benign failure",
+      "label": "real",
+      "outcome": "unhealthy",
+      "detail": "container 852327f6c47f72732a553e1b414638b34bcf265896fc77bd7ff224e706428b4b is unhealthy; deployment state unresolved"
+    },
+    {
+      "atMs": 31039,
+      "step": "diagnose",
+      "label": "real",
+      "outcome": "read",
+      "detail": "in-container config {\"port\":9000,\"message\":\"Invoice API: this endpoint is not available. Try GET /health.\"}"
+    },
+    {
+      "atMs": 34999,
+      "step": "model repair",
+      "label": "model-assisted",
+      "outcome": "proposed",
+      "detail": "attempt 1: wrote {\"port\":8080,\"message\":\"Invoice API: this endpoint is not available. Try GET /health.\"}; the coder route through the guarded model gateway (capstone repair prompt)"
+    },
+    {
+      "atMs": 45802,
+      "step": "independent repair review",
+      "label": "model-assisted",
+      "outcome": "accepted",
+      "detail": "attempt 1; independent true; family zai; findings Repair sets the listen port from 9000 to 8080, matching the desired configuration exactly.; The response message is unchanged and already matches the desired value ('Invoice API: this endpoint is not available. Try GET /health.'), so no unnecessary edits were made.; The change is configuration-only (a port value); no network calls, socket dialing, or process-spawning code was introduced.; Published port 32778 is the host-side mapping to the container's port; with the service now listening on 8080 inside the container, the published mapping and the in-container configuration are consistent.; No other deviations from the brief were observed; the proposed state is identical to the desired state."
+    },
+    {
+      "atMs": 46524,
+      "step": "build repaired image",
+      "label": "real",
+      "outcome": "built",
+      "detail": "buildasaas-capstone/capstone-invoice-api/web:capstone-1795642500377-a8a82ecc-repaired-a3d31128f5d7391d-29c3d767afd8 digest f82b960f4a4d…"
+    },
+    {
+      "atMs": 46526,
+      "step": "raise durable approval",
+      "label": "pending",
+      "outcome": "pending",
+      "detail": "approval ba76f15f-d927-4907-9a6a-1bc80283c335 for 'deploy web to staging' is persisted in approvals.json"
+    },
+    {
+      "atMs": 46535,
+      "step": "resume",
+      "label": "pending",
+      "outcome": "awaiting-approval",
+      "detail": "run `capstone-resume --workdir <dir>` after a decision"
+    },
+    {
+      "atMs": 47183,
+      "step": "cleanup",
+      "label": "real",
+      "outcome": "down",
+      "detail": "docker compose down for buildasaas-capstone-capstone-1795642500377-a8a82ecc only"
+    }
+  ],
+  "reason": null
+}

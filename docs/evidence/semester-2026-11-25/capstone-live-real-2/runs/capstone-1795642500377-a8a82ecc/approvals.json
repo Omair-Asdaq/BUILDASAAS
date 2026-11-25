@@ -1,0 +1,21 @@
+[
+  {
+    "id": "ba76f15f-d927-4907-9a6a-1bc80283c335",
+    "runId": "capstone-1795642500377-a8a82ecc",
+    "stageId": "maintenance",
+    "gateKey": "capstone:repaired-redeploy",
+    "operations": [
+      "deploy web to staging"
+    ],
+    "requiredRoles": [
+      "owner"
+    ],
+    "raisedAt": 1795642546901,
+    "decidedAt": null,
+    "outcome": null,
+    "actor": null,
+    "role": null,
+    "rationale": null,
+    "latencyMs": null
+  }
+]

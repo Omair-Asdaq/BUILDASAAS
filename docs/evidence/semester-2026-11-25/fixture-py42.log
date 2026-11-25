@@ -1,0 +1,3 @@
+py42-pytest-13784-capsys-tee-doubled-output acceptance/main.acceptance.py
+  pristine: exit 1 OK (assertion failure)
+  reference: exit 0 OK (clean pass)

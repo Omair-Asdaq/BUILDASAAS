@@ -1,0 +1,87 @@
+benchmark discriminate — every hidden suite run against the task’s unmodified snapshot
+  runner: vitest 2.1.9 (the repository's own, resolved from C:\Users\abort\Desktop\projectts\AI SAAS BUILDER\BUILDASAAS-pdf-proposal-completion\node_modules\vitest\vitest.mjs); python in docker (buildasaas-semester-python:3.12), every declared acceptance file, --network none
+  OK    fails its own assertion  py01-pydantic-13507-pipeline-constraints — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: None != 1
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py02-pydantic-13653-pipeline-native-length — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: None != datetime.date(2020, 1, 1)
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py03-pydantic-14056-bytesize-boundary — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: '1000.0KB' != '1.0MB'
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py04-pydantic-14089-copy-defer-build-mock — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: copying an uninitialised MockValSer raised RecursionError
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py05-attrs-1575-classvar-forward-ref — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: False is not true
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py06-pytest-15052-getlocation-off-by-one — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: '/workspace/acceptance/main.acceptance.py:40' != '/workspace/acceptance/main.acceptance.py:39'
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py07-pytest-14909-monkeypatch-undo-order — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: Lists differ: [(<__main__.ExplodingDelAttr object at 0x7eb3747e1550>, 'value', 1)] != []
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py08-packaging-1318-version-non-string — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: Version(None) raised TypeError: 'NoneType' object is not iterable
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py09-packaging-1315-marker-nested-precedence — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: True != False
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py10-packaging-1449-marker-nesting-limit — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: 201 nested groups were accepted instead of raising InvalidMarker
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py11-pytest-15337-nodeid-missing-cache — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: str(NodeId) raised AttributeError when _str_cache was missing: 'NodeId' object has no attribute '_str_cache'
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py12-pytest-14637-trailing-diff-skip — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: False is not true
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py13-pytest-14912-fresh-deprecation-warnings — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: 6 not less than or equal to 3
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py14-pydantic-13957-forwardref-is-class — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: ForwardRef on Python 3.10.0 rejected is_class: Python310ForwardRef.__init__() got an unexpected keyword argument 'is_class'
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py15-pydantic-13631-bool-discriminator — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: Items in the first set but not the second:
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py16-pydantic-13764-datetime-constraints — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: Items in the first set but not the second:
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py17-pydantic-14093-self-referential-deepcopy — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: deepcopy of a self-referential model raised RecursionError
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py18-pytest-14492-getargs-varnames — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: Tuples differ: ('x', 'kw', 'y', 'z', 'a1', 'a2', 'a3', 'a4', 'a5', 'a6') != ('x', 'kw', 'y', 'z')
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py19-pytest-11933-warn-explicit-module — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: DeprecationWarning not raised
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py20-pydantic-13460-validate-as-serialization — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: 'serialization' not found in {'type': 'function-after', 'function': <function first_even at 0x78dda7392340>, 'schema': {'type': 'is-instance', 'cls': <class 'list'>}}
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py21-urllib3-5346-cached-key-replaced — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: ('foo',) is not ('foo',)
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py22-pytest-14724-no-summary-hook — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: 'failures' unexpectedly found in ['errors', 'failures', 'xfailures', 'warnings', 'passes', 'xpasses', 'short_test_summary', 'warnings']
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py23-werkzeug-3127-auth-trailing-space — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: 'Bearer ' != 'Bearer'
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py24-packaging-1500-arbitrary-equality — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: foo===arbitrarystring,>= 1 ; python_version >= '3' was rejected: Expected comma (within version specifier), semicolon (after version specifier) or end
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py27-pydantic-13938-unpack-typed-dict — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: 'var_kwargs_mode' not found in mappingproxy(OrderedDict({'self': <Parameter "self">, 'arguments': <Parameter "arguments: 'list[core_schema.ArgumentsParameter]'">, 'var_kwargs_schema': <Parameter "var_kwargs_schema: 'CoreSchema | None'">})) : kw_arguments_schema has no way to know the variadic keyword ar…
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py28-pydantic-14064-self-generic — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: <class 'generate_schema.SelfMarker'> is not <class 'generate_schema.GenericDataclass'> : the origin was not recomputed after Self resolved to a parametrized generic
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py29-pytest-13885-skipped-class-fixture — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: a skipped unittest class has no skip fixture: its autouse fixtures still run
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py30-pytest-14462-timedelta-relative — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: a timedelta was accepted as a relative tolerance
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py31-pytest-14189-caplog-filtering — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: <logging.Filter object at 0x757f082e4bc0> not found in [] : the nested block removed the filter the outer block still needs
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py32-packaging-1204-pickle-prereleases — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: None != True : prereleases=True was not preserved across a pickle round trip
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py33-pytest-13564-wrapped-fixture — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: a fixture hidden behind a decorator is not reported at all
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py34-pallets-6093-ipv6-server-name — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: an IPv6 SERVER_NAME was not parsed: invalid literal for int() with base 10: ':1]:8080'
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py35-pydantic-13971-json-schema-mode-cache — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: {'$ref': '#/$defs/Inner'} != {'$ref': '#/$defs/Inner-Input'}
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py36-pydantic-11223-nested-typevars — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: ValidationError not raised
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py37-pydantic-14021-pep695-mutual-generics — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: rebuilding a parametrized generic raised NameError: name 'T1' is not defined
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py38-pytest-14828-exception-group-chain — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: 2 != 1 :
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py39-pytest-14161-monkeypatch-undo-stale-entry — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: undo after a failed setattr raised AttributeError: 'Immutable' object has no attribute 'x'
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py40-pytest-14036-exceptiongroup-tracebackhide — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: 'in f1' unexpectedly found in '+ Exception Group Traceback (most recent call last):\n | File "/workspace/acceptance/main.acceptance.py", line 43, in render\n | f1()\n | File "/workspace/acceptance/main.acceptance.py", line 38, in f1\n | f2()\n | File "/workspace/acceptance/main.acceptance.py", line 33, …
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py41-pytest-14214-raises-match-verbose-diff — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: 'Skipping' unexpectedly found in 'Skipping 51 identical leading characters in diff, use -v to show\n- AAAAAAAAA actual_ending\n? ^ ^^^\n+ AAAAAAAAA expected_ending\n? ^^^^ ^^'
+          reference: the suite passes with the task’s reference implementation applied
+  OK    fails its own assertion  py42-pytest-13784-capsys-tee-doubled-output — exit 1 — the Python suite fails over the unmodified snapshot — AssertionError: 'hellohello' != 'hello'
+          reference: the suite passes with the task’s reference implementation applied
+  40 suite(s): 40 discriminating, 0 non-discriminating, 0 unmeasurable (a suite that passes on the pristine snapshot cannot measure anything)
+  40 of them ship a reference implementation, and 0 of those fail it
+  0 ship visible tests of their own, and 0 of those fail on the snapshot or with the reference
+benchmark discriminate OK — every hidden suite fails on the pristine snapshot, so a pass over it is evidence that a run changed something.
+EXIT=0

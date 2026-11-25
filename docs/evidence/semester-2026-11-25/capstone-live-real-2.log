@@ -1,0 +1,44 @@
+live pass preflight: 1 task(s) × 1 config(s) × 1 repeat(s) × 2 capped route(s) × $0.500000 cap = $1.000000 worst case; already recorded $0.001695 of $2.000000 (LIVE_PASS_CAP_USD)
+capstone-live — real models, real Docker Compose and the production deployment subsystem
+run capstone-1795642500377-a8a82ecc (project buildasaas-capstone-capstone-1795642500377-a8a82ecc)
+
+       3 ms  [real         ] prepare                    -> written
+                                Dockerfile, compose.yml and app/ under C:\Users\abort\Desktop\projectts\AI SAAS BUILDER\BUILDASAAS-pdf-proposal-completion\docs\evidence\semester-2026-11-25\capstone-live-real-2\runs\capstone-1795642500377-a8a82ecc
+   10075 ms  [model-assisted] model build                -> written
+                                attempt 1: server.mjs and config.json authored from the brief (real model)
+   16710 ms  [model-assisted] independent build review   -> accepted
+                                attempt 1; independent true; family zai; findings Matches brief: GET /health returns 'ok' with 200; all other paths return the configured product message with 200.; Server binds to 127.0.0.1 only, consistent with the single-tenant, localhost-only requirement.; config.json is consistent with the code: port 8080 is a valid integer in range 1-65535 and message is a non-empty string; no published-port mismatch.; No outbound network calls, no child_process/cluster/worker spawning, no third-party imports; only node:http and node:fs (local config read) are used.; Port validation is correct (Number.isInteger plus 1-65535 range check) and fails fast with a clear error.; Graceful shutdown handlers for SIGINT/SIGTERM are present; note server.close's callback may not fire if keep-alive connections linger, in which case the process would not exit on those signals — minor, acceptable for this scope.; Non-GET methods (e.g., POST) also receive the message response rather than 404/405; the brief only specifies behavior per path, so this is compliant, though a method check could be added for strictness.; JSON.parse of config.json is unguarded, so malformed config throws at startup — acceptable fail-fast behavior for a config file.
+   18514 ms  [real         ] build desired image        -> built
+                                buildasaas-capstone/capstone-invoice-api/web:capstone-1795642500377-a8a82ecc-a23b1cbc13bbe789-29c3d767afd8 digest 0c501a9cf122…
+   22337 ms  [real         ] deploy desired             -> succeeded
+                                verified: identity=passed, health=passed, smoke=not-run
+   23202 ms  [real         ] verify desired             -> healthy
+                                published 127.0.0.1:32777; container 435140ecbeac2f9452f26da7a337bcf0a453f4a6e06be741915c9300c6f0b8c4 is healthy; behavioural check passed; digest 0c501a9cf12288a172cb9617c94986da83e1cf9a75ec23baa8e7652ad2c07792
+   24200 ms  [fixture      ] build incident image       -> built
+                                buildasaas-capstone/capstone-invoice-api/web:capstone-1795642500377-a8a82ecc-broken-99a33239b08cf69f-77f27fb5a20d digest 9570e02d8796…
+   30560 ms  [real         ] deploy incident            -> unresolved
+                                the provider did not answer (docker compose up failed (exit 1): container buildasaas-capstone-capstone-1795642500377-a8a82ecc-web-1 is unhealthy): whether the deployment happened is unknown
+   30863 ms  [real         ] observe benign failure     -> unhealthy
+                                container 852327f6c47f72732a553e1b414638b34bcf265896fc77bd7ff224e706428b4b is unhealthy; deployment state unresolved
+   31039 ms  [real         ] diagnose                   -> read
+                                in-container config {"port":9000,"message":"Invoice API: this endpoint is not available. Try GET /health."}
+   34999 ms  [model-assisted] model repair               -> proposed
+                                attempt 1: wrote {"port":8080,"message":"Invoice API: this endpoint is not available. Try GET /health."}; the coder route through the guarded model gateway (capstone repair prompt)
+   45802 ms  [model-assisted] independent repair review  -> accepted
+                                attempt 1; independent true; family zai; findings Repair sets the listen port from 9000 to 8080, matching the desired configuration exactly.; The response message is unchanged and already matches the desired value ('Invoice API: this endpoint is not available. Try GET /health.'), so no unnecessary edits were made.; The change is configuration-only (a port value); no network calls, socket dialing, or process-spawning code was introduced.; Published port 32778 is the host-side mapping to the container's port; with the service now listening on 8080 inside the container, the published mapping and the in-container configuration are consistent.; No other deviations from the brief were observed; the proposed state is identical to the desired state.
+   46524 ms  [real         ] build repaired image       -> built
+                                buildasaas-capstone/capstone-invoice-api/web:capstone-1795642500377-a8a82ecc-repaired-a3d31128f5d7391d-29c3d767afd8 digest f82b960f4a4d…
+   46526 ms  [pending      ] raise durable approval     -> pending
+                                approval ba76f15f-d927-4907-9a6a-1bc80283c335 for 'deploy web to staging' is persisted in approvals.json
+   46535 ms  [pending      ] resume                     -> awaiting-approval
+                                run `capstone-resume --workdir <dir>` after a decision
+   47183 ms  [real         ] cleanup                    -> down
+                                docker compose down for buildasaas-capstone-capstone-1795642500377-a8a82ecc only
+
+phase: awaiting-approval
+approval: ba76f15f-d927-4907-9a6a-1bc80283c335 (pending) outcome null
+spend: $0.002936
+capstone NOT COMPLETE — awaiting a human decision
+state: C:\Users\abort\Desktop\projectts\AI SAAS BUILDER\BUILDASAAS-pdf-proposal-completion\docs\evidence\semester-2026-11-25\capstone-live-real-2\runs\capstone-1795642500377-a8a82ecc\state.json
+live pass ledger: $0.002936 this capstone, $0.004631 of $2.000000 (LIVE_PASS_CAP_USD)
+EXIT=0

@@ -1,0 +1,6 @@
+split: OK — dev 52, test 99
+checksums: OK — test split 4b65121a138b01bfd92043003b27483eff85d3e8611b1e4040266f1b511a5f68
+freeze: NOT FROZEN — no freeze marker at semester/FREEZE.json
+checksum manifest hash 7baeae0759ef7af5c6008642ce031b418d936be743583a6fab969881cd1ad67c
+a test-split run is REFUSED — no freeze marker at semester/FREEZE.json
+EXIT=0

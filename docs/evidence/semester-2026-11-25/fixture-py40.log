@@ -1,0 +1,3 @@
+py40-pytest-14036-exceptiongroup-tracebackhide acceptance/main.acceptance.py
+  pristine: exit 1 OK (assertion failure)
+  reference: exit 0 OK (clean pass)

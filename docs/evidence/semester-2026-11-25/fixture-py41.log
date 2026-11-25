@@ -1,0 +1,3 @@
+py41-pytest-14214-raises-match-verbose-diff acceptance/main.acceptance.py
+  pristine: exit 1 OK (assertion failure)
+  reference: exit 0 OK (clean pass)

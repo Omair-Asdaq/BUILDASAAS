@@ -1,0 +1,4 @@
+{
+  "port": 8080,
+  "message": "Invoice API: this endpoint is not available. Try GET /health."
+}

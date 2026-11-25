@@ -1,0 +1,12 @@
+benchmark lint — 151 task(s), 0 problem(s)
+  sets (planned vs present — plans, not results):
+    semester-research        15 / 15  (planned size reached)
+    semester-python-bugfix   40 / 40  (planned size reached)
+    semester-feature         20 / 20  (planned size reached)
+    semester-injected-fault  20 / 20  (planned size reached)
+    semester-policy          20 / 20  (planned size reached)
+    semester-repeated-pattern 20 / 20  (planned size reached)
+    semester-deployment-maintenance 15 / 15  (planned size reached)
+    semester-capstone         1 /  1  (planned size reached)
+benchmark lint OK — every task has hidden tests, provenance, a declared policy outcome, no seeded credential-like string, and any repeated-pattern pair is held together by the split.
+EXIT=0
