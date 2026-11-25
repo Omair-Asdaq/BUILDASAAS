@@ -1,0 +1,514 @@
+{
+  "generatedAt": "2026-11-25T08:10:02.298Z",
+  "repositoryCount": 20,
+  "candidates": [
+    {
+      "repo": "pallets/click",
+      "licenseSpdx": "BSD-3-Clause",
+      "issue": 2110,
+      "issueUrl": "https://github.com/pallets/click/issues/2110",
+      "issueTitle": "`testing.CliRunner.invoke` cannot pass `color` for Context instantiation",
+      "pr": 3896,
+      "subject": "Add `context_settings` parameter to `CliRunner.invoke`",
+      "brokenRevision": "dd149eb3129d887a22202c3fafa5ceb0e0d7018d",
+      "fixedRevision": "fdb65f4809719580436acb067410cec64433e5de",
+      "sourceFiles": [
+        "src/click/testing.py"
+      ],
+      "testFiles": [
+        "src/click/testing.py",
+        "tests/test_termui.py",
+        "tests/test_testing.py"
+      ]
+    },
+    {
+      "repo": "dateutil/dateutil",
+      "licenseSpdx": "Apache-2.0 OR BSD-3-Clause",
+      "issue": 1369,
+      "issueUrl": "https://github.com/dateutil/dateutil/issues/1369",
+      "issueTitle": "pickling &amp; deepcopy of rruleset and rrule with cache",
+      "pr": 1600,
+      "subject": "Allow pickling and deepcopy of cached recurrence rules",
+      "brokenRevision": "bd5fd88b0b0255dd364b57af58acf89389c6c69d",
+      "fixedRevision": "21b6862a1e5674ac98695cb35afa5dd8ab6711c1",
+      "sourceFiles": [
+        "src/dateutil/rrule.py"
+      ],
+      "testFiles": [
+        "tests/property/test_rrule_prop.py",
+        "tests/test_rrule.py"
+      ]
+    },
+    {
+      "repo": "urllib3/urllib3",
+      "licenseSpdx": "MIT",
+      "issue": 5346,
+      "issueUrl": "https://github.com/urllib3/urllib3/issues/5346",
+      "issueTitle": "PoolManager replaces the cached PoolKey on every request",
+      "pr": 5347,
+      "subject": "Keep the stored key in RecentlyUsedContainer lookups",
+      "brokenRevision": "5feb993421a48a508bc70c78e745337cc6415265",
+      "fixedRevision": "2aa7e9c35234a90a1ce09b84dc7b706a6d604674",
+      "sourceFiles": [
+        "src/urllib3/_collections.py"
+      ],
+      "testFiles": [
+        "test/test_collections.py"
+      ]
+    }
+  ],
+  "skipped": [
+    {
+      "repo": "pallets/flask",
+      "pr": 6176,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "pallets/flask",
+      "pr": 6168,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "pallets/flask",
+      "pr": 6133,
+      "issue": 3193,
+      "reason": "not a source+test fix (0 file(s))"
+    },
+    {
+      "repo": "pallets/flask",
+      "pr": 6096,
+      "issue": 6093,
+      "reason": "not a source+test fix (0 file(s))"
+    },
+    {
+      "repo": "pallets/flask",
+      "pr": 6013,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "pallets/flask",
+      "pr": 5962,
+      "issue": 5961,
+      "reason": "not a source+test fix (0 file(s))"
+    },
+    {
+      "repo": "pallets/flask",
+      "pr": 5928,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "pallets/flask",
+      "pr": 5917,
+      "issue": 5916,
+      "reason": "not a source+test fix (0 file(s))"
+    },
+    {
+      "repo": "pallets/flask",
+      "pr": 5899,
+      "issue": 5816,
+      "reason": "not a source+test fix (0 file(s))"
+    },
+    {
+      "repo": "pallets/flask",
+      "pr": 5898,
+      "issue": 5895,
+      "reason": "not a source+test fix (0 file(s))"
+    },
+    {
+      "repo": "psf/requests",
+      "pr": 7636,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "psf/requests",
+      "pr": 7628,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "psf/requests",
+      "pr": 7616,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "psf/requests",
+      "pr": 7609,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "psf/requests",
+      "pr": 7608,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "psf/requests",
+      "pr": 7606,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "psf/requests",
+      "pr": 7603,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "psf/requests",
+      "pr": 7598,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "psf/requests",
+      "pr": 7596,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "psf/requests",
+      "pr": 7597,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "pallets/click",
+      "pr": 3921,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "pallets/click",
+      "pr": 3920,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "pallets/click",
+      "pr": 3918,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "pallets/click",
+      "pr": 3902,
+      "issue": 3362,
+      "reason": "not a source+test fix (0 file(s))"
+    },
+    {
+      "repo": "pallets/click",
+      "pr": 3911,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "pallets/click",
+      "pr": 3910,
+      "issue": 3886,
+      "reason": "not a source+test fix (0 file(s))"
+    },
+    {
+      "repo": "pallets/click",
+      "pr": 3878,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "pallets/click",
+      "pr": 3877,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "pallets/click",
+      "pr": 3866,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "dateutil/dateutil",
+      "pr": 1674,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "dateutil/dateutil",
+      "pr": 1655,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "dateutil/dateutil",
+      "pr": 1649,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "dateutil/dateutil",
+      "pr": 1424,
+      "issue": 1416,
+      "reason": "issue page 200 https://github.com/dateutil/dateutil/pull/1416"
+    },
+    {
+      "repo": "dateutil/dateutil",
+      "pr": 1381,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "dateutil/dateutil",
+      "pr": 1211,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "dateutil/dateutil",
+      "pr": 1179,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "dateutil/dateutil",
+      "pr": 1195,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "dateutil/dateutil",
+      "pr": 950,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "urllib3/urllib3",
+      "pr": 5288,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "urllib3/urllib3",
+      "pr": 5344,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "urllib3/urllib3",
+      "pr": 5376,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "urllib3/urllib3",
+      "pr": 5316,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "urllib3/urllib3",
+      "pr": 5372,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "urllib3/urllib3",
+      "pr": 5360,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "urllib3/urllib3",
+      "pr": 5315,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "urllib3/urllib3",
+      "pr": 5353,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "urllib3/urllib3",
+      "pr": 5083,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "arrow-py/arrow",
+      "pr": 1264,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "arrow-py/arrow",
+      "pr": 1242,
+      "issue": 1240,
+      "reason": "not a source+test fix (1 file(s))"
+    },
+    {
+      "repo": "arrow-py/arrow",
+      "pr": 1246,
+      "issue": 703,
+      "reason": "not a source+test fix (1 file(s))"
+    },
+    {
+      "repo": "arrow-py/arrow",
+      "pr": 1234,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "arrow-py/arrow",
+      "pr": 1238,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "arrow-py/arrow",
+      "pr": 1236,
+      "issue": 703,
+      "reason": "not a source+test fix (1 file(s))"
+    },
+    {
+      "repo": "arrow-py/arrow",
+      "pr": 1235,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "arrow-py/arrow",
+      "pr": 1239,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "arrow-py/arrow",
+      "pr": 1228,
+      "issue": 703,
+      "reason": "not a source+test fix (2 file(s))"
+    },
+    {
+      "repo": "arrow-py/arrow",
+      "pr": 1227,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "marshmallow-code/marshmallow",
+      "pr": 3118,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "marshmallow-code/marshmallow",
+      "pr": 3102,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "marshmallow-code/marshmallow",
+      "pr": 3097,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "marshmallow-code/marshmallow",
+      "pr": 3098,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "marshmallow-code/marshmallow",
+      "pr": 3061,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "marshmallow-code/marshmallow",
+      "pr": 3062,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "marshmallow-code/marshmallow",
+      "pr": 3051,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "marshmallow-code/marshmallow",
+      "pr": 3043,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "marshmallow-code/marshmallow",
+      "pr": 3041,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "marshmallow-code/marshmallow",
+      "pr": 3040,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "python-attrs/attrs",
+      "pr": 1646,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "python-attrs/attrs",
+      "pr": 1658,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "python-attrs/attrs",
+      "pr": 1653,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "python-attrs/attrs",
+      "pr": 1649,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "python-attrs/attrs",
+      "pr": 1636,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "python-attrs/attrs",
+      "pr": 1640,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "python-attrs/attrs",
+      "pr": 1625,
+      "issue": 39,
+      "reason": "not a source+test fix (2 file(s))"
+    },
+    {
+      "repo": "python-attrs/attrs",
+      "pr": 1635,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "python-attrs/attrs",
+      "pr": 1632,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "python-attrs/attrs",
+      "pr": 1617,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "pallets/jinja",
+      "pr": 2099,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "pallets/jinja",
+      "pr": 2098,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "pallets/jinja",
+      "pr": 2097,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "pallets/jinja",
+      "pr": 2096,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "pallets/jinja",
+      "pr": 2093,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "pallets/jinja",
+      "pr": 2054,
+      "issue": 1769,
+      "reason": "not a source+test fix (1 file(s))"
+    },
+    {
+      "repo": "pallets/jinja",
+      "pr": 2012,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "pallets/jinja",
+      "pr": 2007,
+      "issue": 3005,
+      "reason": "issue page 404 https://github.com/pallets/jinja/issues/3005"
+    },
+    {
+      "repo": "pallets/jinja",
+      "pr": 2008,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "pallets/jinja",
+      "pr": 1807,
+      "issue": 1511,
+      "reason": "issue page 200 https://github.com/pallets/jinja/pull/1511"
+    }
+  ]
+}
