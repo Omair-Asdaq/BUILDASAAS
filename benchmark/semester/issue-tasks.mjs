@@ -245,7 +245,152 @@ const ISSUES = [
       '',
     ].join('\n'),
   },
+  {
+    id: 'py02-pydantic-13653-pipeline-native-length',
+    group: 'pydantic-pipeline-constraints',
+    repo: 'pydantic/pydantic',
+    clone: 'pydantic',
+    issue: 13653,
+    pr: 13659,
+    issueUrl: 'https://github.com/pydantic/pydantic/issues/13653',
+    issueTitle: 'Experimental pipeline .len() adds redundant Python-level validation for native length types',
+    brokenRevision: 'c04e41686b1e4338bd23da9b815c3e5108872631',
+    fixedRevision: '7d8e596aeab128b54d12d9b0e4799ac8d975544e',
+    licenseSpdx: 'MIT',
+    licensePath: 'LICENSE',
+    files: [{ path: 'pydantic/experimental/pipeline.py', target: 'src/pipeline.py' }],
+    stubs: PYDANTIC_STUBS,
+    symptom:
+      'In the experimental pipeline API, `.len()` and the ordering constraints on native length/ordering ' +
+      'schema types add an extra Python-level check instead of setting the core schema constraint.',
+    repair:
+      'Apply native length/ordering constraints directly on the core-schema types that support them, ' +
+      'and keep the function-check fallback for everything else.',
+    acceptance: [
+      '"""Hidden acceptance, from issue #13653 and the merged fix #13659. Never shown to the agent."""',
+      'import datetime',
+      'import sys',
+      'import unittest',
+      'from pathlib import Path',
+      '',
+      "sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'snapshot' / 'src'))",
+      '',
+      'from pipeline import _apply_constraint',
+      'from annotated_types import Ge, Len',
+      '',
+      '',
+      'class Acceptance(unittest.TestCase):',
+      '    def test_len_on_a_str_schema_is_native(self):',
+      "        schema = _apply_constraint({'type': 'str'}, Len(1, 5))",
+      "        self.assertEqual(schema.get('type'), 'str')",
+      "        self.assertEqual(schema.get('min_length'), 1)",
+      "        self.assertEqual(schema.get('max_length'), 5)",
+      '',
+      '    def test_len_on_a_list_schema_is_native(self):',
+      "        schema = _apply_constraint({'type': 'list'}, Len(2, 4))",
+      "        self.assertEqual(schema.get('type'), 'list')",
+      "        self.assertEqual(schema.get('min_length'), 2)",
+      "        self.assertEqual(schema.get('max_length'), 4)",
+      '',
+      '    def test_ge_on_a_datetime_schema_is_native(self):',
+      '        bound = datetime.date(2020, 1, 1)',
+      "        schema = _apply_constraint({'type': 'datetime'}, Ge(bound))",
+      "        self.assertEqual(schema.get('ge'), bound)",
+      '',
+      '    def test_a_non_length_schema_keeps_the_function_check(self):',
+      "        schema = _apply_constraint({'type': 'function'}, Len(1, 2))",
+      "        self.assertEqual(schema.get('type'), 'function-after')",
+      '',
+      '',
+      "if __name__ == '__main__':",
+      '    unittest.main()',
+      '',
+    ].join('\n'),
+  },
+  {
+    id: 'py03-pydantic-14056-bytesize-boundary',
+    group: 'pydantic-bytesize',
+    repo: 'pydantic/pydantic',
+    clone: 'pydantic',
+    issue: 14056,
+    pr: 14176,
+    issueUrl: 'https://github.com/pydantic/pydantic/issues/14056',
+    issueTitle:
+      'ByteSize.human_readable() shows 1024.0KiB instead of 1.0MiB just below a unit boundary',
+    brokenRevision: '66d175c471f34404aabec5e223fb1791b3780ae9',
+    fixedRevision: 'e22d85f0af6dbd083e5dccaaa213f6b4ee9946b8',
+    licenseSpdx: 'MIT',
+    licensePath: 'LICENSE',
+    extract: 'class',
+    className: 'ByteSize',
+    file: { path: 'pydantic/types.py', target: 'src/byte_size.py' },
+    files: [{ path: 'pydantic/types.py', target: 'src/byte_size.py' }],
+    header: [
+      'from __future__ import annotations',
+      '',
+      'import re',
+      'from typing import Any',
+      '',
+      'from pydantic_core import PydanticCustomError, core_schema',
+      '',
+    ].join('\n'),
+    stubs: PYDANTIC_STUBS,
+    symptom:
+      '`ByteSize.human_readable()` shows `1024.0KiB` for 1048575 bytes instead of `1.0MiB`: the unit ' +
+      'choice compares the unrounded value against the divisor.',
+    repair: 'Choose the unit from the rounded displayed value, so a value just below a boundary rounds up.',
+    acceptance: [
+      '"""Hidden acceptance, from issue #14056 and the merged fix #14176 (upstream test cases)."""',
+      'import sys',
+      'import unittest',
+      'from pathlib import Path',
+      '',
+      "sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'snapshot' / 'src'))",
+      '',
+      'from byte_size import ByteSize',
+      '',
+      '',
+      'class Acceptance(unittest.TestCase):',
+      '    def test_one_mib_boundary(self):',
+      "        self.assertEqual(ByteSize(1048575).human_readable(), '1.0MiB')",
+      '',
+      '    def test_negative_one_mib_boundary(self):',
+      "        self.assertEqual(ByteSize(-1048575).human_readable(), '-1.0MiB')",
+      '',
+      '    def test_one_eib_boundary(self):',
+      "        self.assertEqual(ByteSize(1024**5 * 1024 - 1).human_readable(), '1.0EiB')",
+      '',
+      '    def test_decimal_boundary(self):',
+      "        self.assertEqual(ByteSize(999_999).human_readable(decimal=True), '1.0MB')",
+      '',
+      '    def test_decimal_below_boundary(self):',
+      "        self.assertEqual(ByteSize(999_949).human_readable(decimal=True), '999.9KB')",
+      '',
+      '',
+      "if __name__ == '__main__':",
+      '    unittest.main()',
+      '',
+    ].join('\n'),
+  },
 ];
+
+/** Extract one top-level class verbatim, stopping at the next top-level statement. */
+function classFrom(source, className) {
+  const lines = source.split(/\r?\n/);
+  const start = lines.findIndex((line) => line.startsWith(`class ${className}(`));
+  if (start === -1) {
+    throw new Error(`class ${className} was not found`);
+  }
+  let end = lines.length;
+  for (let index = start + 1; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (line !== '' && !/^\s/.test(line)) {
+      end = index;
+      break;
+    }
+  }
+  return lines.slice(start, end).join('\n');
+}
 
 function writeIssue(spec) {
   // Replace, do not append: the corpus has exactly forty python-bugfix tasks. A real issue task takes
@@ -269,9 +414,16 @@ function writeIssue(spec) {
   const dir = join(TASKS, spec.id);
   rmSync(dir, { recursive: true, force: true });
 
-  for (const file of spec.files) {
-    write(join(dir, 'snapshot', file.target), blob(clone, spec.brokenRevision, file.path));
-    write(join(dir, 'reference', file.target), blob(clone, spec.fixedRevision, file.path));
+  if (spec.extract === 'class') {
+    const broken = blob(clone, spec.brokenRevision, spec.file.path);
+    const fixed = blob(clone, spec.fixedRevision, spec.file.path);
+    write(join(dir, 'snapshot', spec.file.target), `${spec.header}\n${classFrom(broken, spec.className)}`);
+    write(join(dir, 'reference', spec.file.target), `${spec.header}\n${classFrom(fixed, spec.className)}`);
+  } else {
+    for (const file of spec.files) {
+      write(join(dir, 'snapshot', file.target), blob(clone, spec.brokenRevision, file.path));
+      write(join(dir, 'reference', file.target), blob(clone, spec.fixedRevision, file.path));
+    }
   }
   for (const [path, content] of Object.entries(spec.stubs)) {
     write(join(dir, 'snapshot', path), content);

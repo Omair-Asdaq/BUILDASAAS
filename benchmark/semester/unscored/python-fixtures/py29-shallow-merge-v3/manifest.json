@@ -1,0 +1,22 @@
+{
+  "id": "py29-shallow-merge-v3",
+  "set": "python-fixtures",
+  "description": "An unscored authored fixture: a configuration merge drops nested keys. Not part of the issue-sourced Python set.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "PLACEHOLDER: an authored minimal reproduction of an ordinary correctness bug; upstream material sqlalchemy/sqlalchemy at 9c88919beb770ff0b14deab7e914ff7aaa5c4bd2 (https://github.com/sqlalchemy/sqlalchemy), pinned 2026-11-25. No issue number and no verified broken/fixed revision.",
+    "license": "MIT (upstream); the reproduction in this task is authored here",
+    "repository": "sqlalchemy/sqlalchemy",
+    "upstreamUrl": "https://github.com/sqlalchemy/sqlalchemy",
+    "licenseSpdx": "MIT",
+    "placeholder": true,
+    "placeholderReason": "an upstream HEAD pin with an authored bug is not an issue-sourced task"
+  },
+  "seed": false,
+  "group": "python-fixture-shallow-merge"
+}

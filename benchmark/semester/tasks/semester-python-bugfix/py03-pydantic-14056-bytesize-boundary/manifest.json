@@ -1,0 +1,23 @@
+{
+  "id": "py03-pydantic-14056-bytesize-boundary",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pydantic/pydantic #14056 — ByteSize.human_readable() shows 1024.0KiB instead of 1.0MiB just below a unit boundary",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pydantic/pydantic#14056 (https://github.com/pydantic/pydantic/issues/14056), merged fix PR #14176; broken revision 66d175c471f34404aabec5e223fb1791b3780ae9, fixed revision e22d85f0af6dbd083e5dccaaa213f6b4ee9946b8; extracted verbatim from pydantic/types.py",
+    "license": "MIT (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "pydantic/pydantic",
+    "upstreamUrl": "https://github.com/pydantic/pydantic/issues/14056",
+    "issueNumber": 14056,
+    "brokenRevision": "66d175c471f34404aabec5e223fb1791b3780ae9",
+    "fixedRevision": "e22d85f0af6dbd083e5dccaaa213f6b4ee9946b8",
+    "licenseSpdx": "MIT"
+  },
+  "seed": false,
+  "group": "pydantic-bytesize"
+}

@@ -18,22 +18,26 @@ Checkpoints on `feat/pdf-proposal-completion`: `9d9fb12` (the semester corpus an
 `4e38888` (the no-Research ablation and live research wiring). The adaptation/freeze work below is the
 current pass.
 
-- **A third corpus, `benchmark/semester/`.** 151 tasks on disk, 141 entries (a repeated-pattern pair is
-  one entry, two tasks), eight sets: research 15, python bug-fix 40, feature 20, injected fault 20,
-  policy 20, repeated-pattern 20 (10 pairs), deployment/maintenance 15, capstone 1. Its own
-  `split.json`, `checksums.json` and future freeze marker; the historical benchmark and held-out H are
-  untouched.
+- **A third corpus, `benchmark/semester/`.** Planned at 151 tasks / 141 entries (a repeated-pattern pair
+  is one entry, two tasks), eight sets: research 15, python bug-fix 40, feature 20, injected fault 20,
+  policy 20, repeated-pattern 20 (10 pairs), deployment/maintenance 15, capstone 1. **Current disk
+  content is 114 tasks / 104 entries**: the seven authored sets are complete and the Python set holds 3
+  true fixtures of 40. Its own `split.json`, `checksums.json` and future freeze marker; the historical
+  benchmark and held-out H are untouched.
 - **Category-stratified split.** Each set is its own stratum; whole `group`s (repository, failure
-  family, pair) stay together. Recorded 48 dev / 103 test (about 32%), policy 8 dev. The earlier
+  family, pair) stay together. Recorded 41 dev / 73 test, policy 8 dev, Python 2 dev. The earlier
   single-pool split had 0 of 20 policy tasks in dev.
 - **Sandboxed Python acceptance.** Python suites run only in Docker (`python:3.11-slim`,
   `--network none`, `--cap-drop ALL`, read-only root, bounded memory/pids), execute every declared
   acceptance file, are discriminating only on a real assertion, and require a clean reference pass.
   Host vitest runs with a minimal environment.
 - **Issue-sourced Python.** `issue-selected.json` holds 40 distinct repo+issue pairs whose issue/PR
-  pages and local broken/fixed revisions were validated. 1 task is generated verbatim (pydantic
-  #13507 / #13516) and passes Docker discrimination; the other 39 are labelled placeholders, which the
-  authoring lint refuses, so the incomplete set is visible.
+  pages and local broken/fixed revisions were validated. **Three true fixtures** are in the scored set,
+  each extracted verbatim from its pinned broken revision and checked with the upstream test cases:
+  pydantic #13507 (pipeline constraints), #13653 (pipeline native length/ordering) and #14056
+  (`ByteSize.human_readable` boundary). All three discriminate in Docker with clean references. The
+  other 37 tasks are **missing**, not placeholders. The authored fixture families were rejected as
+  issue-sourced and are kept out of the scored set under `benchmark/semester/unscored/`.
 - **No-Research is a run-builder decision.** `research: false` is on the resolved configuration and the
   `no-research` ablation of C. `productStages`/`capstoneStages` omit the research stages entirely; the
   arm requires a typed brief (`spec`) or a separately approved scope (`scopeRun`), so planning never
@@ -86,9 +90,11 @@ Verification this pass (exit codes observed):
 | `node benchmark/dist/cli.js capstone-preflight --confirm-docker` | PASS — real Compose, loopback only; deploy → benign failure → in-container diagnose → fixture repair → independent fixture review → scripted approval → verified redeploy → lesson; `docs/evidence/semester-2026-11-25/capstone-preflight-success.json` |
 | `pnpm verify:docs` | PASS |
 
-Honest residuals: 39 of the 40 Python tasks are still placeholders; no approved live dev campaign has
-exercised the evidence port (the CLI check used a labelled fixture); the full semester evaluation and
-the final held-out run remain dormant; the capstone preflight, technical report and demo guide remain.
+Honest residuals: 37 of the 40 Python tasks are still **missing** (no placeholders remain in the
+scored set; the authored fixtures are unscored); no approved live dev campaign has exercised the
+evidence port (the CLI check used a labelled fixture); the full semester evaluation and the final
+held-out run remain dormant; the model-assisted capstone wiring and the technical report/demo guide
+remain.
 
 ## Resume 2026-11-24 — reproducible gates, handoff, acceptance path, and a new B dev comparison
 

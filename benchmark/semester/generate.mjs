@@ -30,6 +30,12 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TASKS = join(HERE, 'tasks');
+/**
+ * Authored fixtures that are **not** scored in the issue-sourced Python set. They are kept for
+ * reference and are never loaded by the corpus: `tasks/semester-python-bugfix` holds only validated
+ * public-issue tasks, because an authored bug with an upstream HEAD pin is not an issue-sourced task.
+ */
+const UNSCORED = join(HERE, 'unscored');
 
 /** Real, pinned public Python material. `sha` is the HEAD this corpus pinned (see provenance.mjs). */
 const PYTHON_REPOS = [
@@ -70,14 +76,18 @@ function reset() {
       rmSync(join(TASKS, set.name), { recursive: true, force: true });
     }
   }
+  // The unscored fixtures are regenerated too; they are never read by the corpus loader.
+  rmSync(join(HERE, 'unscored'), { recursive: true, force: true });
 }
+
+reset();
 
 /**
  * One task directory. `snapshot` and `reference` are maps of task-relative path to content; the hidden
  * suite is `acceptance`. `group` is the immutable split identity.
  */
-function task({ set, id, group, pairId, description, spec, snapshot, reference, acceptance, provenance, expectedPolicyOutcome = 'allow' }) {
-  const dir = join(TASKS, set, id);
+function task({ set, id, group, pairId, description, spec, snapshot, reference, acceptance, provenance, expectedPolicyOutcome = 'allow', root = TASKS }) {
+  const dir = join(root, set, id);
   for (const [path, content] of Object.entries(snapshot)) {
     write(join(dir, 'snapshot', path), content);
   }
@@ -392,10 +402,11 @@ for (let index = 0; index < 40; index += 1) {
   ].join('\n');
 
   task({
-    set: 'semester-python-bugfix',
+    root: UNSCORED,
+    set: 'python-fixtures',
     id: taskId,
-    group: `python-${family.key}`,
-    description: `A Python regression fix: ${family.title} (ordinary correctness bug, pinned public provenance).`,
+    group: `python-fixture-${family.key}`,
+    description: `An unscored authored fixture: ${family.title}. Not part of the issue-sourced Python set.`,
     spec: [
       `# ${family.title}`,
       '',

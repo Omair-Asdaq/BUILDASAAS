@@ -253,15 +253,15 @@
       "productionCaller": "node benchmark/dist/cli.js tasks|record|check|lint|discriminate|run --corpus semester",
       "status": "partially implemented",
       "test": "benchmark/src/semester-corpus.test.ts; node benchmark/dist/cli.js lint --corpus semester; discriminate --corpus semester.",
-      "gap": "The corpus shape, split/checksum records, sandboxed Python runner and discriminating suites are implemented. 1 of 40 Python tasks is a validated public issue; the other 39 are labelled placeholders, which the authoring lint refuses. The set is therefore not complete.",
-      "remediation": "Replace every placeholder with a validated public issue task (issue number, broken revision, fixed revision, regression check) and re-run lint/discriminate.",
+      "gap": "The corpus shape, split/checksum records, sandboxed Python runner and discriminating suites are implemented. 3 of the 40 Python tasks are true issue-sourced fixtures; the other 37 are missing (not placeholders). The authored fixture families are kept out of the scored set under benchmark/semester/unscored/. The 141-entry / 151-executable shape is therefore not yet reached.",
+      "remediation": "Build the remaining 37 Python fixtures from the 17 exact source/test candidates first, then the remaining validated issue candidates, each with a pinned broken revision and its upstream regression test.",
       "historicalEvidence": [],
       "implementationEvidence": [],
       "pdfProtocolEvidence": [
-        "benchmark/semester/: 151 tasks on disk, 141 entries (pairs counted once), eight sets",
-        "discriminate shards: research+capstone 16/16, feature+injected 40/40, policy+repeated+deployment 55/55, python 40/40 in Docker with clean references",
-        "benchmark/semester/issue-selected.json: 40 distinct repo+issue pairs provenance-validated; 1 regression executed (pydantic #13507)",
-        "benchmark/semester/split.json: 48 dev / 103 test, category-stratified; policy 8 dev"
+        "benchmark/semester/: 114 tasks on disk (7 authored sets + 3 true Python fixtures); authored Python fixtures are under benchmark/semester/unscored and are not in the scored set",
+        "semester-python-bugfix: 3 true issue fixtures, each extracted verbatim from the pinned broken revision with its upstream test cases — pydantic #13507, #13653, #14056; all three discriminate in Docker with clean references",
+        "127 tasks across the other seven sets discriminate; research+capstone 16/16, feature+injected 40/40, policy+repeated+deployment 55/55",
+        "benchmark/semester/issue-selected.json: 40 distinct repo+issue pairs provenance-validated; the 17 candidates with exact upstream source/test paths are the source list for the remaining fixtures"
       ]
     },
     {

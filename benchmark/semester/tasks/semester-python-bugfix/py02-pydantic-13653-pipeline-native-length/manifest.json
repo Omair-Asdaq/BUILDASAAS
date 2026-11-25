@@ -1,0 +1,23 @@
+{
+  "id": "py02-pydantic-13653-pipeline-native-length",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pydantic/pydantic #13653 — Experimental pipeline .len() adds redundant Python-level validation for native length types",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pydantic/pydantic#13653 (https://github.com/pydantic/pydantic/issues/13653), merged fix PR #13659; broken revision c04e41686b1e4338bd23da9b815c3e5108872631, fixed revision 7d8e596aeab128b54d12d9b0e4799ac8d975544e; extracted verbatim from pydantic/experimental/pipeline.py",
+    "license": "MIT (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "pydantic/pydantic",
+    "upstreamUrl": "https://github.com/pydantic/pydantic/issues/13653",
+    "issueNumber": 13653,
+    "brokenRevision": "c04e41686b1e4338bd23da9b815c3e5108872631",
+    "fixedRevision": "7d8e596aeab128b54d12d9b0e4799ac8d975544e",
+    "licenseSpdx": "MIT"
+  },
+  "seed": false,
+  "group": "pydantic-pipeline-constraints"
+}
