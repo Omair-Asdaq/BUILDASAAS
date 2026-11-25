@@ -1,0 +1,82 @@
+{
+  "ok": false,
+  "project": "buildasaas-capstone-preflight-1795579568132",
+  "workDir": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS-pdf-proposal-completion\\benchmark\\.out\\capstone-preflight-real",
+  "entries": [
+    {
+      "atMs": 3,
+      "step": "prepare",
+      "label": "fixture",
+      "outcome": "written",
+      "detail": "compose.yml and app/ under C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS-pdf-proposal-completion\\benchmark\\.out\\capstone-preflight-real"
+    },
+    {
+      "atMs": 8396,
+      "step": "deploy desired",
+      "label": "real",
+      "outcome": "healthy",
+      "detail": "Compose project buildasaas-capstone-preflight-1795579568132, host port 19608, image sha256:0a7108bf6c7b…"
+    },
+    {
+      "atMs": 32396,
+      "step": "inject benign failure",
+      "label": "fixture",
+      "outcome": "observed unhealthy",
+      "detail": "actual config {\"port\":9000,\"message\":\"capstone ok\"}; the published port 19608 does not reach it"
+    },
+    {
+      "atMs": 32396,
+      "step": "diagnose",
+      "label": "real",
+      "outcome": "mismatch",
+      "detail": "desired {\"port\":8080,\"message\":\"capstone ok\"} vs actual {\"port\":9000,\"message\":\"capstone ok\"}"
+    },
+    {
+      "atMs": 32398,
+      "step": "repair",
+      "label": "fixture",
+      "outcome": "repaired",
+      "detail": "config restored to desired"
+    },
+    {
+      "atMs": 32398,
+      "step": "independent review",
+      "label": "fixture",
+      "outcome": "accepted",
+      "detail": "independent true; findings none"
+    },
+    {
+      "atMs": 32405,
+      "step": "approval",
+      "label": "pending",
+      "outcome": "scripted-offline-preflight",
+      "detail": "the real owner approval stays pending and resumable in state.json"
+    },
+    {
+      "atMs": 56509,
+      "step": "preflight",
+      "label": "real",
+      "outcome": "failed",
+      "detail": "the Compose service has no container id"
+    },
+    {
+      "atMs": 56837,
+      "step": "cleanup",
+      "label": "real",
+      "outcome": "down",
+      "detail": "docker compose down for buildasaas-capstone-preflight-1795579568132 only"
+    }
+  ],
+  "deployed": true,
+  "failureObserved": true,
+  "repaired": true,
+  "reviewerIndependent": true,
+  "approval": "scripted-offline-preflight",
+  "realApproval": "pending",
+  "redeployed": true,
+  "healthyAfterRedeploy": false,
+  "imageDigest": "sha256:0a7108bf6c7bf5de370ffb1a3ed6be93d405b43ff159f681a8d18c0e2bc2e402",
+  "lesson": null,
+  "lessonRetrieved": false,
+  "reason": "the Compose service has no container id"
+}

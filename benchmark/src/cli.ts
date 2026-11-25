@@ -18,6 +18,7 @@ import { corpusRoot, parseCorpus } from './corpus.js';
 import { canonicalJson, sha256 } from './hash.js';
 import type { CriterionVerdict } from './compare.js';
 import { renderCapstone, runCapstone } from './capstone.js';
+import { renderCapstonePreflight, runCapstonePreflight } from './capstone-preflight.js';
 import type { CapstoneDeterministicExecution, CapstoneLiveExecution } from './capstone.js';
 import { loadCalibrationTasks, renderCalibration, runCalibration } from './calibration.js';
 import { resolveConfiguration } from './configurations.js';
@@ -168,6 +169,9 @@ function usage(): string {
     '  lint                     the authoring lint: hidden tests, provenance, ids, splits',
     '  discriminate [--sets a,b] every hidden suite over the pristine snapshot: a suite that passes measures nothing',
     '  clean [--keep]           housekeep benchmark/.out; --keep reports and removes nothing',
+    '  capstone-preflight --confirm-docker [--out <dir>]',
+    '                           real local Compose: deploy, benign failure, diagnose, fixture repair, independent',
+    '                           fixture review, scripted offline approval (real approval pending), verified redeploy, lesson',
     '  train                    the dev-only training pipeline, over dev traces',
     '  adapt --traces <results.json> [--evidence <file>] [--allowlist <file>] [--prompts <file>] [--routes <file>]',
     '        [--out <dir>] [--confirm-freeze]',
@@ -957,6 +961,34 @@ function commandAdaptPreflight(at: CorpusAt, flags: Map<string, string>): number
   return result.blockers.length === 0 ? 0 : 1;
 }
 
+/**
+ * `capstone-preflight`: the seven-step loop against **local Docker Compose** — deploy, a benign
+ * configuration mismatch, diagnose, deterministic repair, independent fixture review, a scripted
+ * offline approval (the real approval stays pending), verified redeploy and a retrievable lesson.
+ * It starts a container, so it requires `--confirm-docker`; it never prunes or touches another project.
+ */
+async function commandCapstonePreflight(root: string, flags: Map<string, string>): Promise<number> {
+  if (flags.get('confirm-docker') !== 'true') {
+    console.error(
+      'capstone-preflight refused — pass --confirm-docker. It starts one unique local Compose project ' +
+        '(node:22-alpine) and removes only that project afterwards.',
+    );
+    return 1;
+  }
+  const parent = resolve(flags.get('out') ?? join(root, '.out', 'capstone-preflight'));
+  const report = await runCapstonePreflight({ workDir: parent });
+  for (const line of renderCapstonePreflight(report)) {
+    console.log(line);
+  }
+  // Each run keeps its own directory; a failed run is never deleted by a retry.
+  mkdirSync(report.workDir, { recursive: true });
+  writeFileSync(join(report.workDir, 'preflight.json'), `${JSON.stringify(report, null, 2)}\n`, 'utf8');
+  mkdirSync(parent, { recursive: true });
+  writeFileSync(join(parent, 'latest.json'), `${JSON.stringify(report, null, 2)}\n`, 'utf8');
+  console.log(`preflight: ${join(report.workDir, 'preflight.json')} (latest: ${join(parent, 'latest.json')})`);
+  return report.ok ? 0 : 1;
+}
+
 async function commandTrain(root: string, flags: Map<string, string>): Promise<number> {
   const tracesPath = flags.get('traces');
   if (tracesPath === undefined) {
@@ -1521,6 +1553,8 @@ async function main(): Promise<number> {
       return await commandAdapt(at, flags);
     case 'adapt-preflight':
       return commandAdaptPreflight(at, flags);
+    case 'capstone-preflight':
+      return await commandCapstonePreflight(root, flags);
     case 'train':
       return commandTrain(root, flags);
     case 'harness':

@@ -193,7 +193,10 @@
       "implementationEvidence": [
         "apps/worker/src/remediation.integration.test.ts"
       ],
-      "pdfProtocolEvidence": []
+      "pdfProtocolEvidence": [
+        "docs/evidence/semester-2026-11-25/capstone-preflight-success.json: benign failure observed, diagnose from in-container config, repair, independent review, verified redeploy, lesson retrieved",
+        "benchmark/src/capstone-preflight.ts: loopback-only binding (127.0.0.1) read back from the container; no recursive deletion of the caller output; fresh run subdirectory per attempt"
+      ]
     },
     {
       "id": "GOV-01",
@@ -439,13 +442,19 @@
       "productionCaller": "node benchmark/dist/cli.js capstone; release-acceptance integration test.",
       "status": "partially implemented",
       "test": "benchmark/src/capstone.test.ts; apps/worker/src/release-acceptance.integration.test.ts.",
-      "gap": "The deterministic capstone timeline exists; the presentation-repeatable Compose deploy + benign failure + repair + approval + lesson preflight is not yet implemented.",
-      "remediation": "Implement the labelled offline Compose preflight and leave the real approval pending and resumable.",
+      "gap": "A presentation-repeatable offline preflight now drives real local Compose: deploy, a benign port-mismatch failure, in-container diagnosis, deterministic repair, independent fixture review, scripted offline approval, verified redeploy and a retrievable lesson. The repair is a fixture, not model assistance, and the real owner approval remains pending; the production Compose provider is not used.",
+      "remediation": "Run the separately authorised model-assisted capstone and obtain the real human approval; keep the offline preflight labelled.",
       "historicalEvidence": [],
       "implementationEvidence": [
         "benchmark/src/capstone.ts"
       ],
-      "pdfProtocolEvidence": []
+      "pdfProtocolEvidence": [
+        "docs/evidence/semester-2026-11-25/capstone-preflight.md",
+        "docs/evidence/semester-2026-11-25/capstone-preflight-success.json",
+        "docs/evidence/semester-2026-11-25/capstone-preflight-failed-digest.json",
+        "docs/evidence/semester-2026-11-25/capstone-preflight-failed-loopback-recovery.json",
+        "benchmark/src/capstone-preflight.test.ts 3 passed (deploy/failure/repair/review/pending approval lesson; unhealthy desired reported NOT VERIFIED)"
+      ]
     },
     {
       "id": "OUT-01",

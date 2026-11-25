@@ -59,6 +59,16 @@ current pass.
   `--owner-authorization <freeze hash>`, the corpus freeze marker and `--confirm-test`; no test run was
   performed.
 
+- **Capstone preflight.** `capstone-preflight --confirm-docker` runs one unique local Compose project
+  (`node:22-alpine`): deploy, a benign port-mismatch failure, diagnosis from the **in-container**
+  config plus the running port, deterministic repair, independent fixture review, scripted offline
+  approval (the real approval stays `pending` in resumable `state.json`), redeploy verified by
+  in-container config + loopback binding + health, and a retrievable symptom/cause/fix lesson. The
+  service is published on `127.0.0.1` only and the binding is read back from the container. Each
+  attempt gets a fresh run subdirectory; failed evidence survives. It is not the production Compose
+  provider and not model-assisted. Real run **OK**; the two earlier failures (container-id read,
+  stale host port after restart) are preserved in `docs/evidence/semester-2026-11-25/`.
+
 Verification this pass (exit codes observed):
 
 | Command | Result |
@@ -73,6 +83,7 @@ Verification this pass (exit codes observed):
 | `node benchmark/dist/cli.js adapt … --evidence … --confirm-freeze --cap-usd 1` | final freeze written; mode `recorded-dev-evidence` |
 | `node benchmark/dist/cli.js adapt-preflight --freeze …` | ready to freeze true; ready for test false (dormant) |
 | `node benchmark/dist/cli.js run --corpus semester --split test …` | refused without a freeze; wrong owner hash refused; right hash then refused at the corpus freeze marker; nothing executed |
+| `node benchmark/dist/cli.js capstone-preflight --confirm-docker` | PASS — real Compose, loopback only; deploy → benign failure → in-container diagnose → fixture repair → independent fixture review → scripted approval → verified redeploy → lesson; `docs/evidence/semester-2026-11-25/capstone-preflight-success.json` |
 | `pnpm verify:docs` | PASS |
 
 Honest residuals: 39 of the 40 Python tasks are still placeholders; no approved live dev campaign has
