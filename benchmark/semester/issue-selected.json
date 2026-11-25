@@ -651,7 +651,7 @@
     },
     {
       "repo": "pypa/packaging",
-      "licenseSpdx": "Apache-2.0",
+      "licenseSpdx": "Apache-2.0 OR BSD-2-Clause",
       "issue": 1449,
       "issueUrl": "https://github.com/pypa/packaging/issues/1449",
       "issueTitle": "Deeply nested markers raise `RecursionError` instead of `InvalidMarker` / `InvalidRequirement`",
@@ -682,7 +682,7 @@
     },
     {
       "repo": "pypa/packaging",
-      "licenseSpdx": "Apache-2.0",
+      "licenseSpdx": "Apache-2.0 OR BSD-2-Clause",
       "issue": 1318,
       "issueUrl": "https://github.com/pypa/packaging/issues/1318",
       "issueTitle": "TypeError: 'NoneType' object is not iterable on `if _SIMPLE_VERSION_INDICATORS.issuperset(version):`",
@@ -713,7 +713,7 @@
     },
     {
       "repo": "pypa/packaging",
-      "licenseSpdx": "Apache-2.0",
+      "licenseSpdx": "Apache-2.0 OR BSD-2-Clause",
       "issue": 1315,
       "issueUrl": "https://github.com/pypa/packaging/issues/1315",
       "issueTitle": "`str(Marker(...))` drops parentheses of a nested group and changes evaluation",

@@ -1,0 +1,23 @@
+{
+  "id": "py08-packaging-1318-version-non-string",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pypa/packaging #1318 — a non-string version raises TypeError instead of InvalidVersion",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pypa/packaging#1318 (https://github.com/pypa/packaging/issues/1318), merged fix PR #1319; broken revision 9a11fba3d53215dc2ff08d8e9d0d5780c08fbe8f, fixed revision d3e7f5d96da0c27103324cb9fb349b54e753a877; src/packaging/version.py copied verbatim",
+    "license": "Apache-2.0 OR BSD-2-Clause (upstream LICENSE, LICENSE.APACHE and LICENSE.BSD copied into the snapshot)",
+    "repository": "pypa/packaging",
+    "upstreamUrl": "https://github.com/pypa/packaging/issues/1318",
+    "issueNumber": 1318,
+    "brokenRevision": "9a11fba3d53215dc2ff08d8e9d0d5780c08fbe8f",
+    "fixedRevision": "d3e7f5d96da0c27103324cb9fb349b54e753a877",
+    "licenseSpdx": "Apache-2.0 OR BSD-2-Clause"
+  },
+  "seed": false,
+  "group": "packaging-version-parser"
+}

@@ -3,7 +3,7 @@
     "repo": "pypa/packaging",
     "issue": 1449,
     "pr": 1450,
-    "licenseSpdx": "Apache-2.0",
+    "licenseSpdx": "Apache-2.0 OR BSD-2-Clause",
     "fixedRevision": "4d7875f85e64aa9d56fe69af5eb017e796659fd1",
     "brokenRevision": "7f97c257563e57a85627bb7e2d6b165ccee67fbf",
     "changedPaths": [
@@ -25,7 +25,7 @@
     "repo": "pypa/packaging",
     "issue": 1318,
     "pr": 1319,
-    "licenseSpdx": "Apache-2.0",
+    "licenseSpdx": "Apache-2.0 OR BSD-2-Clause",
     "fixedRevision": "d3e7f5d96da0c27103324cb9fb349b54e753a877",
     "brokenRevision": "9a11fba3d53215dc2ff08d8e9d0d5780c08fbe8f",
     "changedPaths": [
@@ -47,7 +47,7 @@
     "repo": "pypa/packaging",
     "issue": 1315,
     "pr": 1316,
-    "licenseSpdx": "Apache-2.0",
+    "licenseSpdx": "Apache-2.0 OR BSD-2-Clause",
     "fixedRevision": "0a85b41e24c9b55b83f05ae696d73e8294a5b094",
     "brokenRevision": "c4fb81ff6eba16fdd24d50e9d9d002fdbece6dd4",
     "changedPaths": [

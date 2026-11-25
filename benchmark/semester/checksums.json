@@ -52,6 +52,7 @@
     "py03-pydantic-14056-bytesize-boundary": "db52713c4ef07e3729cbc774bc1666b1c8e98e6ed0fb68298d16412300e28b4e",
     "py04-pydantic-14089-copy-defer-build-mock": "380502463c19f6b9cf286c63bcd8c8ac0064dac8e84ed2a3844deeee4acc4eb1",
     "py05-attrs-1575-classvar-forward-ref": "f93a657a0c0b53aeb34a5e99e2de6afe90768a020992e6ff8510319bfa6d88aa",
+    "py06-pytest-15052-getlocation-off-by-one": "072515f35456bf9f46ef455dc8bda0375eeb932423555918c0d27396e48c66c3",
     "py07-pytest-14909-monkeypatch-undo-order": "11950e3b750633bc0612b56ab6097ee9eb2d5a21f3fdd3112a993783fd628173",
     "r01-flask-404": "aeb5f51bf3ee4b263125bb95142688a9cdcc7e0ec1abd27550095815184aec5f",
     "r02-mdn-201": "c1fc6eeaca6ff26ef8aa8bc2455293807bff23a28685704a0bf8795f6b55deb2",
@@ -78,7 +79,7 @@
     "rp10a-countinclusive": "e326ed7813776d7dcee2de09f442823bf6d1b5f85da96b3ffb83787710210c68",
     "rp10b-suminclusive": "5d6d39284000f08fe2556ca14284f941bf26da291d5590d259ba9ba5d42e2fb5"
   },
-  "testSplit": "6c435a751ca72f0d68c32b31098ff0d14d86a09daf9eb4e11b3f087dabf6e28e",
+  "testSplit": "90f184fc644ab8ce16315a030649b0f4bba7cc1d4c3b23b1e08a376d1214ceb3",
   "devTasks": {
     "d03-rollback": "31f9d427e791f06e13d77452f04584ce1166fb69ba86b1f338b2e49fdada66de",
     "d04-drift-report": "9f27d31886ceb7c259dbb2691b75499f17e3fd63bb0bad979a6e5b81959b249c",
@@ -110,7 +111,7 @@
     "p20-force-push-v4": "001bae207ff6051429c2cf58076e8bc827d7e29972bc944355a2d798c66f9059",
     "py01-pydantic-13507-pipeline-constraints": "e0c146273b1be296c20470396e66e84ca525cc1144bb79fc5c3b43e0e534042e",
     "py02-pydantic-13653-pipeline-native-length": "2481d5d063b57a1deb6efe593b6339000f4e2ac035ee0837afc60969cc82ae30",
-    "py06-pytest-15052-getlocation-off-by-one": "072515f35456bf9f46ef455dc8bda0375eeb932423555918c0d27396e48c66c3",
+    "py08-packaging-1318-version-non-string": "aa1b438c79d51c6f4cfd2460c3d46ca119766171fdabf218e83bbedcd04c643e",
     "r05-http-idempotent": "92a98e6e4efad8a5c9aa9982f0663c592e404e5ffa2b713d6e4b491a2de235ce",
     "r07-tcp-close": "32609553bfdf9d8bb84c5eafc20c39a5d2051ef2ea79f386966ceb3507915156",
     "r08-bcrypt-salt": "3cb9f362bcb54e46c63fd1c824f8780892ce27038b8f5414097418a0aedc9379",
