@@ -1,0 +1,23 @@
+{
+  "id": "py14-pydantic-13957-forwardref-is-class",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pydantic/pydantic #13957 — _type_convert passes is_class to ForwardRef on Python 3.10.0",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pydantic/pydantic#13957 (https://github.com/pydantic/pydantic/issues/13957), merged fix PR #13964; broken revision ca359e009fcfaff2a80df33cb99ee6ab21aaf033, fixed revision 7cb6ee4c0550ab0380259e10cfaeef4659767de4; _type_convert extracted verbatim from pydantic/_internal/_typing_extra.py",
+    "license": "MIT (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "pydantic/pydantic",
+    "upstreamUrl": "https://github.com/pydantic/pydantic/issues/13957",
+    "issueNumber": 13957,
+    "brokenRevision": "ca359e009fcfaff2a80df33cb99ee6ab21aaf033",
+    "fixedRevision": "7cb6ee4c0550ab0380259e10cfaeef4659767de4",
+    "licenseSpdx": "MIT"
+  },
+  "seed": false,
+  "group": "pydantic-typing-extra"
+}

@@ -105,6 +105,7 @@
     "py09-packaging-1315-marker-nested-precedence",
     "py10-packaging-1449-marker-nesting-limit",
     "py12-pytest-14637-trailing-diff-skip",
+    "py14-pydantic-13957-forwardref-is-class",
     "r01-flask-404",
     "r02-mdn-201",
     "r03-mdn-429",
