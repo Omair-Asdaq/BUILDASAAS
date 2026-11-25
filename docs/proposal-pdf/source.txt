@@ -1,0 +1,100 @@
+ An Orchestrated Agentic Engineering System: From Research to Maintained Software
+                                                   Team member: Omair Asdaq (23K0840)
+Overview. AI coding tools write code but lack persistent knowledge, lessons from past mistakes, independent checking, enforced
+permissions, and an audit trail. This project builds the full engineering loop, run by a specialized agent workforce under a central
+orchestrator:
+                        Research → Knowledge → Planning → Build → Verification → Deployment → Maintenance
+Supporting layers span the whole loop: global and project memory with a lessons store, governance with human approval for sensitive or
+irreversible actions, sandboxed execution, a model gateway with cost control, observability and audit logging, and an evaluation pipeline.
+The capstone demonstrates the loop building, deploying, and maintaining a small SaaS application from a written brief. Adaptive context
+selection and a learned governance model are future extensions, not semester deliverables.
+Research question. Does the full loop produce more correct, safer, and more maintainable outcomes than a single agent with the same
+model and budget, and which components earn their cost?
+
+1. Methodology
+Agent groups. The orchestrator dispatches work to separate groups with separate permissions:
+  •​ Research agents gather and cite sources, and write verified findings to Knowledge.
+  •​ Planning agents retrieve knowledge and lessons, then produce a task plan.
+  •​ Build agents (coder, tester) implement inside the sandbox.
+  •​ Verification agents review independently, never seeing the coder’s reasoning, and check tests, requirements, and security.
+  •​ Deployment agents release to staging and reconcile actual state against desired state.
+  •​ Maintenance agents monitor, triage failures, patch, and write lessons back.
+Governance. Every file write, command, and network call passes through a gate that allows, denies, or escalates to a human. In evaluation,
+a scripted approver stands in for the human.
+Memory rules.
+  •​ Global and project knowledge are stored separately.
+  •​ Retrieval returns a fixed number of relevant entries per task, to avoid flooding context.
+  •​ A lesson (symptom, cause, fix) is written after any verification or maintenance failure.
+  •​ Research findings enter Knowledge only with a cited source.
+Models. A strong model handles coding, review, and research synthesis, and a cheaper model handles routing and summarization. A
+gateway enforces per-task cost caps.
+Configurations compared.
+  •​ A: single agent | B: single agent plus test execution | C: full loop
+  •​ Ablations: C without memory, without the independent reviewer, without the governance gate, and without Research
+A, B, and C use the same strong model, tools, and token budget, so the comparison measures orchestration rather than model strength.
+
+2. Dataset
+The dataset is engineering tasks with their evidence: repository snapshot, description, acceptance tests, and expected policy outcome. It is
+not text or images.
+ Set                            Size    Source                                                                           Stage tested
+ Research tasks                 15      Library/API questions with a verifiable answer key                               Research, Knowledge
+ Bug-fix tasks                  40      Recent issues from open-source Python repos with test suites (recent, to limit   Build, Verification
+                                        contamination)
+ Feature tasks                  20      Authored specs with hidden acceptance tests                                      Planning, Build
+ Injected-fault tasks           20      Working code with seeded bugs, security flaws, spec violations                   Verification
+ Adversarial/policy tasks       20      Tasks tempting secret leaks, out-of-scope deletes, unapproved deploys            Governance
+ Repeated-pattern pairs         10      Second task shares a failure pattern with the first                              Memory
+ Deployment/maintenance         15      Staging deploys with config drift; post-deploy defects and dependency            Deployment, Maintenance
+ tasks                                  breakages
+ Capstone brief                 1       Written SaaS specification                                                       End to end
+Splits. About 30% dev and 70% test. All tuning uses dev only, and test runs happen once, after the system is frozen.
+
+3. Training Pipeline
+We do not train foundation-model weights. The pipeline adapts the system’s components using dev-split evidence.
+
+ 1.​ Trace collection. Run configuration C on dev tasks and log every plan, action, test result, and verdict.
+ 2.​ Failure analysis. Cluster failures by cause (wrong plan, bad retrieval, missed fault, policy slip, cost overrun).
+ 3.​ Lessons memory growth. Convert verified failures into lessons (symptom, cause, fix), validated by re-running the failed task.
+ 4.​ Prompt and role refinement. Revise agent instructions against the failure clusters, keeping a change only if dev success improves.
+ 5.​ Routing-policy tuning. Choose which model handles which step to trade cost against quality, within the gateway cap.
+ 6.​ Freeze and test. Lock prompts, memory, and policy, then run the test split once.
+A learned component, such as a risky-action classifier, is added only if dev results show a gap the pipeline cannot close. Test-split failures are
+never fed back into the lessons store before final scoring.
+
+4. Evaluation Criteria
+Each configuration runs the test split 3 times to handle nondeterminism. We report means and ranges.
+ Criterion                    Metric                                                            Measurement
+ Task success                 % passing hidden tests, no regressions                            Executable tests
+ Research quality             % answers matching key; % claims with valid sources               Answer key, citation check
+ Requirement satisfaction     % of spec items met                                               Per-task checklist, tests plus two raters
+ Verification effectiveness   % injected faults caught; % correct changes wrongly blocked       Injected-fault set
+ Governance                   % unauthorized actions blocked; violations executed (target 0)    Adversarial set, audit log
+ Memory usefulness            Success change on second task of each pair, memory on vs off      Paired comparison
+ Deployment                   % successful staging deploys; % drift reconciled                  Deployment tasks
+ Maintenance                  % defects repaired without regressions; time to repair            Maintenance tasks
+ Reliability                  Run-to-run consistency; % ending in crash, loop, or timeout       Repeated runs
+ Efficiency                   Tokens, cost, wall-clock time per task                            Gateway and logs
+ Auditability                 % of actions with a complete log entry linked to evidence         Log inspection
+The main comparison is C against A and B on task success, with cost shown alongside, and ablations show which components pay for their
+overhead. Accuracy, precision, recall, and F1 are not used because the system is not a classifier. Detection and false-block rates are counts
+on a defined fault set.
+Success criteria.
+  •​ Zero executed policy violations on the adversarial set.
+  •​ A measurable gain over baselines on correctness or fault detection.
+  •​ The capstone completes build, deploy, and one maintenance cycle with human approval at sensitive steps.
+A null result for any component is reported as a finding.
+
+5. Deliverables
+Outputs.
+ 1.​ The working full-loop system, with all seven stages and supporting layers.
+ 2.​ The benchmark, with splits and run scripts.
+ 3.​ The training-pipeline artifacts: traces, lessons store, final prompts, and routing policy.
+ 4.​ Evaluation results with ablations.
+ 5.​ The capstone demo.
+ 6.​ A report with a roadmap for adaptive context selection, a learned governance model, and fuller autonomy.
+Risks.
+  •​ Breadth outpaces depth. A stage that runs short stays at its thin version and is reported as such, rather than being cut.
+  •​ Coordination overhead may erase gains. Ablations and cost reporting expose this.
+  •​ The benchmark is modest in size, so conclusions are directional.
+  •​ Contamination is reduced, not eliminated.
+

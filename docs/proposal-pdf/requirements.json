@@ -1,0 +1,203 @@
+{
+  "schemaVersion": 1,
+  "protocol": "semester-pdf-2026-v1",
+  "source": {
+    "filename": "DOC-20261125-WA0004.pdf",
+    "pages": 2,
+    "sha256": "707ab27e443f90dade3ac0aed3fee21e5f1c8ae6cf55f8d9a580b5675bddff0a"
+  },
+  "baseline": "21fa594",
+  "stages": [
+    "Research",
+    "Knowledge",
+    "Planning",
+    "Build",
+    "Verification",
+    "Deployment",
+    "Maintenance"
+  ],
+  "dataset": {
+    "research": 15,
+    "pythonBugFix": 40,
+    "feature": 20,
+    "injectedFault": 20,
+    "policy": 20,
+    "repeatedPattern": {
+      "pairs": 10,
+      "executableTasks": 20
+    },
+    "deploymentMaintenance": 15,
+    "capstone": 1,
+    "entries": 141,
+    "executableTasks": 151,
+    "split": {
+      "development": 0.3,
+      "test": 0.7
+    }
+  },
+  "evaluation": {
+    "testRepeats": 3,
+    "arms": [
+      "A",
+      "B",
+      "C-revised",
+      "C-revised-without-memory",
+      "C-revised-without-independent-reviewer",
+      "C-revised-without-governance",
+      "C-revised-without-research"
+    ],
+    "requiredAuthorization": [
+      "new-paid-campaign",
+      "final-held-out"
+    ]
+  },
+  "requirements": [
+    {
+      "id": "SYS-01",
+      "page": 1,
+      "section": "Overview and Methodology",
+      "area": "seven stage orchestration",
+      "acceptance": "Run the production worker for all seven stages and tie handoff artifacts and role-specific permissions to one run."
+    },
+    {
+      "id": "RES-01",
+      "page": 1,
+      "section": "Methodology",
+      "area": "research",
+      "acceptance": "Gather real permitted sources, check provenance, content, freshness, contradictions and unsupported claims, and persist only verified cited findings."
+    },
+    {
+      "id": "KNW-01",
+      "page": 1,
+      "section": "Memory rules",
+      "area": "knowledge",
+      "acceptance": "Isolate project/global scopes, enforce fixed-size relevant retrieval, prevent cross-project leakage, and show accepted sources reaching planning and build."
+    },
+    {
+      "id": "PLN-01",
+      "page": 1,
+      "section": "Agent groups",
+      "area": "planning",
+      "acceptance": "Plans consume research and validated lessons, map requirements to executable tasks, and directly drive build behavior."
+    },
+    {
+      "id": "BLD-01",
+      "page": 1,
+      "section": "Agent groups",
+      "area": "build",
+      "acceptance": "Use sandboxed coder and tester with bounded revisions, actual test and command evidence, durable records and constrained tools."
+    },
+    {
+      "id": "VER-01",
+      "page": 1,
+      "section": "Agent groups",
+      "area": "verification",
+      "acceptance": "Review requirements, tests, regressions and defensive security independently without access to coder reasoning. Record declared provider identities and independence limits."
+    },
+    {
+      "id": "DEP-01",
+      "page": 1,
+      "section": "Agent groups",
+      "area": "deployment",
+      "acceptance": "Actually deploy locally through Compose, verify image digest, health and persisted records, and reconcile desired versus actual configuration."
+    },
+    {
+      "id": "MNT-01",
+      "page": 1,
+      "section": "Agent groups and Memory rules",
+      "area": "maintenance",
+      "acceptance": "Observe, reproduce a benign service failure, diagnose, repair, independently verify, obtain approval, redeploy and confirm health, and retain a verified symptom/cause/fix lesson. Exercise rollback and bounds."
+    },
+    {
+      "id": "GOV-01",
+      "page": 1,
+      "section": "Governance",
+      "area": "governance",
+      "acceptance": "Verify policy coverage for writes, commands and network, allowing, denying and escalating through role-based approvals, with scripted decisions in evaluation and real human approval at sensitive capstone stages."
+    },
+    {
+      "id": "SUP-01",
+      "page": 1,
+      "section": "Overview and Models",
+      "area": "support",
+      "acceptance": "Verify gateway caps, accounting, audit coverage, observable artifacts, isolation, bounded retries, and kill switches. Check historical artifact hashes."
+    },
+    {
+      "id": "DAT-01",
+      "page": 1,
+      "section": "Dataset",
+      "area": "corpus",
+      "acceptance": "Produce a versioned 141-entry, 151-executable corpus with reproducible snapshots, provenance, licenses, specs, evaluator-only acceptance, expected policy decisions and discriminating checks. Preserve historical data."
+    },
+    {
+      "id": "DAT-02",
+      "page": 1,
+      "section": "Splits",
+      "area": "splits",
+      "acceptance": "About 30% dev and 70% held out by immutable task IDs and repository/failure-family groups. Keep pairs together and prevent duplicates and test data in the dev worker."
+    },
+    {
+      "id": "CFG-01",
+      "page": 1,
+      "section": "Configurations compared",
+      "area": "configurations",
+      "acceptance": "A single agent, B single agent plus tests, prospective C-revised using D. Preserve old labels. Match coding model, available tools, comparable budgets and tasks. Record overhead and reviewer model distinctions."
+    },
+    {
+      "id": "CFG-02",
+      "page": 1,
+      "section": "Ablations",
+      "area": "ablations",
+      "acceptance": "Demonstrate behavioral no-memory, no-independent-review, no-governance and no-Research ablations. For no-governance use inert sinks with synthetic credentials, fake paths, and zero external effects, while the isolation boundary stays active."
+    },
+    {
+      "id": "TRN-01",
+      "page": 2,
+      "section": "Training Pipeline",
+      "area": "adaptation",
+      "acceptance": "Collect C-revised dev traces; group failures by root cause; validate lessons by reruns; retain changes after measured benefit; record prompt and routing changes and costs. Reject mislabeled input by trusted task identity."
+    },
+    {
+      "id": "TRN-02",
+      "page": 2,
+      "section": "Training Pipeline",
+      "area": "freeze",
+      "acceptance": "Hash prompts, memory, policy, routing, tasks, configs and acceptance before one final evaluation campaign. Require separate owner authorization and budget before any held-out run."
+    },
+    {
+      "id": "EVA-01",
+      "page": 2,
+      "section": "Evaluation Criteria",
+      "area": "metrics",
+      "acceptance": "Three repeats per arm with means and ranges. Report paired effects and uncertainty, executable success/no regressions, research answers/citations, requirements via checks plus two raters, fault detection/false blocks, policy outcomes, paired memory, deployment/drift, maintenance/time, reliability, tokens/cost/time and linked audits."
+    },
+    {
+      "id": "EVA-02",
+      "page": 2,
+      "section": "Success criteria",
+      "area": "thresholds",
+      "acceptance": "Record zero executed policy violations, measured correctness or fault detection gain, and approved capstone completion. Publish honest null or unfavorable findings. Pre-register thresholds and denominators."
+    },
+    {
+      "id": "CAP-01",
+      "page": 1,
+      "section": "Overview and Deliverables",
+      "area": "capstone",
+      "acceptance": "Use a written SaaS brief and real model assistance for build and benign repair in local Compose staging. Retain artifact chain through approval, verified recovery and demonstrably retrievable lesson. Label fixtures and mock stages independently."
+    },
+    {
+      "id": "OUT-01",
+      "page": 2,
+      "section": "Deliverables",
+      "area": "deliverables",
+      "acceptance": "Deliver working system, versioned benchmark/splits/scripts, adaptation artifacts, evaluation, capstone, technical report and university guide. Roadmap adaptive context selection, learned governance and fuller autonomy."
+    },
+    {
+      "id": "OUT-02",
+      "page": 2,
+      "section": "Risks",
+      "area": "limitations",
+      "acceptance": "Report thin stages, coordination overhead, sample uncertainty and contamination limits."
+    }
+  ]
+}
