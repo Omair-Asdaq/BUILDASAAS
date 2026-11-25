@@ -1093,6 +1093,14 @@ New this continuation:
   both contradicted the preserved live states. They now say the live build and repair ran and stopped at
   the pending human approval, and that the redeploy/lesson path is proven offline and by the resume test.
   The demo guide gained an offline cost/throughput section.
+- `SANDBOX_DOCKER=1 vitest run src/agent-path-sandbox.integration.test.ts` — PASS 3/3 (11.95 s), real
+  Docker: a containerised check that exits zero passes, a non-zero check fails, and a skipped acceptance
+  case is never a pass (`agent-path-sandbox-recheck.log`).
+- Traceability audit: the matrix's own rule requires non-empty `pdfProtocolEvidence` for a verified
+  requirement, but six had an empty array. Each now cites a genuine artifact or gate (the capstone
+  lesson read-back, the research-to-plan and agent-path gates, the sandbox tester run, the live
+  distinct-family accepted reviews, the three image digests and verified deploys, and the durable
+  owner-role pending approval). Recheck: 0 verified requirements with empty PDF evidence.
 
 Still blocked externally (not a hidden green claim):
 

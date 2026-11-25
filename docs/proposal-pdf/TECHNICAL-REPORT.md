@@ -265,6 +265,7 @@ Commands were run in this worktree; exit codes were observed.
 | `capstone-live --confirm-docker --mode offline` | PASS — production image builder/Compose/DeploymentService; deploy → benign failure → model repair (mock) → independent review → labelled approval → redeploy → lesson |
 | `capstone-live --confirm-docker --mode live --confirm-live` (real routes) | PASS — real model build and repair, both independently accepted; 3 image digests; incident observed; durable approval pending; $0.002318 this run |
 | `CAPSTONE_DOCKER=1 vitest run src/capstone-live.integration.test.ts` | PASS — 2/2 against real Docker (73.9 s), including pending→human-decision→resume |
+| `SANDBOX_DOCKER=1 vitest run src/agent-path-sandbox.integration.test.ts` | PASS — 3/3 against real Docker (11.95 s); a skipped acceptance case is not a pass |
 | `node benchmark/semester/completion-evidence.mjs` | PASS — re-derives 151/141/52/99, 4/4 fixtures, 40/40, 151/151 and the live state |
 | `pnpm verify:cost` | PASS — actual $0.408241 dev / $0.0069485 live / none held-out; projected and ceiling emitted separately |
 | `capstone-live --leave-pending` + `capstone-resume` | PASS — approval stays pending; resume changed nothing |
