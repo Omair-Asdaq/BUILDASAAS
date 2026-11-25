@@ -100,6 +100,7 @@
     "py05-attrs-1575-classvar-forward-ref",
     "py06-pytest-15052-getlocation-off-by-one",
     "py07-pytest-14909-monkeypatch-undo-order",
+    "py09-packaging-1315-marker-nested-precedence",
     "r01-flask-404",
     "r02-mdn-201",
     "r03-mdn-429",

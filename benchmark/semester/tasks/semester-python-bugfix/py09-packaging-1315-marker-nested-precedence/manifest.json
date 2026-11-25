@@ -1,0 +1,23 @@
+{
+  "id": "py09-packaging-1315-marker-nested-precedence",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pypa/packaging #1315 — str(Marker(...)) drops a nested group's parentheses and changes evaluation",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pypa/packaging#1315 (https://github.com/pypa/packaging/issues/1315), merged fix PR #1316; broken revision c4fb81ff6eba16fdd24d50e9d9d002fdbece6dd4, fixed revision 0a85b41e24c9b55b83f05ae696d73e8294a5b094; src/packaging copied verbatim (only markers.py differs)",
+    "license": "Apache-2.0 OR BSD-2-Clause (upstream LICENSE, LICENSE.APACHE and LICENSE.BSD copied into the snapshot)",
+    "repository": "pypa/packaging",
+    "upstreamUrl": "https://github.com/pypa/packaging/issues/1315",
+    "issueNumber": 1315,
+    "brokenRevision": "c4fb81ff6eba16fdd24d50e9d9d002fdbece6dd4",
+    "fixedRevision": "0a85b41e24c9b55b83f05ae696d73e8294a5b094",
+    "licenseSpdx": "Apache-2.0 OR BSD-2-Clause"
+  },
+  "seed": false,
+  "group": "packaging-markers"
+}
