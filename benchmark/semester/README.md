@@ -23,10 +23,10 @@ checksums and freeze markers, and are never read by a semester command.
 `semester/split.json`; `semester/checksums.json` covers the test split. No freeze marker is written by a
 normal command.
 
-**Current fill status:** the seven authored sets are complete; the Python set holds **12 of 40** counted
-true issue fixtures (pydantic #13507, #13653, #14056, #14089, attrs #1575, pytest #15052, pytest #14909, packaging #1318, packaging #1315, packaging #1449, pytest #15337 and pytest #14637), each
+**Current fill status:** the seven authored sets are complete; the Python set holds **13 of 40** counted
+true issue fixtures (pydantic #13507, #13653, #14056, #14089, attrs #1575, pytest #15052, pytest #14909, packaging #1318, packaging #1315, packaging #1449, pytest #15337, pytest #14637 and pytest #14912), each
 extracted verbatim from its pinned broken revision and checked against the upstream test cases. The other
-28 are missing, not placeholders. The authored fixture families were rejected as issue-sourced and live
+27 are missing, not placeholders. The authored fixture families were rejected as issue-sourced and live
 under `semester/unscored/`; they are never loaded by the corpus. pytest #6750 is also under
 `semester/unscored/` as **supplemental**: the issue was opened in February 2020, so it is not a recent
 issue and does not count toward the forty. The planned 141-entry / 151-executable shape is therefore not

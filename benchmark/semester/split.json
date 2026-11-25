@@ -35,6 +35,7 @@
     "py02-pydantic-13653-pipeline-native-length",
     "py08-packaging-1318-version-non-string",
     "py11-pytest-15337-nodeid-missing-cache",
+    "py13-pytest-14912-fresh-deprecation-warnings",
     "r05-http-idempotent",
     "r07-tcp-close",
     "r08-bcrypt-salt",

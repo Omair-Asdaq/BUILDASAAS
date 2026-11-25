@@ -1,0 +1,23 @@
+{
+  "id": "py13-pytest-14912-fresh-deprecation-warnings",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pytest-dev/pytest #14912 — shared deprecation warning instances accumulate tracebacks under -W error",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pytest-dev/pytest#14912 (https://github.com/pytest-dev/pytest/issues/14912), merged fix PR #14931; broken revision f5240bef4d8b31232d570fb80ea4f7c50b087d1b, fixed revision 980445e88fae083d9ff91649bd22913a8abbaf18; src/_pytest/warning_types.py and src/_pytest/deprecated.py copied verbatim",
+    "license": "MIT (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "pytest-dev/pytest",
+    "upstreamUrl": "https://github.com/pytest-dev/pytest/issues/14912",
+    "issueNumber": 14912,
+    "brokenRevision": "f5240bef4d8b31232d570fb80ea4f7c50b087d1b",
+    "fixedRevision": "980445e88fae083d9ff91649bd22913a8abbaf18",
+    "licenseSpdx": "MIT"
+  },
+  "seed": false,
+  "group": "pytest-deprecation-warnings"
+}

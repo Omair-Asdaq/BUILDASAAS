@@ -116,6 +116,7 @@
     "py02-pydantic-13653-pipeline-native-length": "2481d5d063b57a1deb6efe593b6339000f4e2ac035ee0837afc60969cc82ae30",
     "py08-packaging-1318-version-non-string": "aa1b438c79d51c6f4cfd2460c3d46ca119766171fdabf218e83bbedcd04c643e",
     "py11-pytest-15337-nodeid-missing-cache": "7685c479a4c4330dd3ccbc13024ecac57537f21f422824aef5d6a526ec3061c3",
+    "py13-pytest-14912-fresh-deprecation-warnings": "62e9e0be52587d441dfe5fa6bd70ed9f24b374dda67f1953f8b74f0f56ae87cb",
     "r05-http-idempotent": "92a98e6e4efad8a5c9aa9982f0663c592e404e5ffa2b713d6e4b491a2de235ce",
     "r07-tcp-close": "32609553bfdf9d8bb84c5eafc20c39a5d2051ef2ea79f386966ceb3507915156",
     "r08-bcrypt-salt": "3cb9f362bcb54e46c63fd1c824f8780892ce27038b8f5414097418a0aedc9379",
