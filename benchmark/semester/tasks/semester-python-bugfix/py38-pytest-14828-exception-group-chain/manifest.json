@@ -1,0 +1,23 @@
+{
+  "id": "py38-pytest-14828-exception-group-chain",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pytest-dev/pytest #14828 — an exception group's cause chain is printed twice",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pytest-dev/pytest#14828 (https://github.com/pytest-dev/pytest/issues/14828), merged fix PR #14829; broken revision 604e2d0390c3850ded48788bdc9e4a5fb7013744, fixed revision e739014f38d284f1ce57745cdd4e13392fb56165; src/_pytest copied verbatim",
+    "license": "MIT (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "pytest-dev/pytest",
+    "upstreamUrl": "https://github.com/pytest-dev/pytest/issues/14828",
+    "issueNumber": 14828,
+    "brokenRevision": "604e2d0390c3850ded48788bdc9e4a5fb7013744",
+    "fixedRevision": "e739014f38d284f1ce57745cdd4e13392fb56165",
+    "licenseSpdx": "MIT"
+  },
+  "seed": false,
+  "group": "pytest-exception-chain"
+}

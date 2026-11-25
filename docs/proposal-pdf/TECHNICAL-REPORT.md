@@ -45,12 +45,12 @@ pinned by tests.
 | Repeated pattern | 10 pairs | 20 | 20 |
 | Deployment/maintenance | 15 | 15 | 15 |
 | Capstone brief | 1 | 1 | 1 |
-| **Total** | **141** | **151** | **146 tasks / 136 entries** |
+| **Total** | **141** | **151** | **147 tasks / 137 entries** |
 
 - **Split.** Category-stratified: each set is its own stratum, and whole `group`s (repository, failure
   family, pair) stay together. The recorded split is **48 dev / 90 test** (34.8%); policy has 8 dev tasks.
   The earlier single-pool split put zero policy tasks in dev.
-- **Python fixtures.** **Thirty-five counted** true issue-sourced tasks, each a verbatim extraction from
+- **Python fixtures.** **Thirty-six counted** true issue-sourced tasks, each a verbatim extraction from
   the pinned **broken** revision and checked against the upstream test cases:
   - pydantic #13507 — constraints chained after `ge`/`lt`/`le` dropped;
   - pydantic #13653 — native length/ordering constraints add a redundant Python check;
@@ -79,6 +79,7 @@ pinned by tests.
   - pytest #14462 — a relative tolerance for `timedelta` is used as an absolute one;
   - pytest #14189 — a nested `caplog.filtering` block removes the outer block's filter;
   - pytest #13564 — a fixture hidden behind another decorator is silently undiscoverable;
+  - pytest #14828 — an exception group's cause chain is printed twice;
   - packaging #1204 — a `Requirement` pickle drops the specifier's `prereleases` override;
   - packaging #1318 — a non-string version raises `TypeError` instead of `InvalidVersion`;
   - packaging #1315 — `str(Marker(...))` drops a nested group's parentheses;
@@ -241,7 +242,7 @@ retries).
 
 ## 8. Limitations and risks
 
-- **Dataset incomplete.** 5 of the 40 Python tasks are missing. The corpus is 146 tasks / 136 entries (the two supplemental
+- **Dataset incomplete.** 4 of the 40 Python tasks are missing. The corpus is 147 tasks / 137 entries (the two supplemental
   reproductions are outside scored membership, under `benchmark/semester/unscored/supplemental/`),
   not the planned 141 / 151. The report says so rather than counting curated content as a finished set.
 - **Thin stages.** Concept, architecture and portfolio are deterministic scaffolds. Research extraction

@@ -29,6 +29,8 @@ RUN pip install --no-cache-dir \
     'click==8.1.8' \
     'itsdangerous==2.2.0' \
     'blinker==1.9.0' \
+    'pygments==2.18.0' \
+    'py==1.11.0' \
     'pydantic-core==2.50.0'
 
 # The suite runs as a throwaway read-only container with only the score root mounted; no workdir files

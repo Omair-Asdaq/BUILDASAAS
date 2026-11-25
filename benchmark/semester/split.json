@@ -127,6 +127,7 @@
     "py32-packaging-1204-pickle-prereleases",
     "py33-pytest-13564-wrapped-fixture",
     "py35-pydantic-13971-json-schema-mode-cache",
+    "py38-pytest-14828-exception-group-chain",
     "r01-flask-404",
     "r02-mdn-201",
     "r03-mdn-429",
