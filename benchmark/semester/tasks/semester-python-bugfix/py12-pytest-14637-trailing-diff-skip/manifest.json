@@ -1,0 +1,23 @@
+{
+  "id": "py12-pytest-14637-trailing-diff-skip",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pytest-dev/pytest #14637 — trailing diff skipping fails when the first characters differ",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pytest-dev/pytest#14637 (https://github.com/pytest-dev/pytest/issues/14637), merged fix PR #14639; broken revision e6d8374449d0862093295f131b21a0eb2ca9526b, fixed revision 3fa8d9b15b733aadb8a043cca3e98447804e1f28; _diff_text extracted verbatim from src/_pytest/assertion/compare_text.py",
+    "license": "MIT (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "pytest-dev/pytest",
+    "upstreamUrl": "https://github.com/pytest-dev/pytest/issues/14637",
+    "issueNumber": 14637,
+    "brokenRevision": "e6d8374449d0862093295f131b21a0eb2ca9526b",
+    "fixedRevision": "3fa8d9b15b733aadb8a043cca3e98447804e1f28",
+    "licenseSpdx": "MIT"
+  },
+  "seed": false,
+  "group": "pytest-assertion-diff"
+}

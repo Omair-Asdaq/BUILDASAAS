@@ -103,6 +103,7 @@
     "py07-pytest-14909-monkeypatch-undo-order",
     "py09-packaging-1315-marker-nested-precedence",
     "py10-packaging-1449-marker-nesting-limit",
+    "py12-pytest-14637-trailing-diff-skip",
     "r01-flask-404",
     "r02-mdn-201",
     "r03-mdn-429",
