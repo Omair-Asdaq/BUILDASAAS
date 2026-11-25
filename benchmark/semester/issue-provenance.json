@@ -2,8 +2,8 @@
   "generatedAt": "2026-11-25",
   "cutoff": "2024-01-01T00:00:00Z",
   "rule": "An issue opened on or after 2024-01-01 counts toward the required forty. An older issue remains a valid reproduction but is supplemental. Both the issue-open date and the fix-commit date are recorded for every candidate.",
-  "total": 50,
-  "recent": 43,
+  "total": 51,
+  "recent": 44,
   "supplemental": 7,
   "rows": [
     {
@@ -605,6 +605,18 @@
       "fixCommittedAt": "2026-11-06T09:50:06-08:00",
       "recent": false,
       "countedTowardForty": false
+    },
+    {
+      "repo": "pytest-dev/pytest",
+      "issue": 14462,
+      "title": "rel parameter treated as absolute tolerance despite its name",
+      "issueUrl": "https://github.com/pytest-dev/pytest/issues/14462",
+      "pr": 14466,
+      "issueCreatedAt": "2026-05-11T16:05:41Z",
+      "issueClosedAt": "2026-05-12T09:24:15Z",
+      "fixCommittedAt": "2026-05-12T09:24:12Z",
+      "recent": true,
+      "countedTowardForty": true
     }
   ]
 }

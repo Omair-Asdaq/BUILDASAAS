@@ -121,6 +121,7 @@
     "py25-click-2110-context-settings",
     "py26-pytest-10210-approx-nested",
     "py27-pydantic-13938-unpack-typed-dict",
+    "py30-pytest-14462-timedelta-relative",
     "r01-flask-404",
     "r02-mdn-201",
     "r03-mdn-429",
