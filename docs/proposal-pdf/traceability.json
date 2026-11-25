@@ -187,8 +187,8 @@
       "productionCaller": "REMEDIATION_JOB (alerts.remediate) and MAINTENANCE_JOB; repairStages appends build-image/deploy.",
       "status": "partially implemented",
       "test": "apps/worker/src/remediation-job.test.ts; apps/worker/src/remediation.integration.test.ts; benchmark/src/capstone-live.test.ts; benchmark/src/capstone-live.integration.test.ts.",
-      "gap": "The loop is implemented and verified against real local Compose through the production deployment subsystem, with a labelled offline model and a labelled offline approval. The live model call and the real human decision are the two remaining, separately gated steps; the pending approval is persisted and resumable, so the acceptance item is not yet fully met.",
-      "remediation": "Obtain the separate live-capstone authorization and a human decision for the persisted approval, then run `capstone-resume --workdir <dir>`.",
+      "gap": "The loop is implemented and verified against real local Compose through the production deployment subsystem. The live model build and repair ran with the recorded routes and were independently accepted; the remaining step is the human decision on the persisted deploy approval, then resume. The acceptance item is therefore not yet fully met.",
+      "remediation": "A human decides the persisted approval and runs `capstone-resume --workdir <dir>`; the redeploy, recovery and lesson path is otherwise proven by the offline run and the real-Docker resume test.",
       "historicalEvidence": [],
       "implementationEvidence": [
         "apps/worker/src/remediation.integration.test.ts"
@@ -237,14 +237,15 @@
       "productionCaller": "gateway wraps every model call; kill switches are checked first by the worker; the event log is hash-chained.",
       "status": "verified",
       "test": "packages/model-gateway tests; apps/worker/src/kill-switches.test.ts; benchmark pass-budget self-test; protocol historical-hash test.",
-      "gap": "None for the guard mechanisms; a live spend is dormant by authorisation.",
-      "remediation": "The semester run records predicted and maximum cost without a paid call.",
+      "gap": "None for the guard mechanisms. The live capstone's actual spend is recorded and reconciles exactly to the pass ledger; a live benchmark campaign is dormant by authorisation.",
+      "remediation": "The semester run records predicted, projected and maximum cost without a paid campaign; a campaign requires a separately recorded larger budget (see EVA-01).",
       "historicalEvidence": [
         "docs/evidence/semester-2026-11-24/"
       ],
       "implementationEvidence": [],
       "pdfProtocolEvidence": [
-        "benchmark/src/protocol.test.ts 9 passed: the SHA-256 of every historical artifact (lessons.json, router-1.json, the old split/checksums, the held-out freeze/checksums/split) still matches the pre-work baseline; this was rerun after the corpus change"
+        "benchmark/src/protocol.test.ts 9 passed: the SHA-256 of every historical artifact (lessons.json, router-1.json, the old split/checksums, the held-out freeze/checksums/split) still matches the pre-work baseline; this was rerun after the corpus change",
+        "pnpm verify:cost 0 problems: re-derives dev actual $0.408241 over 36 runs, live capstone actual $0.0069485 over 3 attempts reconciled to benchmark/.out/live-pass.json, and held-out actual none; emits projections and the enforced pass ceiling separately (docs/evidence/semester-2026-11-25/COST-AND-THROUGHPUT.json)"
       ]
     },
     {
@@ -414,8 +415,8 @@
       "productionCaller": "run --repeats 3; compare; reporter.",
       "status": "partially implemented",
       "test": "benchmark/src/metrics.test.ts; compare.test.ts; reporter.test.ts.",
-      "gap": "The metric machinery, three-repeat runner, paired comparison and the pre-registered rater protocol exist. No semester-corpus evaluation exists, so no means/ranges over the 151-task corpus can be reported. The held-out evaluation is dormant.",
-      "remediation": "Run the separately authorised campaign, apply the rater protocol, and report paired effects with their results.json/run ids/freeze hash; never invent a number.",
+      "gap": "The metric machinery, three-repeat runner, paired comparison and the pre-registered rater protocol exist. No semester-corpus evaluation exists, so no means/ranges over the 151-task corpus can be reported. The estimate gate projects the held-out campaign at about $10.10 while the enforced ceiling at the recorded $0.50 route cap is $594.00, over the $2.00 pass cap; the held-out evaluation is therefore dormant and also needs a separately recorded larger budget.",
+      "remediation": "Record a specifically authorised campaign budget that covers the $594.00 ceiling, run the campaign, apply the rater protocol, and report paired effects with their results.json/run ids/freeze hash; never invent a number.",
       "historicalEvidence": [],
       "implementationEvidence": [
         "benchmark/src/metrics.ts",
@@ -424,7 +425,8 @@
       "pdfProtocolEvidence": [
         "docs/proposal-pdf/RATER-PROTOCOL.md: two independent blind raters with a pre-registered three-way rubric, Cohen's kappa >= 0.60, an adjudicator, fixed denominators and paired bootstrap/sign-test comparisons; written before any test-split outcome was viewed",
         "docs/proposal-pdf/RATER-SHEET.template.json: the frozen checklist and sheet format, with executable results taking precedence over rater opinion",
-        "docs/evidence/semester-2026-11-25/adapt-final-151.log and adapt-preflight: the campaign can preflight a matching freeze; no campaign has been run"
+        "docs/evidence/semester-2026-11-25/adapt-final-151.log and adapt-preflight: the campaign can preflight a matching freeze; no campaign has been run",
+        "docs/evidence/semester-2026-11-25/COST-AND-THROUGHPUT.json: held-out projected $10.103956 over 891 task-runs (25.2 h serial) and enforced ceiling $594.00, labelled an estimate and a ceiling, never a result"
       ]
     },
     {
@@ -439,8 +441,8 @@
       "productionCaller": "protocol command prints criteria; compare judges them.",
       "status": "partially implemented",
       "test": "benchmark/src/protocol.test.ts; compare.test.ts.",
-      "gap": "Criteria are pre-registered. Criterion 3 (capstone completion with a real human approval) is still not met: the production loop completes with a labelled offline approval, while the live approval is pending and resumable. It is reported NOT VERIFIED rather than claimed.",
-      "remediation": "Obtain the human decision and the separate live authorization, then report criterion 3 against that evidence.",
+      "gap": "Criteria are pre-registered. Criterion 3 (capstone completion with a real human approval) is still not met: the live model build and repair completed, but the live deploy approval is pending and resumable. It is reported NOT VERIFIED rather than claimed.",
+      "remediation": "Obtain the human decision, then report criterion 3 against the live redeploy and lesson evidence.",
       "historicalEvidence": [
         "benchmark/results/c-revised-dev-2026-11-24/"
       ],
@@ -459,8 +461,8 @@
       "productionCaller": "node benchmark/dist/cli.js capstone; release-acceptance integration test.",
       "status": "partially implemented",
       "test": "benchmark/src/capstone.test.ts; benchmark/src/capstone-live.test.ts; benchmark/src/capstone-live.integration.test.ts; apps/worker/src/release-acceptance.integration.test.ts.",
-      "gap": "The written-brief path is wired to real model assistance (the same ModelRepairAgent against a real route), real image building, the production Docker Compose provider, the DeploymentService, independent review, a durable resumable approval, redeploy/recovery and a retrievable lesson. The offline run proves the wiring; the live model call and the real human approval remain behind the separate authorization gate, so the live capstone is not claimed complete.",
-      "remediation": "Run `capstone-live --mode live --confirm-live` after the separate authorization and route configuration, then have a human decide the pending approval and run `capstone-resume`.",
+      "gap": "The written-brief path is wired to real model assistance, real image building, the production Docker Compose provider and DeploymentService, independent review, a durable resumable approval, redeploy/recovery and a retrievable lesson. The live model build and repair were run with the recorded routes and both were independently accepted; the live run stopped at the pending human approval. The live redeploy and live lesson remain unverified until a human decides, so the capstone is not claimed complete.",
+      "remediation": "A human runs `capstone-decide --workdir <live run dir> --actor owner@local --outcome approved|denied --rationale <text>`, then `capstone-resume --workdir <live run dir>`.",
       "historicalEvidence": [],
       "implementationEvidence": [
         "benchmark/src/capstone.ts",
@@ -470,9 +472,13 @@
         "benchmark/src/capstone-live.ts: model-authored build from a written brief, ModelRepairAgent as the real caller of the 1c0e7a0 RepairAgent seam, ModelReviewer with a declared distinct family, FileApprovalStore durable pending approval, DockerImageBuilder + DockerComposeProvider + DeploymentService, buildRetrievalContext lesson retrieval",
         "docs/evidence/semester-2026-11-25/capstone-live-offline/runs/: full offline production run completed (36s), with state.json phase completed and knowledge.json retrievable",
         "docs/evidence/semester-2026-11-25/capstone-live-integration.log: 2/2 against real Docker, including a pending approval that only resumes after a separate human decision",
+        "docs/evidence/semester-2026-11-25/capstone-live-integration-recheck.log: 2/2 re-run against the current bounded-revision source (73.9 s): the full offline loop, then pending→separate human decision→resume; the pending live approval db36e656-6845-47e3-b11a-d45e7b64bc43 was not read or decided",
         "apps/worker/src/capstone-loop.integration.test.ts and release-acceptance.integration.test.ts: 1/1 each against real Docker and an isolated PostgreSQL (26s/24s), proving the worker's operate→remediate→rollback→lesson path and a real source→image→Compose→incident→fix→redeploy→knowledge flow",
+        "docs/evidence/semester-2026-11-25/capstone-live-real-3/runs/capstone-1795642776757-a0cfdbab/state.json and capstone-live-real-3.log: a live model build, a live model repair, both accepted by an independent zai reviewer, a real incident and a durable pending approval; the live redeploy awaits the human decision",
         "docs/evidence/semester-2026-11-25/capstone-live-pending/runs/: a pending approval left resumable; resume changed nothing and refused to invent a decision",
         "docs/evidence/semester-2026-11-25/capstone-live-live-gate.log: --mode live refused without LIVE_MODEL=1 (the live spend gate is real, not claimed)",
+        "docs/evidence/semester-2026-11-25/capstone-live-real-3/runs/capstone-1795642776757-a0cfdbab/state.json: a real live run with coder deepseek/deepseek-v4.1-flash (deepseek) and reviewer z-ai/glm-5.3-flash (zai), both build and repair reviews accepted and independent, three distinct sha256 image digests, the benign failure observed, and the deploy approval pending; $0.002318 this run, $0.006949 across three live attempts (ledger $0.006948 of $2.00)",
+        "docs/evidence/semester-2026-11-25/capstone-live-real/runs/: the preserved first live attempt, where the reviewer rejected a 0.0.0.0 binding; the subsequent code fix added bounded build/repair revisions and corrected the MODEL_ route prefix",
         "docs/evidence/semester-2026-11-25/capstone-preflight-success.json and benchmark/src/capstone-preflight.test.ts: the earlier fixture-repair preflight remains valid historical evidence and now also has a --model caller for the repair seam"
       ]
     },
@@ -489,8 +495,8 @@
       "productionCaller": "pnpm verify:docs checks the paths and links.",
       "status": "partially implemented",
       "test": "pnpm verify:docs.",
-      "gap": "The working system, the versioned 151-task/141-entry corpus, adaptation artifacts, the production capstone wiring, technical report and demo guide exist. The full evaluation and the live model-assisted capstone spend have not been run, because both are behind the separate authorization gate. No fixture is missing.",
-      "remediation": "Run the separately authorised evaluation and live capstone, then update the report with their results.",
+      "gap": "The working system, the versioned 151-task/141-entry corpus, adaptation artifacts, the production capstone with a real live build and repair, technical report and demo guide exist. The semester evaluation campaign and the live redeploy (behind a human approval) remain. No fixture is missing.",
+      "remediation": "Run the separately authorised evaluation campaign and have a human decide the pending live approval, then update the report with their results.",
       "historicalEvidence": [],
       "implementationEvidence": [],
       "pdfProtocolEvidence": [

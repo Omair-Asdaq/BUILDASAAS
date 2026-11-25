@@ -75,8 +75,9 @@ Verification this pass (exit codes observed):
 | `check --corpus semester` | PASS — split/checksums OK; not frozen; test run refused |
 | `pnpm verify:docs` | PASS |
 
-Honest residuals: no live model capstone and no paid campaign (the live gate refuses without the
-owner's caps); the persisted human approval is still pending; no test-split or held-out run; the full
+Honest residuals at this checkpoint: no live model capstone had been run yet and no paid campaign was run
+(the live gate refuses without the owner's caps); the persisted human approval is still pending; no
+test-split or held-out run; the full
 `verify:db` tier was not rerun, though two worker Docker+PostgreSQL integration suites were. None of
 those is a hidden green claim.
 
@@ -1049,3 +1050,57 @@ Boundaries kept: **no paid benchmark was run**; configuration C was not re-run, 
 the completed S2 and H evidence was not touched; E was **not** evaluated on H. A future comparison
 needs a separately authored, pre-registered and frozen H2 corpus and equal total budgets for every
 configuration. See `docs/CONFIG-E-FINAL-AUDIT.md`.
+
+## Offline completion continuation — 26 Nov 2026
+
+Resumed the uncommitted tree at 654bf8b. Preserved the transcript of `769dc979-9270-44ac-9695-f62005883d6e`,
+every failed log, and the pending live approval `db36e656-6845-47e3-b11a-d45e7b64bc43`. No live model
+call, no paid campaign, no test-split or held-out run, and no decision fabricated in this continuation.
+
+Implementation already in the uncommitted slice, verified here:
+
+- `benchmark/src/capstone-live.ts` — a reviewer rejection is no longer terminal. Build revisions are
+  bounded (default 3) and repair revisions bounded (default 2); the reviewer's findings are fed back to
+  the model; exhaustion is `blocked`, never acceptance. The durable state records both declared route
+  identities (provider/model/family, no key).
+- `benchmark/src/capstone-preflight.ts`, `benchmark/src/cli.ts` — the `RepairAgent` seam accepts optional
+  reviewer feedback; the live coder route is built from the `MODEL_` prefix (the earlier `CODER` prefix
+  could never have routed the documented `MODEL_*` environment).
+
+Verification this continuation (commands run here; exit codes observed):
+
+| Command | Result |
+|---|---|
+| `vitest run src/capstone-live.test.ts` | PASS — 13/13 |
+| benchmark suite, serial (`--maxWorkers=1 --minWorkers=1`) | PASS — 435 passed, 11 skipped; the 2 skipped files are Docker-gated |
+| `CAPSTONE_DOCKER=1 vitest run src/capstone-live.integration.test.ts` | PASS — 2/2 (73.9 s) against real Docker; `capstone-live-integration-recheck.log` |
+| `pnpm --filter @buildasaas/benchmark typecheck` | PASS |
+| `pnpm lint` | PASS |
+| `pnpm verify:docs` | PASS |
+| `node benchmark/semester/completion-evidence.mjs` | PASS — 151/141/52/99, 4/4 fixtures, 40/40, 151/151, live state |
+| `pnpm verify:cost` | PASS — writes `COST-AND-THROUGHPUT.json` |
+
+New this continuation:
+
+- `benchmark/semester/cost-estimate.mjs` and `pnpm verify:cost` — a deterministic gate that re-reads the
+  dev summaries, the three live capstone states, the offline run and the pass ledger, refuses on a missing
+  source or a ledger mismatch, and emits **actual**, **projected** and **ceiling** separately. Actual:
+  dev $0.408241 / 36 runs, live capstone $0.0069485 / 3 attempts (reconciled to the ledger), held-out
+  none. Projected: dev $1.769043, held-out $10.103956. Enforced ceiling: dev $104.00, held-out $594.00,
+  capstone $1.00 — so the capstone fits the recorded $2.00 pass cap and a campaign does not.
+- Stale claims corrected: `docs/proposal-pdf/DEMO-GUIDE.md` said the live model capstone "was not run"
+  and `docs/SEMESTER-TRACEABILITY.md` said a live model build through image→deploy "was not executed";
+  both contradicted the preserved live states. They now say the live build and repair ran and stopped at
+  the pending human approval, and that the redeploy/lesson path is proven offline and by the resume test.
+  The demo guide gained an offline cost/throughput section.
+
+Still blocked externally (not a hidden green claim):
+
+1. **The live redeploy and lesson** need a human decision: `capstone-decide --workdir <live run dir>
+   --actor owner@local --outcome approved|denied --rationale <text>`, then `capstone-resume --workdir
+   <dir>`. The approval stayed pending throughout this continuation; it was read only to confirm that.
+2. **Any campaign** needs a separately recorded budget: at the recorded $0.50 route cap the enforced
+   ceiling is $104.00 (dev) and $594.00 (held-out), both over the $2.00 pass cap, plus the owner
+   authorization equal to the freeze hash.
+3. The full `verify:db` tier was not rerun in this continuation; the two worker Docker+PostgreSQL
+   integration suites were run in the preceding pass and the capstone integration was rerun here.

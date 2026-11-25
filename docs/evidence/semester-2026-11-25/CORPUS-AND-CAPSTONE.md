@@ -154,14 +154,62 @@ No redeploy happened and no decision was written. The human channel is
 `capstone-decide --workdir <dir> --actor owner@local --outcome approved|denied --rationale <text>`
 (the store enforces the `owner` role; a second decision is refused).
 
-**The live gate is real:**
+### 4d. The live model capstone — real build and real repair
+
+The live run used the recorded Command Code routes, injected into the child process from
+`~/.commandcode/auth.json` only (never printed, never written to a tracked file):
+
+| Role | Provider | Model | Family | Price (in/out per 1M) |
+|---|---|---|---|---|
+| Coder | `openai` → `https://api.commandcode.ai/provider` | `deepseek/deepseek-v4.1-flash` | `deepseek` | $0.30 / $1.20 |
+| Independent reviewer | same gateway | `z-ai/glm-5.3-flash` | `zai` | $0.15 / $0.50 |
+
+Caps: `LIVE_BUDGET_CAP_USD=$0.50`, `LIVE_PASS_CAP_USD=$2.00`, `LIVE_BUDGET_TOKENS=20000`.
+No benchmark campaign and no held-out run were launched.
+
+**Attempt 1 (`capstone-live-real/`).** The real coder authored the app, and the independent reviewer
+**rejected** it: `server.listen` was bound to `0.0.0.0` although the brief says loopback only. The run
+stopped at `blocked` before building an image; spend **$0.001695**. This is the review gate working, not
+a failure to hide.
+
+That finding exposed two real defects, both fixed before the next run:
+
+- the CLI built the coder route with the prefix `CODER` instead of the established `MODEL_`, so the
+  documented `MODEL_*` environment could never have routed a live capstone;
+- a reviewer rejection was terminal. The capstone now runs a **bounded build revision** (default 3) and a
+  **bounded repair revision** (default 2), feeding the reviewer's findings back to the model; exhaustion
+  is `blocked`, never acceptance. Four unit tests cover acceptance-after-revision and both exhaustion
+  paths.
+
+**Attempt 3 (`capstone-live-real-3/`, run `capstone-1795642776757-a0cfdbab`).** A fresh live run with
+the fixed prompt ("listen on 127.0.0.1, never 0.0.0.0"):
 
 ```
-node benchmark/dist/cli.js capstone-live --confirm-docker --mode live …
-capstone-live refused — --mode live needs LIVE_MODEL=1
+[model-assisted] model build              -> attempt 1: real model
+[model-assisted] independent build review -> accepted, independent true, family zai
+[real]           build desired image      -> digest 25d1fc87… (64-hex)
+[real]           deploy desired           -> succeeded (identity=passed, health=passed)
+[real]           verify desired           -> healthy, 127.0.0.1:<ephemeral>
+[fixture]        build incident image     -> digest 85e55a25…
+[real]           observe benign failure   -> unhealthy
+[real]           diagnose                 -> {"port":9000,"message":"…"} from inside the container
+[model-assisted] model repair             -> {"port":8080,"message":"…"} (real model)
+[model-assisted] independent repair review-> accepted, independent true, family zai
+[real]           build repaired image     -> digest 23aa1885…
+[pending]        raise durable approval   -> deploy web to staging, pending
+phase: awaiting-approval; spend $0.002318
 ```
 
-No live model call and no paid campaign were made. No credentials were printed or written.
+The durable `state.json` records both route identities (provider/model/family, **no key**), the three
+distinct image digests, both accepted independent reviews, the observed failure and the pending approval.
+The live run does **not** redeploy: the approval is a human decision. The same redeploy, recovery and
+lesson path is proven by the offline production run and the real-Docker resume test above.
+
+**Spend:** $0.001695 + $0.002936 + $0.002318 = **$0.006949** across the three live attempts; the live pass
+ledger reads **$0.006948 over 3 runs of $2.00**. No credential appears in any artifact (scanned).
+
+**The live gate is also real:** with no `LIVE_MODEL=1` the command refuses before any call
+(`capstone-live refused — --mode live needs LIVE_MODEL=1`).
 
 ### 4c. The worker's own loop, against real Docker and PostgreSQL
 
@@ -221,9 +269,15 @@ with a wrong owner hash was refused and executed nothing. The rater protocol is 
 | benchmark self-test | PASS — 3/3 |
 | `vitest run src/protocol.test.ts` | PASS — 9/9; every historical artifact hash still matches |
 | `node benchmark/dist/cli.js check --corpus semester` | PASS — split/checksums OK; not frozen |
+| `check-fixture.mjs py39..py42` (3.12) | PASS — 4/4 pristine assertion, 4/4 clean reference (`fixture-py39..42.log`) |
+| `discriminate --sets semester-python-bugfix` (3.12) | PASS — **40/40**, references clean |
 | `discriminate --corpus semester` (3.12) | PASS — **151/151**, references clean |
+| `node benchmark/semester/completion-evidence.mjs` | PASS — re-derives 151/141/52/99, 4/4 fixtures, 40/40, 151/151, live state; writes `COMPLETION-EVIDENCE.json` |
+| `capstone-live --mode live` (real routes) | PASS — real model build + repair accepted independently; 3 images; pending approval; $0.002318 this run |
 | `capstone-live --mode offline` | PASS — full production loop, real Docker |
 | `CAPSTONE_DOCKER=1 vitest run src/capstone-live.integration.test.ts` | PASS — 2/2 (63 s): full loop and pending→human-decision→resume |
+| the same integration test, re-run against the bounded-revision source | PASS — 2/2 (73.9 s); `capstone-live-integration-recheck.log` |
+| `pnpm verify:cost` | PASS — actual, projected and ceiling separated; writes `COST-AND-THROUGHPUT.json` |
 | worker `capstone-loop.integration.test.ts` (Docker + Postgres) | PASS — 1/1 (26 s) |
 | worker `release-acceptance.integration.test.ts` (Docker + Postgres) | PASS — 1/1 (24 s) |
 | `capstone-live --leave-pending` + `capstone-resume` | PASS — pending, unchanged, no decision invented |
@@ -232,13 +286,39 @@ with a wrong owner hash was refused and executed nothing. The rater protocol is 
 
 ## 7. Remaining blockers and gaps (with evidence)
 
-1. **No live model capstone and no paid campaign.** `capstone-live --mode live` refuses without
-   `LIVE_MODEL=1`, `LIVE_PASS_CAP_USD`, `LIVE_BUDGET_CAP_USD` and `--confirm-live`; no such
-   authorization is recorded in this worktree. The same `ModelRepairAgent` and `ModelReviewer` classes
-   are what the live path uses.
-2. **The human approval is pending.** `capstone-live-pending/runs/…/approvals.json` holds one pending
-   `deploy web to staging` approval. A human must run `capstone-decide` and then `capstone-resume`.
+1. **The live redeploy awaits a human decision; no paid campaign.** The live model build and repair ran
+   (three attempts, $0.006949 total, under the $2 cap) and stopped at the persisted `deploy web to
+   staging` approval. No benchmark campaign and no held-out run were launched. The human must run
+   `capstone-decide` with actor `owner@local` and then `capstone-resume`; nothing in the repository
+   fabricates that decision.
+2. **The earlier offline preflight approval is also still pending.** `capstone-live-pending/runs/…/approvals.json`
+   holds a pending `deploy web to staging` approval from the offline preflight; it is evidence that a
+   pending approval survives a process, not a second live run. The live one is
+   `capstone-live-real-3/runs/capstone-1795642776757-a0cfdbab/approvals.json`.
 3. **No test-split or held-out run.** `check --corpus semester` reports no freeze marker and
    `run --split test` refuses; the adaptation preflight says ready for test false.
 4. **The corpus gate needs the 3.12 image.** On 3.11 the two PEP 695 fixtures are `unmeasurable`
    (never a pass), which is documented rather than hidden.
+
+## 8. Cost ceiling and throughput, re-derived offline
+
+```
+pnpm verify:cost
+```
+
+The gate reads the dev summaries, the three live capstone states, the offline run and the pass ledger,
+refuses if a source is missing or the ledger disagrees with the attempts, and writes
+`COST-AND-THROUGHPUT.json`. It keeps **actual**, **projected** and **ceiling** apart:
+
+| Scope | Actual (measured) | Projected (estimate) | Ceiling (enforced) |
+|---|---|---|---|
+| Development (52 dev × A/B/C-revised) | $0.408241 / 36 runs (historical 12-task pilot) | $1.769043 (1 repeat) | $104.00 |
+| Held-out (99 test × 3 arms × 3 repeats) | **none** | $10.103956 | $594.00 |
+| Capstone (1 run) | $0.0069485 / 3 attempts | $0.002627 | $1.00 |
+
+The ceiling is the `passPreflight` formula `tasks × repeats × routes-per-run × $0.50`, summed over the
+A (1 route), B (1) and C-revised (2) invocations. The recorded `LIVE_PASS_CAP_USD` is $2.00, so the
+capstone's $1.00 ceiling fits while dev ($104.00) and held-out ($594.00) do not: a campaign needs a
+**separately recorded larger budget** and its own authorization, not a raised default. Serial
+throughput from the dev pilot is 101,871 ms/task: dev ≈ 4.4 h (13.2 h at three repeats), held-out ≈
+25.2 h, and the live capstone reached the human gate in 36.7 s.

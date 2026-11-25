@@ -89,9 +89,13 @@ in the pass report rather than claimed complete.
   **template-only**; the live chain no longer depends on it. Concept, architecture and portfolio are
   deterministic scaffolds whose gates are reported, never counted as verification of an implementation.
 - **What is not proven**: the live chain's model-backed steps are the research extraction/specification and
-  the agent-path build; concept/architecture/portfolio are deterministic. A single production run that also
-  drives a live model build through image → deploy → operate was not executed (the deploy/operate/remediate/
-  portfolio run uses a pre-built image; the model build path is proven separately). Stated, not claimed.
+  the agent-path build; concept/architecture/portfolio are deterministic. The PDF-protocol production
+  capstone now drives a live model build through image → deploy → incident → model repair → independent
+  review and stops at the persisted human approval; the live **redeploy and lesson** were not executed
+  because the approval is a human decision. That redeploy/recovery/lesson path is proven by the offline
+  production run and the real-Docker resume test (`benchmark/src/capstone-live.integration.test.ts`, 2/2).
+  The earlier 11-stage `capstone-loop` run deploys a pre-built image; it is separate evidence. Stated, not
+  claimed beyond the recorded logs.
 - **Research scope approval is now pre-collection**: `scope` raises `research.plan` and a denial fails the
   run before any search or fetch. `specify` separately gates adopting the drafted brief.
 - **No hard-superiority claim for adaptive D.** The frozen S2 comparison reported criterion 2 NOT MET; that

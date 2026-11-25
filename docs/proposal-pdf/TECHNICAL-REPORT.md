@@ -223,12 +223,24 @@ Two capstones exist, and they are deliberately distinct:
    path rolls back to the last known-good image and verifies it.
 
    **Evidence in this worktree:** the offline production run completed in 36 s and the real-Docker
-   integration test passed in 39 s; the deterministic fake is labelled `mock`, the incident is labelled
-   `fixture`, and the scripted offline approval is labelled `scripted-offline-preflight`. A second run was
-   stopped at `awaiting-approval`; `capstone-resume` reported it still pending and redeployed nothing.
-   **Not claimed:** a live model repair (the `--mode live` path refuses without `LIVE_MODEL=1`, the
-   `LIVE_*` caps and `--confirm-live`) and a real human approval (the persisted approval is still
-   pending). No decision was fabricated.
+   integration test passed 2/2 (63 s), including pending→human-decision→resume; the deterministic fake is
+   labelled `mock`, the incident is labelled `fixture`, and the scripted offline approval is labelled
+   `scripted-offline-preflight`.
+
+   **The live model path was run.** With the recorded Command Code routes — coder
+   `deepseek/deepseek-v4.1-flash` (family `deepseek`), independent reviewer `z-ai/glm-5.3-flash` (family
+   `zai`) — a live capstone authored the build with a real model, had it accepted by the distinct-family
+   reviewer, built and deployed the desired image, observed the port-9000 incident unhealthy from the
+   running container, had the repair proposed by the real model and independently accepted, built the
+   repaired image and raised the pending `deploy web to staging` approval. The durable state records both
+   route identities (no key), three distinct image digests and both accepted independent reviews. The
+   first live attempt is preserved: the reviewer correctly rejected a build bound to `0.0.0.0`, which
+   exposed a wrong route env prefix (`CODER` instead of `MODEL_`) and the absence of a revision loop. Both
+   are fixed; build and repair now run bounded revisions with the reviewer's findings, and exhaustion is
+   `blocked`, never acceptance. Live spend: **$0.006949** over three attempts (ledger $0.006948 of
+   $2.00). **Not claimed:** a live redeploy and live lesson, because the approval is a human decision and
+   remains pending in `approvals.json`; the offline production run and the real-Docker resume test prove
+   that path. No decision was fabricated.
 
 ---
 
@@ -249,8 +261,12 @@ Commands were run in this worktree; exit codes were observed.
 | `discriminate --corpus semester` (3.12 image) | PASS — 151/151 discriminating, 0 unmeasurable; 151 references clean |
 | `discriminate --corpus semester --sets semester-python-bugfix` | PASS — 40/40 discriminating; 40 references clean |
 | `lint --corpus semester` with pytest #6750 in the scored set | PASS (guard) — `python-issue-supplemental`; the 2020 issue is refused |
+| `check-fixture.mjs py39..py42` (pinned 3.12 image) | PASS — 4/4 pristine assertion, 4/4 clean reference |
 | `capstone-live --confirm-docker --mode offline` | PASS — production image builder/Compose/DeploymentService; deploy → benign failure → model repair (mock) → independent review → labelled approval → redeploy → lesson |
-| `CAPSTONE_DOCKER=1 vitest run src/capstone-live.integration.test.ts` | PASS — 2/2 against real Docker (63 s), including pending→human-decision→resume |
+| `capstone-live --confirm-docker --mode live --confirm-live` (real routes) | PASS — real model build and repair, both independently accepted; 3 image digests; incident observed; durable approval pending; $0.002318 this run |
+| `CAPSTONE_DOCKER=1 vitest run src/capstone-live.integration.test.ts` | PASS — 2/2 against real Docker (73.9 s), including pending→human-decision→resume |
+| `node benchmark/semester/completion-evidence.mjs` | PASS — re-derives 151/141/52/99, 4/4 fixtures, 40/40, 151/151 and the live state |
+| `pnpm verify:cost` | PASS — actual $0.408241 dev / $0.0069485 live / none held-out; projected and ceiling emitted separately |
 | `capstone-live --leave-pending` + `capstone-resume` | PASS — approval stays pending; resume changed nothing |
 | `capstone-live --mode live` without `LIVE_MODEL=1` | refused — the live spend gate is real |
 | `capstone-preflight --confirm-docker` | PASS — real Compose; loopback; in-container checks |
@@ -269,10 +285,12 @@ retries).
 - **No live campaign.** The corpus is complete, but no semester-corpus arm has been run. The test split
   and held-out H were not run; the final evaluation remains dormant pending separate owner
   authorization and budget. The dev A/B/C-revised observations are historical, 12 tasks, and directional.
-- **Live capstone pending.** The production capstone wiring is implemented and verified against real
-  Docker, with a labelled deterministic model and a labelled offline approval. A live model build/repair
-  and the real human approval were not run; the persisted approval is resumable. The `--mode live` gate
-  refuses without the owner's caps, so no spend is hidden.
+- **Live capstone stops at the human gate.** The live model build and repair ran with the recorded
+  routes, both independently accepted, and the three images were built and deployed against real local
+  Compose ($0.006949 over three attempts, under the $2 cap). The repaired redeploy awaits the persisted
+  human approval; the offline production run and the real-Docker resume test prove the redeploy,
+  recovery and lesson path. The `--mode live` gate refuses without the owner's caps, so no spend is
+  hidden.
 - **Thin stages.** Concept, architecture and portfolio are deterministic scaffolds. Research extraction
   and the agent-path build are model-backed; deployment is local Compose staging only.
 - **Sample size.** The benchmark is modest, and contamination is reduced, not eliminated.
@@ -300,10 +318,29 @@ retries).
 
 ## 10. Authorization and cost
 
-No new paid provider campaign was run. No test-split or held-out run was performed. The capstone's
-offline mode calls no provider (`spentUsd: 0`, a modelled cost of $0.000112); its live mode refuses
-without `LIVE_MODEL=1`, `LIVE_PASS_CAP_USD`, `LIVE_BUDGET_CAP_USD` and `--confirm-live`. The work is
-local: Docker (`buildasaas-semester-python:3.12`, `node:22-alpine`), PostgreSQL only where a suite
-requires it, and the repository's own gates. The dev figures quoted in §4 are historical, with their own
-recorded authorization. A final evaluation and a live capstone each require a separately recorded owner
-authorization and budget; the freeze/preflight and capstone gates refuse without them.
+No new paid benchmark campaign was run and no test-split or held-out run was performed. The capstone's
+offline mode calls no provider (`spentUsd: 0`, a modelled cost of $0.000112). Its live mode was run
+under the recorded Command Code credential and the stated caps, on the recorded routes: three attempts
+cost **$0.006949** (ledger $0.0069485 of a $2.00 pass cap), and it stopped at the pending human approval.
+The work is local: Docker (`buildasaas-semester-python:3.12`, `node:22-alpine`), PostgreSQL only where a
+suite requires it, and the repository's own gates. The dev figures quoted in §4 are historical, with
+their own recorded authorization. A final benchmark evaluation requires a separately recorded owner
+authorization and budget; the freeze/preflight and campaign gates refuse without them.
+
+`pnpm verify:cost` re-derives the recorded spend and projects the planned campaigns from evidence on
+disk, writing `docs/evidence/semester-2026-11-25/COST-AND-THROUGHPUT.json`. It keeps three quantities
+apart, and a reader should not merge them:
+
+| Scope | Actual (measured) | Projected (estimate) | Ceiling (enforced worst case) |
+|---|---|---|---|
+| Development (52 dev tasks × 3 arms) | $0.408241 / 36 runs (historical 12-task pilot) | $1.769043 (1 repeat); $5.307128 (3 repeats) | $104.00 (1 repeat); $312.00 (3 repeats) |
+| Held-out (99 test tasks × 3 arms × 3 repeats) | **none** — never run | $10.103956 | $594.00 |
+| Capstone (1 run) | $0.0069485 / 3 attempts | $0.002627 | $1.00 |
+
+The ceiling is `tasks × repeats × routes-per-run × $0.50` summed over the A (1 route), B (1) and
+C-revised (2) invocations — the same formula `passPreflight` applies before a live call. Projections
+extrapolate the historical dev pilot's per-task cost and are indicative, not measured on this corpus.
+The capstone's $1.00 ceiling fits the recorded $2.00 pass cap; dev and held-out do not, so a campaign
+needs a **separately recorded larger budget** before the gate would admit it. Serial throughput:
+dev ≈ 4.4 h (13.2 h at three repeats), held-out ≈ 25.2 h, capstone 36.7 s to the human gate plus the
+measured 32.4 s offline full loop.

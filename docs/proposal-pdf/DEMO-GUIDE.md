@@ -87,7 +87,8 @@ Expected: `phase: awaiting-approval`, then `the approval is still pending; a hum
 and no redeploy. A human decides with
 `capstone-decide --workdir <dir>/runs/<run> --actor owner@local --outcome approved --rationale "..."`.
 Live mode (`--mode live`) refuses without `LIVE_MODEL=1`, the `LIVE_*` caps and `--confirm-live`; it was
-not run here.
+run separately (three attempts, $0.006949) and is preserved in `docs/evidence/semester-2026-11-25/`,
+stopping at the persisted approval. The demo command above stays offline and costs nothing.
 
 ## 4b. The fixture preflight (historical, 4 min)
 
@@ -140,6 +141,26 @@ Expected: refused — no adaptation freeze. With the final freeze but a wrong ow
 the right hash it then refuses at the missing corpus freeze marker. **Nothing executes.** The final
 evaluation stays dormant until a separately recorded owner authorization.
 
+## 7. The cost and throughput estimate (1 min, offline)
+
+```bash
+pnpm verify:cost
+```
+
+Expected: `cost and throughput estimate: OK`, re-derived from evidence on disk. It prints three
+different quantities, which the demo should keep distinct:
+
+- **actual** — dev A/B/C-revised $0.408241 over 36 runs; the live capstone $0.0069485 over three
+  attempts (ledger `benchmark/.out/live-pass.json`); held-out **none**;
+- **projected** — an estimate: the 52-task dev campaign ≈ $1.769043, the 99-task held-out campaign at
+  three repeats ≈ $10.103956, one capstone ≈ $0.002627;
+- **ceiling** — the enforced worst case `tasks × repeats × routes × $0.50` per arm: dev $104.00,
+  held-out $594.00, capstone $1.00. The capstone fits the recorded $2.00 pass cap; dev and held-out do
+  not, so a campaign needs a separately recorded larger budget before the gate would admit it.
+
+Throughput, serial: dev ≈ 4.4 h (13.2 h at three repeats), held-out ≈ 25.2 h; the capstone reached the
+human gate in 36.7 s (one attempt) and the measured full offline loop is 32.4 s.
+
 ## What to claim, and what not to
 
 - **Claim:** the seven-stage system exists; the worker runs it; the policy gate and durable approvals are
@@ -149,10 +170,11 @@ evaluation stays dormant until a separately recorded owner authorization.
   52/99 (34.4%) grouped split; the normal scorer uses the same sandboxed Python path; the production
   capstone wiring (real image builder, Compose provider, DeploymentService, independent review, durable
   approval, recovery, lesson retrieval) passes on real Docker.
-- **Do not claim:** a live model-built/repairing capstone or a live model campaign (neither was run), a
-  real human approval of the capstone (the persisted approval is pending), a held-out or semester-corpus
-  result (never run), a production deployment (local Compose staging only), or that an offline scripted
-  decision is a human decision.
+- **Do not claim:** a live **redeploy or live lesson** for the capstone (the live model build and repair
+  ran and stopped at the pending human approval; the redeploy/lesson path is proven offline and by the
+  real-Docker resume test), a live benchmark campaign (never run), a real human approval of the capstone
+  (the persisted approval is pending), a held-out or semester-corpus result (never run), a production
+  deployment (local Compose staging only), or that an offline scripted decision is a human decision.
 
 ## Troubleshooting
 
