@@ -45,7 +45,7 @@ pinned by tests.
 | Repeated pattern | 10 pairs | 20 | 20 |
 | Deployment/maintenance | 15 | 15 | 15 |
 | Capstone brief | 1 | 1 | 1 |
-| **Total** | **141** | **151** | **146 tasks / 136 entries** |
+| **Total** | **141** | **151** | **144 tasks / 134 entries** |
 
 - **Split.** Category-stratified: each set is its own stratum, and whole `group`s (repository, failure
   family, pair) stay together. The recorded split is **48 dev / 90 test** (34.8%); policy has 8 dev tasks.
@@ -239,7 +239,8 @@ retries).
 
 ## 8. Limitations and risks
 
-- **Dataset incomplete.** 7 of the 40 Python tasks are missing. The corpus is 146 tasks / 136 entries,
+- **Dataset incomplete.** 7 of the 40 Python tasks are missing. The corpus is 144 tasks / 134 entries (the two supplemental
+  reproductions are outside scored membership, under `benchmark/semester/unscored/supplemental/`),
   not the planned 141 / 151. The report says so rather than counting curated content as a finished set.
 - **Thin stages.** Concept, architecture and portfolio are deterministic scaffolds. Research extraction
   and the agent-path build are model-backed; deployment is local Compose staging only.

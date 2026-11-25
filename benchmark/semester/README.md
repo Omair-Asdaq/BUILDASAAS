@@ -35,9 +35,9 @@ against the upstream test cases:
 - flask #6093 (1)
 - werkzeug #3127 (1)
 
-Two further reproductions are on disk but are **supplemental**: click #2110 and pytest #10210 were opened
-before the 2024-01-01 recency cutoff, so they are valid evidence but do not count toward the forty, and
-the lint keeps them out of that total. The remaining **7 of the forty are missing**, not placeholders.
+Two further reproductions are **supplemental** and live under `semester/unscored/supplemental/`, outside
+scored membership (as the handoff requires): click #2110 and pytest #10210 were opened before the 2024-01-01
+recency cutoff, so they are valid evidence but do not count toward the forty. The remaining **7 of the forty are missing**, not placeholders.
 The authored fixture families were rejected as issue-sourced and live under `semester/unscored/`; they are
 never loaded by the corpus. pytest #6750 is also under `semester/unscored/` as supplemental (opened
 February 2020). The planned 141-entry / 151-executable shape is therefore not yet reached.

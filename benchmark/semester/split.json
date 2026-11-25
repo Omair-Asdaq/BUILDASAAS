@@ -119,8 +119,6 @@
     "py22-pytest-14724-no-summary-hook",
     "py23-werkzeug-3127-auth-trailing-space",
     "py24-packaging-1500-arbitrary-equality",
-    "py25-click-2110-context-settings",
-    "py26-pytest-10210-approx-nested",
     "py27-pydantic-13938-unpack-typed-dict",
     "py30-pytest-14462-timedelta-relative",
     "py31-pytest-14189-caplog-filtering",
