@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-25T08:10:02.298Z",
+  "generatedAt": "2026-11-25T15:31:55.779Z",
   "repositoryCount": 20,
   "candidates": [
     {
@@ -22,6 +22,24 @@
       ]
     },
     {
+      "repo": "pytest-dev/pytest",
+      "licenseSpdx": "MIT",
+      "issue": 15337,
+      "issueUrl": "https://github.com/pytest-dev/pytest/issues/15337",
+      "issueTitle": "NodeId.__str__ raises AttributeError",
+      "pr": 15342,
+      "subject": "Fix startup crash on Python 3.10.0 caused by missing NodeId cache",
+      "brokenRevision": "fc9a7ef678f64d17f1c03b619f3842ea1d127e74",
+      "fixedRevision": "50234b4e670064c42a4c29cb6258115a2079ba4c",
+      "sourceFiles": [
+        "src/_pytest/nodeid.py"
+      ],
+      "testFiles": [
+        "src/_pytest/nodeid.py",
+        "testing/test_nodeid.py"
+      ]
+    },
+    {
       "repo": "dateutil/dateutil",
       "licenseSpdx": "Apache-2.0 OR BSD-3-Clause",
       "issue": 1369,
@@ -40,20 +58,21 @@
       ]
     },
     {
-      "repo": "urllib3/urllib3",
+      "repo": "redis/redis-py",
       "licenseSpdx": "MIT",
-      "issue": 5346,
-      "issueUrl": "https://github.com/urllib3/urllib3/issues/5346",
-      "issueTitle": "PoolManager replaces the cached PoolKey on every request",
-      "pr": 5347,
-      "subject": "Keep the stored key in RecentlyUsedContainer lookups",
-      "brokenRevision": "5feb993421a48a508bc70c78e745337cc6415265",
-      "fixedRevision": "2aa7e9c35234a90a1ce09b84dc7b706a6d604674",
+      "issue": 4658,
+      "issueUrl": "https://github.com/redis/redis-py/issues/4658",
+      "issueTitle": "VADD, VREM and VSETATTR return True/False on the default client, the doctest shows 1",
+      "pr": 4672,
+      "subject": "fix(vectorset): return 1/0 from VADD, VREM and VSETATTR on the default client and bool with unified responses",
+      "brokenRevision": "0a14fba33558d107d52515f12fe1ccc166e83c9f",
+      "fixedRevision": "fccd291c6cea6103a908bfb637089149ee908f32",
       "sourceFiles": [
-        "src/urllib3/_collections.py"
+        "redis/commands/vectorset/__init__.py"
       ],
       "testFiles": [
-        "test/test_collections.py"
+        "tests/test_asyncio/test_vsets.py",
+        "tests/test_vsets.py"
       ]
     }
   ],
@@ -92,29 +111,6 @@
       "reason": "not a source+test fix (0 file(s))"
     },
     {
-      "repo": "pallets/flask",
-      "pr": 5928,
-      "reason": "no Fixes #N in the PR page"
-    },
-    {
-      "repo": "pallets/flask",
-      "pr": 5917,
-      "issue": 5916,
-      "reason": "not a source+test fix (0 file(s))"
-    },
-    {
-      "repo": "pallets/flask",
-      "pr": 5899,
-      "issue": 5816,
-      "reason": "not a source+test fix (0 file(s))"
-    },
-    {
-      "repo": "pallets/flask",
-      "pr": 5898,
-      "issue": 5895,
-      "reason": "not a source+test fix (0 file(s))"
-    },
-    {
       "repo": "psf/requests",
       "pr": 7636,
       "reason": "no Fixes #N in the PR page"
@@ -145,26 +141,6 @@
       "reason": "no Fixes #N in the PR page"
     },
     {
-      "repo": "psf/requests",
-      "pr": 7603,
-      "reason": "no Fixes #N in the PR page"
-    },
-    {
-      "repo": "psf/requests",
-      "pr": 7598,
-      "reason": "no Fixes #N in the PR page"
-    },
-    {
-      "repo": "psf/requests",
-      "pr": 7596,
-      "reason": "no Fixes #N in the PR page"
-    },
-    {
-      "repo": "psf/requests",
-      "pr": 7597,
-      "reason": "no Fixes #N in the PR page"
-    },
-    {
       "repo": "pallets/click",
       "pr": 3921,
       "reason": "no Fixes #N in the PR page"
@@ -191,24 +167,28 @@
       "reason": "no Fixes #N in the PR page"
     },
     {
-      "repo": "pallets/click",
-      "pr": 3910,
-      "issue": 3886,
-      "reason": "not a source+test fix (0 file(s))"
-    },
-    {
-      "repo": "pallets/click",
-      "pr": 3878,
+      "repo": "pytest-dev/pytest",
+      "pr": 15441,
       "reason": "no Fixes #N in the PR page"
     },
     {
-      "repo": "pallets/click",
-      "pr": 3877,
+      "repo": "pytest-dev/pytest",
+      "pr": 15428,
       "reason": "no Fixes #N in the PR page"
     },
     {
-      "repo": "pallets/click",
-      "pr": 3866,
+      "repo": "pytest-dev/pytest",
+      "pr": 15421,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "pytest-dev/pytest",
+      "pr": 15408,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "pytest-dev/pytest",
+      "pr": 15362,
       "reason": "no Fixes #N in the PR page"
     },
     {
@@ -238,23 +218,156 @@
       "reason": "no Fixes #N in the PR page"
     },
     {
-      "repo": "dateutil/dateutil",
-      "pr": 1211,
+      "repo": "encode/httpx",
+      "pr": 3836,
+      "issue": 3832,
+      "reason": "issue page 200 https://github.com/encode/httpx/pull/3832"
+    },
+    {
+      "repo": "encode/httpx",
+      "pr": 3834,
       "reason": "no Fixes #N in the PR page"
     },
     {
-      "repo": "dateutil/dateutil",
-      "pr": 1179,
+      "repo": "encode/httpx",
+      "pr": 3831,
       "reason": "no Fixes #N in the PR page"
     },
     {
-      "repo": "dateutil/dateutil",
-      "pr": 1195,
+      "repo": "encode/httpx",
+      "pr": 3832,
       "reason": "no Fixes #N in the PR page"
     },
     {
-      "repo": "dateutil/dateutil",
-      "pr": 950,
+      "repo": "encode/httpx",
+      "pr": 3773,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "encode/httpx",
+      "pr": 3699,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "tiangolo/fastapi",
+      "pr": 16785,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "tiangolo/fastapi",
+      "pr": 16784,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "tiangolo/fastapi",
+      "pr": 16782,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "tiangolo/fastapi",
+      "pr": 16781,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "tiangolo/fastapi",
+      "pr": 16780,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "tiangolo/fastapi",
+      "pr": 16779,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "pydantic/pydantic",
+      "pr": 14340,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "pydantic/pydantic",
+      "pr": 14396,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "pydantic/pydantic",
+      "pr": 14384,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "pydantic/pydantic",
+      "pr": 14387,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "pydantic/pydantic",
+      "pr": 14377,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "pydantic/pydantic",
+      "pr": 14341,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "sqlalchemy/sqlalchemy",
+      "pr": 13775,
+      "issue": 13773,
+      "reason": "not a source+test fix (1 file(s))"
+    },
+    {
+      "repo": "sqlalchemy/sqlalchemy",
+      "pr": 13774,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "sqlalchemy/sqlalchemy",
+      "pr": 13723,
+      "issue": 13600,
+      "reason": "issue page 200 https://github.com/sqlalchemy/sqlalchemy/pull/13600"
+    },
+    {
+      "repo": "sqlalchemy/sqlalchemy",
+      "pr": 13761,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "sqlalchemy/sqlalchemy",
+      "pr": 13760,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "sqlalchemy/sqlalchemy",
+      "pr": 13755,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "scrapy/scrapy",
+      "pr": 8521,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "scrapy/scrapy",
+      "pr": 8528,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "scrapy/scrapy",
+      "pr": 8519,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "scrapy/scrapy",
+      "pr": 8514,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "scrapy/scrapy",
+      "pr": 8515,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "scrapy/scrapy",
+      "pr": 8508,
       "reason": "no Fixes #N in the PR page"
     },
     {
@@ -285,21 +398,6 @@
     {
       "repo": "urllib3/urllib3",
       "pr": 5360,
-      "reason": "no Fixes #N in the PR page"
-    },
-    {
-      "repo": "urllib3/urllib3",
-      "pr": 5315,
-      "reason": "no Fixes #N in the PR page"
-    },
-    {
-      "repo": "urllib3/urllib3",
-      "pr": 5353,
-      "reason": "no Fixes #N in the PR page"
-    },
-    {
-      "repo": "urllib3/urllib3",
-      "pr": 5083,
       "reason": "no Fixes #N in the PR page"
     },
     {
@@ -336,27 +434,6 @@
       "reason": "not a source+test fix (1 file(s))"
     },
     {
-      "repo": "arrow-py/arrow",
-      "pr": 1235,
-      "reason": "no Fixes #N in the PR page"
-    },
-    {
-      "repo": "arrow-py/arrow",
-      "pr": 1239,
-      "reason": "no Fixes #N in the PR page"
-    },
-    {
-      "repo": "arrow-py/arrow",
-      "pr": 1228,
-      "issue": 703,
-      "reason": "not a source+test fix (2 file(s))"
-    },
-    {
-      "repo": "arrow-py/arrow",
-      "pr": 1227,
-      "reason": "no Fixes #N in the PR page"
-    },
-    {
       "repo": "marshmallow-code/marshmallow",
       "pr": 3118,
       "reason": "no Fixes #N in the PR page"
@@ -387,26 +464,6 @@
       "reason": "no Fixes #N in the PR page"
     },
     {
-      "repo": "marshmallow-code/marshmallow",
-      "pr": 3051,
-      "reason": "no Fixes #N in the PR page"
-    },
-    {
-      "repo": "marshmallow-code/marshmallow",
-      "pr": 3043,
-      "reason": "no Fixes #N in the PR page"
-    },
-    {
-      "repo": "marshmallow-code/marshmallow",
-      "pr": 3041,
-      "reason": "no Fixes #N in the PR page"
-    },
-    {
-      "repo": "marshmallow-code/marshmallow",
-      "pr": 3040,
-      "reason": "no Fixes #N in the PR page"
-    },
-    {
       "repo": "python-attrs/attrs",
       "pr": 1646,
       "reason": "no Fixes #N in the PR page"
@@ -434,27 +491,6 @@
     {
       "repo": "python-attrs/attrs",
       "pr": 1640,
-      "reason": "no Fixes #N in the PR page"
-    },
-    {
-      "repo": "python-attrs/attrs",
-      "pr": 1625,
-      "issue": 39,
-      "reason": "not a source+test fix (2 file(s))"
-    },
-    {
-      "repo": "python-attrs/attrs",
-      "pr": 1635,
-      "reason": "no Fixes #N in the PR page"
-    },
-    {
-      "repo": "python-attrs/attrs",
-      "pr": 1632,
-      "reason": "no Fixes #N in the PR page"
-    },
-    {
-      "repo": "python-attrs/attrs",
-      "pr": 1617,
       "reason": "no Fixes #N in the PR page"
     },
     {
@@ -489,26 +525,121 @@
       "reason": "not a source+test fix (1 file(s))"
     },
     {
-      "repo": "pallets/jinja",
-      "pr": 2012,
+      "repo": "aio-libs/aiohttp",
+      "pr": 14435,
       "reason": "no Fixes #N in the PR page"
     },
     {
-      "repo": "pallets/jinja",
-      "pr": 2007,
-      "issue": 3005,
-      "reason": "issue page 404 https://github.com/pallets/jinja/issues/3005"
+      "repo": "aio-libs/aiohttp",
+      "pr": 14408,
+      "issue": 1322,
+      "reason": "not a source+test fix (1 file(s))"
     },
     {
-      "repo": "pallets/jinja",
-      "pr": 2008,
+      "repo": "aio-libs/aiohttp",
+      "pr": 14475,
       "reason": "no Fixes #N in the PR page"
     },
     {
-      "repo": "pallets/jinja",
-      "pr": 1807,
-      "issue": 1511,
-      "reason": "issue page 200 https://github.com/pallets/jinja/pull/1511"
+      "repo": "aio-libs/aiohttp",
+      "pr": 14473,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "aio-libs/aiohttp",
+      "pr": 14415,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "aio-libs/aiohttp",
+      "pr": 14397,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "redis/redis-py",
+      "pr": 4669,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "redis/redis-py",
+      "pr": 4665,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "redis/redis-py",
+      "pr": 4688,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "redis/redis-py",
+      "pr": 4687,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "redis/redis-py",
+      "pr": 4676,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "python-poetry/poetry",
+      "pr": 11255,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "python-poetry/poetry",
+      "pr": 11253,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "python-poetry/poetry",
+      "pr": 11242,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "python-poetry/poetry",
+      "pr": 11243,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "python-poetry/poetry",
+      "pr": 11244,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "python-poetry/poetry",
+      "pr": 11241,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "tox-dev/tox",
+      "pr": 4471,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "tox-dev/tox",
+      "pr": 4470,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "tox-dev/tox",
+      "pr": 4469,
+      "issue": 4469,
+      "reason": "issue page 200 https://github.com/tox-dev/tox/pull/4469"
+    },
+    {
+      "repo": "tox-dev/tox",
+      "pr": 4467,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "tox-dev/tox",
+      "pr": 4465,
+      "reason": "no Fixes #N in the PR page"
+    },
+    {
+      "repo": "tox-dev/tox",
+      "pr": 4461,
+      "reason": "no Fixes #N in the PR page"
     }
   ]
 }
