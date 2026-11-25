@@ -19,6 +19,7 @@
     "verify:db": "node scripts/verify-db.mjs",
     "verify:docs": "node scripts/verify-docs.mjs",
     "verify:benchmark": "pnpm --filter @buildasaas/benchmark build && node benchmark/dist/cli.js self-test",
+    "verify:cost": "node benchmark/semester/cost-estimate.mjs",
     "verify:live": "pnpm --filter @buildasaas/benchmark build && node benchmark/dist/cli.js verify-live",
     "test:pkg": "turbo run test --filter",
     "app": "pnpm --filter @buildasaas/harness-desktop dev",
