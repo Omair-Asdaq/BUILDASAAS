@@ -1,0 +1,23 @@
+{
+  "id": "py11-pytest-15337-nodeid-missing-cache",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pytest-dev/pytest #15337 — NodeId.__str__ raises AttributeError when the cache attribute is missing",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pytest-dev/pytest#15337 (https://github.com/pytest-dev/pytest/issues/15337), merged fix PR #15342; broken revision fc9a7ef678f64d17f1c03b619f3842ea1d127e74, fixed revision 50234b4e670064c42a4c29cb6258115a2079ba4c; src/_pytest/nodeid.py copied verbatim",
+    "license": "MIT (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "pytest-dev/pytest",
+    "upstreamUrl": "https://github.com/pytest-dev/pytest/issues/15337",
+    "issueNumber": 15337,
+    "brokenRevision": "fc9a7ef678f64d17f1c03b619f3842ea1d127e74",
+    "fixedRevision": "50234b4e670064c42a4c29cb6258115a2079ba4c",
+    "licenseSpdx": "MIT"
+  },
+  "seed": false,
+  "group": "pytest-nodeid"
+}
