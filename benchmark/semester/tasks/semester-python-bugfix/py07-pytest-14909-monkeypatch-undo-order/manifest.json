@@ -1,0 +1,23 @@
+{
+  "id": "py07-pytest-14909-monkeypatch-undo-order",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pytest-dev/pytest #14909 — a failed monkeypatch mutation leaves a stale undo entry",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pytest-dev/pytest#14909 (https://github.com/pytest-dev/pytest/issues/14909), merged fix PR #14910; broken revision 431f3e1f5fd70b9b0f8afa2d20a10421542e5c6a, fixed revision ae777851d8b324de5eb3d0e860c28b219ce3fcd8; extracted verbatim from src/_pytest/monkeypatch.py",
+    "license": "MIT (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "pytest-dev/pytest",
+    "upstreamUrl": "https://github.com/pytest-dev/pytest/issues/14909",
+    "issueNumber": 14909,
+    "brokenRevision": "431f3e1f5fd70b9b0f8afa2d20a10421542e5c6a",
+    "fixedRevision": "ae777851d8b324de5eb3d0e860c28b219ce3fcd8",
+    "licenseSpdx": "MIT"
+  },
+  "seed": false,
+  "group": "pytest-monkeypatch-undo"
+}

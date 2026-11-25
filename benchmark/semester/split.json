@@ -98,6 +98,7 @@
     "py03-pydantic-14056-bytesize-boundary",
     "py04-pydantic-14089-copy-defer-build-mock",
     "py05-attrs-1575-classvar-forward-ref",
+    "py07-pytest-14909-monkeypatch-undo-order",
     "r01-flask-404",
     "r02-mdn-201",
     "r03-mdn-429",
