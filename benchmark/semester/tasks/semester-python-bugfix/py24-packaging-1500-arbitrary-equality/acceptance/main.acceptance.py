@@ -37,19 +37,32 @@ class Issue1500(unittest.TestCase):
         # Before the fix this raised InvalidRequirement: a single-item list containing "===" was
         # refused the SpecifierSet fast path, parsed as a version_many, matched the PAD rule and
         # was reported as "Expected end or semicolon".
+        accepted = 0
         for specifier in ("===bar===", "===arbitrarystring", " ===arbitrarystring", "===arbitrarystring  "):
-            with self.subTest(specifier=specifier):
+            try:
                 req = Requirement(f"foo{specifier}")
-                self.assertEqual(req.specifier, specifier.strip())
+            except Exception as error:  # noqa: BLE001 - the broken revision raises InvalidRequirement
+                self.fail(f"foo{specifier} was rejected: {error}")
+            self.assertEqual(req.specifier, specifier.strip())
+            accepted += 1
+        self.assertEqual(accepted, 4)
 
     def test_multi_item_lists_are_accepted(self) -> None:
+        accepted = 0
         for specifier in CASES:
-            with self.subTest(specifier=specifier):
+            try:
                 req = Requirement(f"foo{specifier}")
-                self.assertEqual(req.specifier, specifier.strip(" ()"))
+            except Exception as error:  # noqa: BLE001 - the broken revision raises InvalidRequirement
+                self.fail(f"foo{specifier} was rejected: {error}")
+            self.assertEqual(req.specifier, specifier.strip(" ()"))
+            accepted += 1
+        self.assertEqual(accepted, len(CASES))
 
     def test_a_marker_still_follows_an_arbitrary_equality_item(self) -> None:
-        req = Requirement(f"foo{MARKER_CASE}")
+        try:
+            req = Requirement(f"foo{MARKER_CASE}")
+        except Exception as error:  # noqa: BLE001 - the broken revision rejects the marker form
+            self.fail(f"foo{MARKER_CASE} was rejected: {error}")
         self.assertEqual(req.specifier, "===arbitrarystring,>= 1")
         self.assertEqual(str(req.marker), 'python_version >= "3"')
 
