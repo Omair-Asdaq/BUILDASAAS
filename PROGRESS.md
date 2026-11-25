@@ -70,6 +70,11 @@ current pass.
   `SEMESTER_PYTHON_DOCKER=1`, the normal `createLiveExecutor().score` measured the pydantic #14089
   fixture: broken snapshot → `passed:false` (RecursionError), fixed `reference/` → `passed:true`, in
   the Docker sandbox. The evaluator-only score root is unchanged.
+- **Report and demo guide.** `docs/proposal-pdf/TECHNICAL-REPORT.md` states the system, the corpus's
+  real 116/106 size (5/40 Python fixtures), the configurations and dev results, the ablation and
+  research wiring, the adaptation/freeze gate, the two capstones, the verification evidence and the
+  limitations/roadmap. `docs/proposal-pdf/DEMO-GUIDE.md` is the presentation script with the exact
+  commands and what must not be claimed. `verify:docs` gates their paths.
 - **Capstone preflight.** `capstone-preflight --confirm-docker` runs one unique local Compose project
   (`node:22-alpine`): deploy, a benign port-mismatch failure, diagnosis from the **in-container**
   config plus the running port, deterministic repair, independent fixture review, scripted offline

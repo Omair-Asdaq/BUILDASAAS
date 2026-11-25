@@ -468,13 +468,18 @@
         "docs/ROADMAP.md"
       ],
       "productionCaller": "pnpm verify:docs checks the paths and links.",
-      "status": "not attempted",
+      "status": "partially implemented",
       "test": "pnpm verify:docs.",
-      "gap": "The technical report and the university demo guide do not exist yet.",
-      "remediation": "Write docs/proposal-pdf/TECHNICAL-REPORT.md and docs/proposal-pdf/DEMO-GUIDE.md and index them.",
+      "gap": "The working system, versioned corpus scripts, adaptation artifacts, capstone preflight, technical report and demo guide exist. The full evaluation/ablations have not been run, the model-assisted capstone is not wired, and 35 Python fixtures are missing.",
+      "remediation": "Complete the corpus and the model capstone, run the separately authorised evaluation, and update the report with its results.",
       "historicalEvidence": [],
       "implementationEvidence": [],
-      "pdfProtocolEvidence": []
+      "pdfProtocolEvidence": [
+        "docs/proposal-pdf/TECHNICAL-REPORT.md",
+        "docs/proposal-pdf/DEMO-GUIDE.md",
+        "benchmark/semester/README.md",
+        "docs/proposal-pdf/traceability.json"
+      ]
     },
     {
       "id": "OUT-02",
@@ -486,15 +491,18 @@
         "docs/proposal-pdf/TECHNICAL-REPORT.md (new)"
       ],
       "productionCaller": "docs.",
-      "status": "partially implemented",
+      "status": "implemented",
       "test": "pnpm verify:docs.",
-      "gap": "Semester-specific limitations (thin stages, coordination overhead, sample uncertainty, contamination) are not yet written into the technical report.",
+      "gap": "The limitations are reported; no held-out result exists to quantify them.",
       "remediation": "Add the limitations section to the technical report.",
       "historicalEvidence": [],
       "implementationEvidence": [
         "docs/SYSTEM-RISKS.md"
       ],
-      "pdfProtocolEvidence": []
+      "pdfProtocolEvidence": [
+        "docs/proposal-pdf/TECHNICAL-REPORT.md §8 Limitation and risks (thin stages, coordination overhead, sample uncertainty, contamination)",
+        "docs/SYSTEM-RISKS.md"
+      ]
     }
   ],
   "evidenceSeparation": {
