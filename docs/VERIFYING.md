@@ -62,6 +62,21 @@ node benchmark/dist/cli.js lint                # the authoring checklist; exit 1
 node benchmark/dist/cli.js check               # the recorded split, checksums and freeze state
 ```
 
+## The cost and throughput gate (`pnpm verify:cost`)
+
+`benchmark/semester/cost-estimate.mjs` re-derives the recorded spend and projects the planned campaigns
+from evidence on disk, spending nothing and running no split. It reads the three dev-arm summaries, the
+live capstone states, the offline run and the pass ledger; a missing source or a ledger that disagrees
+with the attempts exits 1. It writes `docs/evidence/semester-2026-11-25/COST-AND-THROUGHPUT.json` and
+keeps three quantities apart: **actual** (measured), **projected** (an estimate from the historical dev
+pilot) and **ceiling** (the enforced `tasks × repeats × routes-per-run × per-route-cap` worst case). At
+the recorded $0.50 route cap and $2.00 pass cap, the capstone's $1.00 ceiling fits and the dev ($104)
+and held-out ($594) ceilings do not — the number a campaign budget must cover.
+
+```
+pnpm verify:cost                               # re-derive; writes COST-AND-THROUGHPUT.json
+```
+
 ## The live gate (`pnpm verify:live`)
 
 `pnpm verify:live` answers two questions and spends nothing. First it reports the **live environment**:
