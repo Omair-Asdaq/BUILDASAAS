@@ -1,0 +1,23 @@
+{
+  "id": "py37-pydantic-14021-pep695-mutual-generics",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pydantic/pydantic #14021 — model_rebuild() raises NameError on PEP 695 generics with mutually recursive forward references",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pydantic/pydantic#14021 (https://github.com/pydantic/pydantic/issues/14021), merged fix PR #14054; broken revision 0a65dd583a05d7131dbf638c31cb7013b7e96cd7, fixed revision 281aee54558e2ae7964d32b6c351951feaaa0650; pydantic/ copied verbatim and run against the pinned pydantic-core 2.50.0",
+    "license": "MIT (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "pydantic/pydantic",
+    "upstreamUrl": "https://github.com/pydantic/pydantic/issues/14021",
+    "issueNumber": 14021,
+    "brokenRevision": "0a65dd583a05d7131dbf638c31cb7013b7e96cd7",
+    "fixedRevision": "281aee54558e2ae7964d32b6c351951feaaa0650",
+    "licenseSpdx": "MIT"
+  },
+  "seed": false,
+  "group": "pydantic-generics-forward-refs"
+}

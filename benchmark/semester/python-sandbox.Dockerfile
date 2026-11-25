@@ -8,9 +8,11 @@
 # `python:3.11-slim` has none of them and the run has `--network none`, so those fixtures would be
 # unmeasurable rather than measured. This image pins the dependencies instead of weakening the gate.
 #
-# Build:  docker build -f benchmark/semester/python-sandbox.Dockerfile -t buildasaas-semester-python:2 .
-# Use:    SEMESTER_PYTHON_IMAGE=buildasaas-semester-python:2 node benchmark/dist/cli.js discriminate --corpus semester
-FROM python:3.11-slim
+# Build (the default, 3.11):  docker build -f benchmark/semester/python-sandbox.Dockerfile -t buildasaas-semester-python:3 .
+# Build (PEP 695 fixtures):   docker build --build-arg PYTHON_VERSION=3.12 -f benchmark/semester/python-sandbox.Dockerfile -t buildasaas-semester-python:3.12 .
+# Use:    SEMESTER_PYTHON_IMAGE=buildasaas-semester-python:3 node benchmark/dist/cli.js discriminate --corpus semester
+ARG PYTHON_VERSION=3.11
+FROM python:${PYTHON_VERSION}-slim
 
 # Pinned packages the extracted upstream modules import. Kept to what the fixtures need so the image stays
 # small and the surface stays honest.

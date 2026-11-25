@@ -45,12 +45,12 @@ pinned by tests.
 | Repeated pattern | 10 pairs | 20 | 20 |
 | Deployment/maintenance | 15 | 15 | 15 |
 | Capstone brief | 1 | 1 | 1 |
-| **Total** | **141** | **151** | **145 tasks / 135 entries** |
+| **Total** | **141** | **151** | **146 tasks / 136 entries** |
 
 - **Split.** Category-stratified: each set is its own stratum, and whole `group`s (repository, failure
   family, pair) stay together. The recorded split is **48 dev / 90 test** (34.8%); policy has 8 dev tasks.
   The earlier single-pool split put zero policy tasks in dev.
-- **Python fixtures.** **Thirty-four counted** true issue-sourced tasks, each a verbatim extraction from
+- **Python fixtures.** **Thirty-five counted** true issue-sourced tasks, each a verbatim extraction from
   the pinned **broken** revision and checked against the upstream test cases:
   - pydantic #13507 — constraints chained after `ge`/`lt`/`le` dropped;
   - pydantic #13653 — native length/ordering constraints add a redundant Python check;
@@ -64,6 +64,7 @@ pinned by tests.
   - pydantic #13938 — JSON Schema for an `Unpack[TypedDict]` argument;
   - pydantic #13971 — a JSON-schema cache key ignores a nested `json_schema_mode_override`;
   - pydantic #11223 — a nested model's type variable is substituted by the parent's typevars map;
+  - pydantic #14021 — `model_rebuild()` raises NameError on PEP 695 generics with forward references;
   - pydantic #14064 — `typing.Self` in a parametrized generic dataclass is not re-originated;
   - attrs #1575 — `ClassVar` forward reference not recognised;
   - pytest #15052 — `getlocation` reports the line after the fixture definition;
@@ -240,7 +241,7 @@ retries).
 
 ## 8. Limitations and risks
 
-- **Dataset incomplete.** 6 of the 40 Python tasks are missing. The corpus is 145 tasks / 135 entries (the two supplemental
+- **Dataset incomplete.** 5 of the 40 Python tasks are missing. The corpus is 146 tasks / 136 entries (the two supplemental
   reproductions are outside scored membership, under `benchmark/semester/unscored/supplemental/`),
   not the planned 141 / 151. The report says so rather than counting curated content as a finished set.
 - **Thin stages.** Concept, architecture and portfolio are deterministic scaffolds. Research extraction
