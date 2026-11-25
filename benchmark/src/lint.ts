@@ -386,8 +386,11 @@ export function lintCorpus(
           }
         }
         // Recency is part of the provenance, not a note. The selection splits recent from
-        // supplemental, and a scored task may only be a recent issue.
-        const issueKey = `${asString(provenance?.repository)}#${String(provenance?.issueNumber ?? '')}`;
+        // supplemental, and a scored task may only be a recent issue. `issueNumber` is a number in a
+        // manifest, so it is read the way the completeness check above reads it, never stringified
+        // blindly (an object would become "[object Object]").
+        const issueNumber = present(provenance?.issueNumber) ? String(provenance?.issueNumber) : '';
+        const issueKey = `${asString(provenance?.repository)}#${issueNumber}`;
         if (selection !== null) {
           if (supplementalIssues.has(issueKey)) {
             problems.push({
