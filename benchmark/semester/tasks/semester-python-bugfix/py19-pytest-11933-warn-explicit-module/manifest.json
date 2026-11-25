@@ -1,0 +1,23 @@
+{
+  "id": "py19-pytest-11933-warn-explicit-module",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pytest-dev/pytest #11933 â€” pytest.warns re-emits warnings with module=\"warnings\"",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pytest-dev/pytest#11933 (https://github.com/pytest-dev/pytest/issues/11933), merged fix PR #14747; broken revision 198eff1604e7b649e3fdcf306306517070d19235, fixed revision 1c36631c68427619646d9f12904cc513e48d472b; WarningsRecorder/WarningsChecker extracted verbatim from src/_pytest/recwarn.py",
+    "license": "MIT (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "pytest-dev/pytest",
+    "upstreamUrl": "https://github.com/pytest-dev/pytest/issues/11933",
+    "issueNumber": 11933,
+    "brokenRevision": "198eff1604e7b649e3fdcf306306517070d19235",
+    "fixedRevision": "1c36631c68427619646d9f12904cc513e48d472b",
+    "licenseSpdx": "MIT"
+  },
+  "seed": false,
+  "group": "pytest-warns-reemit"
+}
