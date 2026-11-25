@@ -1,0 +1,23 @@
+{
+  "id": "py33-pytest-13564-wrapped-fixture",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pytest-dev/pytest #13564 — a fixture hidden behind another decorator is silently undiscoverable",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pytest-dev/pytest#13564 (https://github.com/pytest-dev/pytest/issues/13564), merged fix PR #13745; broken revision a933cf5de4d64192d1d588a851ca4e76eec71efc, fixed revision 264846d02f5c19ec481fc2f0ffb8892f8f60cd2e; FixtureFunctionDefinition, _find_wrapped_fixture_def and _check_for_wrapped_fixture extracted verbatim from src/_pytest/fixtures.py",
+    "license": "MIT (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "pytest-dev/pytest",
+    "upstreamUrl": "https://github.com/pytest-dev/pytest/issues/13564",
+    "issueNumber": 13564,
+    "brokenRevision": "a933cf5de4d64192d1d588a851ca4e76eec71efc",
+    "fixedRevision": "264846d02f5c19ec481fc2f0ffb8892f8f60cd2e",
+    "licenseSpdx": "MIT"
+  },
+  "seed": false,
+  "group": "pytest-fixture-wrapping"
+}
