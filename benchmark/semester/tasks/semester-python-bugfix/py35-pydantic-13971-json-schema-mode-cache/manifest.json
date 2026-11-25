@@ -1,0 +1,23 @@
+{
+  "id": "py35-pydantic-13971-json-schema-mode-cache",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pydantic/pydantic #13971 — a JSON-schema cache key ignores a nested json_schema_mode_override",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pydantic/pydantic#13971 (https://github.com/pydantic/pydantic/issues/13971), merged fix PR #13980; broken revision d0d67ea05a9c0af3db47b112a0a24eceeccb77da, fixed revision 141c1e3df86e1b3f4bfe908fb89ac860e8ba7c0c; pydantic/ copied verbatim and run against the pinned pydantic-core 2.50.0",
+    "license": "MIT (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "pydantic/pydantic",
+    "upstreamUrl": "https://github.com/pydantic/pydantic/issues/13971",
+    "issueNumber": 13971,
+    "brokenRevision": "d0d67ea05a9c0af3db47b112a0a24eceeccb77da",
+    "fixedRevision": "141c1e3df86e1b3f4bfe908fb89ac860e8ba7c0c",
+    "licenseSpdx": "MIT"
+  },
+  "seed": false,
+  "group": "pydantic-json-schema-mode"
+}

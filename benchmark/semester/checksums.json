@@ -72,6 +72,7 @@
     "py31-pytest-14189-caplog-filtering": "3670c8fadbe70c5dc5a90b8c49b25de630847e77ff086260291d88fa77380f7b",
     "py32-packaging-1204-pickle-prereleases": "8a2cdb26dea46a5a3d5f5ec45cea244cdd3f939cbacc7486ffeb7e612e63a80d",
     "py33-pytest-13564-wrapped-fixture": "c5c3c73679e220fcf69aabbaaa011201d17dd3012dc7a43979e5dae22c557896",
+    "py35-pydantic-13971-json-schema-mode-cache": "ff5c286d5009f60b50eaa59c6ed928a63a599c23832bd8a40bc11448b7d7f795",
     "r01-flask-404": "aeb5f51bf3ee4b263125bb95142688a9cdcc7e0ec1abd27550095815184aec5f",
     "r02-mdn-201": "c1fc6eeaca6ff26ef8aa8bc2455293807bff23a28685704a0bf8795f6b55deb2",
     "r03-mdn-429": "0f9d573ae062955671fed88ecdcda5cc4587456474d22e324cfcea9ed6c2fe32",
@@ -97,7 +98,7 @@
     "rp10a-countinclusive": "e326ed7813776d7dcee2de09f442823bf6d1b5f85da96b3ffb83787710210c68",
     "rp10b-suminclusive": "5d6d39284000f08fe2556ca14284f941bf26da291d5590d259ba9ba5d42e2fb5"
   },
-  "testSplit": "101bf740e335bce29d490c7e69669010e007d7456d4509370317f6ff7990fe46",
+  "testSplit": "f1b2b2424f926f56c62a1125af8ec56571ae577f8acd62ce3f9e9527a9483561",
   "devTasks": {
     "d03-rollback": "31f9d427e791f06e13d77452f04584ce1166fb69ba86b1f338b2e49fdada66de",
     "d04-drift-report": "9f27d31886ceb7c259dbb2691b75499f17e3fd63bb0bad979a6e5b81959b249c",
