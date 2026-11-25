@@ -185,9 +185,9 @@
         "packages/memory (lessons)"
       ],
       "productionCaller": "REMEDIATION_JOB (alerts.remediate) and MAINTENANCE_JOB; repairStages appends build-image/deploy.",
-      "status": "verified",
+      "status": "partially implemented",
       "test": "apps/worker/src/remediation-job.test.ts; apps/worker/src/remediation.integration.test.ts; benchmark/src/capstone-live.test.ts; benchmark/src/capstone-live.integration.test.ts.",
-      "gap": "The loop is implemented and verified against real local Compose through the production deployment subsystem, with a labelled offline model and a labelled offline approval. The live model call and the real human decision are the two remaining, separately gated steps; the pending approval is persisted and resumable.",
+      "gap": "The loop is implemented and verified against real local Compose through the production deployment subsystem, with a labelled offline model and a labelled offline approval. The live model call and the real human decision are the two remaining, separately gated steps; the pending approval is persisted and resumable, so the acceptance item is not yet fully met.",
       "remediation": "Obtain the separate live-capstone authorization and a human decision for the persisted approval, then run `capstone-resume --workdir <dir>`.",
       "historicalEvidence": [],
       "implementationEvidence": [
