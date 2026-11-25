@@ -2,8 +2,8 @@
   "generatedAt": "2026-11-25",
   "cutoff": "2024-01-01T00:00:00Z",
   "rule": "An issue opened on or after 2024-01-01 counts toward the required forty. An older issue remains a valid reproduction but is supplemental. Both the issue-open date and the fix-commit date are recorded for every candidate.",
-  "total": 46,
-  "recent": 40,
+  "total": 47,
+  "recent": 41,
   "supplemental": 6,
   "rows": [
     {
@@ -557,6 +557,18 @@
       "fixCommittedAt": "2026-05-24T13:57:34Z",
       "recent": false,
       "countedTowardForty": false
+    },
+    {
+      "repo": "urllib3/urllib3",
+      "issue": 5346,
+      "title": "PoolManager replaces the cached PoolKey on every request",
+      "issueUrl": "https://github.com/urllib3/urllib3/issues/5346",
+      "pr": 5347,
+      "issueCreatedAt": "2026-10-28T14:02:57Z",
+      "issueClosedAt": "2026-10-29T17:19:16Z",
+      "fixCommittedAt": "2026-10-29T19:19:13+02:00",
+      "recent": true,
+      "countedTowardForty": true
     }
   ]
 }

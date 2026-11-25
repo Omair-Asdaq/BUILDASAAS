@@ -1,0 +1,23 @@
+{
+  "id": "py21-urllib3-5346-cached-key-replaced",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: urllib3/urllib3 #5346 — a cache lookup replaces the stored key with the caller's equal key",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: urllib3/urllib3#5346 (https://github.com/urllib3/urllib3/issues/5346), merged fix PR #5347; broken revision 5feb993421a48a508bc70c78e745337cc6415265, fixed revision 2aa7e9c35234a90a1ce09b84dc7b706a6d604674; RecentlyUsedContainer extracted verbatim from src/urllib3/_collections.py",
+    "license": "BSD-3-Clause (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "urllib3/urllib3",
+    "upstreamUrl": "https://github.com/urllib3/urllib3/issues/5346",
+    "issueNumber": 5346,
+    "brokenRevision": "5feb993421a48a508bc70c78e745337cc6415265",
+    "fixedRevision": "2aa7e9c35234a90a1ce09b84dc7b706a6d604674",
+    "licenseSpdx": "BSD-3-Clause"
+  },
+  "seed": false,
+  "group": "urllib3-lru-container"
+}

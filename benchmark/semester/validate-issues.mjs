@@ -30,7 +30,20 @@ const LICENSES = {
   'pypa/packaging': 'Apache-2.0 OR BSD-2-Clause',
   'pallets/werkzeug': 'BSD-3-Clause',
   'pallets/flask': 'BSD-3-Clause',
+  'urllib3/urllib3': 'MIT',
+  'pallets/click': 'BSD-3-Clause',
+  'dateutil/dateutil': 'Apache-2.0 OR BSD-3-Clause',
 };
+
+/**
+ * Rows from an earlier validated selection that the candidate file no longer lists (for example, entries
+ * that were picked up by `source-issues.mjs` from repositories beyond the original six). They are carried
+ * into the new input so that regeneration does not silently drop an already-validated pair. Each is still
+ * re-checked below: the merge is not a claim, only an input.
+ */
+const CARRY_OVER = JSON.parse(readFileSync(join(HERE, 'issue-selected.json'), 'utf8')).selected.map(
+  ({ repo, issue, pr }) => ({ repo, issue, pr }),
+);
 
 function arg(name, fallback) {
   const index = process.argv.indexOf(`--${name}`);
@@ -86,9 +99,15 @@ function titleOf(html) {
 
 async function main() {
   const raw = JSON.parse(readFileSync(INPUT, 'utf8').replace(/^\uFEFF/, ''));
-  const withRealIssue = (Array.isArray(raw) ? raw : raw.candidates ?? []).filter(
+  const fromFile = (Array.isArray(raw) ? raw : raw.candidates ?? []).filter(
     (candidate) => typeof candidate.issue === 'number' && candidate.issue > 1000,
   );
+  // Rows the candidate file dropped are merged back in, then deduplicated against the file's own rows.
+  const merged = [...fromFile];
+  for (const row of CARRY_OVER) {
+    if (!merged.some((c) => c.repo === row.repo && c.issue === row.issue)) merged.push(row);
+  }
+  const withRealIssue = merged;
   // Deduplicate **before** the selection limit. The same issue can appear twice (a duplicate row, or a
   // main PR plus its backport); two rows for one repo+issue are one task, and letting them consume two
   // of the forty slots would silently shrink the set.
@@ -120,20 +139,52 @@ async function main() {
       }
       continue;
     }
-    // The squash/merge commit on the first-parent history carries the PR number in its subject.
-    const fixes = new Map();
-    for (const line of git(['log', '--format=%H%x09%s', '-800', '--first-parent', 'HEAD'], clone).split('\n')) {
-      const match = /^([0-9a-f]{40})\t(.*)\(#(\d+)\)\s*$/.exec(line);
-      if (match !== null && !fixes.has(Number(match[3]))) {
-        fixes.set(Number(match[3]), { fixedRevision: match[1], subject: match[2].trim() });
+    // The squash/merge commit on the first-parent history carries the PR number in its subject. A 500
+    // commit shallow clone can hold more than 800 first-parent merges, so the window has to be wide
+    // enough to cover the whole local history or a valid pair is silently reported as "not found".
+    const collect = (extra) => {
+      const fixes = new Map();
+      for (const line of git(['log', '--format=%H%x09%s', '-20000', ...extra, 'HEAD'], clone).split('\n')) {
+        // Two subject shapes name the PR: a squash commit ends in `(#123)`; a merge commit begins
+        // `Merge pull request #123 from ...`. Both are first-class; only one was recognised before, so
+        // every GitHub-merged PR was reported as missing.
+        const squash = /^([0-9a-f]{40})\t(.*)\(#(\d+)\)\s*$/.exec(line);
+        const merge = squash === null ? /^([0-9a-f]{40})\tMerge pull request #(\d+) from /.exec(line) : null;
+        const match = squash ?? merge;
+        if (match !== null) {
+          const pr = Number(match[3] ?? match[2]);
+          if (!fixes.has(pr)) fixes.set(pr, { sha: match[1], subject: line.split('\t')[1] ?? '' });
+        }
       }
-    }
+      return fixes;
+    };
+    // Some merges reach this clone only through a fetched branch ref, not the first-parent chain; the
+    // wider fallback is used solely when the strict lookup finds nothing. The message is read from the
+    // commit object, which exists even when the commit is not on the logged refs.
+    const byPr = collect(['--first-parent']);
+    const fixesAll = (pr) => {
+      if (!byPr.has(pr)) {
+        for (const [key, value] of collect(['--all'])) {
+          if (!byPr.has(key)) byPr.set(key, value);
+        }
+      }
+      const found = byPr.get(pr);
+      if (found === undefined) return undefined;
+      let subject = found.subject;
+      try {
+        const message = git(['log', '-1', '--format=%s', found.sha], clone).trim();
+        if (message !== '') subject = message;
+      } catch {
+        // The subject from the listing is the fallback; it was captured with the same commit.
+      }
+      return { fixedRevision: found.sha, subject };
+    };
 
     for (const candidate of list) {
       if (LIMIT > 0 && selected.length >= LIMIT) {
         break;
       }
-      const fix = fixes.get(candidate.pr);
+      const fix = fixesAll(candidate.pr);
       if (fix === undefined) {
         rejected.push({ repo, issue: candidate.issue, pr: candidate.pr, reason: 'no first-parent commit names this PR' });
         continue;

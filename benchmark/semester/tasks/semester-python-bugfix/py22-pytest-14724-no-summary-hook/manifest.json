@@ -1,0 +1,23 @@
+{
+  "id": "py22-pytest-14724-no-summary-hook",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pytest-dev/pytest #14724 — --no-summary disables the pytest_terminal_summary hook",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pytest-dev/pytest#14724 (https://github.com/pytest-dev/pytest/issues/14724), merged fix PR #14730; broken revision 85003621822f9c10063940068ccacc9c12b8c73f, fixed revision 6f1b078537cf4ab14d0a7b29972c4e73f23a9011; TerminalReporter.pytest_sessionfinish and pytest_terminal_summary extracted verbatim from src/_pytest/terminal.py",
+    "license": "MIT (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "pytest-dev/pytest",
+    "upstreamUrl": "https://github.com/pytest-dev/pytest/issues/14724",
+    "issueNumber": 14724,
+    "brokenRevision": "85003621822f9c10063940068ccacc9c12b8c73f",
+    "fixedRevision": "6f1b078537cf4ab14d0a7b29972c4e73f23a9011",
+    "licenseSpdx": "MIT"
+  },
+  "seed": false,
+  "group": "pytest-terminal-summary"
+}
