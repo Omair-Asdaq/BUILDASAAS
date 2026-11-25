@@ -6,11 +6,66 @@ record is `docs/`.
 
 | | |
 |---|---|
-| Last updated | 2026-11-24 |
-| Branch | `feat/semester-proposal-alignment` |
-| Commit | see `git log` on this branch; the semester pass is committed in scoped chunks |
-| Working tree | the semester pass is committed; `context.md`/`important_details.md` are local notes |
+| Last updated | 2026-11-25 |
+| Branch | `feat/pdf-proposal-completion` |
+| Commit | see `git log` on this branch; each slice is committed separately |
+| Working tree | clean; `context.md`/`important_details.md` are local notes |
 | Toolchain | Node 24.15, pnpm 12.6.0, Turbo 2.11.4 |
+
+## Resume 2026-11-25 (recovery continuation) — the corpus, and the gate that judges it
+
+Recovered from the paused session `924f5b38`: its transcript and checkpoint log were read, then the work
+continued from the committed tree and its three untracked fixtures. Everything below was run in this
+checkout; the commands and exit codes are in `docs/evidence/semester-2026-11-25/VERIFICATION-recovery.md`.
+
+- **Nine more true issue fixtures, every one checked in Docker.** py19 pytest #11933 (a re-emitted warning
+  is attributed to the stdlib `warnings` module), py20 pydantic #13460 (`ValidateAs` never attaches the
+  source type's serialisation schema), py21 urllib3 #5346 (`RecentlyUsedContainer` replaces the stored key
+  on a lookup), py22 pytest #14724 (`--no-summary` silences the terminal-summary hook), py23 werkzeug
+  #3127 (an empty `WWW-Authenticate` parameter map serialises with a trailing space), py24 packaging #1500
+  (a `===` specifier followed by a spaced one is rejected), py25 click #2110 (`CliRunner.invoke` cannot
+  pass a `color` context setting), py26 pytest #10210 (`approx` accepts a nested container of a different
+  type), py27 pydantic #13938 (the JSON schema for an `Unpack[TypedDict]` argument). Each is extracted
+  verbatim at its pinned broken and fixed revision and fails its own assertion on the snapshot.
+- **The Python set is 25 counted fixtures + 2 supplemental.** click #2110 (2021) and pytest #10210 (2022)
+  predate the 2024-01-01 recency cutoff, so they are valid reproductions that do not count; 27 fixtures are
+  on disk. The required forty is therefore at **25 of 40**. The other 15 are missing, not placeholders.
+- **The validated issue pool is deeper.** `validate-issues.mjs` matched only the squash subject
+  `… (#N)`; every GitHub merge commit is instead `Merge pull request #N from …`, so it had silently
+  rejected pairs the corpus already depended on (pytest #15052, #14909). It now recognises both, reads the
+  commit message from the commit object when the first-parent log does not name the PR, and carries the
+  previous selection forward. Live re-validation: **76 selected pairs** (was 56), 14 rejected.
+- **The full gate, not just the fixtures.** `discriminate --corpus semester` exits 0 with **138/138
+  discriminating, 0 non-discriminating, 0 unmeasurable**; 138 ship a reference and 0 of those fail it.
+  The Python set alone is 27/27. The per-suite verdicts are in `docs/evidence/semester-2026-11-25/discriminate-138.md`.
+- **A real defect in my own helper.** `check-fixture.mjs` accepted any `AssertionError`, so py24 looked
+  discriminating while the gate called it `unmeasurable`: `unittest` reports `FAILED (failures=0)` when a
+  `subTest` errors rather than failing an assertion. The acceptance now fails explicitly, and the helper's
+  assertion rule matches `benchmark/src/discriminating.ts`, so the two cannot disagree again.
+- **The corpus record now matches the corpus.** `record` wrote the 138-task split — 48 dev / 90 test
+  (34.8%), pairs and repository/failure families still held together — replacing a 125-task record. Any
+  adaptation freeze that bound the old manifest is stale by design and must be re-frozen from evidence.
+- **A lint defect, found by running lint.** `lint.ts:390` stringified an `unknown` (`[object Object]`
+  for a malformed manifest); it is fixed and `pnpm lint` is clean.
+
+Verification this pass (exit codes observed):
+
+| Command | Result |
+|---|---|
+| `pnpm --filter @buildasaas/benchmark build` | PASS — 0 |
+| `pnpm typecheck` | PASS — 52/52 tasks |
+| `pnpm lint` | PASS — 0 problems |
+| `pnpm --filter @buildasaas/benchmark exec vitest run src/lint.test.ts src/self-test.test.ts` | PASS — 17/17 |
+| `node benchmark/dist/cli.js lint --corpus semester` | PASS — 138 tasks, 0 problems |
+| `node benchmark/dist/cli.js discriminate --corpus semester` | PASS — 138/138 discriminating, 0 unmeasurable |
+| `node benchmark/dist/cli.js record --corpus semester` | PASS — 48 dev / 90 test (34.8%) |
+| `pnpm verify:docs` | PASS |
+
+Honest residuals: 15 of the forty Python fixtures are still missing. Every remaining recent candidate in
+the validated pool imports a package the sandbox cannot install (`typing_inspection`, `mypy`, `six`,
+`freezegun`, `pluggy`, `annotated_types`, `iniconfig`) and the sandbox is `--network none`, so a fixture
+must stand alone or vendor its whole dependency, as the click and packaging ones do. No paid campaign, no
+test-split run and no held-out run was performed; they require separate authorization.
 
 ## Resume 2026-11-25 — semester corpus, no-Research ablation, evidence-gated adaptation
 
