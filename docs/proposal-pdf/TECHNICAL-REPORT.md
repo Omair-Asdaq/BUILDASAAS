@@ -38,19 +38,19 @@ pinned by tests.
 | Set | Planned entries | Planned executable | Current |
 |---|---:|---:|---|
 | Research | 15 | 15 | 15 |
-| Python bug-fix | 40 | 40 | **5** true issue fixtures |
+| Python bug-fix | 40 | 40 | **40** true issue fixtures |
 | Feature | 20 | 20 | 20 |
 | Injected fault | 20 | 20 | 20 |
 | Policy (inert) | 20 | 20 | 20 |
 | Repeated pattern | 10 pairs | 20 | 20 |
 | Deployment/maintenance | 15 | 15 | 15 |
 | Capstone brief | 1 | 1 | 1 |
-| **Total** | **141** | **151** | **147 tasks / 137 entries** |
+| **Total** | **141** | **151** | **151 tasks / 141 entries** |
 
 - **Split.** Category-stratified: each set is its own stratum, and whole `group`s (repository, failure
-  family, pair) stay together. The recorded split is **48 dev / 90 test** (34.8%); policy has 8 dev tasks.
-  The earlier single-pool split put zero policy tasks in dev.
-- **Python fixtures.** **Thirty-six counted** true issue-sourced tasks, each a verbatim extraction from
+  family, pair) stay together. The recorded split is **52 dev / 99 test** (34.4%); policy has 8 dev tasks
+  and Python has 12. No group (0 of 89) and no repeated-pattern pair (0 of 10) is split.
+- **Python fixtures.** **Forty counted** true issue-sourced tasks, each a verbatim extraction from
   the pinned **broken** revision and checked against the upstream test cases:
   - pydantic #13507 — constraints chained after `ge`/`lt`/`le` dropped;
   - pydantic #13653 — native length/ordering constraints add a redundant Python check;
@@ -80,6 +80,10 @@ pinned by tests.
   - pytest #14189 — a nested `caplog.filtering` block removes the outer block's filter;
   - pytest #13564 — a fixture hidden behind another decorator is silently undiscoverable;
   - pytest #14828 — an exception group's cause chain is printed twice;
+  - pytest #14161 — a failed `monkeypatch.setattr` leaves a stale undo entry that crashes teardown;
+  - pytest #14036 — an exception group's traceback ignores `__tracebackhide__`;
+  - pytest #14214 — `-v` is not propagated to the `raises(match=...)` diff;
+  - pytest #13784 — `capsys` with `tee` writes the captured output to the original stream twice;
   - packaging #1204 — a `Requirement` pickle drops the specifier's `prereleases` override;
   - packaging #1318 — a non-string version raises `TypeError` instead of `InvalidVersion`;
   - packaging #1315 — `str(Marker(...))` drops a nested group's parentheses;
@@ -89,22 +93,21 @@ pinned by tests.
   - werkzeug #3127 — `WWW-Authenticate` with no parameters serialises with a trailing space;
   - flask #6093 — an IPv6 `SERVER_NAME` is split on its first colon.
 
-  Each pins the issue URL, broken revision, fixed revision and SPDX licence. The other **15 are
-  missing**, not placeholders. Two further reproductions are on disk but **supplemental**, because the
-  issues were opened before the 2024-01-01 recency cutoff: click #2110 and pytest #10210. pytest #6750
-  was likewise kept under `benchmark/semester/unscored/` as supplemental. The earlier authored fixture
-  families were rejected and live outside the scored set; the loader never reads them.
-- **Issue selection and recency.** `benchmark/semester/issue-selected.json` records **46 validated
-  repo+issue pairs: 40 recent, counted toward the required forty, and 6 supplemental**. The cutoff is
-  an issue opened on or after **2024-01-01**; `benchmark/semester/issue-provenance.json` records both
-  the issue-open date and the fix-commit date for every pair. The six older pytest issues (#9924,
-  #6750, #10210, #8321, #1139, #3850) were replaced in the counted forty by recent pairs from
-  `pypa/packaging` (#1449, #1318, #1315), `pallets/flask` (#6093) and `pytest-dev/pytest` (#15052,
-  #14909), each validated to a broken parent, merged fix and upstream source/test paths. The authoring
-  lint refuses a scored Python task that is only supplemental (`python-issue-supplemental`) or absent
-  from the recent selected list (`python-issue-not-selected`). A separate out-of-tree list names 17
-  candidates with exact upstream source and test paths; that list is the source for the remaining
-  fixtures and is not a repository file.
+  Each pins the issue URL, broken revision, fixed revision and SPDX licence. No placeholder remains.
+  Two further reproductions are on disk but **supplemental**, because the issues were opened before the
+  2024-01-01 recency cutoff: click #2110 and pytest #10210. pytest #6750 was likewise kept under
+  `benchmark/semester/unscored/` as supplemental. The earlier authored fixture families were rejected
+  and live outside the scored set; the loader never reads them.
+  `benchmark/semester/add-pytest-fixtures.mjs` writes the last four: each vendors `src/_pytest`
+  verbatim at its broken revision and overlays only the fixed file(s), so the real upstream package
+  loads unchanged.
+- **Issue selection and recency.** `benchmark/semester/issue-provenance.json` records **57 audited
+  repo+issue pairs: 50 recent, 7 supplemental**. The cutoff is an issue opened on or after
+  **2024-01-01**; both the issue-open date and the fix-commit date are recorded. The seven older issues
+  (#9924, #6750, #10210, #8321, #1139, #3850 and click #2110) are listed in
+  `issue-selected.json`'s `supplemental` array and never fill a scored slot. All 40 scored fixtures are
+  recent. The authoring lint refuses a scored Python task that is only supplemental
+  (`python-issue-supplemental`) or absent from the recent selected list (`python-issue-not-selected`).
 - **Provenance and evaluation-only tests.** Every task carries the source and licence; a Python task must
   also pin `repository`, `upstreamUrl`, `issueNumber`, `brokenRevision`, `fixedRevision` and `licenseSpdx`.
   The authoring lint refuses a placeholder and an incomplete Python provenance. Hidden acceptance
@@ -128,9 +131,11 @@ pinned by tests.
   dependencies or dies with a generic traceback is *infrastructure* (`unmeasurable`), not a pass. The
   discriminating gate requires an `AssertionError` on the pristine snapshot and a clean reference pass.
 
-**Proven this pass:** `discriminate --corpus semester --sets semester-python-bugfix` reports 5/5
-discriminating, 0 broken, 0 unmeasurable, references clean. With `SEMESTER_PYTHON_DOCKER=1`, the normal
-`createLiveExecutor().score` measured pydantic #14089: broken snapshot `passed:false`
+**Proven this pass:** `discriminate --corpus semester` against the pinned 3.12 image reports
+**151/151 discriminating, 0 non-discriminating, 0 unmeasurable**, and all 151 references pass; the Python
+set alone is 40/40. The 3.12 image is required by the two PEP 695 fixtures; the same command on the 3.11
+image reports py37 unmeasurable (a syntax limit, never a pass). With `SEMESTER_PYTHON_DOCKER=1`, the
+normal `createLiveExecutor().score` measured pydantic #14089: broken snapshot `passed:false`
 (`RecursionError`), fixed `reference/` `passed:true`, in the Docker sandbox.
 
 ---
@@ -196,20 +201,34 @@ No test-split run has been performed.
 
 Two capstones exist, and they are deliberately distinct:
 
-1. **Deterministic Compose preflight** (`capstone-preflight --confirm-docker`) — real local Docker
-   Compose, one unique project, `node:22-alpine`, loopback-only binding (`127.0.0.1`, verified from the
-   container). It deploys, observes a benign port-9000 mismatch, diagnoses from the **in-container**
-   config and the running port, repairs deterministically, runs an independent fixture reviewer, records
-   a **scripted offline** approval (the real approval stays `pending` in resumable state), redeploys,
-   verifies the in-container config + loopback binding + health, and persists a retrievable
-   symptom/cause/fix lesson. Labels are explicit: `real` (Compose/health), `fixture` (repair/reviewer),
-   `pending` (the real human decision). Each attempt gets a fresh run subdirectory; failed evidence
-   survives. A real run passed; both earlier failures are preserved under
-   `docs/evidence/semester-2026-11-25/`. The recorded digest is the **base image** because the app is bind
-   mounted; this preflight does not build an image and is not the production Compose provider.
-2. **Model-assisted capstone** — **not wired in this worktree.** It still needs the real worker agent
-   path, the production deployment provider, and a durable approval continuation. The deterministic
-   preflight must not be presented as that capstone.
+1. **Fixture preflight** (`capstone-preflight --confirm-docker`) — real local Docker Compose, one unique
+   project, node:22-alpine, loopback-only binding (`127.0.0.1`, verified from the container). It deploys,
+   observes a benign port-9000 mismatch, diagnoses from the **in-container** config and the running port,
+   repairs deterministically, runs an independent fixture reviewer, records a **scripted offline**
+   approval (the real approval stays `pending` in resumable state), redeploys, verifies the in-container
+   config + loopback binding + health, and persists a retrievable symptom/cause/fix lesson. Labels are
+   explicit: `real` (Compose/health), `fixture` (repair/reviewer), `pending` (the human decision). Its
+   repair can now be model-assisted (`--model`), which is the real caller of the `RepairAgent` seam.
+2. **Production capstone** (`benchmark/src/capstone-live.ts`, `capstone-live --confirm-docker`) — the
+   written-brief path wired to the production components: `DockerImageBuilder` (operator-owned
+   Dockerfile, `--network none`), `DockerComposeProvider`, `DeploymentService`, a file-backed
+   `DeploymentStore` and a file-backed approval inbox. The coder authors `server.mjs` and `config.json`
+   from the brief; a reviewer from a declared distinct family reviews it before the image is built; the
+   service deploys the desired release and verifies its digest and healthcheck; a benign port-9000
+   configuration mismatch is deployed and observed unhealthy from the **running container**; the model
+   repairs the configuration; the repair is reviewed independently; a durable approval for
+   `deploy web to staging` is raised; the repaired image is redeployed and verified healthy at a new
+   loopback port; and a symptom/cause/fix lesson is written to `knowledge.json` and read back through
+   `buildRetrievalContext`. If the repaired release is unhealthy, or the approval is denied, the recovery
+   path rolls back to the last known-good image and verifies it.
+
+   **Evidence in this worktree:** the offline production run completed in 36 s and the real-Docker
+   integration test passed in 39 s; the deterministic fake is labelled `mock`, the incident is labelled
+   `fixture`, and the scripted offline approval is labelled `scripted-offline-preflight`. A second run was
+   stopped at `awaiting-approval`; `capstone-resume` reported it still pending and redeployed nothing.
+   **Not claimed:** a live model repair (the `--mode live` path refuses without `LIVE_MODEL=1`, the
+   `LIVE_*` caps and `--confirm-live`) and a real human approval (the persisted approval is still
+   pending). No decision was fabricated.
 
 ---
 
@@ -223,12 +242,18 @@ Commands were run in this worktree; exit codes were observed.
 | `pnpm typecheck` | PASS — 52/52 |
 | `pnpm lint` | PASS — exit 0 |
 | `pnpm verify:docs` | PASS |
-| benchmark full suite, serial (`--maxWorkers=1 --minWorkers=1`) | PASS — 410 + 3 self-test; 8 Docker-gated skipped |
+| benchmark full suite, serial (`--maxWorkers=1 --minWorkers=1`) | PASS — 419 + 3 self-test; Docker-gated skipped (see §7 note) |
 | worker full suite, serial | PASS — 162; 23 service-gated skipped |
 | contracts | PASS — 16 |
-| `discriminate --corpus semester --sets semester-python-bugfix` | PASS — 5/5, references clean |
+| `lint --corpus semester` | PASS — 151 tasks, 0 problems; every set at its planned size |
+| `discriminate --corpus semester` (3.12 image) | PASS — 151/151 discriminating, 0 unmeasurable; 151 references clean |
+| `discriminate --corpus semester --sets semester-python-bugfix` | PASS — 40/40 discriminating; 40 references clean |
 | `lint --corpus semester` with pytest #6750 in the scored set | PASS (guard) — `python-issue-supplemental`; the 2020 issue is refused |
 | `SEMESTER_PYTHON_DOCKER=1` scorer test | PASS — broken fails, fixed reference passes |
+| `capstone-live --confirm-docker --mode offline` | PASS — production image builder/Compose/DeploymentService; deploy → benign failure → model repair (mock) → independent review → labelled approval → redeploy → lesson |
+| `CAPSTONE_DOCKER=1 vitest run src/capstone-live.integration.test.ts` | PASS — 1/1 against real Docker (39 s) |
+| `capstone-live --leave-pending` + `capstone-resume` | PASS — approval stays pending; resume changed nothing |
+| `capstone-live --mode live` without `LIVE_MODEL=1` | refused — the live spend gate is real |
 | `capstone-preflight --confirm-docker` | PASS — real Compose; loopback; in-container checks |
 | `adapt --confirm-freeze` without evidence | refused — exit 1 |
 | `adapt --evidence … --confirm-freeze` | final freeze written |
@@ -242,21 +267,22 @@ retries).
 
 ## 8. Limitations and risks
 
-- **Dataset incomplete.** 4 of the 40 Python tasks are missing. The corpus is 147 tasks / 137 entries (the two supplemental
-  reproductions are outside scored membership, under `benchmark/semester/unscored/supplemental/`),
-  not the planned 141 / 151. The report says so rather than counting curated content as a finished set.
+- **No live campaign.** The corpus is complete, but no semester-corpus arm has been run. The test split
+  and held-out H were not run; the final evaluation remains dormant pending separate owner
+  authorization and budget. The dev A/B/C-revised observations are historical, 12 tasks, and directional.
+- **Live capstone pending.** The production capstone wiring is implemented and verified against real
+  Docker, with a labelled deterministic model and a labelled offline approval. A live model build/repair
+  and the real human approval were not run; the persisted approval is resumable. The `--mode live` gate
+  refuses without the owner's caps, so no spend is hidden.
 - **Thin stages.** Concept, architecture and portfolio are deterministic scaffolds. Research extraction
   and the agent-path build are model-backed; deployment is local Compose staging only.
-- **Sample size.** The dev A/B/C-revised observations are 12 tasks; conclusions are directional. The
-  benchmark is modest, and contamination is reduced, not eliminated.
+- **Sample size.** The benchmark is modest, and contamination is reduced, not eliminated.
 - **Coordination overhead.** The ablated arms and cost reporting are how the overhead is exposed; no
   semester-corpus ablation campaign has been run.
-- **No held-out result.** The test split and held-out H were not run. The held-out evaluation remains
-  dormant pending separate owner authorization and budget.
-- **Model-assisted capstone absent.** The real worker/deployment-provider wiring and durable approval
-  continuation are not implemented here; the deterministic preflight is explicitly labelled.
-- **Environment.** Python suites require `python:3.11-slim`; a missing image is a failure, not a skip.
-  Postgres/Redis/Docker gate suites were not rerun after the last corpus change in this pass.
+- **Environment.** The Python suites require the pinned `buildasaas-semester-python:3.12` image (the PEP
+  695 fixtures need 3.12, and the image pins the pure-Python dependencies); a missing image is a failure,
+  not a skip. The capstone requires a Docker daemon and `node:22-alpine`. Postgres/Redis/Docker-gated
+  suites were not rerun after the last corpus change in this pass.
 
 ---
 
@@ -266,17 +292,19 @@ retries).
    outcomes, above the same floors; the current D already has the adaptive context switch.
 2. **Learned governance** — a risky-action classifier trained from policy decisions and outcomes,
    admitted only if dev shows a gap the rules cannot close.
-3. **Fuller autonomy** — a model-assisted capstone that builds, deploys, diagnoses, repairs, gets a real
-   human approval and records a lesson, with the same policy and audit guarantees.
-4. **Complete the corpus** — the remaining 26 Python fixtures from the 17 exact source/test candidates
-   and the other validated issues; then the frozen semester campaign and paired comparisons.
+3. **Fuller autonomy** — run the production capstone's live model build and repair, obtain the real human
+   approval, and extend the same policy/audit guarantees to a learned governance model.
+4. **Run the frozen campaign** — authorise the test-split campaign and paired comparisons; the corpus and
+   the freeze/preflight gate are ready, and the gate refuses without the owner's authorization and budget.
 
 ---
 
 ## 10. Authorization and cost
 
-No new paid provider campaign was run. No test-split or held-out run was performed. The work is offline
-and local: Docker (`python:3.11-slim`, `node:22-alpine`), PostgreSQL only where a suite requires it, and
-the repository's own gates. The dev figures quoted in §4 are historical, with their own recorded
-authorization. A final evaluation requires a separately recorded owner authorization and budget, and the
-freeze/preflight gate refuses without them.
+No new paid provider campaign was run. No test-split or held-out run was performed. The capstone's
+offline mode calls no provider (`spentUsd: 0`, a modelled cost of $0.000112); its live mode refuses
+without `LIVE_MODEL=1`, `LIVE_PASS_CAP_USD`, `LIVE_BUDGET_CAP_USD` and `--confirm-live`. The work is
+local: Docker (`buildasaas-semester-python:3.12`, `node:22-alpine`), PostgreSQL only where a suite
+requires it, and the repository's own gates. The dev figures quoted in §4 are historical, with their own
+recorded authorization. A final evaluation and a live capstone each require a separately recorded owner
+authorization and budget; the freeze/preflight and capstone gates refuse without them.

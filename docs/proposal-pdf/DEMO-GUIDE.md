@@ -7,9 +7,12 @@ campaign, no test split, no held-out run.
 ## Prerequisites
 
 - Node 22/24, pnpm 9+, Docker (engine running).
-- `docker pull python:3.11-slim` — used by the sandboxed Python suites.
+- The pinned Python sandbox: `docker build -f benchmark/semester/python-sandbox.Dockerfile -t buildasaas-semester-python:3.12 --build-arg PYTHON_VERSION=3.12 .`
+  (the PEP 695 fixtures need 3.12; the image also pins the pure-Python dependencies).
+- `docker pull node:22-alpine` — used by the capstone image builds.
 - An installed workspace: `pnpm install --frozen-lockfile && pnpm build`.
-- No credentials are needed for anything below. No network model call is made.
+- No credentials are needed for anything below. No network model call is made; the live capstone gate
+  refuses without the owner's `LIVE_*` caps and `--confirm-live`.
 
 ## 1. The corpus (2 min)
 
@@ -19,18 +22,22 @@ node benchmark/dist/cli.js lint --corpus semester | tail -4
 ```
 
 Say: the semester corpus is a **third** corpus with its own split and checksums; the historical
-benchmark and the held-out set are untouched. It is planned at 141 entries / 151 executable tasks; the
-current corpus is 147 tasks / 137 entries because the Python set is 36 of 40 true issue fixtures. The lint
-is clean; it names the shortfall rather than hiding it.
+benchmark and the held-out set are untouched. It is complete at **141 entries / 151 executable tasks**:
+the Python set is 40/40 recent issue fixtures. The split is 52 dev / 99 test (34.4%), with whole
+repository/failure groups and repeated-pattern pairs kept together. The lint is clean.
 
-## 2. Python fixtures discriminate offline (2 min)
+## 2. All 151 hidden suites discriminate offline (4 min)
 
 ```bash
-node benchmark/dist/cli.js discriminate --corpus semester --sets semester-python-bugfix
+set SEMESTER_PYTHON_IMAGE=buildasaas-semester-python:3.12
+node benchmark/dist/cli.js discriminate --corpus semester
 ```
 
-Expected: 5/5 discriminating, 0 broken, 0 unmeasurable, references clean. Each suite fails with an
-`AssertionError` on the pinned broken revision and passes with the fixed `reference/`.
+Expected: **151/151 discriminating, 0 non-discriminating, 0 unmeasurable**, 151 references clean. Each
+suite fails with an `AssertionError` on the pinned broken revision and passes with the fixed
+`reference/`. For the Python set alone:
+`discriminate --corpus semester --sets semester-python-bugfix` reports 40/40. On the 3.11 image the two
+PEP 695 fixtures are `unmeasurable` — never a pass.
 
 Show one manifest:
 
@@ -55,7 +62,34 @@ the fixed `reference/` scores `passed:true`.
 
 Say: the offline gate and the live scorer agree, and the hidden acceptance is evaluator-only.
 
-## 4. Capstone preflight on real Compose (4 min)
+## 4. The production capstone on real Compose (5 min)
+
+```bash
+node benchmark/dist/cli.js capstone-live --confirm-docker --mode offline \
+  --out docs/evidence/semester-2026-11-25/capstone-live-offline
+```
+
+Expected: `capstone OK` and `phase: completed`. Watch the timeline: a model-authored build (labelled
+`mock` offline), an independent review, a desired deploy through `DeploymentService` and the production
+Compose provider (real image digest and healthcheck), a benign port-9000 mismatch observed **inside the
+running container**, a model repair, an independent repair review, a durable approval, a verified
+redeploy at a new loopback port, and a lesson written to `knowledge.json` and retrieved. The state is in
+`state.json`; the approval is in `approvals.json`.
+
+To show the approval gate without fabricating a decision:
+
+```bash
+node benchmark/dist/cli.js capstone-live --confirm-docker --mode offline --leave-pending --out <dir>
+node benchmark/dist/cli.js capstone-resume --workdir <dir>/runs/<run>
+```
+
+Expected: `phase: awaiting-approval`, then `the approval is still pending; a human decision is required`,
+and no redeploy. A human decides with
+`capstone-decide --workdir <dir>/runs/<run> --actor owner@local --outcome approved --rationale "..."`.
+Live mode (`--mode live`) refuses without `LIVE_MODEL=1`, the `LIVE_*` caps and `--confirm-live`; it was
+not run here.
+
+## 4b. The fixture preflight (historical, 4 min)
 
 ```bash
 node benchmark/dist/cli.js capstone-preflight --confirm-docker
@@ -110,12 +144,15 @@ evaluation stays dormant until a separately recorded owner authorization.
 
 - **Claim:** the seven-stage system exists; the worker runs it; the policy gate and durable approvals are
   wired; the research step is policy-gated and audited; the no-research ablation is a run-builder
-  decision; the adaptation workflow is allowlist-guarded and evidence-gated; the corpus splits are
-  recorded; five Python issue fixtures are true, verbatim and discriminating; the normal scorer uses the
-  same sandboxed Python path; the deterministic Compose preflight passes on real Docker.
-- **Do not claim:** a 151-task finished corpus (it is 147/137), a model-assisted capstone (not wired), a
-  held-out result (never run), a full semester-corpus campaign (not run), a production deployment
-  (local Compose only), or a real human approval of the capstone (the approval is pending).
+  decision; the adaptation workflow is allowlist-guarded and evidence-gated; the corpus is complete at
+  151 tasks / 141 entries with 40 verbatim, recent, discriminating Python issue fixtures and a recorded
+  52/99 (34.4%) grouped split; the normal scorer uses the same sandboxed Python path; the production
+  capstone wiring (real image builder, Compose provider, DeploymentService, independent review, durable
+  approval, recovery, lesson retrieval) passes on real Docker.
+- **Do not claim:** a live model-built/repairing capstone or a live model campaign (neither was run), a
+  real human approval of the capstone (the persisted approval is pending), a held-out or semester-corpus
+  result (never run), a production deployment (local Compose staging only), or that an offline scripted
+  decision is a human decision.
 
 ## Troubleshooting
 

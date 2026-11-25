@@ -1,0 +1,66 @@
+
+[1m[7m[36m RUN [39m[27m[22m [36mv2.1.9 [39m[90mC:/Users/abort/Desktop/projectts/AI SAAS BUILDER/BUILDASAAS-pdf-proposal-completion/benchmark[39m
+
+[90mstderr[2m | src/live-executor.test.ts[2m > [22m[2ma sandbox command the host failed to launch is retried, and only that[2m > [22m[2mretries a launch failure until the command runs, and returns what it ran
+[22m[39msandbox: the host failed to launch 'node check.mjs' (exit 3221225794); try 2 of 4
+sandbox: the host failed to launch 'node check.mjs' (exit 3221225794); try 3 of 4
+
+[90mstderr[2m | src/live-executor.test.ts[2m > [22m[2ma sandbox command the host failed to launch is retried, and only that[2m > [22m[2mgives up after the attempts, and says the host failed rather than the code
+[22m[39msandbox: the host failed to launch 'node check.mjs' (exit 3221225794); try 2 of 4
+sandbox: the host failed to launch 'node check.mjs' (exit 3221225794); try 3 of 4
+sandbox: the host failed to launch 'node check.mjs' (exit 3221225794); try 4 of 4
+
+ [32m✓[39m src/live-executor.test.ts [2m([22m[2m103 tests[22m[2m | [22m[33m1 skipped[39m[2m)[22m[33m 3986[2mms[22m[39m
+ [2m[90m↓[39m[22m src/acceptance-image.integration.test.ts [2m([22m[2m8 tests[22m[2m | [22m[33m8 skipped[39m[2m)[22m
+[90mstderr[2m | src/acceptance-image.integration.test.ts
+[22m[39macceptance-image integration: SKIPPED — not run and not passed. Set LIVE_ACCEPTANCE_DOCKER=1 (and build the acceptance image) to exercise the real runner and image.
+
+ [32m✓[39m src/harness-learning.test.ts [2m([22m[2m17 tests[22m[2m)[22m[90m 15[2mms[22m[39m
+ [32m✓[39m src/capstone-live.test.ts [2m([22m[2m9 tests[22m[2m)[22m[90m 158[2mms[22m[39m
+ [32m✓[39m src/adaptation.test.ts [2m([22m[2m18 tests[22m[2m)[22m[90m 15[2mms[22m[39m
+ [32m✓[39m src/metrics.test.ts [2m([22m[2m25 tests[22m[2m)[22m[90m 10[2mms[22m[39m
+ [32m✓[39m src/runner.test.ts [2m([22m[2m17 tests[22m[2m)[22m[33m 761[2mms[22m[39m
+ [32m✓[39m src/configurations.test.ts [2m([22m[2m22 tests[22m[2m)[22m[90m 8[2mms[22m[39m
+ [32m✓[39m src/discriminating.test.ts [2m([22m[2m11 tests[22m[2m)[22m[90m 132[2mms[22m[39m
+ [32m✓[39m src/harness.test.ts [2m([22m[2m14 tests[22m[2m)[22m[90m 86[2mms[22m[39m
+ [32m✓[39m src/training.test.ts [2m([22m[2m19 tests[22m[2m)[22m[90m 8[2mms[22m[39m
+ [32m✓[39m src/protocol.test.ts [2m([22m[2m9 tests[22m[2m)[22m[90m 12[2mms[22m[39m
+ [32m✓[39m src/lint.test.ts [2m([22m[2m14 tests[22m[2m)[22m[90m 299[2mms[22m[39m
+ [32m✓[39m src/reporter.test.ts [2m([22m[2m12 tests[22m[2m)[22m[90m 10[2mms[22m[39m
+ [32m✓[39m src/learn.test.ts [2m([22m[2m7 tests[22m[2m)[22m[90m 6[2mms[22m[39m
+ [32m✓[39m src/capstone-preflight.test.ts [2m([22m[2m7 tests[22m[2m)[22m[90m 149[2mms[22m[39m
+ [32m✓[39m src/split.test.ts [2m([22m[2m13 tests[22m[2m)[22m[33m 772[2mms[22m[39m
+   [33m[2m✓[22m[39m a separate stratum never moves an existing task[2m > [22msplits the multi-file set among itself and leaves every other assignment as it was [33m321[2mms[22m[39m
+ [32m✓[39m src/capstone.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 645[2mms[22m[39m
+ [32m✓[39m src/corpus.test.ts [2m([22m[2m9 tests[22m[2m)[22m[33m 4897[2mms[22m[39m
+   [33m[2m✓[22m[39m the held-out corpus[2m > [22mloads its 32 tasks from heldout/tasks, 20 standard and 12 hard [33m1399[2mms[22m[39m
+   [33m[2m✓[22m[39m the held-out corpus[2m > [22mkeeps each corpus to its own sets: a held-out task filed under tasks/ is refused, and the reverse [33m391[2mms[22m[39m
+   [33m[2m✓[22m[39m the held-out corpus[2m > [22mlints clean at its planned sizes, and each corpus’s lint counts only its own sets [33m1720[2mms[22m[39m
+   [33m[2m✓[22m[39m the held-out corpus[2m > [22mholds every hard task to the hard set’s rule, and names each way a task falls short of it [33m405[2mms[22m[39m
+   [33m[2m✓[22m[39m the held-out corpus[2m > [22mrefuses a split over tasks of both corpora [33m553[2mms[22m[39m
+ [32m✓[39m src/manifest.test.ts [2m([22m[2m16 tests[22m[2m)[22m[33m 856[2mms[22m[39m
+   [33m[2m✓[22m[39m the shipped corpus[2m > [22mloads, with the seed corpus still marked and the authored tasks marked as authored [33m347[2mms[22m[39m
+   [33m[2m✓[22m[39m the shipped corpus[2m > [22mgives every task hidden acceptance tests, a source, a licence and a content hash [33m326[2mms[22m[39m
+ [32m✓[39m src/freeze.test.ts [2m([22m[2m13 tests[22m[2m)[22m[90m 293[2mms[22m[39m
+ [32m✓[39m src/harness-library.test.ts [2m([22m[2m7 tests[22m[2m)[22m[90m 13[2mms[22m[39m
+ [32m✓[39m src/compare.test.ts [2m([22m[2m9 tests[22m[2m)[22m[90m 11[2mms[22m[39m
+ [32m✓[39m src/calibration.test.ts [2m([22m[2m8 tests[22m[2m)[22m[90m 67[2mms[22m[39m
+ [32m✓[39m src/pass-budget.test.ts [2m([22m[2m10 tests[22m[2m)[22m[90m 13[2mms[22m[39m
+ [32m✓[39m src/checksums.test.ts [2m([22m[2m9 tests[22m[2m)[22m[33m 596[2mms[22m[39m
+ [32m✓[39m src/outcomes.test.ts [2m([22m[2m6 tests[22m[2m)[22m[90m 5[2mms[22m[39m
+ [32m✓[39m src/executors.test.ts [2m([22m[2m6 tests[22m[2m)[22m[90m 186[2mms[22m[39m
+ [32m✓[39m src/acceptance-fixtures.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 2379[2mms[22m[39m
+   [33m[2m✓[22m[39m every acceptance suite resolves its fixture where the sandbox runs it[2m > [22mfinds no suite in the shipped corpus that resolves a fixture against the working directory [33m2357[2mms[22m[39m
+ [2m[90m↓[39m[22m src/capstone-live.integration.test.ts [2m([22m[2m1 test[22m[2m | [22m[33m1 skipped[39m[2m)[22m
+ [32m✓[39m src/verify-live.test.ts [2m([22m[2m3 tests[22m[2m)[22m[90m 119[2mms[22m[39m
+ [32m✓[39m src/offline-route.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 1334[2mms[22m[39m
+   [33m[2m✓[22m[39m routeTasksOffline[2m > [22mroutes the dev split as the routers README states for router@1: 8 direct, 7 checked, 2 reviewed [33m521[2mms[22m[39m
+   [33m[2m✓[22m[39m routeTasksOffline[2m > [22mroutes 14 of the 17 dev tasks to reviewed under router@0-dev with the sentence-level rule check [33m462[2mms[22m[39m
+   [33m[2m✓[22m[39m routeTasksOffline[2m > [22mrenders each route with its profile and reasons, and the count per strategy [33m351[2mms[22m[39m
+ [32m✓[39m src/housekeeping.test.ts [2m([22m[2m3 tests[22m[2m)[22m[90m 13[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m31 passed[39m[22m[2m | [22m[33m2 skipped[39m[90m (33)[39m
+[2m      Tests [22m [1m[32m428 passed[39m[22m[2m | [22m[33m10 skipped[39m[90m (438)[39m
+[2m   Start at [22m 02:01:47
+[2m   Duration [22m 39.95s[2m (transform 3.13s, setup 0ms, collect 13.45s, tests 17.86s, environment 4ms, prepare 3.46s)[22m
+

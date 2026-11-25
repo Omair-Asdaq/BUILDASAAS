@@ -1,0 +1,60 @@
+[
+  {
+    "id": "capstone-lesson-capstone-1795639463183-10ee27a3",
+    "layer": "project",
+    "status": "project_knowledge",
+    "statement": "symptom: the web service failed its healthcheck after a configuration change; cause: the deployed configuration names port 9000 while the image exposes and healthchecks port 8080; fix: restore the desired configuration (port 8080) in config.json, rebuild the image, redeploy, and verify the in-container digest and /health",
+    "topic": "deployment-configuration",
+    "scope": "project",
+    "confidence": 0.9,
+    "projectId": "capstone-invoice-api",
+    "provenance": {
+      "source": "capstone: verified repair and redeploy",
+      "date": "2026-11-25T20:44:55.576Z",
+      "projectId": "capstone-invoice-api",
+      "taskId": "capstone-1795639463183-10ee27a3",
+      "tests": [
+        "image healthcheck",
+        "GET /health"
+      ],
+      "verificationStatus": "independently-verified"
+    },
+    "tags": [
+      "lesson",
+      "maintenance",
+      "deployment"
+    ],
+    "retrievalScore": 0.5,
+    "createdAt": "2026-11-25T20:44:55.576Z",
+    "lastVerifiedAt": "2026-11-25T20:44:55.576Z",
+    "supersededBy": null,
+    "deprecated": false,
+    "stale": false,
+    "contentHash": "53859a82afe7d10c41348e9fec844c888ea8829d195a7a0b2416ef815efd3536",
+    "evidence": [
+      {
+        "kind": "run",
+        "summary": "incident image 14037884ebabb54ae6bfec24cb679365f5a29008c207f879831cd9468c9e4a1a was unhealthy",
+        "provenance": null,
+        "trustLabel": "trusted",
+        "observedAt": "2026-11-25T20:44:55.576Z"
+      },
+      {
+        "kind": "run",
+        "summary": "repair reviewed independently (family offline-reviewer-family)",
+        "provenance": null,
+        "trustLabel": "trusted",
+        "observedAt": "2026-11-25T20:44:55.576Z"
+      },
+      {
+        "kind": "run",
+        "summary": "repaired release verified healthy",
+        "provenance": null,
+        "trustLabel": "trusted",
+        "observedAt": "2026-11-25T20:44:55.576Z"
+      }
+    ],
+    "failure": null,
+    "decision": null
+  }
+]

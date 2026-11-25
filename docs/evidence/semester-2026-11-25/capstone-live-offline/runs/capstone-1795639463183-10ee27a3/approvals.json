@@ -1,0 +1,21 @@
+[
+  {
+    "id": "1011f489-4f64-44c3-963f-a36a45d2f255",
+    "runId": "capstone-1795639463183-10ee27a3",
+    "stageId": "maintenance",
+    "gateKey": "capstone:repaired-redeploy",
+    "operations": [
+      "deploy web to staging"
+    ],
+    "requiredRoles": [
+      "owner"
+    ],
+    "raisedAt": 1795639486805,
+    "decidedAt": 1795639486808,
+    "outcome": "approved",
+    "actor": "owner@local",
+    "role": "owner",
+    "rationale": "offline preflight: a labelled scripted decision, not a human approval",
+    "latencyMs": 3
+  }
+]

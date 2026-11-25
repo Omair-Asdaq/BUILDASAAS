@@ -185,17 +185,20 @@
         "packages/memory (lessons)"
       ],
       "productionCaller": "REMEDIATION_JOB (alerts.remediate) and MAINTENANCE_JOB; repairStages appends build-image/deploy.",
-      "status": "partially implemented",
-      "test": "apps/worker/src/remediation-job.test.ts; apps/worker/src/remediation.integration.test.ts; apps/worker/src/release-acceptance.integration.test.ts.",
-      "gap": "Observe/diagnose/repair/approve/redeploy/lesson is implemented and integration-tested under the historical 11-stage evidence. The PDF protocol requires it inside the capstone with a real human approval, which remains pending and resumable.",
-      "remediation": "Complete the capstone Compose preflight with a benign failure, model repair, independent review, a real human approval and a retrievable lesson; keep the approval pending until a human decides.",
+      "status": "verified",
+      "test": "apps/worker/src/remediation-job.test.ts; apps/worker/src/remediation.integration.test.ts; benchmark/src/capstone-live.test.ts; benchmark/src/capstone-live.integration.test.ts.",
+      "gap": "The loop is implemented and verified against real local Compose through the production deployment subsystem, with a labelled offline model and a labelled offline approval. The live model call and the real human decision are the two remaining, separately gated steps; the pending approval is persisted and resumable.",
+      "remediation": "Obtain the separate live-capstone authorization and a human decision for the persisted approval, then run `capstone-resume --workdir <dir>`.",
       "historicalEvidence": [],
       "implementationEvidence": [
         "apps/worker/src/remediation.integration.test.ts"
       ],
       "pdfProtocolEvidence": [
         "docs/evidence/semester-2026-11-25/capstone-preflight-success.json: benign failure observed, diagnose from in-container config, repair, independent review, verified redeploy, lesson retrieved",
-        "benchmark/src/capstone-preflight.ts: loopback-only binding (127.0.0.1) read back from the container; no recursive deletion of the caller output; fresh run subdirectory per attempt"
+        "docs/evidence/semester-2026-11-25/capstone-live-offline/runs/: the production image builder, Docker Compose provider and DeploymentService ran the whole loop; desired deploy succeeded, the port-mismatch incident was observed unhealthy from the running container, the repair was reviewed independently, the approval was recorded, the repaired release verified healthy at a new loopback port, and the lesson was written and read back through buildRetrievalContext",
+        "CAPSTONE_DOCKER=1 vitest run src/capstone-live.integration.test.ts: 1 passed against real Docker (39s)",
+        "docs/evidence/semester-2026-11-25/capstone-live-pending/runs/: a capstone stopped at awaiting-approval with approvals.json/state.json persisted; `capstone-resume` reported still pending and redeployed nothing; no decision was fabricated",
+        "benchmark/src/capstone-live.test.ts 9 passed: success, denied-decision recovery by rollback, unhealthy-repair recovery, pending/resume, live-scripting refusal, process-spawning build refusal, role-checked approval, same-family reviewer refusal"
       ]
     },
     {
@@ -251,18 +254,19 @@
         "benchmark/src/python-runner.ts (new)"
       ],
       "productionCaller": "node benchmark/dist/cli.js tasks|record|check|lint|discriminate|run --corpus semester",
-      "status": "partially implemented",
+      "status": "verified",
       "test": "benchmark/src/semester-corpus.test.ts; node benchmark/dist/cli.js lint --corpus semester; discriminate --corpus semester.",
-      "gap": "The corpus shape, split/checksum records, sandboxed Python runner and discriminating suites are implemented. 36 of the 40 required Python tasks are true, recent, issue-sourced fixtures that discriminate in Docker; the other 4 are missing (not placeholders). Two more valid reproductions (click #2110, pytest #10210) live under benchmark/semester/unscored/supplemental/, outside scored membership. The authored fixture families are kept out of the scored set under benchmark/semester/unscored/. The 141-entry / 151-executable shape is therefore 147/137 and not yet reached.",
-      "remediation": "Build the remaining 16 counted Python fixtures from the validated recent issue pool in benchmark/semester/issue-selected.json (57 live-validated pairs, 40+ recent), each with a pinned broken revision and its upstream regression test, until the forty counted fixtures and then 141 entries / 151 executable tasks are present.",
+      "gap": "None for the required corpus shape. Fifteen of the sixty-two fixtures across the corpus are the authored or supplemental material deliberately kept outside scored membership; the scored Python set is exactly forty recent issue fixtures. The final evaluation over this corpus is dormant pending the separate owner authorization.",
+      "remediation": "None for the corpus. The final test-split campaign remains behind the recorded authorization gate.",
       "historicalEvidence": [],
       "implementationEvidence": [],
       "pdfProtocolEvidence": [
-        "benchmark/semester/: 147 tasks on disk (7 authored sets + 36 counted true Python fixtures); the two supplemental reproductions live under benchmark/semester/unscored/supplemental/; the authored Python fixtures are under benchmark/semester/unscored and are not in the scored set",
-        "semester-python-bugfix: 36 counted recent issue fixtures (pydantic #11223/#13460/#13507/#13631/#13653/#13764/#13938/#13957/#13971/#14064/#14056/#14089/#14093, attrs #1575, pytest #11933/#13564/#14492/#14637/#14724/#13885/#14189/#14462/#14909/#14912/#15052/#15337, packaging #1204/#1315/#1318/#1449/#1500, urllib3 #5346, werkzeug #3127, flask #6093) ; the supplemental click #2110 and pytest #10210 are outside scored membership; all 36 discriminate in Docker with clean references",
-        "node benchmark/dist/cli.js discriminate --corpus semester --sets semester-python-bugfix: 36/36 discriminating, 0 non-discriminating, 0 unmeasurable; 36 ship a reference and 0 of those fail it",
-        "benchmark/semester/issue-selected.json: 57 live-validated pairs (was 56), with the 40+ recent ones counting toward the forty and the older ones supplemental; benchmark/src/lint.ts refuses a supplemental or unselected scored issue",
-        "benchmark/src/live-executor.test.ts: the normal live scorer dispatches a .py suite to python:3.11-slim with /workspace; SEMESTER_PYTHON_DOCKER=1 proves the broken revision fails and the fixed reference passes"
+        "node benchmark/dist/cli.js lint --corpus semester: 151 task(s), 0 problem(s); every set is at its planned size (python 40/40, research 15/15, feature 20/20, injected-fault 20/20, policy 20/20, repeated-pattern 20/20, deployment/maintenance 15/15, capstone 1/1)",
+        "node benchmark/dist/cli.js record --corpus semester: split.json 52 dev / 99 test (34.4% dev) and checksums.json test-split digest 4b65121a138b01bfd92043003b27483eff85d3e8611b1e4040266f1b511a5f68; 151 tasks and 141 entries (10 repeated-pattern pairs), 0 groups split across dev/test, 0 pairs split",
+        "SEMESTER_PYTHON_IMAGE=buildasaas-semester-python:3.12 node benchmark/dist/cli.js discriminate --corpus semester: 151/151 discriminating, 0 non-discriminating, 0 unmeasurable; 151 ship a reference and 0 of those fail it (docs/evidence/semester-2026-11-25/discriminate-151.log)",
+        "SEMESTER_PYTHON_IMAGE=buildasaas-semester-python:3.12 node benchmark/dist/cli.js discriminate --corpus semester --sets semester-python-bugfix: 40/40 discriminating; 40 references clean",
+        "benchmark/semester/add-pytest-fixtures.mjs writes py39-pytest-14161, py40-pytest-14036, py41-pytest-14214 and py42-pytest-13784: each vendors src/_pytest verbatim at the broken revision and overlays only the fixed file(s); all four issues opened after 2024-01-01",
+        "benchmark/semester/issue-provenance.json: 57 audited pairs, 50 recent and 7 supplemental; benchmark/semester/issue-selected.json lists the 7 old pairs in a supplemental array that benchmark/src/lint.ts refuses for a scored task"
       ],
       "updatedAt": "2026-11-25"
     },
@@ -276,18 +280,18 @@
         "benchmark/src/training.ts (assertNoTestFeedback)"
       ],
       "productionCaller": "computeSplit / verifySplit / authoriseRun; training guard.",
-      "status": "partially implemented",
+      "status": "verified",
       "test": "benchmark/src/split.test.ts; benchmark/src/training.test.ts; corpus tests.",
-      "gap": "The split is recorded and category-balanced for the 139 tasks on disk. There are no placeholders left in the Python set: its 27 fixtures are 26 counted recent issue fixtures plus 2 supplemental reproductions. The split can be re-recorded at any time, but it cannot be frozen as final until the remaining 14 counted fixtures exist, because adding a task changes the manifest.",
-      "remediation": "Record the semester split with repository/failure-family groups and verify 30/70 and pair cohesion.",
+      "gap": "The split is recorded for all 151 tasks at 34.4% dev, which is near the required 30% rather than exactly it; every stratum has dev coverage and no group or pair is split. The test split remains dormant until the separately authorised campaign.",
+      "remediation": "None for the split. A final campaign remains behind the recorded authorization gate.",
       "historicalEvidence": [],
       "implementationEvidence": [
         "benchmark/src/split.ts"
       ],
       "pdfProtocolEvidence": [
-        "benchmark/semester/split.json: 48 dev / 90 test (34.8%, near the required 30%), category-stratified; every category has dev coverage (policy 8)",
-        "semester split algorithm records repository/failure-family `group`s; repeated-pattern pairs stay together",
-        "node benchmark/dist/cli.js record --corpus semester: re-recorded 138 tasks after nine fixtures were added; the test-split checksum is 4f861929eb159cb7fa225897f5860d68ea5ee183b5feb6feb05f408eefe800fa"
+        "benchmark/semester/split.json: 52 dev / 99 test (151 tasks, 34.4%), category-stratified; every category has dev coverage (policy 8 dev, python 12 dev)",
+        "semester split algorithm records repository/failure-family `group`s; repeated-pattern pairs stay together; verified 0 of 89 groups and 0 of 10 pairs split across dev/test",
+        "node benchmark/dist/cli.js record --corpus semester: test-split checksum 4b65121a138b01bfd92043003b27483eff85d3e8611b1e4040266f1b511a5f68"
       ]
     },
     {
@@ -378,17 +382,19 @@
       "productionCaller": "freeze/preflight commands; authoriseRun refuses an unauthorised test run.",
       "status": "verified",
       "test": "benchmark/src/freeze.test.ts; training.test.ts.",
-      "gap": "The freeze binds the full corpus checksum manifest, the full recorded split, the allowlisted tasks, acceptance hashes, configs, policy, memory and the recorded evidence hash. Preflight compares the current files. The final held-out evaluation remains dormant: no test-split run has been performed.",
-      "remediation": "A test-split run now requires a matching final adaptation freeze, the owner authorization equal to its hash, the corpus freeze marker and --confirm-test. No such run is authorised in this worktree.",
+      "gap": "The freeze binds the full corpus checksum manifest, the full recorded split, the allowlisted tasks, acceptance hashes, configs, policy, memory and the recorded evidence hash. Preflight compares the current files. The final held-out evaluation remains dormant: no test-split run has been performed, and the preflight says ready for test false.",
+      "remediation": "A test-split run requires a matching final adaptation freeze, the owner authorization equal to its hash, the corpus freeze marker and --confirm-test. No such run is authorised in this worktree.",
       "historicalEvidence": [],
       "implementationEvidence": [
         "benchmark/src/freeze.ts"
       ],
       "pdfProtocolEvidence": [
         "benchmark/src/adaptation.test.ts: freeze changes when checksums or split change; preflight blocks a stale checksum/split; offline preflight is not final; semester gate refuses an offline freeze",
-        "node benchmark/dist/cli.js adapt-preflight --freeze benchmark/.out/adapt-final/freeze.json: ready to freeze true, ready for test false (dormant)",
-        "node benchmark/dist/cli.js run --corpus semester --split test …: refused without an adaptation freeze; refused with a wrong owner hash; with the right hash it then refused at the corpus freeze marker (no FREEZE.json) and executed nothing",
-        "node benchmark/dist/cli.js adapt --split <replacement>: refused — the split must be the canonical corpus split before any freeze"
+        "node benchmark/dist/cli.js adapt --corpus semester --traces … --confirm-freeze (no evidence): exit 1, labelled offline-preflight, freeze refused (docs/evidence/semester-2026-11-25/adapt-offline-151.log)",
+        "node benchmark/dist/cli.js adapt --corpus semester --traces … --evidence … --confirm-freeze --cap-usd 1: final freeze 0f5fa22f344db9878140738bd048cbc46e7bb8e1bb6fd2e7072f78ee7bcc9092 binding the 151-task corpus, mode recorded-dev-evidence (docs/evidence/semester-2026-11-25/adapt-final-151.log)",
+        "node benchmark/dist/cli.js adapt-preflight --corpus semester --freeze benchmark/.out/adapt-final-151/freeze.json: ready to freeze true, ready for test false (dormant)",
+        "node benchmark/dist/cli.js run --corpus semester --split test … --owner-authorization wrong-hash: refused — the owner authorization is not the freeze hash; nothing executed",
+        "node benchmark/dist/cli.js check --corpus semester: split OK (52/99), checksums OK, no corpus freeze marker, test-split run REFUSED"
       ]
     },
     {
@@ -404,14 +410,18 @@
       "productionCaller": "run --repeats 3; compare; reporter.",
       "status": "partially implemented",
       "test": "benchmark/src/metrics.test.ts; compare.test.ts; reporter.test.ts.",
-      "gap": "The metric machinery, three-repeat runner and paired comparison exist. No semester-corpus evaluation exists, so no means/ranges over the 138-task corpus can be reported. The held-out evaluation is dormant.",
-      "remediation": "Report the measured dev evidence and mark the full semester evaluation dormant; never invent a number.",
+      "gap": "The metric machinery, three-repeat runner, paired comparison and the pre-registered rater protocol exist. No semester-corpus evaluation exists, so no means/ranges over the 151-task corpus can be reported. The held-out evaluation is dormant.",
+      "remediation": "Run the separately authorised campaign, apply the rater protocol, and report paired effects with their results.json/run ids/freeze hash; never invent a number.",
       "historicalEvidence": [],
       "implementationEvidence": [
         "benchmark/src/metrics.ts",
         "benchmark/src/compare.ts"
       ],
-      "pdfProtocolEvidence": []
+      "pdfProtocolEvidence": [
+        "docs/proposal-pdf/RATER-PROTOCOL.md: two independent blind raters with a pre-registered three-way rubric, Cohen's kappa >= 0.60, an adjudicator, fixed denominators and paired bootstrap/sign-test comparisons; written before any test-split outcome was viewed",
+        "docs/proposal-pdf/RATER-SHEET.template.json: the frozen checklist and sheet format, with executable results taking precedence over rater opinion",
+        "docs/evidence/semester-2026-11-25/adapt-final-151.log and adapt-preflight: the campaign can preflight a matching freeze; no campaign has been run"
+      ]
     },
     {
       "id": "EVA-02",
@@ -425,8 +435,8 @@
       "productionCaller": "protocol command prints criteria; compare judges them.",
       "status": "partially implemented",
       "test": "benchmark/src/protocol.test.ts; compare.test.ts.",
-      "gap": "Criteria are pre-registered. Criterion 3 (capstone completion with a real human approval) is not met and is reported NOT VERIFIED rather than claimed.",
-      "remediation": "Report criterion 3 as NOT VERIFIED until a human decides; publish null or unfavourable findings.",
+      "gap": "Criteria are pre-registered. Criterion 3 (capstone completion with a real human approval) is still not met: the production loop completes with a labelled offline approval, while the live approval is pending and resumable. It is reported NOT VERIFIED rather than claimed.",
+      "remediation": "Obtain the human decision and the separate live authorization, then report criterion 3 against that evidence.",
       "historicalEvidence": [
         "benchmark/results/c-revised-dev-2026-11-24/"
       ],
@@ -444,19 +454,20 @@
       ],
       "productionCaller": "node benchmark/dist/cli.js capstone; release-acceptance integration test.",
       "status": "partially implemented",
-      "test": "benchmark/src/capstone.test.ts; apps/worker/src/release-acceptance.integration.test.ts.",
-      "gap": "A presentation-repeatable offline preflight now drives real local Compose: deploy, a benign port-mismatch failure, in-container diagnosis, deterministic repair, independent fixture review, scripted offline approval, verified redeploy and a retrievable lesson. The repair is a fixture, not model assistance, and the real owner approval remains pending; the production Compose provider is not used.",
-      "remediation": "Run the separately authorised model-assisted capstone and obtain the real human approval; keep the offline preflight labelled.",
+      "test": "benchmark/src/capstone.test.ts; benchmark/src/capstone-live.test.ts; benchmark/src/capstone-live.integration.test.ts; apps/worker/src/release-acceptance.integration.test.ts.",
+      "gap": "The written-brief path is wired to real model assistance (the same ModelRepairAgent against a real route), real image building, the production Docker Compose provider, the DeploymentService, independent review, a durable resumable approval, redeploy/recovery and a retrievable lesson. The offline run proves the wiring; the live model call and the real human approval remain behind the separate authorization gate, so the live capstone is not claimed complete.",
+      "remediation": "Run `capstone-live --mode live --confirm-live` after the separate authorization and route configuration, then have a human decide the pending approval and run `capstone-resume`.",
       "historicalEvidence": [],
       "implementationEvidence": [
-        "benchmark/src/capstone.ts"
+        "benchmark/src/capstone.ts",
+        "benchmark/src/capstone-live.ts"
       ],
       "pdfProtocolEvidence": [
-        "docs/evidence/semester-2026-11-25/capstone-preflight.md",
-        "docs/evidence/semester-2026-11-25/capstone-preflight-success.json",
-        "docs/evidence/semester-2026-11-25/capstone-preflight-failed-digest.json",
-        "docs/evidence/semester-2026-11-25/capstone-preflight-failed-loopback-recovery.json",
-        "benchmark/src/capstone-preflight.test.ts 3 passed (deploy/failure/repair/review/pending approval lesson; unhealthy desired reported NOT VERIFIED)"
+        "benchmark/src/capstone-live.ts: model-authored build from a written brief, ModelRepairAgent as the real caller of the 1c0e7a0 RepairAgent seam, ModelReviewer with a declared distinct family, FileApprovalStore durable pending approval, DockerImageBuilder + DockerComposeProvider + DeploymentService, buildRetrievalContext lesson retrieval",
+        "docs/evidence/semester-2026-11-25/capstone-live-offline/runs/: full offline production run completed (36s), with state.json phase completed and knowledge.json retrievable",
+        "docs/evidence/semester-2026-11-25/capstone-live-pending/runs/: a pending approval left resumable; resume changed nothing and refused to invent a decision",
+        "docs/evidence/semester-2026-11-25/capstone-live-live-gate.log: --mode live refused without LIVE_MODEL=1 (the live spend gate is real, not claimed)",
+        "docs/evidence/semester-2026-11-25/capstone-preflight-success.json and benchmark/src/capstone-preflight.test.ts: the earlier fixture-repair preflight remains valid historical evidence and now also has a --model caller for the repair seam"
       ]
     },
     {
@@ -472,13 +483,14 @@
       "productionCaller": "pnpm verify:docs checks the paths and links.",
       "status": "partially implemented",
       "test": "pnpm verify:docs.",
-      "gap": "The working system, versioned corpus scripts, adaptation artifacts, capstone preflight, technical report and demo guide exist. The full evaluation/ablations have not been run, the model-assisted capstone is not wired, and 35 Python fixtures are missing.",
-      "remediation": "Complete the corpus and the model capstone, run the separately authorised evaluation, and update the report with its results.",
+      "gap": "The working system, the versioned 151-task/141-entry corpus, adaptation artifacts, the production capstone wiring, technical report and demo guide exist. The full evaluation and the live model-assisted capstone spend have not been run, because both are behind the separate authorization gate. No fixture is missing.",
+      "remediation": "Run the separately authorised evaluation and live capstone, then update the report with their results.",
       "historicalEvidence": [],
       "implementationEvidence": [],
       "pdfProtocolEvidence": [
         "docs/proposal-pdf/TECHNICAL-REPORT.md",
         "docs/proposal-pdf/DEMO-GUIDE.md",
+        "docs/proposal-pdf/RATER-PROTOCOL.md",
         "benchmark/semester/README.md",
         "docs/proposal-pdf/traceability.json"
       ]

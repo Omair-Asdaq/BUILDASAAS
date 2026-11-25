@@ -1,0 +1,34 @@
+{
+  "runId": "capstone-1795639450140-43e5fd0d",
+  "project": "buildasaas-capstone-capstone-1795639450140-43e5fd0d",
+  "workDir": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS-pdf-proposal-completion\\docs\\evidence\\semester-2026-11-25\\capstone-live-offline\\runs\\capstone-1795639450140-43e5fd0d",
+  "mode": "offline",
+  "projectId": "capstone-invoice-api",
+  "service": "web",
+  "environment": "staging",
+  "phase": "blocked",
+  "images": {
+    "desired": null,
+    "broken": null,
+    "repaired": null
+  },
+  "deployments": {
+    "desired": null,
+    "broken": null,
+    "repaired": null,
+    "rollback": null
+  },
+  "reviews": [],
+  "failureObserved": false,
+  "approval": null,
+  "redeployed": false,
+  "healthyAfterRedeploy": false,
+  "rolledBack": false,
+  "lesson": null,
+  "lessonRetrieved": false,
+  "costUsd": 0,
+  "modelledUsd": 0,
+  "reason": "all providers failed: openai (cost cap exceeded for 'openai|capstone-offline-coder': 0.004516 > 0.000000 USD)",
+  "createdAt": "2026-11-25T20:44:10.140Z",
+  "updatedAt": "2026-11-25T20:44:10.152Z"
+}

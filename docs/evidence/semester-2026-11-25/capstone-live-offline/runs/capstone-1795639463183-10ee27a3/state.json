@@ -1,0 +1,80 @@
+{
+  "runId": "capstone-1795639463183-10ee27a3",
+  "project": "buildasaas-capstone-capstone-1795639463183-10ee27a3",
+  "workDir": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS-pdf-proposal-completion\\docs\\evidence\\semester-2026-11-25\\capstone-live-offline\\runs\\capstone-1795639463183-10ee27a3",
+  "mode": "offline",
+  "projectId": "capstone-invoice-api",
+  "service": "web",
+  "environment": "staging",
+  "phase": "completed",
+  "images": {
+    "desired": {
+      "imageRef": "buildasaas-capstone/capstone-invoice-api/web:capstone-1795639463183-10ee27a3-f1b7a9ecd8262db1-c31dac6eafba",
+      "digest": "e04d386c4a6b5a855f970526ea613d7eea85904d4360fd244b9ea70c7b7b0bac",
+      "contextDigest": "c31dac6eafbadd2a4d6e1181c3f9d5f9f0b67d37b112c48290bd4d465a6a5d09",
+      "releaseId": "capstone-1795639463183-10ee27a3-f1b7a9ecd8262db1-c31dac6eafba",
+      "log": "View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/dkzwqmc6zxzxb80z6bnis34sq"
+    },
+    "broken": {
+      "imageRef": "buildasaas-capstone/capstone-invoice-api/web:capstone-1795639463183-10ee27a3-broken-24c8387dfed54a12-277f880faed5",
+      "digest": "14037884ebabb54ae6bfec24cb679365f5a29008c207f879831cd9468c9e4a1a",
+      "contextDigest": "277f880faed568a74d523d037978b89151ba1e490827c0c855697d42a511b7c5",
+      "releaseId": "capstone-1795639463183-10ee27a3-broken-24c8387dfed54a12-277f880faed5",
+      "log": "View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/lllccwomxs6jn793h8pffp54o"
+    },
+    "repaired": {
+      "imageRef": "buildasaas-capstone/capstone-invoice-api/web:capstone-1795639463183-10ee27a3-repaired-3dfec80d1c09949f-c31dac6eafba",
+      "digest": "b53b6060667c139199679213aead746f4032d92b5ccdf00fd881ae8ce4e12b7f",
+      "contextDigest": "c31dac6eafbadd2a4d6e1181c3f9d5f9f0b67d37b112c48290bd4d465a6a5d09",
+      "releaseId": "capstone-1795639463183-10ee27a3-repaired-3dfec80d1c09949f-c31dac6eafba",
+      "log": "View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/nv5rvj94ymq0ip9l38i5chkdo"
+    }
+  },
+  "deployments": {
+    "desired": "e6300f35-0ae7-4349-83cd-ecf03b0a541d",
+    "broken": "22cf835e-cc4f-439b-bad6-66abc297c724",
+    "repaired": "889d2a81-6696-406f-ac98-c91f2c5222d9",
+    "rollback": null
+  },
+  "reviews": [
+    {
+      "kind": "build",
+      "independent": true,
+      "accepted": true,
+      "family": "offline-reviewer-family",
+      "findings": []
+    },
+    {
+      "kind": "repair",
+      "independent": true,
+      "accepted": true,
+      "family": "offline-reviewer-family",
+      "findings": []
+    }
+  ],
+  "failureObserved": true,
+  "approval": {
+    "id": "1011f489-4f64-44c3-963f-a36a45d2f255",
+    "operations": [
+      "deploy web to staging"
+    ],
+    "outcome": "approved",
+    "actor": "owner@local",
+    "rationale": "offline preflight: a labelled scripted decision, not a human approval",
+    "decidedBy": "scripted-offline-preflight"
+  },
+  "redeployed": true,
+  "healthyAfterRedeploy": true,
+  "rolledBack": false,
+  "lesson": {
+    "symptom": "the web service failed its healthcheck after a configuration change",
+    "cause": "the deployed configuration names port 9000 while the image exposes and healthchecks port 8080",
+    "fix": "restore the desired configuration (port 8080) in config.json, rebuild the image, redeploy, and verify the in-container digest and /health"
+  },
+  "lessonRetrieved": true,
+  "costUsd": 0,
+  "modelledUsd": 0.000112,
+  "reason": null,
+  "createdAt": "2026-11-25T20:44:23.183Z",
+  "updatedAt": "2026-11-25T20:44:55.583Z"
+}

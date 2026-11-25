@@ -1,0 +1,41 @@
+capstone-live — deterministic offline fake, real Docker Compose and the production deployment subsystem
+run capstone-1795640085188-628c5786 (project buildasaas-capstone-capstone-1795640085188-628c5786)
+
+       3 ms  [real         ] prepare                    -> written
+                                Dockerfile, compose.yml and app/ under C:\Users\abort\Desktop\projectts\AI SAAS BUILDER\BUILDASAAS-pdf-proposal-completion\docs\evidence\semester-2026-11-25\capstone-live-pending\runs\capstone-1795640085188-628c5786
+      13 ms  [mock         ] model build                -> written
+                                server.mjs and config.json authored from the brief (deterministic fake)
+      13 ms  [mock         ] independent build review   -> accepted
+                                independent true; family offline-reviewer-family; findings none
+    2418 ms  [real         ] build desired image        -> built
+                                buildasaas-capstone/capstone-invoice-api/web:capstone-1795640085188-628c5786-52dbef3ecc1dfc79-c31dac6eafba digest fdb8551c28f3…
+    7184 ms  [real         ] deploy desired             -> succeeded
+                                verified: identity=passed, health=passed, smoke=not-run
+    9033 ms  [real         ] verify desired             -> healthy
+                                published 127.0.0.1:32774; container a2bbffc046f6630aab4a9065584a8b56a88728529511cdc80f43b182f2451280 is healthy; behavioural check passed; digest fdb8551c28f39d31074b27cb0b12407dea5e7bf0f2d0a235fbc78487ae54226d
+   11053 ms  [fixture      ] build incident image       -> built
+                                buildasaas-capstone/capstone-invoice-api/web:capstone-1795640085188-628c5786-broken-06f56bfabb1f5751-277f880faed5 digest 31986b714596…
+   21108 ms  [real         ] deploy incident            -> unresolved
+                                the provider did not answer (docker compose up failed (exit 1): container buildasaas-capstone-capstone-1795640085188-628c5786-web-1 is unhealthy): whether the deployment happened is unknown
+   21544 ms  [real         ] observe benign failure     -> unhealthy
+                                container dd52e1ea30372ff9896dfb37ddffca87097156c173976cdb21888ee4233126f9 is unhealthy; deployment state unresolved
+   21828 ms  [real         ] diagnose                   -> read
+                                in-container config {"port":9000,"message":"Invoice API ok"}
+   22319 ms  [mock         ] model repair               -> proposed
+                                wrote {"port":8080,"message":"Invoice API ok"}; a deterministic fake transport (offline preflight; labelled mock)
+   22319 ms  [mock         ] independent repair review  -> accepted
+                                independent true; family offline-reviewer-family; findings none
+   23734 ms  [real         ] build repaired image       -> built
+                                buildasaas-capstone/capstone-invoice-api/web:capstone-1795640085188-628c5786-repaired-4dfdea310380cb47-c31dac6eafba digest 7653d1ceb4f5…
+   23738 ms  [pending      ] raise durable approval     -> pending
+                                approval 280ca9c1-2576-44ad-be05-6b7d1fb443f6 for 'deploy web to staging' is persisted in approvals.json
+   23742 ms  [pending      ] resume                     -> awaiting-approval
+                                run `capstone-resume --workdir <dir>` after a decision
+   27597 ms  [real         ] cleanup                    -> down
+                                docker compose down for buildasaas-capstone-capstone-1795640085188-628c5786 only
+
+phase: awaiting-approval
+approval: 280ca9c1-2576-44ad-be05-6b7d1fb443f6 (pending) outcome null
+spend: $0 (modelled $0.000112)
+capstone NOT COMPLETE — awaiting a human decision
+state: C:\Users\abort\Desktop\projectts\AI SAAS BUILDER\BUILDASAAS-pdf-proposal-completion\docs\evidence\semester-2026-11-25\capstone-live-pending\runs\capstone-1795640085188-628c5786\state.json

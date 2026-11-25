@@ -1,0 +1,14 @@
+1. trace collection — 1 dev trace(s), every id in the frozen allowlist (semester split.json#dev)
+2. failure analysis — no failure cluster
+3. lessons memory growth — 0 kept after a rerun, 0 dropped
+4. prompt and role refinement — kept shipped-stub: dev pass rate 0 -> 1
+5. routing-policy tuning — coder=p/m
+6. freeze — 7 version(s); freeze 0f5fa22f344db987
+7. preflight — held-out dormant; ready to freeze true; blockers 0
+  KEPT    prompt shipped-stub: 0 -> 1 — dev 0 -> 1
+  KEPT    route coder: n/a -> 0.9 — quality 0.9 at $0.01/task
+mode: recorded-dev-evidence
+freeze 0f5fa22f344db9878140738bd048cbc46e7bb8e1bb6fd2e7072f78ee7bcc9092
+held-out dormant; ready to freeze true; ready for test false
+adaptation: C:\Users\abort\Desktop\projectts\AI SAAS BUILDER\BUILDASAAS-pdf-proposal-completion\benchmark\.out\adapt-final-151\adaptation.json
+freeze: C:\Users\abort\Desktop\projectts\AI SAAS BUILDER\BUILDASAAS-pdf-proposal-completion\benchmark\.out\adapt-final-151\freeze.json

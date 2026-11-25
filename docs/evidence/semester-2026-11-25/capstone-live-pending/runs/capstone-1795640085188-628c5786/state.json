@@ -1,0 +1,76 @@
+{
+  "runId": "capstone-1795640085188-628c5786",
+  "project": "buildasaas-capstone-capstone-1795640085188-628c5786",
+  "workDir": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS-pdf-proposal-completion\\docs\\evidence\\semester-2026-11-25\\capstone-live-pending\\runs\\capstone-1795640085188-628c5786",
+  "mode": "offline",
+  "projectId": "capstone-invoice-api",
+  "service": "web",
+  "environment": "staging",
+  "phase": "awaiting-approval",
+  "images": {
+    "desired": {
+      "imageRef": "buildasaas-capstone/capstone-invoice-api/web:capstone-1795640085188-628c5786-52dbef3ecc1dfc79-c31dac6eafba",
+      "digest": "fdb8551c28f39d31074b27cb0b12407dea5e7bf0f2d0a235fbc78487ae54226d",
+      "contextDigest": "c31dac6eafbadd2a4d6e1181c3f9d5f9f0b67d37b112c48290bd4d465a6a5d09",
+      "releaseId": "capstone-1795640085188-628c5786-52dbef3ecc1dfc79-c31dac6eafba",
+      "log": "View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/obu1exf6oqyb0djem79iuedkd"
+    },
+    "broken": {
+      "imageRef": "buildasaas-capstone/capstone-invoice-api/web:capstone-1795640085188-628c5786-broken-06f56bfabb1f5751-277f880faed5",
+      "digest": "31986b714596561ff9620f27e1853c91a1b6ba2300562d1f84532f10640dbba7",
+      "contextDigest": "277f880faed568a74d523d037978b89151ba1e490827c0c855697d42a511b7c5",
+      "releaseId": "capstone-1795640085188-628c5786-broken-06f56bfabb1f5751-277f880faed5",
+      "log": "View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/kqdnvis04ghjs6kokpoc2p70m"
+    },
+    "repaired": {
+      "imageRef": "buildasaas-capstone/capstone-invoice-api/web:capstone-1795640085188-628c5786-repaired-4dfdea310380cb47-c31dac6eafba",
+      "digest": "7653d1ceb4f5b798ec174f2a7e64134486e2f30c9d8ff05c2b520f0f739697f3",
+      "contextDigest": "c31dac6eafbadd2a4d6e1181c3f9d5f9f0b67d37b112c48290bd4d465a6a5d09",
+      "releaseId": "capstone-1795640085188-628c5786-repaired-4dfdea310380cb47-c31dac6eafba",
+      "log": "View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/gzkot98qtpsmp9dkkeurqr0d2"
+    }
+  },
+  "deployments": {
+    "desired": "1cc33671-a64e-4ccf-8c31-49de99a4d412",
+    "broken": "1758aa0d-4f15-4178-95f6-68d431ab3559",
+    "repaired": null,
+    "rollback": null
+  },
+  "reviews": [
+    {
+      "kind": "build",
+      "independent": true,
+      "accepted": true,
+      "family": "offline-reviewer-family",
+      "findings": []
+    },
+    {
+      "kind": "repair",
+      "independent": true,
+      "accepted": true,
+      "family": "offline-reviewer-family",
+      "findings": []
+    }
+  ],
+  "failureObserved": true,
+  "approval": {
+    "id": "280ca9c1-2576-44ad-be05-6b7d1fb443f6",
+    "operations": [
+      "deploy web to staging"
+    ],
+    "outcome": null,
+    "actor": null,
+    "rationale": null,
+    "decidedBy": "pending"
+  },
+  "redeployed": false,
+  "healthyAfterRedeploy": false,
+  "rolledBack": false,
+  "lesson": null,
+  "lessonRetrieved": false,
+  "costUsd": 0,
+  "modelledUsd": 0.000112,
+  "reason": null,
+  "createdAt": "2026-11-25T20:54:45.188Z",
+  "updatedAt": "2026-11-25T20:55:08.927Z"
+}

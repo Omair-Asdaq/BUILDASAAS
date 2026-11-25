@@ -1,0 +1,14 @@
+1. trace collection — 1 dev trace(s), every id in the frozen allowlist (semester split.json#dev)
+2. failure analysis — no failure cluster
+3. lessons memory growth — 0 kept after a rerun, 0 dropped
+4. prompt and role refinement — kept none: no candidate improved the dev pass rate above 1
+5. routing-policy tuning — no route
+6. freeze — 6 version(s); freeze 9ff87e5621e4cfc6
+7. preflight — held-out dormant; ready to freeze false; blockers 1
+  dropped prompt shipped-stub: 1 -> 0 — dev did not improve above the before rate
+mode: offline-preflight (labelled preflight; not a final freeze)
+freeze 9ff87e5621e4cfc65c71fe39981937b8619fc112fea4c6cb10c4127da0963d8a
+held-out dormant; ready to freeze false; ready for test false
+  blocker: the freeze is an offline preflight and cannot authorize a test run: supply recorded dev evidence (`--evidence`) so lessons and prompt/route versions are validated by live development results
+adaptation: C:\Users\abort\Desktop\projectts\AI SAAS BUILDER\BUILDASAAS-pdf-proposal-completion\benchmark\.out\adapt-offline-151\adaptation.json
+freeze refused — the offline preflight (no --evidence) cannot authorize a final freeze. Pass --evidence with recorded same-task reruns and paired prompt measurements from approved dev runs.

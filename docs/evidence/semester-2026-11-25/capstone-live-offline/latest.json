@@ -1,0 +1,227 @@
+{
+  "ok": true,
+  "state": {
+    "runId": "capstone-1795639463183-10ee27a3",
+    "project": "buildasaas-capstone-capstone-1795639463183-10ee27a3",
+    "workDir": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS-pdf-proposal-completion\\docs\\evidence\\semester-2026-11-25\\capstone-live-offline\\runs\\capstone-1795639463183-10ee27a3",
+    "mode": "offline",
+    "projectId": "capstone-invoice-api",
+    "service": "web",
+    "environment": "staging",
+    "phase": "completed",
+    "images": {
+      "desired": {
+        "imageRef": "buildasaas-capstone/capstone-invoice-api/web:capstone-1795639463183-10ee27a3-f1b7a9ecd8262db1-c31dac6eafba",
+        "digest": "e04d386c4a6b5a855f970526ea613d7eea85904d4360fd244b9ea70c7b7b0bac",
+        "contextDigest": "c31dac6eafbadd2a4d6e1181c3f9d5f9f0b67d37b112c48290bd4d465a6a5d09",
+        "releaseId": "capstone-1795639463183-10ee27a3-f1b7a9ecd8262db1-c31dac6eafba",
+        "log": "View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/dkzwqmc6zxzxb80z6bnis34sq"
+      },
+      "broken": {
+        "imageRef": "buildasaas-capstone/capstone-invoice-api/web:capstone-1795639463183-10ee27a3-broken-24c8387dfed54a12-277f880faed5",
+        "digest": "14037884ebabb54ae6bfec24cb679365f5a29008c207f879831cd9468c9e4a1a",
+        "contextDigest": "277f880faed568a74d523d037978b89151ba1e490827c0c855697d42a511b7c5",
+        "releaseId": "capstone-1795639463183-10ee27a3-broken-24c8387dfed54a12-277f880faed5",
+        "log": "View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/lllccwomxs6jn793h8pffp54o"
+      },
+      "repaired": {
+        "imageRef": "buildasaas-capstone/capstone-invoice-api/web:capstone-1795639463183-10ee27a3-repaired-3dfec80d1c09949f-c31dac6eafba",
+        "digest": "b53b6060667c139199679213aead746f4032d92b5ccdf00fd881ae8ce4e12b7f",
+        "contextDigest": "c31dac6eafbadd2a4d6e1181c3f9d5f9f0b67d37b112c48290bd4d465a6a5d09",
+        "releaseId": "capstone-1795639463183-10ee27a3-repaired-3dfec80d1c09949f-c31dac6eafba",
+        "log": "View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/nv5rvj94ymq0ip9l38i5chkdo"
+      }
+    },
+    "deployments": {
+      "desired": "e6300f35-0ae7-4349-83cd-ecf03b0a541d",
+      "broken": "22cf835e-cc4f-439b-bad6-66abc297c724",
+      "repaired": "889d2a81-6696-406f-ac98-c91f2c5222d9",
+      "rollback": null
+    },
+    "reviews": [
+      {
+        "kind": "build",
+        "independent": true,
+        "accepted": true,
+        "family": "offline-reviewer-family",
+        "findings": []
+      },
+      {
+        "kind": "repair",
+        "independent": true,
+        "accepted": true,
+        "family": "offline-reviewer-family",
+        "findings": []
+      }
+    ],
+    "failureObserved": true,
+    "approval": {
+      "id": "1011f489-4f64-44c3-963f-a36a45d2f255",
+      "operations": [
+        "deploy web to staging"
+      ],
+      "outcome": "approved",
+      "actor": "owner@local",
+      "rationale": "offline preflight: a labelled scripted decision, not a human approval",
+      "decidedBy": "scripted-offline-preflight"
+    },
+    "redeployed": true,
+    "healthyAfterRedeploy": true,
+    "rolledBack": false,
+    "lesson": {
+      "symptom": "the web service failed its healthcheck after a configuration change",
+      "cause": "the deployed configuration names port 9000 while the image exposes and healthchecks port 8080",
+      "fix": "restore the desired configuration (port 8080) in config.json, rebuild the image, redeploy, and verify the in-container digest and /health"
+    },
+    "lessonRetrieved": true,
+    "costUsd": 0,
+    "modelledUsd": 0.000112,
+    "reason": null,
+    "createdAt": "2026-11-25T20:44:23.183Z",
+    "updatedAt": "2026-11-25T20:44:55.583Z"
+  },
+  "statePath": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS-pdf-proposal-completion\\docs\\evidence\\semester-2026-11-25\\capstone-live-offline\\runs\\capstone-1795639463183-10ee27a3\\state.json",
+  "entries": [
+    {
+      "atMs": 4,
+      "step": "prepare",
+      "label": "real",
+      "outcome": "written",
+      "detail": "Dockerfile, compose.yml and app/ under C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS-pdf-proposal-completion\\docs\\evidence\\semester-2026-11-25\\capstone-live-offline\\runs\\capstone-1795639463183-10ee27a3"
+    },
+    {
+      "atMs": 17,
+      "step": "model build",
+      "label": "mock",
+      "outcome": "written",
+      "detail": "server.mjs and config.json authored from the brief (deterministic fake)"
+    },
+    {
+      "atMs": 18,
+      "step": "independent build review",
+      "label": "mock",
+      "outcome": "accepted",
+      "detail": "independent true; family offline-reviewer-family; findings none"
+    },
+    {
+      "atMs": 2724,
+      "step": "build desired image",
+      "label": "real",
+      "outcome": "built",
+      "detail": "buildasaas-capstone/capstone-invoice-api/web:capstone-1795639463183-10ee27a3-f1b7a9ecd8262db1-c31dac6eafba digest e04d386c4a6b…"
+    },
+    {
+      "atMs": 7836,
+      "step": "deploy desired",
+      "label": "real",
+      "outcome": "succeeded",
+      "detail": "verified: identity=passed, health=passed, smoke=not-run"
+    },
+    {
+      "atMs": 9275,
+      "step": "verify desired",
+      "label": "real",
+      "outcome": "healthy",
+      "detail": "published 127.0.0.1:32768; container 1bd25ec83d03871af0462a529890de9a743449e58fc8f1b610a77a3f11f1906f is healthy; behavioural check passed; digest e04d386c4a6b5a855f970526ea613d7eea85904d4360fd244b9ea70c7b7b0bac"
+    },
+    {
+      "atMs": 11173,
+      "step": "build incident image",
+      "label": "fixture",
+      "outcome": "built",
+      "detail": "buildasaas-capstone/capstone-invoice-api/web:capstone-1795639463183-10ee27a3-broken-24c8387dfed54a12-277f880faed5 digest 14037884ebab…"
+    },
+    {
+      "atMs": 21255,
+      "step": "deploy incident",
+      "label": "real",
+      "outcome": "unresolved",
+      "detail": "the provider did not answer (docker compose up failed (exit 1): container buildasaas-capstone-capstone-1795639463183-10ee27a3-web-1 is unhealthy): whether the deployment happened is unknown"
+    },
+    {
+      "atMs": 21722,
+      "step": "observe benign failure",
+      "label": "real",
+      "outcome": "unhealthy",
+      "detail": "container 4e63a7c7bdbdff884e794126ee067ffe2ac846b704e253a0b1af611b6fb1ebc2 is unhealthy; deployment state unresolved"
+    },
+    {
+      "atMs": 21914,
+      "step": "diagnose",
+      "label": "real",
+      "outcome": "read",
+      "detail": "in-container config {\"port\":9000,\"message\":\"Invoice API ok\"}"
+    },
+    {
+      "atMs": 22261,
+      "step": "model repair",
+      "label": "mock",
+      "outcome": "proposed",
+      "detail": "wrote {\"port\":8080,\"message\":\"Invoice API ok\"}; a deterministic fake transport (offline preflight; labelled mock)"
+    },
+    {
+      "atMs": 22261,
+      "step": "independent repair review",
+      "label": "mock",
+      "outcome": "accepted",
+      "detail": "independent true; family offline-reviewer-family; findings none"
+    },
+    {
+      "atMs": 23621,
+      "step": "build repaired image",
+      "label": "real",
+      "outcome": "built",
+      "detail": "buildasaas-capstone/capstone-invoice-api/web:capstone-1795639463183-10ee27a3-repaired-3dfec80d1c09949f-c31dac6eafba digest b53b6060667c…"
+    },
+    {
+      "atMs": 23625,
+      "step": "raise durable approval",
+      "label": "pending",
+      "outcome": "pending",
+      "detail": "approval 1011f489-4f64-44c3-963f-a36a45d2f255 for 'deploy web to staging' is persisted in approvals.json"
+    },
+    {
+      "atMs": 23627,
+      "step": "approval",
+      "label": "pending",
+      "outcome": "approved",
+      "detail": "scripted offline preflight; the real approval row was consumed by a labelled decision"
+    },
+    {
+      "atMs": 31238,
+      "step": "redeploy repaired",
+      "label": "real",
+      "outcome": "succeeded",
+      "detail": "verified: identity=passed, health=passed, smoke=not-run"
+    },
+    {
+      "atMs": 32392,
+      "step": "verify repaired redeploy",
+      "label": "real",
+      "outcome": "healthy",
+      "detail": "published 127.0.0.1:32770; container 104ffc44f80dd9af67828e170cf1e38c381cc47756fef5dc85a381b62050df3b is healthy; behavioural check passed; digest b53b6060667c139199679213aead746f4032d92b5ccdf00fd881ae8ce4e12b7f"
+    },
+    {
+      "atMs": 32400,
+      "step": "lesson",
+      "label": "real",
+      "outcome": "retrieved",
+      "detail": "symptom/cause/fix written to knowledge.json and read back through the retrieval ranker"
+    },
+    {
+      "atMs": 1795639495583,
+      "step": "outcome",
+      "label": "real",
+      "outcome": "completed",
+      "detail": "repaired release healthy after redeploy"
+    },
+    {
+      "atMs": 36033,
+      "step": "cleanup",
+      "label": "real",
+      "outcome": "down",
+      "detail": "docker compose down for buildasaas-capstone-capstone-1795639463183-10ee27a3 only"
+    }
+  ],
+  "reason": null
+}

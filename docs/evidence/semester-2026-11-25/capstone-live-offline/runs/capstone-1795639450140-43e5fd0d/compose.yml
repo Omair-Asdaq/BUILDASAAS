@@ -1,0 +1,9 @@
+services:
+  web:
+    image: ${RELEASE_IMAGE}
+    restart: "no"
+    ports:
+      - target: 8080
+        host_ip: 127.0.0.1
+        published: "0"
+        protocol: tcp

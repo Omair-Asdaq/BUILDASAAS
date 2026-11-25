@@ -9,8 +9,69 @@ record is `docs/`.
 | Last updated | 2026-11-25 |
 | Branch | `feat/pdf-proposal-completion` |
 | Commit | see `git log` on this branch; each slice is committed separately |
-| Working tree | clean; `context.md`/`important_details.md` are local notes |
+| Working tree | `context.md`/`important_details.md` are local notes |
 | Toolchain | Node 24.15, pnpm 12.6.0, Turbo 2.11.4 |
+
+## Resume 2026-11-25 (continuation) — corpus complete, and the production capstone wired
+
+Evidence for every claim below: `docs/evidence/semester-2026-11-25/CORPUS-AND-CAPSTONE.md` and the raw
+logs beside it. No paid campaign, no test-split run and no held-out run were performed.
+
+- **The corpus is complete: 151 executable tasks / 141 entries.** Four more true, recent fixtures were
+  added (`py39` pytest #14161, `py40` #14036, `py41` #14214, `py42` #13784), each vendoring `src/_pytest`
+  verbatim at the verified broken revision and overlaying only the fixed file(s)
+  (`benchmark/semester/add-pytest-fixtures.mjs`). The Python set is **40 of 40**. Lint: 151 tasks, 0
+  problems, every set at its planned size. Split: **52 dev / 99 test (34.4%)**, 0 of 89 groups and 0 of
+  10 pairs split. Test-split checksum `4b65121a…`.
+- **A stale pinned image was a real defect.** `buildasaas-semester-python:3` was older than its
+  Dockerfile (no `pygments`, no `pluggy`), so py38 failed and the default `python:3.11-slim` could not
+  even import pytest's `_code`. Rebuilt both tags; `py38` then discriminated. The two PEP 695 fixtures
+  need 3.12, so the full gate uses `buildasaas-semester-python:3.12`; on 3.11 they are `unmeasurable`,
+  never a pass.
+- **The full gate: 151/151 discriminating, 0 unmeasurable, 151 references clean.** Python set alone
+  40/40. Raw log `…/discriminate-151.log`.
+- **The production capstone is wired (`benchmark/src/capstone-live.ts`).** A written brief → model
+  build (`server.mjs`, `config.json`) → independent review → `DockerImageBuilder` →
+  `DeploymentService` + `DockerComposeProvider` deploy of the desired image → a benign port-9000
+  mismatch observed unhealthy from the **running container** → in-container diagnosis → model repair
+  (`ModelRepairAgent`, the real caller of the 1c0e7a0 `RepairAgent` seam) → independent review of the
+  repair → a **durable approval** for `deploy web to staging` → verified redeploy on a new loopback
+  port → lesson written to `knowledge.json` and read back through `buildRetrievalContext`. A denied or
+  unhealthy repair rolls back to the known-good image and verifies it. Offline run: `phase: completed`
+  in 36 s; real-Docker integration test 1/1 (39 s).
+- **The human approval is pending and resumable, not fabricated.** A second run stopped at
+  `phase: awaiting-approval`; `capstone-resume` reported "still pending; a human decision is required"
+  and redeployed nothing. `capstone-decide` is the human channel (role-checked; a second decision is
+  refused). The live path refuses without `LIVE_MODEL=1` and the `LIVE_*` caps.
+- **Adaptation and the freeze.** `adapt` without evidence exits 1 (labelled offline preflight);
+  `adapt --evidence` wrote final freeze `0f5fa22f…` over the new 151-task manifest; `adapt-preflight`
+  says ready to freeze true, **ready for test false**. A test run with a wrong owner hash was refused
+  and executed nothing.
+- **Rater protocol pre-registered.** `docs/proposal-pdf/RATER-PROTOCOL.md` and
+  `RATER-SHEET.template.json`: two blind raters, three-way rubric, Cohen's kappa ≥ 0.60, adjudicator,
+  fixed denominators, paired bootstrap/sign-test comparisons, written before any test outcome was seen.
+
+Verification this pass (exit codes observed):
+
+| Command | Result |
+|---|---|
+| `pnpm typecheck` | PASS — 52/52 |
+| `pnpm lint` | PASS — 0 problems |
+| benchmark suite, serial (excl. self-test) | PASS — 428 passed, 10 Docker-gated skipped |
+| benchmark self-test | PASS — 3/3 |
+| `lint --corpus semester` | PASS — 151 tasks, 0 problems |
+| `discriminate --corpus semester` (3.12 image) | PASS — 151/151, references clean |
+| `capstone-live --confirm-docker --mode offline` | PASS — full production loop, real Docker |
+| `CAPSTONE_DOCKER=1 vitest run src/capstone-live.integration.test.ts` | PASS — 1/1 |
+| `capstone-live --leave-pending` + `capstone-resume` | PASS — pending, unchanged |
+| `adapt` (no evidence) / `adapt --evidence` / `adapt-preflight` | refused / final freeze / ready-to-freeze true, ready-for-test false |
+| `check --corpus semester` | PASS — split/checksums OK; not frozen; test run refused |
+| `pnpm verify:docs` | PASS |
+
+Honest residuals: no live model capstone and no paid campaign (the live gate refuses without the
+owner's caps); the persisted human approval is still pending; no test-split or held-out run; the
+Postgres/Redis/Docker-gated suites were not rerun after this pass's corpus change. None of those is a
+hidden green claim.
 
 ## Resume 2026-11-25 (recovery continuation) — the corpus, and the gate that judges it
 

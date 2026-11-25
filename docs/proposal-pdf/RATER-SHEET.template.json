@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "protocol": "semester-pdf-2026-v1",
+  "purpose": "One object per test-split task. The checklist is frozen before any arm runs; a sheet copies it and records the rater's labels. Never edit a checklist after outcomes are known.",
+  "campaign": {
+    "id": "<campaign id>",
+    "freezeHash": "<the matching adaptation freeze hash>",
+    "splitChecksum": "<benchmark/semester/checksums.json testSplit>",
+    "protocolHash": "<sha256 of docs/proposal-pdf/RATER-PROTOCOL.md>",
+    "checklistHash": "<sha256 of the frozen checklist>",
+    "shuffleSeed": "<recorded integer>"
+  },
+  "task": {
+    "id": "<immutable task id>",
+    "armCode": "<opaque; never A/B/C-revised or an ablation name>",
+    "spec": "<path to spec.md>",
+    "executable": {
+      "passed": "<boolean from the hidden acceptance suite>",
+      "reference": "<results.json task record>"
+    }
+  },
+  "items": [
+    {
+      "id": "<stable item id, e.g. req-1>",
+      "requirement": "<one verifiable requirement sentence from the spec>",
+      "evidenceKind": "test|artifact|answer",
+      "evidenceRef": "<test name, artifact path or answer id>",
+      "testBacked": true,
+      "label": "met|partial|not met",
+      "raterEvidence": "<one sentence; required for partial and not met>"
+    }
+  ],
+  "rater": {
+    "id": "<rater id>",
+    "qualifiedOn": "<dev-only training record>",
+    "ratedAt": "<ISO-8601>",
+    "sheetSha256": "<canonical JSON hash of this sheet>"
+  }
+}

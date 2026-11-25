@@ -1,0 +1,173 @@
+[
+  {
+    "deploymentId": "1cc33671-a64e-4ccf-8c31-49de99a4d412",
+    "runId": "capstone-1795640085188-628c5786",
+    "target": {
+      "projectId": "capstone-invoice-api",
+      "environment": "staging",
+      "service": "web"
+    },
+    "release": {
+      "releaseId": "capstone-1795640085188-628c5786-52dbef3ecc1dfc79-c31dac6eafba",
+      "artifactId": "buildasaas-capstone/capstone-invoice-api/web:capstone-1795640085188-628c5786-52dbef3ecc1dfc79-c31dac6eafba",
+      "digest": "fdb8551c28f39d31074b27cb0b12407dea5e7bf0f2d0a235fbc78487ae54226d",
+      "source": "buildasaas-capstone/capstone-invoice-api/web:capstone-1795640085188-628c5786-52dbef3ecc1dfc79-c31dac6eafba",
+      "verification": {
+        "passed": true,
+        "reference": "capstone: independent build review, family offline-reviewer-family"
+      }
+    },
+    "strategy": null,
+    "rollbackOf": null,
+    "mechanism": null,
+    "state": "succeeded",
+    "reason": "verified: identity=passed, health=passed, smoke=not-run",
+    "provider": "docker-compose",
+    "providerDeploymentId": "a2bbffc046f6630aab4a9065584a8b56a88728529511cdc80f43b182f2451280",
+    "findings": [
+      {
+        "check": "release.release-id",
+        "ok": true,
+        "detail": "release id must not be empty (got 'capstone-1795640085188-628c5786-52dbef3ecc1dfc79-c31dac6eafba')"
+      },
+      {
+        "check": "release.artifact-id",
+        "ok": true,
+        "detail": "artifact id must not be empty (got 'buildasaas-capstone/capstone-invoice-api/web:capstone-1795640085188-628c5786-52dbef3ecc1dfc79-c31dac6eafba')"
+      },
+      {
+        "check": "release.digest",
+        "ok": true,
+        "detail": "the artifact digest must be a sha256 hex digest, which is what makes the release immutable (got 'fdb8551c28f39d31074b27cb0b12407dea5e7bf0f2d0a235fbc78487ae54226d')"
+      },
+      {
+        "check": "release.source-immutable",
+        "ok": true,
+        "detail": "the source must name an immutable revision (a commit SHA or an image digest), not 'buildasaas-capstone/capstone-invoice-api/web:capstone-1795640085188-628c5786-52dbef3ecc1dfc79-c31dac6eafba'"
+      },
+      {
+        "check": "release.verification",
+        "ok": true,
+        "detail": "the release must carry a reference to the verification it passed, so the deployment can cite it"
+      },
+      {
+        "check": "target.project",
+        "ok": true,
+        "detail": "a deployment needs a project: deployment records are project-scoped and must stay so"
+      },
+      {
+        "check": "target.service",
+        "ok": true,
+        "detail": "service must not be empty (got 'web')"
+      },
+      {
+        "check": "target.environment",
+        "ok": true,
+        "detail": "unknown environment 'staging'; known environments are development, staging, production"
+      },
+      {
+        "check": "provider.target",
+        "ok": true,
+        "detail": "the provider can address this target"
+      }
+    ],
+    "verification": {
+      "outcome": "verified",
+      "checks": [
+        {
+          "name": "identity",
+          "outcome": "passed",
+          "detail": "the target is running capstone-1795640085188-628c5786-52dbef3ecc1dfc79-c31dac6eafba (fdb8551c28f39d31074b27cb0b12407dea5e7bf0f2d0a235fbc78487ae54226d)"
+        },
+        {
+          "name": "health",
+          "outcome": "passed",
+          "detail": "container a2bbffc046f6630aab4a9065584a8b56a88728529511cdc80f43b182f2451280 is healthy; behavioural check passed"
+        },
+        {
+          "name": "smoke",
+          "outcome": "not-run",
+          "detail": "no smoke check is configured for this deployment, so behaviour was not verified"
+        }
+      ]
+    },
+    "createdAt": "2026-11-25T20:54:47.607Z",
+    "updatedAt": "2026-11-25T20:54:52.370Z"
+  },
+  {
+    "deploymentId": "1758aa0d-4f15-4178-95f6-68d431ab3559",
+    "runId": "capstone-1795640085188-628c5786",
+    "target": {
+      "projectId": "capstone-invoice-api",
+      "environment": "staging",
+      "service": "web"
+    },
+    "release": {
+      "releaseId": "capstone-1795640085188-628c5786-broken-06f56bfabb1f5751-277f880faed5",
+      "artifactId": "buildasaas-capstone/capstone-invoice-api/web:capstone-1795640085188-628c5786-broken-06f56bfabb1f5751-277f880faed5",
+      "digest": "31986b714596561ff9620f27e1853c91a1b6ba2300562d1f84532f10640dbba7",
+      "source": "buildasaas-capstone/capstone-invoice-api/web:capstone-1795640085188-628c5786-broken-06f56bfabb1f5751-277f880faed5",
+      "verification": {
+        "passed": true,
+        "reference": "capstone: incident fixture (benign configuration mismatch)"
+      }
+    },
+    "strategy": null,
+    "rollbackOf": null,
+    "mechanism": null,
+    "state": "unresolved",
+    "reason": "the provider did not answer (docker compose up failed (exit 1): container buildasaas-capstone-capstone-1795640085188-628c5786-web-1 is unhealthy): whether the deployment happened is unknown",
+    "provider": "docker-compose",
+    "providerDeploymentId": null,
+    "findings": [
+      {
+        "check": "release.release-id",
+        "ok": true,
+        "detail": "release id must not be empty (got 'capstone-1795640085188-628c5786-broken-06f56bfabb1f5751-277f880faed5')"
+      },
+      {
+        "check": "release.artifact-id",
+        "ok": true,
+        "detail": "artifact id must not be empty (got 'buildasaas-capstone/capstone-invoice-api/web:capstone-1795640085188-628c5786-broken-06f56bfabb1f5751-277f880faed5')"
+      },
+      {
+        "check": "release.digest",
+        "ok": true,
+        "detail": "the artifact digest must be a sha256 hex digest, which is what makes the release immutable (got '31986b714596561ff9620f27e1853c91a1b6ba2300562d1f84532f10640dbba7')"
+      },
+      {
+        "check": "release.source-immutable",
+        "ok": true,
+        "detail": "the source must name an immutable revision (a commit SHA or an image digest), not 'buildasaas-capstone/capstone-invoice-api/web:capstone-1795640085188-628c5786-broken-06f56bfabb1f5751-277f880faed5'"
+      },
+      {
+        "check": "release.verification",
+        "ok": true,
+        "detail": "the release must carry a reference to the verification it passed, so the deployment can cite it"
+      },
+      {
+        "check": "target.project",
+        "ok": true,
+        "detail": "a deployment needs a project: deployment records are project-scoped and must stay so"
+      },
+      {
+        "check": "target.service",
+        "ok": true,
+        "detail": "service must not be empty (got 'web')"
+      },
+      {
+        "check": "target.environment",
+        "ok": true,
+        "detail": "unknown environment 'staging'; known environments are development, staging, production"
+      },
+      {
+        "check": "provider.target",
+        "ok": true,
+        "detail": "the provider can address this target"
+      }
+    ],
+    "verification": null,
+    "createdAt": "2026-11-25T20:54:56.241Z",
+    "updatedAt": "2026-11-25T20:55:06.294Z"
+  }
+]
