@@ -2,9 +2,9 @@
   "generatedAt": "2026-11-25",
   "cutoff": "2024-01-01T00:00:00Z",
   "rule": "An issue opened on or after 2024-01-01 counts toward the required forty. An older issue remains a valid reproduction but is supplemental. Both the issue-open date and the fix-commit date are recorded for every candidate.",
-  "total": 49,
+  "total": 50,
   "recent": 43,
-  "supplemental": 6,
+  "supplemental": 7,
   "rows": [
     {
       "repo": "pydantic/pydantic",
@@ -593,6 +593,18 @@
       "fixCommittedAt": "2026-11-13T17:08:14-05:00",
       "recent": true,
       "countedTowardForty": true
+    },
+    {
+      "repo": "pallets/click",
+      "issue": 2110,
+      "title": "`testing.CliRunner.invoke` cannot pass `color` for Context instantiation",
+      "issueUrl": "https://github.com/pallets/click/issues/2110",
+      "pr": 3896,
+      "issueCreatedAt": "2021-10-26T13:21:25Z",
+      "issueClosedAt": "2021-10-26T18:48:50Z",
+      "fixCommittedAt": "2026-11-06T09:50:06-08:00",
+      "recent": false,
+      "countedTowardForty": false
     }
   ]
 }

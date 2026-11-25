@@ -1,0 +1,23 @@
+{
+  "id": "py25-click-2110-context-settings",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pallets/click #2110 — CliRunner.invoke cannot pass a color context setting",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pallets/click#2110 (https://github.com/pallets/click/issues/2110), merged fix PR #3896; broken revision dd149eb3129d887a22202c3fafa5ceb0e0d7018d, fixed revision fdb65f4809719580436acb067410cec64433e5de; src/click copied verbatim (only testing.py differs)",
+    "license": "BSD-3-Clause (upstream LICENSE.rst copied into the snapshot)",
+    "repository": "pallets/click",
+    "upstreamUrl": "https://github.com/pallets/click/issues/2110",
+    "issueNumber": 2110,
+    "brokenRevision": "dd149eb3129d887a22202c3fafa5ceb0e0d7018d",
+    "fixedRevision": "fdb65f4809719580436acb067410cec64433e5de",
+    "licenseSpdx": "BSD-3-Clause"
+  },
+  "seed": false,
+  "group": "click-testing-runner"
+}
