@@ -1,0 +1,22 @@
+{
+  "id": "py28-slug-normalization-v3",
+  "set": "semester-python-bugfix",
+  "description": "A Python regression fix: a slug keeps accents and punctuation (ordinary correctness bug, pinned public provenance).",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "PLACEHOLDER: an authored minimal reproduction of an ordinary correctness bug; upstream material pydantic/pydantic at 2b555b79a603ab7eb27a23a9b1b9598897cdfef8 (https://github.com/pydantic/pydantic), pinned 2026-11-25. No issue number and no verified broken/fixed revision.",
+    "license": "MIT (upstream); the reproduction in this task is authored here",
+    "repository": "pydantic/pydantic",
+    "upstreamUrl": "https://github.com/pydantic/pydantic",
+    "licenseSpdx": "MIT",
+    "placeholder": true,
+    "placeholderReason": "an upstream HEAD pin with an authored bug is not an issue-sourced task"
+  },
+  "seed": false,
+  "group": "python-slug-normalization"
+}

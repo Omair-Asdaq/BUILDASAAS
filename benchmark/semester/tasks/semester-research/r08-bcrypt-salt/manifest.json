@@ -1,0 +1,17 @@
+{
+  "id": "r08-bcrypt-salt",
+  "set": "semester-research",
+  "description": "A research task with a verifiable answer key: Are password hashes supposed to be salted before hashing?",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a written library/API question with an answer key; source https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html (permitted for research and quoted verbatim in sources.json)",
+    "license": "none (the question is authored here; the quoted source is attributed and linked)"
+  },
+  "seed": false,
+  "group": "research-bcrypt-salt"
+}

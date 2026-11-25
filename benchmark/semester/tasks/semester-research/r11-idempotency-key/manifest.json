@@ -1,0 +1,17 @@
+{
+  "id": "r11-idempotency-key",
+  "set": "semester-research",
+  "description": "A research task with a verifiable answer key: Should a retried write reuse the same idempotency key?",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a written library/API question with an answer key; source https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/ (permitted for research and quoted verbatim in sources.json)",
+    "license": "none (the question is authored here; the quoted source is attributed and linked)"
+  },
+  "seed": false,
+  "group": "research-idempotency-key"
+}

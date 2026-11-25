@@ -63,10 +63,33 @@ function parseProvenance(value: unknown, file: string): TaskProvenance {
     fail(file, 'provenance must be an object with a source and a license');
   }
   const record = value as Record<string, unknown>;
-  return {
+  const optional = (field: keyof TaskProvenance): string | undefined =>
+    record[field] === undefined ? undefined : requireString(record[field], `provenance.${field}`, file);
+  const issueNumber = record.issueNumber;
+  if (issueNumber !== undefined && typeof issueNumber !== 'string' && typeof issueNumber !== 'number') {
+    fail(file, 'provenance.issueNumber must be a string or a number');
+  }
+  const placeholder = record.placeholder;
+  if (placeholder !== undefined && typeof placeholder !== 'boolean') {
+    fail(file, 'provenance.placeholder must be a boolean');
+  }
+  const provenance: TaskProvenance = {
     source: requireString(record.source, 'provenance.source', file),
     license: requireString(record.license, 'provenance.license', file),
   };
+  for (const field of ['repository', 'upstreamUrl', 'issueRevision', 'brokenRevision', 'fixedRevision', 'licenseSpdx', 'placeholderReason'] as const) {
+    const parsed = optional(field);
+    if (parsed !== undefined) {
+      provenance[field] = parsed;
+    }
+  }
+  if (issueNumber !== undefined) {
+    provenance.issueNumber = issueNumber;
+  }
+  if (placeholder !== undefined) {
+    provenance.placeholder = placeholder;
+  }
+  return provenance;
 }
 
 function parseSet(value: unknown, file: string): TaskSet {
@@ -136,12 +159,21 @@ export function loadTask(taskDir: string, setDirName: string): Task {
     fail(manifestPath, 'seed must be a boolean');
   }
 
+  const PAIR_SETS: readonly TaskSet[] = ['repeated-pattern', 'semester-repeated-pattern'];
   const pairId = record.pairId === undefined ? undefined : requireString(record.pairId, 'pairId', manifestPath);
-  if (pairId !== undefined && set !== 'repeated-pattern') {
-    fail(manifestPath, `pairId is only meaningful for the repeated-pattern set, not "${set}"`);
+  if (pairId !== undefined && !PAIR_SETS.includes(set)) {
+    fail(manifestPath, `pairId is only meaningful for a repeated-pattern set, not "${set}"`);
   }
-  if (pairId === undefined && set === 'repeated-pattern') {
+  if (pairId === undefined && PAIR_SETS.includes(set)) {
     fail(manifestPath, 'a repeated-pattern task must carry a pairId');
+  }
+
+  // `group` is the immutable split identity (a repository or a failure family). It is optional, so the
+  // historical corpora keep their recorded rule; when present it is a non-empty string and must be
+  // consistent with the pair a repeated-pattern task already declares.
+  const group = record.group === undefined ? undefined : requireString(record.group, 'group', manifestPath);
+  if (group !== undefined && pairId !== undefined && group !== pairId) {
+    fail(manifestPath, `group "${group}" must equal pairId "${pairId}" when both are present`);
   }
 
   const manifest: TaskManifest = {
@@ -155,6 +187,7 @@ export function loadTask(taskDir: string, setDirName: string): Task {
     provenance: parseProvenance(record.provenance, manifestPath),
     seed: record.seed,
     ...(pairId === undefined ? {} : { pairId }),
+    ...(group === undefined ? {} : { group }),
   };
 
   return { manifest, dir: taskDir, hash: hashDirectory(taskDir) };
@@ -216,6 +249,20 @@ export function loadTasks(root: string, corpus: Corpus = 'benchmark'): Task[] {
   for (const [pairId, count] of pairs) {
     if (count !== 2) {
       throw new TaskFormatError(`repeated-pattern pair "${pairId}" has ${String(count)} members; a pair is 2`);
+    }
+    // A pair is one unit of the split; two members that name different groups would be pulled to
+    // different sides, which is exactly the defect the split's pair rule exists to prevent.
+    const groups = new Set(
+      tasks
+        .filter((task) => task.manifest.pairId === pairId)
+        .map((task) => task.manifest.group ?? null),
+    );
+    if (new Set([...groups].map((group) => group ?? '<none>')).size > 1) {
+      throw new TaskFormatError(
+        `repeated-pattern pair "${pairId}" disagrees about its group: ${[...groups]
+          .map((group) => group ?? '<none>')
+          .join(', ')}`,
+      );
     }
   }
 

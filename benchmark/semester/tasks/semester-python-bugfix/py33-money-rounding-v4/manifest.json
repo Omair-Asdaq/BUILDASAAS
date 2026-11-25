@@ -1,0 +1,22 @@
+{
+  "id": "py33-money-rounding-v4",
+  "set": "semester-python-bugfix",
+  "description": "A Python regression fix: an amount split loses the rounding remainder (ordinary correctness bug, pinned public provenance).",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "PLACEHOLDER: an authored minimal reproduction of an ordinary correctness bug; upstream material arrow-py/arrow at 2224255c4acc594d734cef0bbc83360452a67983 (https://github.com/arrow-py/arrow), pinned 2026-11-25. No issue number and no verified broken/fixed revision.",
+    "license": "Apache-2.0 (upstream); the reproduction in this task is authored here",
+    "repository": "arrow-py/arrow",
+    "upstreamUrl": "https://github.com/arrow-py/arrow",
+    "licenseSpdx": "Apache-2.0",
+    "placeholder": true,
+    "placeholderReason": "an upstream HEAD pin with an authored bug is not an issue-sourced task"
+  },
+  "seed": false,
+  "group": "python-money-rounding"
+}

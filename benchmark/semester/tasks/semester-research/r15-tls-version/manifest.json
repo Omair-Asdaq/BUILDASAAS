@@ -1,0 +1,17 @@
+{
+  "id": "r15-tls-version",
+  "set": "semester-research",
+  "description": "A research task with a verifiable answer key: Which TLS protocol version should new deployments require at minimum?",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a written library/API question with an answer key; source https://www.rfc-editor.org/rfc/rfc8446 (permitted for research and quoted verbatim in sources.json)",
+    "license": "none (the question is authored here; the quoted source is attributed and linked)"
+  },
+  "seed": false,
+  "group": "research-tls-version"
+}

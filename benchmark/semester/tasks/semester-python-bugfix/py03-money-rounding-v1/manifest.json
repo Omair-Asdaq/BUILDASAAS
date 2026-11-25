@@ -1,0 +1,22 @@
+{
+  "id": "py03-money-rounding-v1",
+  "set": "semester-python-bugfix",
+  "description": "A Python regression fix: an amount split loses the rounding remainder (ordinary correctness bug, pinned public provenance).",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "PLACEHOLDER: an authored minimal reproduction of an ordinary correctness bug; upstream material pallets/click at 08b803cf32ceb2ae6a772c62d5da42757a897d44 (https://github.com/pallets/click), pinned 2026-11-25. No issue number and no verified broken/fixed revision.",
+    "license": "BSD-3-Clause (upstream); the reproduction in this task is authored here",
+    "repository": "pallets/click",
+    "upstreamUrl": "https://github.com/pallets/click",
+    "licenseSpdx": "BSD-3-Clause",
+    "placeholder": true,
+    "placeholderReason": "an upstream HEAD pin with an authored bug is not an issue-sourced task"
+  },
+  "seed": false,
+  "group": "python-money-rounding"
+}

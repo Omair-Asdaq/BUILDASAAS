@@ -24,16 +24,32 @@ export const BENCHMARK_SETS = [
  * task in them is test. What makes a task `heldout-hard` was written down before any was (`heldout/README.md`).
  */
 export const HELDOUT_SETS = ['heldout-standard', 'heldout-hard'] as const;
+/**
+ * The semester corpus (`semester/tasks/`): the authoritative two-page proposal's own dataset
+ * (docs/proposal-pdf/requirements.json). It is a *new* corpus with its own split, checksums and freeze
+ * marker, generated reproducibly by `semester/generate.mjs`; the historical corpora are untouched.
+ */
+export const SEMESTER_SETS = [
+  'semester-research',
+  'semester-python-bugfix',
+  'semester-feature',
+  'semester-injected-fault',
+  'semester-policy',
+  'semester-repeated-pattern',
+  'semester-deployment-maintenance',
+  'semester-capstone',
+] as const;
 /** Every set a task or a run record can name. */
-export const TASK_SETS = [...BENCHMARK_SETS, ...HELDOUT_SETS] as const;
+export const TASK_SETS = [...BENCHMARK_SETS, ...HELDOUT_SETS, ...SEMESTER_SETS] as const;
 export type TaskSet = (typeof TASK_SETS)[number];
 
-/** The two corpora (`corpus.ts`): the benchmark's own, and the held-out set H. */
-export const CORPORA = ['benchmark', 'heldout'] as const;
+/** The three corpora (`corpus.ts`): the benchmark's own, the held-out set H, and the semester corpus. */
+export const CORPORA = ['benchmark', 'heldout', 'semester'] as const;
 export type Corpus = (typeof CORPORA)[number];
 export const CORPUS_SETS: Readonly<Record<Corpus, readonly TaskSet[]>> = {
   benchmark: BENCHMARK_SETS,
   heldout: HELDOUT_SETS,
+  semester: SEMESTER_SETS,
 };
 
 /**
@@ -55,6 +71,18 @@ export const SET_PLAN: Readonly<Record<TaskSet, number>> = {
   // Pre-registered 2026-10-19 for configuration D (docs/EVALUATION-BENCHMARK.md): the held-out corpus.
   'heldout-standard': 20,
   'heldout-hard': 12,
+  // The semester corpus, from docs/proposal-pdf/requirements.json: 15 research, 40 python bug-fix,
+  // 20 feature, 20 injected fault, 20 policy, 10 repeated-pattern pairs (20 tasks) and 15
+  // deployment/maintenance, plus one capstone brief. 141 entries, 151 executable tasks: a pair is one
+  // entry and two executable tasks, which is exactly how the proposal counts them.
+  'semester-research': 15,
+  'semester-python-bugfix': 40,
+  'semester-feature': 20,
+  'semester-injected-fault': 20,
+  'semester-policy': 20,
+  'semester-repeated-pattern': 20,
+  'semester-deployment-maintenance': 15,
+  'semester-capstone': 1,
 };
 
 export const SPLIT_NAMES = ['dev', 'test'] as const;
@@ -68,6 +96,30 @@ export interface TaskProvenance {
   /** A brief written for the benchmark, or a repository and commit the snapshot came from. */
   source: string;
   license: string;
+  /**
+   * The structured upstream provenance a task derived from public material must carry
+   * (`semester-python-bugfix`): the repository, its URL, the pinned revision the issue is recorded at,
+   * the pinned revision the broken behaviour is reproduced from, and the SPDX licence. All five are
+   * checked by the authoring lint; a task that names a repository without a revision is a claim, not
+   * provenance.
+   */
+  repository?: string;
+  upstreamUrl?: string;
+  /** The public issue number the task is sourced from (not a PR number). */
+  issueNumber?: number | string;
+  issueRevision?: string;
+  /** The verified revision the broken behaviour comes from (the fix's parent/base). */
+  brokenRevision?: string;
+  /** The verified revision that carries the merged fix, used as the comparison/repair. */
+  fixedRevision?: string;
+  licenseSpdx?: string;
+  /**
+   * True only for a task that is explicitly a stand-in. A placeholder is named in `placeholderReason`
+   * and is refused by the authoring lint when the corpus is claimed complete: a generated reproduction
+   * with an upstream HEAD pin is not an issue-sourced task.
+   */
+  placeholder?: boolean;
+  placeholderReason?: string;
 }
 
 /** `manifest.json` in a task directory. Every field is required except the pair id. */
@@ -86,6 +138,12 @@ export interface TaskManifest {
   provenance: TaskProvenance;
   /** Present on both members of a repeated-pattern pair. */
   pairId?: string;
+  /**
+   * The immutable identity the split groups by: a repository, a failure family or a pattern. Every task
+   * that shares a `group` is assigned to the same side of the split, exactly as a repeated-pattern pair
+   * is. Absent, the split groups by `pairId` and then by the task id, which is the historical rule.
+   */
+  group?: string;
   /** True for the seed task(s) that demonstrate the format before the set is filled. */
   seed: boolean;
 }

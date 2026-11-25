@@ -1,0 +1,18 @@
+{
+  "id": "rp09b-uniqueemails",
+  "set": "semester-repeated-pattern",
+  "description": "Repeated-pattern pair 9, surface b: deduplication reorders the input.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief authored for the semester corpus",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false,
+  "group": "pair-09-dedupe-order",
+  "pairId": "pair-09-dedupe-order"
+}

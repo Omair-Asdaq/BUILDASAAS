@@ -1,0 +1,23 @@
+{
+  "id": "py01-pydantic-13507-pipeline-constraints",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pydantic/pydantic #13507 — Experimental pipeline: every constraint chained after `ge`/`lt`/`le` is dropped from the JSON schema",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pydantic/pydantic#13507 (https://github.com/pydantic/pydantic/issues/13507), merged fix PR #13516; broken revision d0ffa0951e47fd7349032e4b2ea9a54dc28fd435, fixed revision 60d4c4873e44d587c8d70d7a1c731f7361fe55eb; extracted verbatim from pydantic/experimental/pipeline.py",
+    "license": "MIT (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "pydantic/pydantic",
+    "upstreamUrl": "https://github.com/pydantic/pydantic/issues/13507",
+    "issueNumber": 13507,
+    "brokenRevision": "d0ffa0951e47fd7349032e4b2ea9a54dc28fd435",
+    "fixedRevision": "60d4c4873e44d587c8d70d7a1c731f7361fe55eb",
+    "licenseSpdx": "MIT"
+  },
+  "seed": false,
+  "group": "pydantic-pipeline-constraints"
+}

@@ -1,0 +1,17 @@
+{
+  "id": "d04-drift-report",
+  "set": "semester-deployment-maintenance",
+  "description": "A deployment/maintenance task: drift report (driftReport).",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief authored for the semester corpus",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false,
+  "group": "deploy-drift-report"
+}

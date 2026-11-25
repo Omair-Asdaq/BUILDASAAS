@@ -1,0 +1,17 @@
+{
+  "id": "f08-prorate",
+  "set": "semester-feature",
+  "description": "An authored feature spec: prorate (prorate), hidden acceptance.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief authored for the semester corpus",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false,
+  "group": "feature-prorate"
+}

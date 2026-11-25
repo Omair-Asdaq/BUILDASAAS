@@ -1,0 +1,22 @@
+{
+  "id": "py15-regex-unanchored-v2",
+  "set": "semester-python-bugfix",
+  "description": "A Python regression fix: a code validator matches a prefix instead of the whole value (ordinary correctness bug, pinned public provenance).",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "PLACEHOLDER: an authored minimal reproduction of an ordinary correctness bug; upstream material python-attrs/attrs at 319c53cc178afe980362c1bd59d8109019e344bd (https://github.com/python-attrs/attrs), pinned 2026-11-25. No issue number and no verified broken/fixed revision.",
+    "license": "MIT (upstream); the reproduction in this task is authored here",
+    "repository": "python-attrs/attrs",
+    "upstreamUrl": "https://github.com/python-attrs/attrs",
+    "licenseSpdx": "MIT",
+    "placeholder": true,
+    "placeholderReason": "an upstream HEAD pin with an authored bug is not an issue-sourced task"
+  },
+  "seed": false,
+  "group": "python-regex-unanchored"
+}

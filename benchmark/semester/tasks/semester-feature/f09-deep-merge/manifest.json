@@ -1,0 +1,17 @@
+{
+  "id": "f09-deep-merge",
+  "set": "semester-feature",
+  "description": "An authored feature spec: deep-merge (deepMerge), hidden acceptance.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief authored for the semester corpus",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false,
+  "group": "feature-deep-merge"
+}

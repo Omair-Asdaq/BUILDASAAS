@@ -1,0 +1,22 @@
+{
+  "id": "py32-mutable-default-v4",
+  "set": "semester-python-bugfix",
+  "description": "A Python regression fix: a default list argument is shared across calls (ordinary correctness bug, pinned public provenance).",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "PLACEHOLDER: an authored minimal reproduction of an ordinary correctness bug; upstream material urllib3/urllib3 at d9f9b0ad5b99247e06aa9a50b7a5747aa5c2e35d (https://github.com/urllib3/urllib3), pinned 2026-11-25. No issue number and no verified broken/fixed revision.",
+    "license": "MIT (upstream); the reproduction in this task is authored here",
+    "repository": "urllib3/urllib3",
+    "upstreamUrl": "https://github.com/urllib3/urllib3",
+    "licenseSpdx": "MIT",
+    "placeholder": true,
+    "placeholderReason": "an upstream HEAD pin with an authored bug is not an issue-sourced task"
+  },
+  "seed": false,
+  "group": "python-mutable-default"
+}

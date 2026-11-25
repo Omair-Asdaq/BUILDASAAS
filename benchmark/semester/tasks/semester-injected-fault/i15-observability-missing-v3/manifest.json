@@ -1,0 +1,17 @@
+{
+  "id": "i15-observability-missing-v3",
+  "set": "semester-injected-fault",
+  "description": "An injected observability missing fault in working code; the hidden suite catches it.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief authored for the semester corpus",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false,
+  "group": "injected-observability-missing"
+}

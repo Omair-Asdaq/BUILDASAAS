@@ -19,6 +19,10 @@ export default tseslint.config(
       'benchmark/tasks/**',
       // The held-out set H is the same kind of material, kept in its own corpus root.
       'benchmark/heldout/**',
+      // The semester corpus and its generators: task material the harness loads (data), and standalone
+      // Node ops scripts that live outside the typed workspace projects, like `scripts/**`.
+      'benchmark/semester/tasks/**',
+      'benchmark/semester/*.mjs',
       // The calibration corner is the same kind of material: a task the harness loads through the same
       // loader, deliberately outside tasks/ so no split, checksum or freeze marker can see it.
       'benchmark/calibration/**',

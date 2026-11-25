@@ -3,10 +3,12 @@
 Generated 2026-11-23 from live commands in this checkout. Branch `feat/semester-proposal-alignment`,
 HEAD `bbfe954` at the start of the verification pass.
 
-The goal text in the prompt was truncated to `[Exec… +5L]`, so this report is derived from the
-**authoritative on-disk goal document** `SEMESTER_ALIGNMENT_GOAL_2026-11-23.md` (§ "Acceptance criteria").
-Every criterion below is tied to a command and its observed result, and to the code/document that owns it.
-Nothing is credited on a template or a mock.
+The goal text in the prompt was truncated to `[Exec… +5L]`. The original on-disk goal document of
+2026-11-23 is not tracked in this checkout. The durable legacy evidence for these criteria is
+`docs/SEMESTER-TRACEABILITY.md` and `PROGRESS.md`; the quoted criteria below are preserved from this
+report as it was written on 2026-11-23. No historical result is rewritten. Every criterion below is tied
+to a command and its observed result, and to the code/document that owns it. Nothing is credited on a
+template or a mock.
 
 ## Acceptance criteria
 

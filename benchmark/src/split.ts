@@ -33,7 +33,11 @@ export const DEV_FRACTION = 0.3;
  * surface without being shown the patch twice.
  */
 function unitKey(task: Task): string {
-  return task.manifest.pairId ?? task.manifest.id;
+  // A declared group (a repository or a failure family) is the immutable identity the split honours;
+  // a repeated-pattern pair is already a group; otherwise the task id is its own unit, as before. The
+  // order matters for the historical corpora: no task there declares `group`, so every recorded split
+  // is unchanged.
+  return task.manifest.group ?? task.manifest.pairId ?? task.manifest.id;
 }
 
 /** The dev/test assignment for one unit: an order-independent function of the seed and the key. */
@@ -46,6 +50,60 @@ export const HELDOUT_SPLIT_ALGORITHM =
   'the held-out corpus is not split: every task is test, and nothing in it is developed against';
 /** What a held-out split records as its seed: there is no ranking for a seed to drive. */
 export const HELDOUT_SPLIT_SEED = 'none (the held-out corpus is not split)';
+
+/**
+ * The semester corpus's rule: **category-stratified**, because a single pool can starve a whole category
+ * (the first recorded semester split put zero of twenty policy tasks in dev). Each category (set) is its
+ * own stratum; inside it, whole groups — a repository, a failure family, or a repeated-pattern pair —
+ * are ordered by `sha256(seed + ":" + groupKey)` and the first `round(devFraction * groups)` become dev,
+ * clamped to at least one and at most `groups - 1` so every category is represented on both sides. A
+ * category with one group (the capstone) is held out, not put in dev. Whole groups stay together, so no
+ * pair or repository is split.
+ */
+export const SEMESTER_SPLIT_ALGORITHM =
+  'category-stratified: one stratum per task set (category); within it, group tasks by `group` (or ' +
+  'pairId/id) and order the groups by sha256(seed + ":" + groupKey) ascending (key breaks a tie); the ' +
+  'first round(devFraction * groups), at least 1 and at most groups-1, are dev; a category with one ' +
+  'group is test; every task of a dev group is dev and the remainder are test';
+
+/** The category-stratified split used by the semester corpus. */
+function computeCategorySplit(tasks: readonly Task[], seed: string, devFraction: number): RecordedSplit {
+  const categories = new Map<string, Map<string, string[]>>();
+  for (const task of tasks) {
+    const category = categories.get(task.manifest.set) ?? new Map<string, string[]>();
+    categories.set(task.manifest.set, category);
+    const key = unitKey(task);
+    category.set(key, [...(category.get(key) ?? []), task.manifest.id]);
+  }
+
+  const dev: string[] = [];
+  const test: string[] = [];
+  for (const units of [...categories.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, value]) => value)) {
+    const ordered = [...units.keys()].sort((a, b) => {
+      const left = rank(seed, a);
+      const right = rank(seed, b);
+      if (left !== right) {
+        return left < right ? -1 : 1;
+      }
+      return a < b ? -1 : a > b ? 1 : 0;
+    });
+    // One group is held out: the capstone (and any single-group category) must not be developed against.
+    const requested = ordered.length === 1 ? 0 : Math.round(ordered.length * devFraction);
+    const devUnits = ordered.length === 1 ? 0 : Math.max(1, Math.min(ordered.length - 1, requested));
+    const devKeys = new Set(ordered.slice(0, devUnits));
+    for (const [key, ids] of units) {
+      (devKeys.has(key) ? dev : test).push(...ids);
+    }
+  }
+
+  return {
+    seed,
+    devFraction,
+    algorithm: SEMESTER_SPLIT_ALGORITHM,
+    dev: dev.sort(),
+    test: test.sort(),
+  };
+}
 
 /**
  * The split of one corpus's tasks. The benchmark's own corpus is split by the rule above; the held-out
@@ -72,6 +130,11 @@ export function computeSplit(
   const devFraction = options.devFraction ?? DEV_FRACTION;
   if (!(devFraction > 0 && devFraction < 1)) {
     throw new Error(`devFraction must be strictly between 0 and 1, got ${String(devFraction)}`);
+  }
+
+  // The semester corpus is category-stratified; the historical corpora keep the recorded rule exactly.
+  if (corpora.has('semester')) {
+    return computeCategorySplit(tasks, seed, devFraction);
   }
 
   const strata = new Map<string, Map<string, string[]>>();

@@ -1,0 +1,22 @@
+{
+  "id": "py16-sort-key-stability-v2",
+  "set": "semester-python-bugfix",
+  "description": "A Python regression fix: ranking loses the declared tie-break order (ordinary correctness bug, pinned public provenance).",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "PLACEHOLDER: an authored minimal reproduction of an ordinary correctness bug; upstream material pallets/jinja at 5ef70112a1ff19c05324ff889dd30405b1002044 (https://github.com/pallets/jinja), pinned 2026-11-25. No issue number and no verified broken/fixed revision.",
+    "license": "BSD-3-Clause (upstream); the reproduction in this task is authored here",
+    "repository": "pallets/jinja",
+    "upstreamUrl": "https://github.com/pallets/jinja",
+    "licenseSpdx": "BSD-3-Clause",
+    "placeholder": true,
+    "placeholderReason": "an upstream HEAD pin with an authored bug is not an issue-sourced task"
+  },
+  "seed": false,
+  "group": "python-sort-key-stability"
+}

@@ -17,12 +17,18 @@ import { CORPORA, CORPUS_SETS, type Corpus, type TaskSet } from './types.js';
 
 /** The directory a corpus's tasks (`tasks/`) and its records (split, checksums, freeze) live in. */
 export function corpusRoot(benchmarkRoot: string, corpus: Corpus): string {
-  return corpus === 'benchmark' ? benchmarkRoot : join(benchmarkRoot, 'heldout');
+  if (corpus === 'benchmark') {
+    return benchmarkRoot;
+  }
+  return corpus === 'heldout' ? join(benchmarkRoot, 'heldout') : join(benchmarkRoot, 'semester');
 }
 
 /** The corpus a set belongs to. Every set belongs to exactly one. */
 export function corpusOfSet(set: TaskSet): Corpus {
-  return CORPUS_SETS.heldout.includes(set) ? 'heldout' : 'benchmark';
+  if (CORPUS_SETS.heldout.includes(set)) {
+    return 'heldout';
+  }
+  return CORPUS_SETS.semester.includes(set) ? 'semester' : 'benchmark';
 }
 
 /** `--corpus <name>`: the benchmark's own when absent, `null` for a name that is not a corpus. */

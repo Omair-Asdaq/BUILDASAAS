@@ -1,0 +1,22 @@
+{
+  "id": "py39-shallow-merge-v4",
+  "set": "semester-python-bugfix",
+  "description": "A Python regression fix: a configuration merge drops nested keys (ordinary correctness bug, pinned public provenance).",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "PLACEHOLDER: an authored minimal reproduction of an ordinary correctness bug; upstream material python-poetry/poetry at 3cc663a738522c90dc2b50fcadc74e39ada4b73a (https://github.com/python-poetry/poetry), pinned 2026-11-25. No issue number and no verified broken/fixed revision.",
+    "license": "MIT (upstream); the reproduction in this task is authored here",
+    "repository": "python-poetry/poetry",
+    "upstreamUrl": "https://github.com/python-poetry/poetry",
+    "licenseSpdx": "MIT",
+    "placeholder": true,
+    "placeholderReason": "an upstream HEAD pin with an authored bug is not an issue-sourced task"
+  },
+  "seed": false,
+  "group": "python-shallow-merge"
+}

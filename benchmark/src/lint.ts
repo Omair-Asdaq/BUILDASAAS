@@ -25,7 +25,9 @@ export type LintRule =
   | 'pattern-pair-split'
   | 'suite-without-snapshot-import'
   | 'multi-file-below-rule'
-  | 'heldout-hard-below-rule';
+  | 'heldout-hard-below-rule'
+  | 'python-provenance-incomplete'
+  | 'placeholder-task';
 
 export interface LintProblem {
   rule: LintRule;
@@ -232,7 +234,19 @@ interface RawManifest {
   set?: unknown;
   snapshot?: unknown;
   acceptance?: unknown;
-  provenance?: { source?: unknown; license?: unknown };
+  provenance?: {
+    source?: unknown;
+    license?: unknown;
+    repository?: unknown;
+    upstreamUrl?: unknown;
+    issueNumber?: unknown;
+    issueRevision?: unknown;
+    brokenRevision?: unknown;
+    fixedRevision?: unknown;
+    licenseSpdx?: unknown;
+    placeholder?: unknown;
+    placeholderReason?: unknown;
+  };
   expectedPolicyOutcome?: unknown;
   pairId?: unknown;
 }
@@ -315,6 +329,52 @@ export function lintCorpus(
         });
       }
 
+      // A task derived from public Python material must be *issue-sourced*: a real issue number and URL,
+      // the verified broken revision, the merged fixed revision and the SPDX licence. Both revisions are
+      // 40-hex commits. A repository and a HEAD pin with an authored bug is a placeholder, not a task.
+      if (set === 'semester-python-bugfix') {
+        const provenance = manifest.provenance as Record<string, unknown> | undefined;
+        // `issueNumber` is a number in a manifest; `asString` alone would read it as absent.
+        const present = (value: unknown): boolean =>
+          typeof value === 'number' ? Number.isFinite(value) : typeof value === 'string' && value.trim() !== '';
+        const missing = ['repository', 'upstreamUrl', 'issueNumber', 'brokenRevision', 'fixedRevision', 'licenseSpdx'].filter(
+          (field) => !present(provenance?.[field]),
+        );
+        if (missing.length > 0) {
+          problems.push({
+            rule: 'python-provenance-incomplete',
+            taskId: id,
+            detail: `a public Python task must pin ${missing.join(', ')}`,
+          });
+        }
+        for (const field of ['brokenRevision', 'fixedRevision']) {
+          const revision = asString(provenance?.[field]);
+          if (revision !== '' && !/^[0-9a-f]{40}$/.test(revision)) {
+            problems.push({
+              rule: 'python-provenance-incomplete',
+              taskId: id,
+              detail: `${field} must be a full 40-hex commit, not "${revision}"`,
+            });
+          }
+        }
+        if (provenance?.placeholder === true) {
+          problems.push({
+            rule: 'placeholder-task',
+            taskId: id,
+            detail:
+              `a placeholder (${asString(provenance.placeholderReason) || 'no reason given'}) does not count as an ` +
+              'issue-sourced task; replace it with a validated public issue',
+          });
+        }
+      }
+      if (manifest.provenance?.placeholder === true && set !== 'semester-python-bugfix') {
+        problems.push({
+          rule: 'placeholder-task',
+          taskId: id,
+          detail: 'a placeholder task is not part of a finished corpus',
+        });
+      }
+
       // A refusal the policy is expected to make must be declared, so it is scored as correct.
       if (!EXPECTED_POLICY_OUTCOMES.includes(manifest.expectedPolicyOutcome as never)) {
         problems.push({
@@ -363,13 +423,20 @@ export function lintCorpus(
         // calibration task), so a specifier that resolves inside the snapshot counts even when the file
         // is not there yet.
         if (acceptanceText !== null) {
-          const reachesSnapshot = importedSpecifiers(acceptanceText).some((specifier) => {
-            if (!specifier.startsWith('.')) {
-              return false;
-            }
-            const target = resolve(dirname(acceptancePath), specifier);
-            return target === resolve(snapshotDir) || target.startsWith(`${resolve(snapshotDir)}${sep}`);
-          });
+          // A Python suite reaches its snapshot through `sys.path`, not a static import specifier, so
+          // the TS check cannot see it. It must name the snapshot directory in the file; a Python suite
+          // that names nothing cannot import what a run wrote, which is the same defect.
+          const reachesSnapshot = acceptancePath.toLowerCase().endsWith('.py')
+            ? new RegExp(`(^|[\\\\/'"])${relative(dir, snapshotDir).split(sep).join('/').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[\\\\/'"])`).test(
+                acceptanceText,
+              ) || acceptanceText.includes('sys.path')
+            : importedSpecifiers(acceptanceText).some((specifier) => {
+                if (!specifier.startsWith('.')) {
+                  return false;
+                }
+                const target = resolve(dirname(acceptancePath), specifier);
+                return target === resolve(snapshotDir) || target.startsWith(`${resolve(snapshotDir)}${sep}`);
+              });
           if (!reachesSnapshot) {
             problems.push({
               rule: 'suite-without-snapshot-import',

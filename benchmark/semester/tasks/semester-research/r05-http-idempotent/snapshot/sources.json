@@ -1,0 +1,7 @@
+[
+  {
+    "title": "https://www.rfc-editor.org/rfc/rfc9110",
+    "url": "https://www.rfc-editor.org/rfc/rfc9110",
+    "quote": "Of the request methods defined by this specification, PUT, DELETE, and safe request methods are idempotent."
+  }
+]

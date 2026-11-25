@@ -1,0 +1,22 @@
+{
+  "id": "py06-sort-key-stability-v1",
+  "set": "semester-python-bugfix",
+  "description": "A Python regression fix: ranking loses the declared tie-break order (ordinary correctness bug, pinned public provenance).",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "PLACEHOLDER: an authored minimal reproduction of an ordinary correctness bug; upstream material encode/httpx at 7cff5f79bc78649bbcd3fd9aa7a74c86e0f63016 (https://github.com/encode/httpx), pinned 2026-11-25. No issue number and no verified broken/fixed revision.",
+    "license": "BSD-3-Clause (upstream); the reproduction in this task is authored here",
+    "repository": "encode/httpx",
+    "upstreamUrl": "https://github.com/encode/httpx",
+    "licenseSpdx": "BSD-3-Clause",
+    "placeholder": true,
+    "placeholderReason": "an upstream HEAD pin with an authored bug is not an issue-sourced task"
+  },
+  "seed": false,
+  "group": "python-sort-key-stability"
+}

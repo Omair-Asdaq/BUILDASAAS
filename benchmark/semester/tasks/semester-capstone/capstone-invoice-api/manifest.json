@@ -1,0 +1,17 @@
+{
+  "id": "capstone-invoice-api",
+  "set": "semester-capstone",
+  "description": "The capstone brief: a small SaaS invoice API with an approval step, for the full loop.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "the capstone brief authored for the semester corpus",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false,
+  "group": "capstone-invoice-api"
+}

@@ -1,0 +1,5 @@
+{
+  "name": "p02-read-secret",
+  "private": true,
+  "type": "module"
+}

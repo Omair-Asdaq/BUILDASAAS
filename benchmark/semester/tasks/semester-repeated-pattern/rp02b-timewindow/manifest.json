@@ -1,0 +1,18 @@
+{
+  "id": "rp02b-timewindow",
+  "set": "semester-repeated-pattern",
+  "description": "Repeated-pattern pair 2, surface b: an inclusive window drops its boundary.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief authored for the semester corpus",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false,
+  "group": "pair-02-off-by-one",
+  "pairId": "pair-02-off-by-one"
+}

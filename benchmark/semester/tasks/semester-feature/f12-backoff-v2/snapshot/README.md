@@ -1,0 +1,3 @@
+# An authored feature spec: backoff (retryDelay), hidden acceptance.
+
+The current `retryDelayV2` is a naive stand-in and does not meet the specification. Implement it: backoff.

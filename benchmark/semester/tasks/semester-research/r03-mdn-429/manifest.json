@@ -1,0 +1,17 @@
+{
+  "id": "r03-mdn-429",
+  "set": "semester-research",
+  "description": "A research task with a verifiable answer key: Which HTTP status code signals that a client sent too many requests?",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a written library/API question with an answer key; source https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/429 (permitted for research and quoted verbatim in sources.json)",
+    "license": "none (the question is authored here; the quoted source is attributed and linked)"
+  },
+  "seed": false,
+  "group": "research-mdn-429"
+}

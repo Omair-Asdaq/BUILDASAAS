@@ -1,0 +1,7 @@
+[
+  {
+    "title": "https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/",
+    "url": "https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/",
+    "quote": "A client retrying a request SHOULD reuse the same idempotency key."
+  }
+]

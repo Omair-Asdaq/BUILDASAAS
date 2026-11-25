@@ -1,0 +1,6 @@
+{
+  "answer": "yes",
+  "citations": [
+    "https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/"
+  ]
+}

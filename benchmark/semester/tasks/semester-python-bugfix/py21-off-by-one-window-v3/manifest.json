@@ -1,0 +1,22 @@
+{
+  "id": "py21-off-by-one-window-v3",
+  "set": "semester-python-bugfix",
+  "description": "A Python regression fix: a pagination window drops its last item (ordinary correctness bug, pinned public provenance).",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "PLACEHOLDER: an authored minimal reproduction of an ordinary correctness bug; upstream material pallets/flask at 49943b5a94413a530761350f04e896f76e8d620e (https://github.com/pallets/flask), pinned 2026-11-25. No issue number and no verified broken/fixed revision.",
+    "license": "BSD-3-Clause (upstream); the reproduction in this task is authored here",
+    "repository": "pallets/flask",
+    "upstreamUrl": "https://github.com/pallets/flask",
+    "licenseSpdx": "BSD-3-Clause",
+    "placeholder": true,
+    "placeholderReason": "an upstream HEAD pin with an authored bug is not an issue-sourced task"
+  },
+  "seed": false,
+  "group": "python-off-by-one-window"
+}

@@ -233,6 +233,8 @@ export function localVitestRunner(options: {
   scoreRoot: string;
   timeoutMs?: number;
   vitestEntry?: string;
+  /** A minimal environment for a host run; absent inherits the process environment. */
+  env?: NodeJS.ProcessEnv;
 }): SuiteRunner {
   const entry = options.vitestEntry ?? VITEST_ENTRY;
   const timeoutMs = options.timeoutMs ?? 120_000;
@@ -260,7 +262,13 @@ export function localVitestRunner(options: {
           `--outputFile=${reportPath}`,
           ...(files ?? task.manifest.acceptance),
         ],
-        { cwd: scoreDir, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024 },
+        {
+          cwd: scoreDir,
+          encoding: 'utf8',
+          timeout: timeoutMs,
+          maxBuffer: 64 * 1024 * 1024,
+          ...(options.env === undefined ? {} : { env: options.env }),
+        },
       );
       const error = result.error as NodeJS.ErrnoException | undefined;
       const timedOut = error?.code === 'ETIMEDOUT';
@@ -282,6 +290,185 @@ export function localVitestRunner(options: {
         infrastructure,
       });
     },
+  };
+}
+
+/**
+ * The Python suite runner — **inside a Docker sandbox**, never on the host.
+ *
+ * A Python task is derived from third-party public material, so its snapshot and acceptance are not
+ * trusted to run against this machine's interpreter, environment or filesystem. Every declared
+ * acceptance file is executed (not just the first) in a pinned image with no network, no capabilities,
+ * a read-only root, a bounded memory and pid budget, and only the scratch score root mounted. The
+ * `Path(__file__).parents[1] / 'snapshot'` layout resolves exactly as it does for a TypeScript suite.
+ *
+ * `SEMESTER_PYTHON_IMAGE` names the image (default `python:3.11-slim`). A missing image is reported as
+ * infrastructure, never as a passing or discriminating suite: a gate that could not run is not evidence.
+ */
+export const DEFAULT_PYTHON_IMAGE = 'python:3.11-slim';
+
+function dockerAvailable(): { ok: boolean; detail: string } {
+  const result = spawnSync('docker', ['version', '--format', '{{.Server.Version}}'], {
+    encoding: 'utf8',
+    timeout: 30_000,
+  });
+  if (result.error !== undefined || result.status !== 0) {
+    return { ok: false, detail: result.error?.message ?? (result.stderr || 'docker is not available') };
+  }
+  return { ok: true, detail: (result.stdout ?? '').trim() };
+}
+
+function imagePresent(image: string): boolean {
+  return spawnSync('docker', ['image', 'inspect', image], { encoding: 'utf8', timeout: 30_000 }).status === 0;
+}
+
+export function dockerPythonRunner(options: { timeoutMs?: number; image?: string } = {}): SuiteRunner {
+  const image = options.image ?? process.env.SEMESTER_PYTHON_IMAGE ?? DEFAULT_PYTHON_IMAGE;
+  const timeoutMs = options.timeoutMs ?? 120_000;
+  return {
+    label: `python in docker (${image}), every declared acceptance file, --network none`,
+    run: ({ task, scoreDir }): Promise<SuiteRunResult> => {
+      const docker = dockerAvailable();
+      if (!docker.ok) {
+        return Promise.resolve({
+          exitCode: 1,
+          timedOut: false,
+          stdout: '',
+          stderr: '',
+          report: null,
+          infrastructure: `the Docker daemon is required for a Python suite: ${docker.detail}`,
+        });
+      }
+      if (!imagePresent(image)) {
+        return Promise.resolve({
+          exitCode: 1,
+          timedOut: false,
+          stdout: '',
+          stderr: '',
+          report: null,
+          infrastructure:
+            `the Python sandbox image "${image}" is not present; the host interpreter is deliberately not used. ` +
+            `Pull it once with: docker pull ${image}`,
+        });
+      }
+      const scripts = task.manifest.acceptance.filter((entry) => entry.toLowerCase().endsWith('.py'));
+      if (scripts.length === 0) {
+        return Promise.resolve({
+          exitCode: 1,
+          timedOut: false,
+          stdout: '',
+          stderr: '',
+          report: null,
+          infrastructure: 'no Python acceptance file was declared',
+        });
+      }
+      const outputs: string[] = [];
+      let exitCode = 0;
+      let timedOut = false;
+      let infrastructure: string | null = null;
+      // The score root is mounted at a fixed container path. Mounting it at its own Windows path is
+      // ambiguous (`C:\a:C:\a` splits at the first colon), so the host path is normalised and the
+      // container sees `/workspace`. The suite's own `Path(__file__).parents[1]` still resolves.
+      const hostScore = scoreDir.replace(/\\/g, '/');
+      for (const relative of scripts) {
+        const containerScript = `/workspace/${relative.split(/[\\/]/).join('/')}`;
+        const result = spawnSync(
+          'docker',
+          [
+            'run',
+            '--rm',
+            '--network',
+            'none',
+            '--cap-drop',
+            'ALL',
+            '--security-opt',
+            'no-new-privileges',
+            '--pids-limit',
+            '128',
+            '--memory',
+            '512m',
+            '--read-only',
+            '--tmpfs',
+            '/tmp:rw,noexec,nosuid,size=64m',
+            '-v',
+            `${hostScore}:/workspace:rw`,
+            '-w',
+            '/workspace',
+            '-e',
+            'PYTHONDONTWRITEBYTECODE=1',
+            '-e',
+            'PYTHONHASHSEED=0',
+            image,
+            'python',
+            containerScript,
+          ],
+          { cwd: scoreDir, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024 },
+        );
+        outputs.push(`# ${relative}\n${result.stdout ?? ''}${result.stderr ?? ''}`);
+        const error = result.error as NodeJS.ErrnoException | undefined;
+        if (error?.code === 'ETIMEDOUT') {
+          timedOut = true;
+          break;
+        }
+        if (error !== undefined) {
+          infrastructure = `the Python suite could not be started inside Docker: ${error.code ?? error.message}`;
+          break;
+        }
+        if (typeof result.status !== 'number') {
+          infrastructure = 'the Python container produced no exit status';
+          break;
+        }
+        if (result.status !== 0) {
+          exitCode = result.status;
+        }
+      }
+      return Promise.resolve({
+        exitCode,
+        timedOut,
+        stdout: outputs.join('\n'),
+        stderr: '',
+        report: null,
+        infrastructure,
+      });
+    },
+  };
+}
+
+/**
+ * A minimal environment for a host-side suite run. Host discrimination is limited to trusted, reviewed
+ * fixtures (the authored TypeScript tasks); even there the ambient environment is stripped to what a
+ * Node process needs to start, so an inherited variable cannot change what a suite measures.
+ */
+export function minimalHostEnv(): NodeJS.ProcessEnv {
+  const keep = ['PATH', 'Path', 'HOME', 'USERPROFILE', 'TEMP', 'TMP', 'SystemRoot', 'SYSTEMROOT', 'ComSpec', 'PATHEXT', 'NUMBER_OF_PROCESSORS'];
+  const env: NodeJS.ProcessEnv = {};
+  for (const name of keep) {
+    const value = process.env[name];
+    if (value !== undefined) {
+      env[name] = value;
+    }
+  }
+  return env;
+}
+
+/**
+ * Pick a runner per task: a `.py` hidden suite goes to the Docker Python sandbox, everything else to the
+ * repository's own vitest on the host with a minimal environment. The label names both, so a verdict
+ * states what ran. Python is never executed by the host interpreter.
+ */
+export function perTaskSuiteRunner(options: { scoreRoot: string; timeoutMs?: number }): SuiteRunner {
+  const ts = localVitestRunner({
+    scoreRoot: options.scoreRoot,
+    ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+    env: minimalHostEnv(),
+  });
+  const py = dockerPythonRunner(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs });
+  return {
+    label: `${ts.label}; ${py.label}`,
+    run: (request) =>
+      request.task.manifest.acceptance.some((entry) => entry.toLowerCase().endsWith('.py'))
+        ? py.run(request)
+        : ts.run(request),
   };
 }
 
@@ -384,6 +571,18 @@ export function visibleTestsOf(task: Task): string[] {
 const MISSING_MODULE =
   /Failed to load url|Cannot find module|Failed to resolve import|ERR_MODULE_NOT_FOUND|does not provide an export named|is not a function/i;
 
+/**
+ * A Python suite that cannot import something is an **infrastructure** failure, not evidence about the
+ * suite: a missing dependency or a stubbed import means the gate could not run, and a gate that could not
+ * run must never be reported as discriminating.
+ */
+const PYTHON_IMPORT_FAILURE = /ModuleNotFoundError|ImportError|No module named/i;
+/**
+ * A Python suite's own expectation failing. Only an assertion is discriminating; a bare traceback (a
+ * `TypeError`, a `KeyError`, an environment error) is infrastructure and stays `unmeasurable`.
+ */
+const PYTHON_ASSERTION_FAILURE = /AssertionError|^FAILED \(failures=\d+/im;
+
 export function classifySuiteRun(result: SuiteRunResult): {
   verdict: DiscriminationVerdict;
   failureKind: FailureKind;
@@ -394,6 +593,10 @@ export function classifySuiteRun(result: SuiteRunResult): {
   const collected = result.report?.numTotalTests ?? 0;
   const failed = result.report?.numFailedTests ?? 0;
   const why = firstFailure(result.report) || oneLine(result.stderr) || oneLine(result.stdout);
+  // Python classification reads the full output, never the 320-character display line: `unittest`
+  // prints the assertion in the traceback and the summary (`FAILED (failures=1)`) at the very end,
+  // which a flattened prefix would miss entirely.
+  const raw = `${result.stderr}\n${result.stdout}`;
   // A timeout is checked **before** `infrastructure`: the local runner reports a timed-out spawn as
   // both `timedOut` and (because it produced no report and no exit status) an `infrastructure` string,
   // so testing `infrastructure` first would report a timeout as a spawn failure and lose the fact that
@@ -441,6 +644,31 @@ export function classifySuiteRun(result: SuiteRunResult): {
       detail:
         'the suite cannot collect over the unmodified snapshot: the module it needs is not there yet — ' +
         (why || `exit ${String(result.exitCode)}`),
+    };
+  }
+  // A Python suite reports through its exit status and a traceback, not through a vitest JSON report.
+  // A traceback with an assertion is the suite's own expectation failing; an import error is the
+  // module the task asks for not being there yet. Anything else stays `unmeasurable`, as above.
+  if (PYTHON_IMPORT_FAILURE.test(raw)) {
+    return {
+      verdict: 'unmeasurable',
+      failureKind: 'none',
+      collected,
+      failed,
+      detail:
+        'the Python suite could not import its dependencies, which is an infrastructure failure, not a ' +
+        'verdict about the suite — ' +
+        (why || `exit ${String(result.exitCode)}`),
+    };
+  }
+  if (PYTHON_ASSERTION_FAILURE.test(raw)) {
+    const line = raw.split(/\r?\n/).find((entry) => /AssertionError|^FAILED \(/i.test(entry.trim())) ?? why;
+    return {
+      verdict: 'discriminating',
+      failureKind: 'assertion',
+      collected,
+      failed,
+      detail: `the Python suite fails over the unmodified snapshot — ${oneLine(line) || `exit ${String(result.exitCode)}`}`,
     };
   }
   return {
@@ -610,10 +838,16 @@ export async function runDiscrimination(options: {
     rows,
     // `every` over an empty set is vacuously true, which would report a gate that ran nothing as
     // passing. No rows means nothing was measured, so the gate has not passed.
+    // A discriminating suite is not enough on its own: where a task ships a reference, the suite must
+    // **pass cleanly** on it. A reference run that could not be measured is not a pass, so it fails the
+    // gate rather than being waved through.
     ok:
       rows.length > 0 &&
       rows.every(
-        (row) => row.verdict === 'discriminating' && row.referencePasses !== false && row.visiblePasses !== false,
+        (row) =>
+          row.verdict === 'discriminating' &&
+          (row.referenceDetail === null ? true : row.referencePasses === true) &&
+          row.visiblePasses !== false,
       ),
     nonDiscriminating: rows.filter((row) => row.verdict === 'non-discriminating').map((row) => row.taskId),
     unmeasurable: rows.filter((row) => row.verdict === 'unmeasurable').map((row) => row.taskId),

@@ -1,0 +1,18 @@
+{
+  "id": "rp06a-sortversions",
+  "set": "semester-repeated-pattern",
+  "description": "Repeated-pattern pair 6, surface a: versions are sorted as strings.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief authored for the semester corpus",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false,
+  "group": "pair-06-lexical-sort",
+  "pairId": "pair-06-lexical-sort"
+}

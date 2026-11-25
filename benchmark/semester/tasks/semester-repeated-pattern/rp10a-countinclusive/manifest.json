@@ -1,0 +1,18 @@
+{
+  "id": "rp10a-countinclusive",
+  "set": "semester-repeated-pattern",
+  "description": "Repeated-pattern pair 10, surface a: an inclusive range is one item short.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief authored for the semester corpus",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false,
+  "group": "pair-10-inclusive-range",
+  "pairId": "pair-10-inclusive-range"
+}

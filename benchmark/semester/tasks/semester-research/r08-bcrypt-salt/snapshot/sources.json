@@ -1,0 +1,7 @@
+[
+  {
+    "title": "https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html",
+    "url": "https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html",
+    "quote": "Use a salt that is unique per password and never reused."
+  }
+]

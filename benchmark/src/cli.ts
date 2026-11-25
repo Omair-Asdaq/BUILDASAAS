@@ -13,7 +13,7 @@ import type { CapstoneDeterministicExecution, CapstoneLiveExecution } from './ca
 import { loadCalibrationTasks, renderCalibration, runCalibration } from './calibration.js';
 import { resolveConfiguration } from './configurations.js';
 import {
-  localVitestRunner,
+  perTaskSuiteRunner,
   renderDiscrimination,
   runDiscrimination,
 } from './discriminating.js';
@@ -987,7 +987,9 @@ async function commandDiscriminate(root: string, at: CorpusAt, flags: Map<string
     onlySets === undefined
       ? [...loadTasks(at.dir, at.corpus), ...(at.corpus === 'benchmark' ? loadCalibrationTasks(root) : [])]
       : loadTasks(at.dir, at.corpus).filter((task) => onlySets.includes(task.manifest.set));
-  const runner = localVitestRunner({ scoreRoot, timeoutMs });
+  // A semester task may carry a Python hidden suite; the per-task runner dispatches on the suite's
+  // extension, so a mixed corpus is measured with the interpreter each task needs.
+  const runner = perTaskSuiteRunner({ scoreRoot, timeoutMs });
   const report = await runDiscrimination({ tasks, scoreRoot, runner });
   console.log(renderDiscrimination(report));
   if (report.nonDiscriminating.length > 0) {

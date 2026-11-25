@@ -1,0 +1,7 @@
+[
+  {
+    "title": "https://www.rfc-editor.org/rfc/rfc9293",
+    "url": "https://www.rfc-editor.org/rfc/rfc9293",
+    "quote": "A TCP connection is closed by sending a FIN segment."
+  }
+]

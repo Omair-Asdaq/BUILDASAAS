@@ -97,4 +97,3 @@ Risks.
   •​ Coordination overhead may erase gains. Ablations and cost reporting expose this.
   •​ The benchmark is modest in size, so conclusions are directional.
   •​ Contamination is reduced, not eliminated.
-

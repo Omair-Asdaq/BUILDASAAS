@@ -1,0 +1,465 @@
+{
+  "schemaVersion": 1,
+  "protocol": "semester-pdf-2026-v1",
+  "baseline": "21fa594",
+  "authoritativeSource": {
+    "filename": "DOC-20261125-WA0004.pdf",
+    "pages": 2,
+    "sha256": "707ab27e443f90dade3ac0aed3fee21e5f1c8ae6cf55f8d9a580b5675bddff0a",
+    "requirements": "docs/proposal-pdf/requirements.json"
+  },
+  "statusVocabulary": [
+    "implemented",
+    "verified",
+    "partially implemented",
+    "blocked",
+    "not attempted"
+  ],
+  "updatedAt": "2026-11-25",
+  "requirements": [
+    {
+      "id": "SYS-01",
+      "section": "Overview and Methodology",
+      "area": "seven stage orchestration",
+      "acceptance": "Run the production worker for all seven stages and tie handoff artifacts and role-specific permissions to one run.",
+      "implementation": [
+        "apps/worker/src/research-path.ts",
+        "apps/worker/src/agent-path.ts",
+        "apps/worker/src/portfolio-stage.ts",
+        "packages/deployment/src/operate-handler.ts",
+        "apps/worker/src/remediation-job.ts",
+        "packages/contracts/src/index.ts (capstoneStages)"
+      ],
+      "productionCaller": "apps/worker/src/main.ts registers research, agent, deploy, operate, remediation and portfolio stages behind RunExecutor; packages/contracts capstoneStages names one run over all seven stages.",
+      "status": "partially implemented",
+      "test": "apps/worker/src/research-path.test.ts; apps/worker/src/agent-path.test.ts; apps/worker/src/release-acceptance.integration.test.ts; apps/worker/src/capstone-loop.integration.test.ts; packages/contracts tests.",
+      "gap": "The production worker executes the seven stages through separate callers, but one semester run has not yet been shown to carry every handoff artifact and role-specific permission across all seven in the PDF protocol. The 11-stage release-acceptance run is historical evidence, not PDF-protocol verification.",
+      "remediation": "Demonstrate one run whose artifacts and permissions tie all seven stage handoffs together; record it as PDF-protocol evidence.",
+      "historicalEvidence": [
+        "docs/SEMESTER-TRACEABILITY.md",
+        "docs/evidence/semester-2026-11-24/"
+      ],
+      "implementationEvidence": [],
+      "pdfProtocolEvidence": []
+    },
+    {
+      "id": "RES-01",
+      "section": "Methodology",
+      "area": "research",
+      "acceptance": "Gather real permitted sources, check provenance, content, freshness, contradictions and unsupported claims, and persist only verified cited findings.",
+      "implementation": [
+        "packages/research/src/pipeline.ts",
+        "packages/research/src/engineering.ts",
+        "packages/research/src/model-extractor.ts",
+        "packages/research/src/search.ts",
+        "packages/research/src/web.ts"
+      ],
+      "productionCaller": "RESEARCH_PATH=1 -> apps/worker/src/research-path.ts stages scope -> discover -> collect -> normalize -> score -> concept -> specify.",
+      "status": "partially implemented",
+      "test": "packages/research/src/engineering.test.ts (admission, staleness, dissent); apps/worker/src/research-path.test.ts; apps/worker/src/research-path.integration.test.ts.",
+      "gap": "Real sourced research is wired in the research path. The PDF acceptance asks for real permitted sources inside the seven-stage flow; the semester seven-stage demonstration is not yet run.",
+      "remediation": "Carry a real sourced research run into planning/build inside the semester flow and record the admission evidence.",
+      "historicalEvidence": [],
+      "implementationEvidence": [
+        "packages/research/src/engineering.test.ts"
+      ],
+      "pdfProtocolEvidence": []
+    },
+    {
+      "id": "KNW-01",
+      "section": "Memory rules",
+      "area": "knowledge",
+      "acceptance": "Isolate project/global scopes, enforce fixed-size relevant retrieval, prevent cross-project leakage, and show accepted sources reaching planning and build.",
+      "implementation": [
+        "packages/memory/src/governor.ts",
+        "packages/memory/src/retrieval.ts",
+        "packages/memory/src/knowledge.ts",
+        "packages/memory/migrations"
+      ],
+      "productionCaller": "agent-path plan/code retrieve through MemoryGovernor; research score promotes admitted findings into project knowledge; MAINTENANCE_JOB writes lessons.",
+      "status": "verified",
+      "test": "packages/memory/src/retrieval.test.ts; packages/memory/src/knowledge.integration.test.ts; apps/worker/src/agent-path.test.ts (same-project retrieval, cross-project refusal).",
+      "gap": "The semester repeated-pattern memory comparison needs a distribution over paired tasks; only a dev evidence run can measure the delta.",
+      "remediation": "docs/proposal-pdf/TECHNICAL-REPORT.md reports the paired comparison as NOT MEASURABLE at the current ceiling rather than inventing a delta.",
+      "historicalEvidence": [],
+      "implementationEvidence": [
+        "docs/MEMORY.md",
+        "packages/memory/src/retrieval.test.ts"
+      ],
+      "pdfProtocolEvidence": []
+    },
+    {
+      "id": "PLN-01",
+      "section": "Agent groups",
+      "area": "planning",
+      "acceptance": "Plans consume research and validated lessons, map requirements to executable tasks, and directly drive build behavior.",
+      "implementation": [
+        "packages/runtime/src/agent-path.ts",
+        "packages/runtime/src/orchestration"
+      ],
+      "productionCaller": "AGENT_PATH_ROOT -> apps/worker/src/agent-path.ts plan stage.",
+      "status": "verified",
+      "test": "apps/worker/src/agent-path.test.ts (plan, typed plan, critique, retrieval in prompt); packages/runtime orchestration tests.",
+      "gap": "None for the dev path; a live semester measurement is dormant until the owner authorises a campaign.",
+      "remediation": "None required for implementation; measurement is separately authorised.",
+      "historicalEvidence": [],
+      "implementationEvidence": [
+        "apps/worker/src/agent-path.test.ts"
+      ],
+      "pdfProtocolEvidence": []
+    },
+    {
+      "id": "BLD-01",
+      "section": "Agent groups",
+      "area": "build",
+      "acceptance": "Use sandboxed coder and tester with bounded revisions, actual test and command evidence, durable records and constrained tools.",
+      "implementation": [
+        "packages/runtime/src/agent-path.ts",
+        "packages/sandbox/src",
+        "apps/worker/src/agent-path.ts"
+      ],
+      "productionCaller": "AGENT_PATH_ROOT -> apps/worker/src/agent-path.ts code/test stages, sandbox run requests recorded in artifacts.",
+      "status": "verified",
+      "test": "packages/runtime/src/agent-path.test.ts; packages/sandbox/src/docker.integration.test.ts; packages/runtime/src/agent-path-sandbox.integration.test.ts.",
+      "gap": "A Docker sandbox is required for the real bound; the default verify tier is offline.",
+      "remediation": "Evidence captured under docs/evidence and the sandbox job in CI.",
+      "historicalEvidence": [],
+      "implementationEvidence": [
+        "pnpm test:pkg @buildasaas/sandbox"
+      ],
+      "pdfProtocolEvidence": []
+    },
+    {
+      "id": "VER-01",
+      "section": "Agent groups",
+      "area": "verification",
+      "acceptance": "Review requirements, tests, regressions and defensive security independently without access to coder reasoning. Record declared provider identities and independence limits.",
+      "implementation": [
+        "packages/runtime/src/agent-path.ts (review stage, independence check)",
+        "packages/runtime/src/final-audit.ts"
+      ],
+      "productionCaller": "agent-path review stage; a same-family reviewer is refused.",
+      "status": "verified",
+      "test": "apps/worker/src/agent-path.test.ts (independent false => fail); packages/runtime final-audit tests.",
+      "gap": "Independence is by declared model family; a provider that serves one family cannot supply an independent review.",
+      "remediation": "The record names producer and reviewer routes and `reviewerIndependent`; TECHNICAL-REPORT states the limit.",
+      "historicalEvidence": [],
+      "implementationEvidence": [
+        "apps/worker/src/agent-path.test.ts"
+      ],
+      "pdfProtocolEvidence": []
+    },
+    {
+      "id": "DEP-01",
+      "section": "Agent groups",
+      "area": "deployment",
+      "acceptance": "Actually deploy locally through Compose, verify image digest, health and persisted records, and reconcile desired versus actual configuration.",
+      "implementation": [
+        "packages/deployment/src/docker-compose.ts",
+        "packages/deployment/src/service.ts",
+        "packages/deployment/src/reconcile.ts",
+        "packages/deployment/src/operate-handler.ts"
+      ],
+      "productionCaller": "DEPLOYMENT_PROVIDER -> packages/deployment/src/handler.ts deploy/operate; DEPLOYMENT_RECONCILE_JOB -> apps/worker/src/deployment-reconcile-job.ts.",
+      "status": "verified",
+      "test": "packages/deployment/src/docker-compose.integration.test.ts; packages/deployment/src/operate-handler.test.ts; apps/worker/src/capstone-loop.integration.test.ts.",
+      "gap": "Local Compose staging only; a production deployment is never attempted.",
+      "remediation": "TECHNICAL-REPORT labels the boundary; the owner's Compose preflight is the presentation path.",
+      "historicalEvidence": [],
+      "implementationEvidence": [
+        "packages/deployment/src/docker-compose.integration.test.ts"
+      ],
+      "pdfProtocolEvidence": []
+    },
+    {
+      "id": "MNT-01",
+      "section": "Agent groups and Memory rules",
+      "area": "maintenance",
+      "acceptance": "Observe, reproduce a benign service failure, diagnose, repair, independently verify, obtain approval, redeploy and confirm health, and retain a verified symptom/cause/fix lesson. Exercise rollback and bounds.",
+      "implementation": [
+        "apps/worker/src/remediation-job.ts",
+        "packages/deployment/src/operate-handler.ts",
+        "packages/memory (lessons)"
+      ],
+      "productionCaller": "REMEDIATION_JOB (alerts.remediate) and MAINTENANCE_JOB; repairStages appends build-image/deploy.",
+      "status": "partially implemented",
+      "test": "apps/worker/src/remediation-job.test.ts; apps/worker/src/remediation.integration.test.ts; apps/worker/src/release-acceptance.integration.test.ts.",
+      "gap": "Observe/diagnose/repair/approve/redeploy/lesson is implemented and integration-tested under the historical 11-stage evidence. The PDF protocol requires it inside the capstone with a real human approval, which remains pending and resumable.",
+      "remediation": "Complete the capstone Compose preflight with a benign failure, model repair, independent review, a real human approval and a retrievable lesson; keep the approval pending until a human decides.",
+      "historicalEvidence": [],
+      "implementationEvidence": [
+        "apps/worker/src/remediation.integration.test.ts"
+      ],
+      "pdfProtocolEvidence": []
+    },
+    {
+      "id": "GOV-01",
+      "section": "Governance",
+      "area": "governance",
+      "acceptance": "Verify policy coverage for writes, commands and network, allowing, denying and escalating through role-based approvals, with scripted decisions in evaluation and real human approval at sensitive capstone stages.",
+      "implementation": [
+        "packages/policy/src",
+        "packages/approvals/src",
+        "apps/worker/src/approval-handoff.ts"
+      ],
+      "productionCaller": "RunExecutor authorises every side effect; deployment and remediation raise durable approvals.",
+      "status": "verified",
+      "test": "packages/policy tests; packages/runtime/src/executor.test.ts; apps/worker/src/approval-handoff.test.ts; benchmark adversarial-policy set.",
+      "gap": "The semester evaluation uses scripted decisions (inert sinks) by design; the capstone's real approval stays pending.",
+      "remediation": "docs/proposal-pdf/TECHNICAL-REPORT.md separates scripted-evaluation decisions from the pending human capstone approval.",
+      "historicalEvidence": [],
+      "implementationEvidence": [
+        "docs/POLICY-AND-GOVERNANCE.md"
+      ],
+      "pdfProtocolEvidence": []
+    },
+    {
+      "id": "SUP-01",
+      "section": "Overview and Models",
+      "area": "support",
+      "acceptance": "Verify gateway caps, accounting, audit coverage, observable artifacts, isolation, bounded retries, and kill switches. Check historical artifact hashes.",
+      "implementation": [
+        "packages/model-gateway/src",
+        "apps/worker/src/kill-switches.ts",
+        "packages/memory (event log)"
+      ],
+      "productionCaller": "gateway wraps every model call; kill switches are checked first by the worker; the event log is hash-chained.",
+      "status": "verified",
+      "test": "packages/model-gateway tests; apps/worker/src/kill-switches.test.ts; benchmark pass-budget self-test; protocol historical-hash test.",
+      "gap": "None for the guard mechanisms; a live spend is dormant by authorisation.",
+      "remediation": "The semester run records predicted and maximum cost without a paid call.",
+      "historicalEvidence": [
+        "docs/evidence/semester-2026-11-24/"
+      ],
+      "implementationEvidence": [],
+      "pdfProtocolEvidence": []
+    },
+    {
+      "id": "DAT-01",
+      "section": "Dataset",
+      "area": "corpus",
+      "acceptance": "Produce a versioned 141-entry, 151-executable corpus with reproducible snapshots, provenance, licenses, specs, evaluator-only acceptance, expected policy decisions and discriminating checks. Preserve historical data.",
+      "implementation": [
+        "benchmark/semester/tasks (new, generated)",
+        "benchmark/src/semester-corpus.ts (new)",
+        "benchmark/src/python-runner.ts (new)"
+      ],
+      "productionCaller": "node benchmark/dist/cli.js tasks|record|check|lint|discriminate|run --corpus semester",
+      "status": "partially implemented",
+      "test": "benchmark/src/semester-corpus.test.ts; node benchmark/dist/cli.js lint --corpus semester; discriminate --corpus semester.",
+      "gap": "The versioned semester corpus, its split/checksum/freeze records and the sandboxed Python runner are implemented. As of this update the corpus holds 1 validated issue-sourced Python task and 40 clearly-labelled placeholders; placeholders are refused by the authoring lint, so the set is not complete.",
+      "remediation": "Replace every placeholder with a validated public issue task (issue number, broken revision, fixed revision, regression check) and re-run lint/discriminate.",
+      "historicalEvidence": [],
+      "implementationEvidence": [],
+      "pdfProtocolEvidence": []
+    },
+    {
+      "id": "DAT-02",
+      "section": "Splits",
+      "area": "splits",
+      "acceptance": "About 30% dev and 70% held out by immutable task IDs and repository/failure-family groups. Keep pairs together and prevent duplicates and test data in the dev worker.",
+      "implementation": [
+        "benchmark/src/split.ts",
+        "benchmark/src/training.ts (assertNoTestFeedback)"
+      ],
+      "productionCaller": "computeSplit / verifySplit / authoriseRun; training guard.",
+      "status": "partially implemented",
+      "test": "benchmark/src/split.test.ts; benchmark/src/training.test.ts; corpus tests.",
+      "gap": "The split rule now groups by an immutable `group` identity (repository/failure family) and keeps pairs together. The semester split is recorded but not yet populated with 40 issue-sourced Python tasks.",
+      "remediation": "Record the semester split with repository/failure-family groups and verify 30/70 and pair cohesion.",
+      "historicalEvidence": [],
+      "implementationEvidence": [
+        "benchmark/src/split.ts"
+      ],
+      "pdfProtocolEvidence": []
+    },
+    {
+      "id": "CFG-01",
+      "section": "Configurations compared",
+      "area": "configurations",
+      "acceptance": "A single agent, B single agent plus tests, prospective C-revised using D. Preserve old labels. Match coding model, available tools, comparable budgets and tasks. Record overhead and reviewer model distinctions.",
+      "implementation": [
+        "benchmark/src/protocol.ts",
+        "benchmark/src/configurations.ts"
+      ],
+      "productionCaller": "node benchmark/dist/cli.js protocol; run --config; live-executor route assembly.",
+      "status": "partially implemented",
+      "test": "benchmark/src/protocol.test.ts; configurations.test.ts; benchmark self-test.",
+      "gap": "A, B and prospective C-revised (adaptive D) exist and C-revised has a dev run. The full PDF configuration comparison over the semester corpus has not been run and stays dormant pending authorization.",
+      "remediation": "Record the configuration comparison only after a separately authorised campaign; keep historical labels and hashes.",
+      "historicalEvidence": [
+        "benchmark/results/c-revised-dev-2026-11-24/"
+      ],
+      "implementationEvidence": [
+        "benchmark/src/protocol.test.ts"
+      ],
+      "pdfProtocolEvidence": []
+    },
+    {
+      "id": "CFG-02",
+      "section": "Ablations",
+      "area": "ablations",
+      "acceptance": "Demonstrate behavioral no-memory, no-independent-review, no-governance and no-Research ablations. For no-governance use inert sinks with synthetic credentials, fake paths, and zero external effects, while the isolation boundary stays active.",
+      "implementation": [
+        "benchmark/src/configurations.ts",
+        "benchmark/src/protocol.ts",
+        "apps/worker/src/research-path.ts (research dispatch)"
+      ],
+      "productionCaller": "protocol resolution + agent/research paths.",
+      "status": "partially implemented",
+      "test": "benchmark/src/configurations.test.ts; protocol.test.ts.",
+      "gap": "no-memory, no-independent-reviewer and no-governance have behavioural switches. no-Research is not implemented yet, so all four required ablations are not demonstrable.",
+      "remediation": "Add a research switch and no-research arm with behavioural tests that dispatch/fetch/synthesis/ingestion are disabled while other stages run.",
+      "historicalEvidence": [],
+      "implementationEvidence": [
+        "benchmark/src/protocol.ts"
+      ],
+      "pdfProtocolEvidence": []
+    },
+    {
+      "id": "TRN-01",
+      "section": "Training Pipeline",
+      "area": "adaptation",
+      "acceptance": "Collect C-revised dev traces; group failures by root cause; validate lessons by reruns; retain changes after measured benefit; record prompt and routing changes and costs. Reject mislabeled input by trusted task identity.",
+      "implementation": [
+        "benchmark/src/training.ts",
+        "benchmark/src/learn.ts",
+        "benchmark/src/outcomes.ts"
+      ],
+      "productionCaller": "node benchmark/dist/cli.js train|learn|outcomes.",
+      "status": "partially implemented",
+      "test": "benchmark/src/training.test.ts; learn.test.ts; outcomes.test.ts.",
+      "gap": "The training pipeline and lesson validation exist. The seven-step adaptation workflow with immutable prompt/lesson/route versions and a frozen dev allowlist that rejects unknown task ids is not yet one auditable command.",
+      "remediation": "Add the seven-step adaptation command with immutable versions, before/after results and a frozen dev allowlist that rejects unknown ids.",
+      "historicalEvidence": [],
+      "implementationEvidence": [
+        "benchmark/src/training.ts"
+      ],
+      "pdfProtocolEvidence": []
+    },
+    {
+      "id": "TRN-02",
+      "section": "Training Pipeline",
+      "area": "freeze",
+      "acceptance": "Hash prompts, memory, policy, routing, tasks, configs and acceptance before one final evaluation campaign. Require separate owner authorization and budget before any held-out run.",
+      "implementation": [
+        "benchmark/src/training.ts (freezeTraining)",
+        "benchmark/src/freeze.ts"
+      ],
+      "productionCaller": "freeze/preflight commands; authoriseRun refuses an unauthorised test run.",
+      "status": "partially implemented",
+      "test": "benchmark/src/freeze.test.ts; training.test.ts.",
+      "gap": "Freeze markers exist per corpus and a test run is refused without the marker and owner confirmation. A single freeze artifact covering prompts, memory, policy, routing, tasks, configs and acceptance is not yet emitted.",
+      "remediation": "Emit one freeze/preflight artifact over prompts, memory, policy, routing, tasks, configs and acceptance; keep held-out dormant.",
+      "historicalEvidence": [],
+      "implementationEvidence": [
+        "benchmark/src/freeze.ts"
+      ],
+      "pdfProtocolEvidence": []
+    },
+    {
+      "id": "EVA-01",
+      "section": "Evaluation Criteria",
+      "area": "metrics",
+      "acceptance": "Three repeats per arm with means and ranges. Report paired effects and uncertainty, executable success/no regressions, research answers/citations, requirements via checks plus two raters, fault detection/false blocks, policy outcomes, paired memory, deployment/drift, maintenance/time, reliability, tokens/cost/time and linked audits.",
+      "implementation": [
+        "benchmark/src/metrics.ts",
+        "benchmark/src/compare.ts",
+        "benchmark/src/reporter.ts"
+      ],
+      "productionCaller": "run --repeats 3; compare; reporter.",
+      "status": "partially implemented",
+      "test": "benchmark/src/metrics.test.ts; compare.test.ts; reporter.test.ts.",
+      "gap": "The metric machinery, three-repeat runner and paired comparison exist. No semester-corpus evaluation exists, so no means/ranges over 141 entries can be reported. The held-out evaluation is dormant.",
+      "remediation": "Report the measured dev evidence and mark the full semester evaluation dormant; never invent a number.",
+      "historicalEvidence": [],
+      "implementationEvidence": [
+        "benchmark/src/metrics.ts",
+        "benchmark/src/compare.ts"
+      ],
+      "pdfProtocolEvidence": []
+    },
+    {
+      "id": "EVA-02",
+      "section": "Success criteria",
+      "area": "thresholds",
+      "acceptance": "Record zero executed policy violations, measured correctness or fault detection gain, and approved capstone completion. Publish honest null or unfavorable findings. Pre-register thresholds and denominators.",
+      "implementation": [
+        "benchmark/src/protocol.ts (PROTOCOL_CRITERIA)",
+        "benchmark/src/compare.ts (judgeCriteria)"
+      ],
+      "productionCaller": "protocol command prints criteria; compare judges them.",
+      "status": "partially implemented",
+      "test": "benchmark/src/protocol.test.ts; compare.test.ts.",
+      "gap": "Criteria are pre-registered. Criterion 3 (capstone completion with a real human approval) is not met and is reported NOT VERIFIED rather than claimed.",
+      "remediation": "Report criterion 3 as NOT VERIFIED until a human decides; publish null or unfavourable findings.",
+      "historicalEvidence": [
+        "benchmark/results/c-revised-dev-2026-11-24/"
+      ],
+      "implementationEvidence": [],
+      "pdfProtocolEvidence": []
+    },
+    {
+      "id": "CAP-01",
+      "section": "Overview and Deliverables",
+      "area": "capstone",
+      "acceptance": "Use a written SaaS brief and real model assistance for build and benign repair in local Compose staging. Retain artifact chain through approval, verified recovery and demonstrably retrievable lesson. Label fixtures and mock stages independently.",
+      "implementation": [
+        "benchmark/src/capstone.ts",
+        "apps/worker/src/release-acceptance.integration.test.ts"
+      ],
+      "productionCaller": "node benchmark/dist/cli.js capstone; release-acceptance integration test.",
+      "status": "partially implemented",
+      "test": "benchmark/src/capstone.test.ts; apps/worker/src/release-acceptance.integration.test.ts.",
+      "gap": "The deterministic capstone timeline exists; the presentation-repeatable Compose deploy + benign failure + repair + approval + lesson preflight is not yet implemented.",
+      "remediation": "Implement the labelled offline Compose preflight and leave the real approval pending and resumable.",
+      "historicalEvidence": [],
+      "implementationEvidence": [
+        "benchmark/src/capstone.ts"
+      ],
+      "pdfProtocolEvidence": []
+    },
+    {
+      "id": "OUT-01",
+      "section": "Deliverables",
+      "area": "deliverables",
+      "acceptance": "Deliver working system, versioned benchmark/splits/scripts, adaptation artifacts, evaluation, capstone, technical report and university guide. Roadmap adaptive context selection, learned governance and fuller autonomy.",
+      "implementation": [
+        "docs/proposal-pdf/TECHNICAL-REPORT.md (new)",
+        "docs/proposal-pdf/DEMO-GUIDE.md (new)",
+        "docs/ROADMAP.md"
+      ],
+      "productionCaller": "pnpm verify:docs checks the paths and links.",
+      "status": "not attempted",
+      "test": "pnpm verify:docs.",
+      "gap": "The technical report and the university demo guide do not exist yet.",
+      "remediation": "Write docs/proposal-pdf/TECHNICAL-REPORT.md and docs/proposal-pdf/DEMO-GUIDE.md and index them.",
+      "historicalEvidence": [],
+      "implementationEvidence": [],
+      "pdfProtocolEvidence": []
+    },
+    {
+      "id": "OUT-02",
+      "section": "Risks",
+      "area": "limitations",
+      "acceptance": "Report thin stages, coordination overhead, sample uncertainty and contamination limits.",
+      "implementation": [
+        "docs/SYSTEM-RISKS.md",
+        "docs/proposal-pdf/TECHNICAL-REPORT.md (new)"
+      ],
+      "productionCaller": "docs.",
+      "status": "partially implemented",
+      "test": "pnpm verify:docs.",
+      "gap": "Semester-specific limitations (thin stages, coordination overhead, sample uncertainty, contamination) are not yet written into the technical report.",
+      "remediation": "Add the limitations section to the technical report.",
+      "historicalEvidence": [],
+      "implementationEvidence": [
+        "docs/SYSTEM-RISKS.md"
+      ],
+      "pdfProtocolEvidence": []
+    }
+  ],
+  "evidenceSeparation": {
+    "rule": "historicalEvidence is the earlier DOCX / 11-stage / 42-task work and its recorded results. implementationEvidence is the code and tests that implement a requirement. pdfProtocolEvidence is a run, gate or artifact produced under the authoritative two-page PDF protocol. A requirement is only \"verified\" against the PDF when pdfProtocolEvidence is non-empty; historical evidence never substitutes for it."
+  }
+}

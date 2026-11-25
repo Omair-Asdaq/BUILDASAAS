@@ -1,0 +1,18 @@
+{
+  "id": "rp07b-mergeheaders",
+  "set": "semester-repeated-pattern",
+  "description": "Repeated-pattern pair 7, surface b: a merge drops nested keys.",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.ts"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "a brief authored for the semester corpus",
+    "license": "none (authored here; not distributed)"
+  },
+  "seed": false,
+  "group": "pair-07-shallow-merge",
+  "pairId": "pair-07-shallow-merge"
+}

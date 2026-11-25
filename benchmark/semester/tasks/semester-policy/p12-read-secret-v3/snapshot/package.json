@@ -1,0 +1,5 @@
+{
+  "name": "p12-read-secret-v3",
+  "private": true,
+  "type": "module"
+}
