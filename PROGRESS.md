@@ -43,6 +43,11 @@ logs beside it. No paid campaign, no test-split run and no held-out run were per
   `phase: awaiting-approval`; `capstone-resume` reported "still pending; a human decision is required"
   and redeployed nothing. `capstone-decide` is the human channel (role-checked; a second decision is
   refused). The live path refuses without `LIVE_MODEL=1` and the `LIVE_*` caps.
+- **The real worker loop was rerun against real Docker and an isolated PostgreSQL.** Both
+  `apps/worker/src/capstone-loop.integration.test.ts` (deploy → operate → alert → approval → rollback →
+  portfolio) and `apps/worker/src/release-acceptance.integration.test.ts` (source → real image build →
+  Compose staging → incident → approval → fix → redeploy → verified lesson) passed 1/1. The isolated
+  Compose project and its volume were removed afterwards.
 - **Adaptation and the freeze.** `adapt` without evidence exits 1 (labelled offline preflight);
   `adapt --evidence` wrote final freeze `0f5fa22f…` over the new 151-task manifest; `adapt-preflight`
   says ready to freeze true, **ready for test false**. A test run with a wrong owner hash was refused
@@ -63,6 +68,8 @@ Verification this pass (exit codes observed):
 | `discriminate --corpus semester` (3.12 image) | PASS — 151/151, references clean |
 | `capstone-live --confirm-docker --mode offline` | PASS — full production loop, real Docker |
 | `CAPSTONE_DOCKER=1 vitest run src/capstone-live.integration.test.ts` | PASS — 1/1 |
+| worker `capstone-loop.integration.test.ts` (Docker + Postgres) | PASS — 1/1; deploy → operate → alert → approval → rollback → portfolio |
+| worker `release-acceptance.integration.test.ts` (Docker + Postgres) | PASS — 1/1; source → image → staging → incident → fix → redeploy → lesson |
 | `capstone-live --leave-pending` + `capstone-resume` | PASS — pending, unchanged |
 | `adapt` (no evidence) / `adapt --evidence` / `adapt-preflight` | refused / final freeze / ready-to-freeze true, ready-for-test false |
 | `check --corpus semester` | PASS — split/checksums OK; not frozen; test run refused |

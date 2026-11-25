@@ -154,6 +154,29 @@ capstone-live refused — --mode live needs LIVE_MODEL=1
 
 No live model call and no paid campaign were made. No credentials were printed or written.
 
+### 4c. The worker's own loop, against real Docker and PostgreSQL
+
+An isolated Compose project (`-p buildasaas-pdf-evidence`, its own volume, removed with
+`down -v --remove-orphans`) supplied PostgreSQL. Two existing worker integration suites were rerun:
+
+```
+DATABASE_URL=postgres://buildasaas:buildasaas@127.0.0.1:5432/buildasaas DEPLOYMENT_DOCKER=1 \
+  pnpm --filter @buildasaas/worker exec vitest run src/capstone-loop.integration.test.ts   # 1 passed (26 s)
+DATABASE_URL=… DEPLOYMENT_DOCKER=1 \
+  pnpm --filter @buildasaas/worker exec vitest run src/release-acceptance.integration.test.ts  # 1 passed (24 s)
+```
+
+- `capstone-loop`: deploy a stable release by digest → verify identity+health → operate probes it →
+  inject a broken release → the operate stage raises the alert → remediation asks a human, gets an
+  approval, rolls back through `DeploymentService` → the stable digest is running again → portfolio
+  records the decision. Real Docker, real PostgreSQL, one flow.
+- `release-acceptance`: source → real `DockerImageBuilder` image → Compose staging → identity+health →
+  an unhealthy incident → approval → a corrected source/build → reverify → redeploy → the repair is
+  recorded as a project-scoped verified lesson. Real Docker, real PostgreSQL.
+
+Together with `capstone-live`, this is the worker path and the production deployment subsystem actually
+running, not a claim by compilation.
+
 ## 5. Adaptation and freeze
 
 ```
@@ -191,6 +214,8 @@ with a wrong owner hash was refused and executed nothing. The rater protocol is 
 | `discriminate --corpus semester` (3.12) | PASS — **151/151**, references clean |
 | `capstone-live --mode offline` | PASS — full production loop, real Docker |
 | `CAPSTONE_DOCKER=1 vitest run src/capstone-live.integration.test.ts` | PASS — 1/1 (39 s) |
+| worker `capstone-loop.integration.test.ts` (Docker + Postgres) | PASS — 1/1 (26 s) |
+| worker `release-acceptance.integration.test.ts` (Docker + Postgres) | PASS — 1/1 (24 s) |
 | `capstone-live --leave-pending` + `capstone-resume` | PASS — pending, unchanged, no decision invented |
 | `adapt` (no evidence) / `adapt --evidence` / `adapt-preflight` | refused / final freeze / ready-to-freeze true, ready-for-test false |
 | `pnpm verify:docs` | PASS |
