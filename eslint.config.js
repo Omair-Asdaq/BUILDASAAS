@@ -34,6 +34,9 @@ export default tseslint.config(
       // Live-run output: the workspaces and score directories a run writes. They are throwaway
       // results, not repository code, and they belong to no tsconfig.
       'benchmark/.out/**',
+      // Evidence captured from real runs: model-authored prototype files, build contexts and logs.
+      // They are recorded artifacts, not workspace code, and belong to no tsconfig.
+      'docs/evidence/**',
     ],
   },
   ...tseslint.configs.recommendedTypeChecked,

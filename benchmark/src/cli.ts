@@ -18,6 +18,13 @@ import { corpusRoot, parseCorpus } from './corpus.js';
 import { canonicalJson, sha256 } from './hash.js';
 import type { CriterionVerdict } from './compare.js';
 import { renderCapstone, runCapstone } from './capstone.js';
+import {
+  ModelRepairAgent,
+  decideCapstone,
+  renderCapstoneLive,
+  resumeCapstoneLive,
+  runCapstoneLive,
+} from './capstone-live.js';
 import { renderCapstonePreflight, runCapstonePreflight } from './capstone-preflight.js';
 import type { CapstoneDeterministicExecution, CapstoneLiveExecution } from './capstone.js';
 import { loadCalibrationTasks, renderCalibration, runCalibration } from './calibration.js';
@@ -31,6 +38,8 @@ import { SYNTHETIC_EXECUTOR, replayExecutor, syntheticExecutor, type Executor } 
 import {
   LIVE_EXECUTOR,
   createLiveExecutor,
+  liveReviewerRouteFrom,
+  liveRouteFrom,
   liveRunParts,
   liveTransport,
   loadLiveRun,
@@ -169,9 +178,17 @@ function usage(): string {
     '  lint                     the authoring lint: hidden tests, provenance, ids, splits',
     '  discriminate [--sets a,b] every hidden suite over the pristine snapshot: a suite that passes measures nothing',
     '  clean [--keep]           housekeep benchmark/.out; --keep reports and removes nothing',
-    '  capstone-preflight --confirm-docker [--out <dir>]',
+    '  capstone-preflight --confirm-docker [--out <dir>] [--model]',
     '                           real local Compose: deploy, benign failure, diagnose, fixture repair, independent',
-    '                           fixture review, scripted offline approval (real approval pending), verified redeploy, lesson',
+    '                           fixture review, scripted offline approval (real approval pending), verified redeploy, lesson;',
+    '                           --model makes the repair model-assisted (needs --confirm-live and LIVE_* caps)',
+    '  capstone-live --confirm-docker [--mode offline|live] [--out <dir>] [--leave-pending]',
+    '                           production image builder + Compose provider + deployment service: model-authored',
+    '                           build, benign failure, model repair, independent review, durable approval,',
+    '                           redeploy or recovery, and a retrievable lesson; live leaves the approval pending,',
+    '                           and --leave-pending does the same for an offline preflight',
+    '  capstone-resume --workdir <dir>   continue after a recorded approval; never invents a decision',
+    '  capstone-decide --workdir <dir> --actor <a> --outcome approved|denied --rationale <r>',
     '  train                    the dev-only training pipeline, over dev traces',
     '  adapt --traces <results.json> [--evidence <file>] [--allowlist <file>] [--prompts <file>] [--routes <file>]',
     '        [--out <dir>] [--confirm-freeze]',
@@ -976,7 +993,45 @@ async function commandCapstonePreflight(root: string, flags: Map<string, string>
     return 1;
   }
   const parent = resolve(flags.get('out') ?? join(root, '.out', 'capstone-preflight'));
-  const report = await runCapstonePreflight({ workDir: parent });
+  let repairAgent: ModelRepairAgent | undefined;
+  let ledgerPath: string | null = null;
+  if (flags.get('model') === 'true') {
+    if (flags.get('confirm-live') !== 'true' || (process.env.LIVE_MODEL ?? '').trim() !== '1') {
+      console.error(
+        'capstone-preflight refused — --model calls a real model: it needs --confirm-live and LIVE_MODEL=1',
+      );
+      return 1;
+    }
+    const passCap = requiredPositive(process.env, 'LIVE_PASS_CAP_USD');
+    const routeCap = requiredPositive(process.env, 'LIVE_BUDGET_CAP_USD');
+    const passPath = join(root, '.out', PASS_LEDGER_FILE);
+    const ledger = readPassLedger(passPath);
+    const decision = passPreflight({
+      tasks: 1,
+      configs: 1,
+      repeats: 1,
+      routesPerRun: 1,
+      perRouteCapUsd: routeCap,
+      ceilingUsd: passCap,
+      spentUsd: ledger.spentUsd,
+    });
+    console.log(decision.line);
+    if (!decision.allowed) {
+      console.error(`capstone-preflight refused — ${decision.reason}`);
+      return 1;
+    }
+    const coder = liveRouteFrom(process.env, 'CODER');
+    const budget = {
+      maxTokens: Number(process.env.LIVE_BUDGET_TOKENS ?? 2_048),
+      capUsd: routeCap,
+    };
+    repairAgent = new ModelRepairAgent(routeModel(coder, budget, 2_048), 'live', 'capstone service');
+    ledgerPath = passPath;
+  }
+  const report = await runCapstonePreflight({
+    workDir: parent,
+    ...(repairAgent === undefined ? {} : { repairAgent }),
+  });
   for (const line of renderCapstonePreflight(report)) {
     console.log(line);
   }
@@ -986,7 +1041,189 @@ async function commandCapstonePreflight(root: string, flags: Map<string, string>
   mkdirSync(parent, { recursive: true });
   writeFileSync(join(parent, 'latest.json'), `${JSON.stringify(report, null, 2)}\n`, 'utf8');
   console.log(`preflight: ${join(report.workDir, 'preflight.json')} (latest: ${join(parent, 'latest.json')})`);
+  if (ledgerPath !== null && repairAgent !== undefined) {
+    const after = addToPassLedger(ledgerPath, repairAgent.spentUsd(), 1);
+    console.log(
+      `model-assisted repair spend: $${repairAgent.spentUsd().toFixed(6)}; pass ledger $${after.spentUsd.toFixed(6)}`,
+    );
+  }
   return report.ok ? 0 : 1;
+}
+
+/** The written brief the capstone builds from. The service is deliberately tiny and local. */
+const CAPSTONE_LIVE_BRIEF =
+  'A small invoice API for a SaaS billing product. It serves one already-authenticated tenant on ' +
+  '127.0.0.1 only. GET /health returns "ok"; every other path returns the product message from its ' +
+  'configuration. It reads its port and message from config.json, has no database, no outbound network ' +
+  'calls, and needs no third-party packages.';
+
+function offlineCapstoneRoute(model: string, family: string): ReturnType<typeof liveRouteFrom> {
+  return {
+    provider: 'openai',
+    model,
+    family,
+    apiKey: 'never-sent',
+    baseUrl: 'https://capstone.invalid',
+    inputPerMillion: 1,
+    outputPerMillion: 2,
+  };
+}
+
+/**
+ * `capstone-live`: the production capstone — image builder, Compose provider, deployment service,
+ * durable approvals and real memory retrieval. Offline mode uses a labelled deterministic fake model
+ * and scripts the approval (labelled); live mode calls real routes and leaves the approval pending.
+ */
+async function commandCapstoneLive(root: string, flags: Map<string, string>): Promise<number> {
+  if (flags.get('confirm-docker') !== 'true') {
+    console.error(
+      'capstone-live refused — pass --confirm-docker. It builds a local image and runs one unique local ' +
+        'Compose project, removing only that project afterwards.',
+    );
+    return 1;
+  }
+  const mode = flags.get('mode') ?? 'offline';
+  if (mode !== 'offline' && mode !== 'live') {
+    console.error(`capstone-live refused — --mode must be offline or live (got '${mode}')`);
+    return 1;
+  }
+  let coder: ReturnType<typeof liveRouteFrom>;
+  let reviewer: ReturnType<typeof liveRouteFrom>;
+  let budget: { maxTokens: number; capUsd: number };
+  let pass: { path: string; spentUsd: number; runs: number; ceilingUsd: number } | null = null;
+  if (mode === 'live') {
+    if ((process.env.LIVE_MODEL ?? '').trim() !== '1') {
+      console.error('capstone-live refused — --mode live needs LIVE_MODEL=1');
+      return 1;
+    }
+    if (flags.get('confirm-live') !== 'true') {
+      console.error('capstone-live refused — --mode live calls real models and needs --confirm-live');
+      return 1;
+    }
+    const passCap = requiredPositive(process.env, 'LIVE_PASS_CAP_USD');
+    const routeCap = requiredPositive(process.env, 'LIVE_BUDGET_CAP_USD');
+    const passPath = join(root, '.out', PASS_LEDGER_FILE);
+    const ledger = readPassLedger(passPath);
+    const decision = passPreflight({
+      tasks: 1,
+      configs: 1,
+      repeats: 1,
+      routesPerRun: 2,
+      perRouteCapUsd: routeCap,
+      ceilingUsd: passCap,
+      spentUsd: ledger.spentUsd,
+    });
+    console.log(decision.line);
+    if (!decision.allowed) {
+      console.error(`capstone-live refused — ${decision.reason}`);
+      return 1;
+    }
+    coder = liveRouteFrom(process.env, 'CODER');
+    const reviewerRoute = liveReviewerRouteFrom(process.env, true);
+    if (reviewerRoute === undefined) {
+      console.error('capstone-live refused — an independent reviewer route is required');
+      return 1;
+    }
+    if (reviewerRoute.family === coder.family) {
+      console.error(
+        `capstone-live refused — the reviewer family '${reviewerRoute.family}' equals the coder family`,
+      );
+      return 1;
+    }
+    reviewer = reviewerRoute;
+    budget = {
+      maxTokens: Number(process.env.LIVE_BUDGET_TOKENS ?? 32_768),
+      capUsd: routeCap,
+    };
+    pass = { path: passPath, spentUsd: ledger.spentUsd, runs: ledger.runs, ceilingUsd: passCap };
+  } else {
+    coder = offlineCapstoneRoute('capstone-offline-coder', 'offline-coder-family');
+    reviewer = offlineCapstoneRoute('capstone-offline-reviewer', 'offline-reviewer-family');
+    // A modelled cap only: the offline fake is priced so the gateway's own budget check runs, and the
+    // state records the modelled cost with `spentUsd: 0` because no provider was called.
+    budget = { maxTokens: 10_000, capUsd: 0.01 };
+  }
+
+  const parent = resolve(flags.get('out') ?? join(root, '.out', 'capstone-live'));
+  const report = await runCapstoneLive({
+    workDir: parent,
+    brief: {
+      projectId: 'capstone-invoice-api',
+      productName: 'Invoice API',
+      brief: CAPSTONE_LIVE_BRIEF,
+    },
+    coder,
+    reviewer,
+    budget,
+    mode,
+    ...(mode === 'offline' && flags.get('leave-pending') !== 'true'
+      ? {
+          scriptedDecision: {
+            actor: 'owner@local',
+            outcome: 'approved' as const,
+            rationale: 'offline preflight: a labelled scripted decision, not a human approval',
+          },
+        }
+      : {}),
+  });
+  for (const line of renderCapstoneLive(report)) {
+    console.log(line);
+  }
+  mkdirSync(parent, { recursive: true });
+  writeFileSync(join(parent, 'latest.json'), `${JSON.stringify(report, null, 2)}\n`, 'utf8');
+  if (pass !== null) {
+    const after = addToPassLedger(pass.path, report.state.costUsd, 1);
+    console.log(
+      `live pass ledger: $${report.state.costUsd.toFixed(6)} this capstone, $${after.spentUsd.toFixed(6)} of ` +
+        `$${pass.ceilingUsd.toFixed(6)} (LIVE_PASS_CAP_USD)`,
+    );
+  }
+  return report.ok || report.state.phase === 'awaiting-approval' ? 0 : 1;
+}
+
+async function commandCapstoneResume(flags: Map<string, string>): Promise<number> {
+  const workdir = flags.get('workdir');
+  if (workdir === undefined || workdir === 'true') {
+    console.error('capstone-resume refused — pass --workdir <the run state directory>');
+    return 1;
+  }
+  const report = await resumeCapstoneLive({ workDir: resolve(workdir) });
+  for (const line of renderCapstoneLive(report)) {
+    console.log(line);
+  }
+  return report.ok || report.state.phase === 'awaiting-approval' ? 0 : 1;
+}
+
+function commandCapstoneDecide(flags: Map<string, string>): number {
+  const workdir = flags.get('workdir');
+  const actor = flags.get('actor');
+  const outcome = flags.get('outcome');
+  const rationale = flags.get('rationale');
+  if (
+    workdir === undefined ||
+    workdir === 'true' ||
+    actor === undefined ||
+    actor === 'true' ||
+    rationale === undefined ||
+    rationale === 'true' ||
+    (outcome !== 'approved' && outcome !== 'denied')
+  ) {
+    console.error(
+      'capstone-decide refused — pass --workdir <dir> --actor <a> --outcome approved|denied --rationale <r>',
+    );
+    return 1;
+  }
+  const record = decideCapstone({
+    workDir: resolve(workdir),
+    actor,
+    outcome,
+    rationale,
+  });
+  console.log(
+    `approval ${record.id}: ${String(record.outcome)} by ${String(record.actor)} (${String(record.role)}) — ${String(record.rationale)}`,
+  );
+  console.log('run `capstone-resume --workdir <dir>` to apply the decision');
+  return 0;
 }
 
 async function commandTrain(root: string, flags: Map<string, string>): Promise<number> {
@@ -1555,6 +1792,12 @@ async function main(): Promise<number> {
       return commandAdaptPreflight(at, flags);
     case 'capstone-preflight':
       return await commandCapstonePreflight(root, flags);
+    case 'capstone-live':
+      return await commandCapstoneLive(root, flags);
+    case 'capstone-resume':
+      return await commandCapstoneResume(flags);
+    case 'capstone-decide':
+      return commandCapstoneDecide(flags);
     case 'train':
       return commandTrain(root, flags);
     case 'harness':

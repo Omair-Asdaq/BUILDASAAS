@@ -564,10 +564,11 @@ export function routeModel(
   route: LiveRoute,
   budget: LiveBudget,
   maxTokens: number,
+  transport: Transport = liveTransport(),
 ): { complete(prompt: string): Promise<{ text: string; costUsd: number }> } {
   const gateway = gatewayFor(
     route,
-    liveTransport(),
+    transport,
     runBudget({ budget, coder: route, reviewer: route }),
     new InMemoryCostLedger(),
     maxTokens,
