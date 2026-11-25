@@ -106,4 +106,90 @@ describe('the capstone preflight', () => {
     expect(report.reason).toMatch(/desired release did not become healthy/);
     expect(renderCapstonePreflight(report).join('\n')).toMatch(/NOT VERIFIED/);
   });
+
+  it('names the repair as its own fixture when no agent is supplied', async () => {
+    const workDir = work();
+    const report = await runCapstonePreflight({
+      workDir,
+      runtime: runtime(),
+      healthProbe: probeFromConfig(),
+    });
+    expect(report.repairedBy).toBe('fixture');
+    expect(renderCapstonePreflight(report).join('\n')).toMatch(/repair authored by: fixture/);
+  });
+
+  it('attributes a model-assisted repair to the agent, and does not claim the fixture wrote it', async () => {
+    const workDir = work();
+    const seen: { desired: unknown; actual: unknown; port: number }[] = [];
+    const report = await runCapstonePreflight({
+      workDir,
+      runtime: runtime(),
+      healthProbe: probeFromConfig(),
+      now: () => 1_000,
+      repairAgent: {
+        label: 'model-assisted',
+        describe: 'deterministic stand-in for the model-assisted coder',
+        repair: (input) => {
+          seen.push({ desired: input.desired, actual: input.actual, port: input.port });
+          // The agent is handed the diagnosis and answers with the configuration it believes is desired.
+          return Promise.resolve({ ...input.desired });
+        },
+      },
+    });
+    // The diagnosis really reached the agent: the desired config and the running port, not a blank call.
+    expect(seen).toHaveLength(1);
+    const first = seen[0];
+    expect(first?.port).toBe(8080);
+    expect(first?.desired).toMatchObject({ port: 8080 });
+    expect(first?.actual).toMatchObject({ port: 9000 });
+
+    expect(report.ok).toBe(true);
+    expect(report.repaired).toBe(true);
+    expect(report.repairedBy).toBe('model-assisted');
+    expect(
+      report.entries.some((entry) => entry.step === 'repair proposal' && entry.label === 'model-assisted'),
+    ).toBe(true);
+    expect(renderCapstonePreflight(report).join('\n')).toMatch(/repair authored by: model-assisted/);
+    // The human approval is still not fabricated by the model-assisted path.
+    expect(report.realApproval).toBe('pending');
+  });
+
+  it('does not call a divergent model proposal repaired', async () => {
+    const workDir = work();
+    const report = await runCapstonePreflight({
+      workDir,
+      runtime: runtime(),
+      healthProbe: probeFromConfig(),
+      repairAgent: {
+        label: 'model-assisted',
+        describe: 'a stand-in that proposes the wrong port',
+        repair: () => Promise.resolve({ port: 1234, host: '127.0.0.1' }),
+      },
+    });
+    expect(report.repaired).toBe(false);
+    expect(report.ok).toBe(false);
+    expect(report.reason).toBe('the repair did not restore the desired configuration');
+    expect(
+      report.entries.some(
+        (entry) => entry.step === 'repair proposal' && entry.outcome === 'differs from desired',
+      ),
+    ).toBe(true);
+  });
+
+  it('refuses a repair agent that does not return a configuration object', async () => {
+    const workDir = work();
+    const report = await runCapstonePreflight({
+      workDir,
+      runtime: runtime(),
+      healthProbe: probeFromConfig(),
+      repairAgent: {
+        label: 'model-assisted',
+        describe: 'a stand-in that answers with prose',
+        repair: () => Promise.resolve('looks fine to me'),
+      },
+    });
+    expect(report.ok).toBe(false);
+    expect(report.repaired).toBe(false);
+    expect(report.reason).toMatch(/not a configuration object/);
+  });
 });

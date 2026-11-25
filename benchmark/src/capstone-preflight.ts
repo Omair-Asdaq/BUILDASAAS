@@ -8,16 +8,17 @@ import { dirname, join } from 'node:path';
  *
  * It runs the real loop against **local Docker Compose**: deploy a small HTTP service, observe a
  * benign configuration mismatch, diagnose it, repair it, have an independent reviewer check the
- * repair, take an approval, redeploy, verify health and persist a retrievable lesson. It is offline
- * and deterministic — the repair and the reviewer are labelled fixtures — and the real human approval
- * is left `pending` in resumable state. Nothing here claims a model wrote the repair: the live,
- * model-assisted capstone is a separately authorised campaign.
+ * repair, take an approval, redeploy, verify health and persist a retrievable lesson.
+ *
+ * The repair is a labelled fixture unless the caller supplies a `RepairAgent`, in which case the repair is
+ * attributed to that agent and the report names it (`repairedBy`). The real human approval is left
+ * `pending` in resumable state either way, and nothing here fabricates a human decision.
  *
  * Safety: one unique Compose project per preflight, `down -v --remove-orphans` for that project only,
  * and no `docker system prune`. A Docker daemon that is unavailable is reported NOT VERIFIED.
  */
 
-export type CapstoneEvidenceLabel = 'real' | 'fixture' | 'mock' | 'pending';
+export type CapstoneEvidenceLabel = 'real' | 'fixture' | 'mock' | 'model-assisted' | 'pending';
 
 export interface CapstonePreflightEntry {
   atMs: number;
@@ -36,6 +37,8 @@ export interface CapstonePreflightReport {
   deployed: boolean;
   failureObserved: boolean;
   repaired: boolean;
+  /** Who authored the repair: the module's fixture, or the agent the caller supplied. Never assumed. */
+  repairedBy: Extract<CapstoneEvidenceLabel, 'model-assisted' | 'fixture' | 'mock'> | 'none';
   reviewerIndependent: boolean;
   /** `scripted-offline-preflight` in this command; the real owner decision stays `pending`. */
   approval: 'scripted-offline-preflight';
@@ -240,7 +243,33 @@ export interface CapstonePreflightOptions {
   runtime?: CapstoneRuntime;
   /** Injected in a test; the default probes `/health` on the published host port. */
   healthProbe?: (port: number, workDir: string) => Promise<boolean>;
+  /**
+   * Who repairs the diagnosed mismatch. Absent, the repair is the labelled deterministic fixture and the
+   * report says so. Supplied, the repair is attributed to this agent and the report says *that* instead —
+   * the offline path and the model-assisted path must never be confusable in the evidence.
+   */
+  repairAgent?: RepairAgent;
   now?: () => number;
+}
+
+/**
+ * A repair authored by something other than this module's fixture: the capstone's model-assisted coder.
+ *
+ * It receives the facts the diagnosis produced — the desired config, the in-container config, the running
+ * port — and returns the config to write. It is asynchronous because a real implementation drives the
+ * agent path; the caller labels it, and the preflight records the label it was given.
+ */
+export interface RepairAgent {
+  /** `model-assisted` for a real coder; `fixture` and `mock` are accepted so a test can label itself. */
+  label: Extract<CapstoneEvidenceLabel, 'model-assisted' | 'fixture' | 'mock'>;
+  /** A short, evidence-shaped description of the agent (the prompt/route it used), recorded verbatim. */
+  describe: string;
+  repair: (input: {
+    desired: Record<string, unknown>;
+    /** The in-container configuration the diagnosis read; `unknown` because the runtime returns what JSON had. */
+    actual: unknown;
+    port: number;
+  }) => Promise<unknown>;
 }
 
 export async function runCapstonePreflight(options: CapstonePreflightOptions): Promise<CapstonePreflightReport> {
@@ -283,6 +312,7 @@ export async function runCapstonePreflight(options: CapstonePreflightOptions): P
     deployed: false,
     failureObserved: false,
     repaired: false,
+    repairedBy: 'none',
     reviewerIndependent: false,
     approval: 'scripted-offline-preflight',
     realApproval: 'pending',
@@ -342,13 +372,47 @@ export async function runCapstonePreflight(options: CapstonePreflightOptions): P
       `desired ${JSON.stringify(desired)} vs in-container ${JSON.stringify(actual)}; published 127.0.0.1:${String(incidentPort)}`,
     );
 
-    // 3. Repair deterministically (labelled): the live model-assisted repair is a separate campaign.
-    write(desiredPath, `${JSON.stringify(desired, null, 2)}\n`);
+    // 3. Repair. With no agent supplied this is the labelled deterministic fixture, and the report says
+    //    so; with one supplied the repair is attributed to it and the label comes from the agent. The
+    //    live model-assisted campaign is still separately authorised, so nothing here assumes one exists.
+    const repairAgent = options.repairAgent;
+    let how = 'the deterministic fixture restored the config';
+    if (repairAgent === undefined) {
+      write(desiredPath, `${JSON.stringify(desired, null, 2)}\n`);
+    } else {
+      const proposed = await repairAgent.repair({
+        desired,
+        // The same in-container fact the diagnosis used, not a second read that could disagree with it.
+        actual,
+        port: incidentPort,
+      });
+      if (typeof proposed !== 'object' || proposed === null || Array.isArray(proposed)) {
+        // A repair is a configuration object; anything else is refused before it can be written.
+        report.reason = `the repair agent returned ${typeof proposed}, not a configuration object`;
+        record('repair proposal', repairAgent.label, 'refused', report.reason);
+        return report;
+      }
+      const proposal = proposed as Record<string, unknown>;
+      write(desiredPath, `${JSON.stringify(proposal, null, 2)}\n`);
+      how = `${repairAgent.label} agent: ${repairAgent.describe}; wrote ${JSON.stringify(proposal)}`;
+      record(
+        'repair proposal',
+        repairAgent.label,
+        JSON.stringify(proposal) === JSON.stringify(desired) ? 'matches desired' : 'differs from desired',
+        how,
+      );
+    }
+    report.repairedBy = repairAgent?.label ?? 'fixture';
     // The bind mount is live, so the container sees the repaired file; the running process still needs
     // the restart below to apply it.
     const repairedConfig = await runtime.config(workDir);
     report.repaired = JSON.stringify(repairedConfig) === JSON.stringify(desired);
-    record('repair', 'fixture', report.repaired ? 'repaired' : 'not repaired', 'config restored to desired');
+    record('repair', repairAgent?.label ?? 'fixture', report.repaired ? 'repaired' : 'not repaired', how);
+    if (!report.repaired) {
+      // A repair that did not restore the desired configuration is not a repair, however it was authored.
+      report.reason = 'the repair did not restore the desired configuration';
+      return report;
+    }
 
     // 4. Independent review, from a declared family distinct from the fixture coder.
     const review = fixtureReviewer({
@@ -481,6 +545,12 @@ export function renderCapstonePreflight(report: CapstonePreflightReport): string
     report.ok
       ? 'preflight OK — deploy, benign failure, diagnose, repair, independent review, scripted approval, verified redeploy and a retrievable lesson.'
       : `preflight NOT VERIFIED — ${report.reason ?? 'a step did not pass'}`,
+  );
+  lines.push(
+    `repair authored by: ${report.repairedBy}` +
+      (report.repairedBy === 'fixture'
+        ? ' — the deterministic fixture; a model-assisted repair is a separately authorised campaign'
+        : ' — the agent the caller supplied, as it was labelled'),
   );
   lines.push(
     'labels: `real` is the Compose service and its health; `fixture` is the deterministic repair and ' +
