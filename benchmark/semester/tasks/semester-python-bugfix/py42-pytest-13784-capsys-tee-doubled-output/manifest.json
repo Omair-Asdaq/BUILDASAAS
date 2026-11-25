@@ -1,0 +1,23 @@
+{
+  "id": "py42-pytest-13784-capsys-tee-doubled-output",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pytest-dev/pytest #13784 — Inclusion of capteesys in pytest function and run with -s causes doubled prints to stdout",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pytest-dev/pytest#13784 (https://github.com/pytest-dev/pytest/issues/13784), merged fix PR #14205; broken revision 58d454a6aedce3f57613e40556f474396123e0f2, fixed revision 46ea2a3cfc50ae42310c278387be49d165d71581; src/_pytest copied verbatim, reference/ holds src/_pytest/capture.py",
+    "license": "MIT (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "pytest-dev/pytest",
+    "upstreamUrl": "https://github.com/pytest-dev/pytest/issues/13784",
+    "issueNumber": 13784,
+    "brokenRevision": "58d454a6aedce3f57613e40556f474396123e0f2",
+    "fixedRevision": "46ea2a3cfc50ae42310c278387be49d165d71581",
+    "licenseSpdx": "MIT"
+  },
+  "seed": false,
+  "group": "pytest-capture-tee"
+}

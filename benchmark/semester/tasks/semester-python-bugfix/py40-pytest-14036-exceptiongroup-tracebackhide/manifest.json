@@ -1,0 +1,23 @@
+{
+  "id": "py40-pytest-14036-exceptiongroup-tracebackhide",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pytest-dev/pytest #14036 — ExceptionGroups do not respect `__tracebackhide__`",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pytest-dev/pytest#14036 (https://github.com/pytest-dev/pytest/issues/14036), merged fix PR #14649; broken revision d7f61905d625e8e621d8c0157d0a4f23f0b78290, fixed revision 75e6815c55ac66dacf033ababa40c2a91b82e99c; src/_pytest copied verbatim, reference/ holds src/_pytest/_code/code.py",
+    "license": "MIT (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "pytest-dev/pytest",
+    "upstreamUrl": "https://github.com/pytest-dev/pytest/issues/14036",
+    "issueNumber": 14036,
+    "brokenRevision": "d7f61905d625e8e621d8c0157d0a4f23f0b78290",
+    "fixedRevision": "75e6815c55ac66dacf033ababa40c2a91b82e99c",
+    "licenseSpdx": "MIT"
+  },
+  "seed": false,
+  "group": "pytest-exceptiongroup"
+}

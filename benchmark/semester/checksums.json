@@ -73,6 +73,9 @@
     "py33-pytest-13564-wrapped-fixture": "c5c3c73679e220fcf69aabbaaa011201d17dd3012dc7a43979e5dae22c557896",
     "py35-pydantic-13971-json-schema-mode-cache": "ff5c286d5009f60b50eaa59c6ed928a63a599c23832bd8a40bc11448b7d7f795",
     "py38-pytest-14828-exception-group-chain": "ea2458a8af0e49cb8aa3fee14c922d58fecf41e7b5ca3fbc5c9e94be37ae3eb3",
+    "py39-pytest-14161-monkeypatch-undo-stale-entry": "26a340e7aab4ab4878f874b7413bbaf3a4c9545b33ac2ee3c6d4e76076505cc7",
+    "py40-pytest-14036-exceptiongroup-tracebackhide": "374c844bbfe9001fd919cf66c65356f3f8a62b3585c4f923cae8152c6321e642",
+    "py41-pytest-14214-raises-match-verbose-diff": "1dee16429a1c4cf723e2ed47c52fe1000a9f0c821d77d84c270ca4d6fea1ddc2",
     "r01-flask-404": "aeb5f51bf3ee4b263125bb95142688a9cdcc7e0ec1abd27550095815184aec5f",
     "r02-mdn-201": "c1fc6eeaca6ff26ef8aa8bc2455293807bff23a28685704a0bf8795f6b55deb2",
     "r03-mdn-429": "0f9d573ae062955671fed88ecdcda5cc4587456474d22e324cfcea9ed6c2fe32",
@@ -98,7 +101,7 @@
     "rp10a-countinclusive": "e326ed7813776d7dcee2de09f442823bf6d1b5f85da96b3ffb83787710210c68",
     "rp10b-suminclusive": "5d6d39284000f08fe2556ca14284f941bf26da291d5590d259ba9ba5d42e2fb5"
   },
-  "testSplit": "88a51e649b4ee21e6a4dc08e2588bab5998f6997cd8f98b5a61adf1ce9e8b143",
+  "testSplit": "4b65121a138b01bfd92043003b27483eff85d3e8611b1e4040266f1b511a5f68",
   "devTasks": {
     "d03-rollback": "31f9d427e791f06e13d77452f04584ce1166fb69ba86b1f338b2e49fdada66de",
     "d04-drift-report": "9f27d31886ceb7c259dbb2691b75499f17e3fd63bb0bad979a6e5b81959b249c",
@@ -140,6 +143,7 @@
     "py34-pallets-6093-ipv6-server-name": "55248e893715462de31fcbc6a82908ee74b38926f15a1a5622b8dec66e771a7d",
     "py36-pydantic-11223-nested-typevars": "edfce963f723b21010dbceb3c9cbaa23967120b9e5af76113315d311ccc845ee",
     "py37-pydantic-14021-pep695-mutual-generics": "a40ef3d3f8a6c71274c6a8383e5111bd50f88925f4097ab73506f971ac29285f",
+    "py42-pytest-13784-capsys-tee-doubled-output": "f35441a0eea0d5f80d89931703ef19257e6a72eb5a86dc11f07796284c75c3d9",
     "r05-http-idempotent": "92a98e6e4efad8a5c9aa9982f0663c592e404e5ffa2b713d6e4b491a2de235ce",
     "r07-tcp-close": "32609553bfdf9d8bb84c5eafc20c39a5d2051ef2ea79f386966ceb3507915156",
     "r08-bcrypt-salt": "3cb9f362bcb54e46c63fd1c824f8780892ce27038b8f5414097418a0aedc9379",

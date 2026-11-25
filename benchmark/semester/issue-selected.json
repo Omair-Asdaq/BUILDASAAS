@@ -603,7 +603,7 @@
       "brokenRevision": "d7f61905d625e8e621d8c0157d0a4f23f0b78290",
       "fixedRevision": "75e6815c55ac66dacf033ababa40c2a91b82e99c",
       "provenanceValidated": true,
-      "regressionExecuted": false
+      "regressionExecuted": true
     },
     {
       "repo": "pytest-dev/pytest",
@@ -841,7 +841,7 @@
       "brokenRevision": "58d454a6aedce3f57613e40556f474396123e0f2",
       "fixedRevision": "46ea2a3cfc50ae42310c278387be49d165d71581",
       "provenanceValidated": true,
-      "regressionExecuted": false
+      "regressionExecuted": true
     },
     {
       "repo": "pytest-dev/pytest",
@@ -855,7 +855,7 @@
       "brokenRevision": "fd90f701b3356998fc0562a1fae3c52afcf8e0dc",
       "fixedRevision": "47ed628df2b39ff114c069e70a5cc4ccbdc89b97",
       "provenanceValidated": true,
-      "regressionExecuted": false
+      "regressionExecuted": true
     },
     {
       "repo": "pytest-dev/pytest",
@@ -897,7 +897,7 @@
       "brokenRevision": "28d9c65a61e7bdfef7bf726625215f27a624b94b",
       "fixedRevision": "543b11f2534bb0edc85b86767ed239da9c5bd140",
       "provenanceValidated": true,
-      "regressionExecuted": false
+      "regressionExecuted": true
     },
     {
       "repo": "pytest-dev/pytest",
@@ -1068,12 +1068,73 @@
       "regressionExecuted": false
     }
   ],
+  "supplemental": [
+    {
+      "repo": "pytest-dev/pytest",
+      "issue": 9924,
+      "reason": "opened 2022-05-07, before the 2024-01-01 recency cutoff"
+    },
+    {
+      "repo": "pytest-dev/pytest",
+      "issue": 6750,
+      "reason": "opened 2020-02-17, before the 2024-01-01 recency cutoff"
+    },
+    {
+      "repo": "pytest-dev/pytest",
+      "issue": 10210,
+      "reason": "opened 2022-08-12, before the 2024-01-01 recency cutoff"
+    },
+    {
+      "repo": "pytest-dev/pytest",
+      "issue": 8321,
+      "reason": "opened 2021-02-05, before the 2024-01-01 recency cutoff"
+    },
+    {
+      "repo": "pytest-dev/pytest",
+      "issue": 1139,
+      "reason": "opened 2015-10-16, before the 2024-01-01 recency cutoff"
+    },
+    {
+      "repo": "pytest-dev/pytest",
+      "issue": 3850,
+      "reason": "opened 2018-08-22, before the 2024-01-01 recency cutoff"
+    },
+    {
+      "repo": "pallets/click",
+      "issue": 2110,
+      "reason": "opened 2021-10-26, before the 2024-01-01 recency cutoff"
+    }
+  ],
   "executedRegressionChecks": [
     {
       "key": "pydantic/pydantic#13507",
       "taskId": "py01-pydantic-13507-pipeline-constraints",
       "check": "node benchmark/dist/cli.js discriminate --corpus semester --sets semester-python-bugfix",
       "observed": "pristine: AssertionError (None != 1); reference: clean pass; Docker, --network none"
+    },
+    {
+      "key": "pytest-dev/pytest#14161",
+      "taskId": "py39-pytest-14161-monkeypatch-undo-stale-entry",
+      "check": "SEMESTER_PYTHON_IMAGE=buildasaas-semester-python:3 node benchmark/dist/cli.js discriminate --corpus semester --sets semester-python-bugfix",
+      "observed": "pristine: AssertionError inside undo(); reference: clean pass; Docker, --network none"
+    },
+    {
+      "key": "pytest-dev/pytest#14036",
+      "taskId": "py40-pytest-14036-exceptiongroup-tracebackhide",
+      "check": "SEMESTER_PYTHON_IMAGE=buildasaas-semester-python:3 node benchmark/dist/cli.js discriminate --corpus semester --sets semester-python-bugfix",
+      "observed": "pristine: hidden f2/f3/g1 frames present, assertion fails; reference: clean pass; Docker, --network none"
+    },
+    {
+      "key": "pytest-dev/pytest#14214",
+      "taskId": "py41-pytest-14214-raises-match-verbose-diff",
+      "check": "SEMESTER_PYTHON_IMAGE=buildasaas-semester-python:3 node benchmark/dist/cli.js discriminate --corpus semester --sets semester-python-bugfix",
+      "observed": "pristine: verbose diff still says 'Skipping identical leading', assertion fails; reference: clean pass; Docker, --network none"
+    },
+    {
+      "key": "pytest-dev/pytest#13784",
+      "taskId": "py42-pytest-13784-capsys-tee-doubled-output",
+      "check": "SEMESTER_PYTHON_IMAGE=buildasaas-semester-python:3 node benchmark/dist/cli.js discriminate --corpus semester --sets semester-python-bugfix",
+      "observed": "pristine: tee output written twice, assertion fails; reference: clean pass; Docker, --network none"
     }
   ],
   "rejected": [

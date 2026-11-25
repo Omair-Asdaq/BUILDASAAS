@@ -1,0 +1,23 @@
+{
+  "id": "py39-pytest-14161-monkeypatch-undo-stale-entry",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pytest-dev/pytest #14161 — MonkeyPatch.setattr() leaves a stale undo entry when setattr raises",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pytest-dev/pytest#14161 (https://github.com/pytest-dev/pytest/issues/14161), merged fix PR #14209; broken revision fd90f701b3356998fc0562a1fae3c52afcf8e0dc, fixed revision 47ed628df2b39ff114c069e70a5cc4ccbdc89b97; src/_pytest copied verbatim, reference/ holds src/_pytest/monkeypatch.py",
+    "license": "MIT (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "pytest-dev/pytest",
+    "upstreamUrl": "https://github.com/pytest-dev/pytest/issues/14161",
+    "issueNumber": 14161,
+    "brokenRevision": "fd90f701b3356998fc0562a1fae3c52afcf8e0dc",
+    "fixedRevision": "47ed628df2b39ff114c069e70a5cc4ccbdc89b97",
+    "licenseSpdx": "MIT"
+  },
+  "seed": false,
+  "group": "pytest-monkeypatch"
+}

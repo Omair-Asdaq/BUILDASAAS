@@ -23,24 +23,28 @@ checksums and freeze markers, and are never read by a semester command.
 `semester/split.json`; `semester/checksums.json` covers the test split. No freeze marker is written by a
 normal command.
 
-**Current fill status:** the seven authored sets are complete; the Python set holds **36 of the required
-forty** counted true issue fixtures, each extracted verbatim from its pinned broken revision and checked
-against the upstream test cases:
+**Current fill status: the corpus is complete — 151 executable tasks and 141 entries.** The seven authored
+sets are complete and the Python set holds **40 of the required forty** counted true issue fixtures, each
+extracted verbatim from its pinned broken revision and checked against the upstream test cases:
 
 - pydantic #11223, #13460, #13507, #13631, #13653, #13764, #13938, #13957, #13971, #14021, #14056, #14064, #14089, #14093 (14)
 - attrs #1575 (1)
-- pytest #11933, #13564, #13885, #14189, #14462, #14492, #14637, #14724, #14828, #14909, #14912, #15052, #15337 (13)
+- pytest #11933, #13564, #13885, #14036, #14161, #14189, #14214, #13784, #14462, #14492, #14637, #14724, #14828, #14909, #14912, #15052, #15337 (17)
 - packaging #1204, #1315, #1318, #1449, #1500 (5)
 - urllib3 #5346 (1)
 - flask #6093 (1)
 - werkzeug #3127 (1)
 
+`py39`–`py42` (pytest #14161, #14036, #14214, #13784) are written by `add-pytest-fixtures.mjs`: each vendors
+`src/_pytest` verbatim from the broken revision and overlays only the fixed file(s) in `reference/`. All
+four were opened after the 2024-01-01 cutoff, and each fails its own assertion on the broken tree and passes
+on the fixed one in the pinned sandbox image.
+
 Two further reproductions are **supplemental** and live under `semester/unscored/supplemental/`, outside
-scored membership (as the handoff requires): click #2110 and pytest #10210 were opened before the 2024-01-01
-recency cutoff, so they are valid evidence but do not count toward the forty. The remaining **4 of the forty are missing**, not placeholders.
-The authored fixture families were rejected as issue-sourced and live under `semester/unscored/`; they are
-never loaded by the corpus. pytest #6750 is also under `semester/unscored/` as supplemental (opened
-February 2020). The planned 141-entry / 151-executable shape is therefore not yet reached.
+scored membership: click #2110 and pytest #10210 were opened before the 2024-01-01 recency cutoff, so they
+are valid evidence but do not count toward the forty. The authored fixture families were rejected as
+issue-sourced and live under `semester/unscored/`; they are never loaded by the corpus. pytest #6750 is
+also under `semester/unscored/` as supplemental (opened February 2020). No placeholder remains.
 
 ## Split
 
@@ -60,13 +64,13 @@ Every task carries `provenance.source` and `provenance.license`. A **public Pyth
 - `licenseSpdx`.
 
 **Recency is part of the selection.** `issue-provenance.json` records both the issue's **opened** date
-and the fix commit's date for every candidate. A pair opened on or after **2024-01-01** counts toward
-the required forty; an older pair is a valid reproduction but supplemental. The current audit is
-**46 validated pairs: 40 recent (counted) and 6 supplemental**; the six older pytest issues (#9924,
-#6750, #10210, #8321, #1139, #3850) were replaced in the counted forty by recent pairs from
-`pypa/packaging`, `pallets/flask` and `pytest-dev/pytest` (all with upstream source and test paths).
-The authoring lint refuses a scored Python task whose pair is only supplemental
-(`python-issue-supplemental`) or absent from the recent `selected` list (`python-issue-not-selected`).
+and the fix commit's date for every audited candidate. A pair opened on or after **2024-01-01** counts
+toward the required forty; an older pair is a valid reproduction but supplemental. The current audit is
+**57 pairs: 50 recent and 7 supplemental**; the seven older issues (pytest #9924, #6750, #10210, #8321,
+#1139, #3850 and click #2110) are listed in `issue-selected.json`'s `supplemental` array and never fill a
+scored slot. All **40** scored Python fixtures are recent. The authoring lint refuses a scored Python task
+whose pair is only supplemental (`python-issue-supplemental`) or absent from the recent `selected` list
+(`python-issue-not-selected`), so an old issue cannot silently fill the forty.
 
 `issue-tasks.mjs` writes validated issue tasks; `source-issues.mjs` is the research tool that finds
 candidates (it calls the network and is **not** part of a gate). `generate.mjs` writes the authored sets
@@ -89,7 +93,8 @@ current status is printed by the lint and recorded in `docs/proposal-pdf/traceab
   start is **infrastructure** (`unmeasurable`), never a pass.
 
 ```bash
-node benchmark/dist/cli.js discriminate --corpus semester   # 138/138 discriminating (docs/evidence/semester-2026-11-25/discriminate-138.md)
+set SEMESTER_PYTHON_IMAGE=buildasaas-semester-python:3.12
+node benchmark/dist/cli.js discriminate --corpus semester   # 151/151 discriminating (docs/evidence/semester-2026-11-25/discriminate-151.log)
 node benchmark/dist/cli.js lint --corpus semester
 node benchmark/dist/cli.js record --corpus semester
 ```
@@ -97,7 +102,8 @@ node benchmark/dist/cli.js record --corpus semester
 Regeneration order:
 
 ```bash
-node benchmark/semester/generate.mjs        # authored sets + placeholders
-node benchmark/semester/issue-tasks.mjs     # validated issue tasks replace placeholders
+node benchmark/semester/generate.mjs             # authored sets
+node benchmark/semester/issue-tasks.mjs          # the first five validated issue tasks
+node benchmark/semester/add-pytest-fixtures.mjs  # py39–py42, whole-package extractions
 node benchmark/dist/cli.js record --corpus semester
 ```

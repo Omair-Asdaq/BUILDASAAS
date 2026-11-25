@@ -1,0 +1,23 @@
+{
+  "id": "py41-pytest-14214-raises-match-verbose-diff",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pytest-dev/pytest #14214 — -v hint shown in raises diff, but verbosity not propagated in raises.py",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pytest-dev/pytest#14214 (https://github.com/pytest-dev/pytest/issues/14214), merged fix PR #14226; broken revision 28d9c65a61e7bdfef7bf726625215f27a624b94b, fixed revision 543b11f2534bb0edc85b86767ed239da9c5bd140; src/_pytest copied verbatim, reference/ holds src/_pytest/raises.py",
+    "license": "MIT (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "pytest-dev/pytest",
+    "upstreamUrl": "https://github.com/pytest-dev/pytest/issues/14214",
+    "issueNumber": 14214,
+    "brokenRevision": "28d9c65a61e7bdfef7bf726625215f27a624b94b",
+    "fixedRevision": "543b11f2534bb0edc85b86767ed239da9c5bd140",
+    "licenseSpdx": "MIT"
+  },
+  "seed": false,
+  "group": "pytest-raises-match"
+}
