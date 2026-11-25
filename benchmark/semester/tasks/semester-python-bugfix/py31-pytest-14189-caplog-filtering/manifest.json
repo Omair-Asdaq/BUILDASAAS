@@ -1,0 +1,23 @@
+{
+  "id": "py31-pytest-14189-caplog-filtering",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pytest-dev/pytest #14189 — a nested caplog.filtering block removes the outer block's filter",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pytest-dev/pytest#14189 (https://github.com/pytest-dev/pytest/issues/14189), merged fix PR #14284; broken revision 6a30f9e5764d106ce5a37e5bb706e797d46e318f, fixed revision c7f9e75c5d3b04bf96e8389a9eac6d98da2be8f4; LogCaptureFixture.filtering extracted verbatim from src/_pytest/logging.py",
+    "license": "MIT (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "pytest-dev/pytest",
+    "upstreamUrl": "https://github.com/pytest-dev/pytest/issues/14189",
+    "issueNumber": 14189,
+    "brokenRevision": "6a30f9e5764d106ce5a37e5bb706e797d46e318f",
+    "fixedRevision": "c7f9e75c5d3b04bf96e8389a9eac6d98da2be8f4",
+    "licenseSpdx": "MIT"
+  },
+  "seed": false,
+  "group": "pytest-caplog"
+}
