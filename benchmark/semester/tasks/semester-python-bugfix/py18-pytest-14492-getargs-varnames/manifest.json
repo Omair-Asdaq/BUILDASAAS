@@ -1,0 +1,23 @@
+{
+  "id": "py18-pytest-14492-getargs-varnames",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pytest-dev/pytest #14492 — Code.getargs treats co_flags masks as counts and leaks local variables",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pytest-dev/pytest#14492 (https://github.com/pytest-dev/pytest/issues/14492), merged fix PR #14493; broken revision 4748bb15b9053a791c04783d4d84eba512c7cf79, fixed revision f976bb67b293cf358e2fbd0352638e2f5a9da8e0; Code.getargs extracted verbatim from src/_pytest/_code/code.py",
+    "license": "MIT (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "pytest-dev/pytest",
+    "upstreamUrl": "https://github.com/pytest-dev/pytest/issues/14492",
+    "issueNumber": 14492,
+    "brokenRevision": "4748bb15b9053a791c04783d4d84eba512c7cf79",
+    "fixedRevision": "f976bb67b293cf358e2fbd0352638e2f5a9da8e0",
+    "licenseSpdx": "MIT"
+  },
+  "seed": false,
+  "group": "pytest-code-objects"
+}
