@@ -284,6 +284,10 @@ with a wrong owner hash was refused and executed nothing. The rater protocol is 
 | `adapt` (no evidence) / `adapt --evidence` / `adapt-preflight` | refused / final freeze / ready-to-freeze true, ready-for-test false |
 | `pnpm verify:docs` | PASS |
 
+Re-run after the bounded-revision change (26 Nov, offline): `offline-gates-recheck.log` — corpus lint
+151 tasks / 0 problems, check 52/99 with test-split digest `4b65121a…` and the test run refused, and
+`adapt-preflight` ready-to-freeze true / ready-for-test false; every exit code 0.
+
 ## 7. Remaining blockers and gaps (with evidence)
 
 1. **The live redeploy awaits a human decision; no paid campaign.** The live model build and repair ran

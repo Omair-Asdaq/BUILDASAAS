@@ -1,0 +1,23 @@
+recheck 2026-11-26 (offline; no model call, no test split)
+benchmark lint — 151 task(s), 0 problem(s)
+  sets (planned vs present — plans, not results):
+    semester-research        15 / 15  (planned size reached)
+    semester-python-bugfix   40 / 40  (planned size reached)
+    semester-feature         20 / 20  (planned size reached)
+    semester-injected-fault  20 / 20  (planned size reached)
+    semester-policy          20 / 20  (planned size reached)
+    semester-repeated-pattern 20 / 20  (planned size reached)
+    semester-deployment-maintenance 15 / 15  (planned size reached)
+    semester-capstone         1 /  1  (planned size reached)
+benchmark lint OK — every task has hidden tests, provenance, a declared policy outcome, no seeded credential-like string, and any repeated-pattern pair is held together by the split.
+LINT_EXIT=0
+split: OK — dev 52, test 99
+checksums: OK — test split 4b65121a138b01bfd92043003b27483eff85d3e8611b1e4040266f1b511a5f68
+freeze: NOT FROZEN — no freeze marker at semester/FREEZE.json
+checksum manifest hash 7baeae0759ef7af5c6008642ce031b418d936be743583a6fab969881cd1ad67c
+a test-split run is REFUSED — no freeze marker at semester/FREEZE.json
+CHECK_EXIT=0
+adapt-preflight — held-out dormant
+  ready to freeze: true
+  ready for test:  false (the test split is not run by this command)
+PREFLIGHT_EXIT=0
