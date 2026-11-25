@@ -1,0 +1,23 @@
+{
+  "id": "py16-pydantic-13764-datetime-constraints",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pydantic/pydantic #13764 — the pipeline API advertises multiple_of for date/time/timedelta schemas",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pydantic/pydantic#13764 (https://github.com/pydantic/pydantic/issues/13764), merged fix PR #13768; broken revision 6208022f515f48a35642838caf48d62d1d82e398, fixed revision b9361e8e715e9dadd67b9e75d541136f827ac378; the constraint tables and pairing loop extracted verbatim from pydantic/_internal/_known_annotated_metadata.py",
+    "license": "MIT (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "pydantic/pydantic",
+    "upstreamUrl": "https://github.com/pydantic/pydantic/issues/13764",
+    "issueNumber": 13764,
+    "brokenRevision": "6208022f515f48a35642838caf48d62d1d82e398",
+    "fixedRevision": "b9361e8e715e9dadd67b9e75d541136f827ac378",
+    "licenseSpdx": "MIT"
+  },
+  "seed": false,
+  "group": "pydantic-constraints"
+}

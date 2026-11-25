@@ -1,0 +1,23 @@
+{
+  "id": "py15-pydantic-13631-bool-discriminator",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pydantic/pydantic #13631 — bool discriminator mapping keys use Python True/False instead of the JSON spelling",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pydantic/pydantic#13631 (https://github.com/pydantic/pydantic/issues/13631), merged fix PR #13632; broken revision 52fbbfa1dc14a9b1fc40a1e246a3cbf2ce4987d1, fixed revision cc13d1b8c978eaf78ed5308329cd41f03ecc3144; GenerateJsonSchema.tagged_union_schema extracted verbatim from pydantic/json_schema.py",
+    "license": "MIT (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "pydantic/pydantic",
+    "upstreamUrl": "https://github.com/pydantic/pydantic/issues/13631",
+    "issueNumber": 13631,
+    "brokenRevision": "52fbbfa1dc14a9b1fc40a1e246a3cbf2ce4987d1",
+    "fixedRevision": "cc13d1b8c978eaf78ed5308329cd41f03ecc3144",
+    "licenseSpdx": "MIT"
+  },
+  "seed": false,
+  "group": "pydantic-json-schema"
+}

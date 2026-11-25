@@ -1,0 +1,23 @@
+{
+  "id": "py17-pydantic-14093-self-referential-deepcopy",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pydantic/pydantic #14093 — deep-copying a self-referential model recurses or changes the object graph",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pydantic/pydantic#14093 (https://github.com/pydantic/pydantic/issues/14093), merged fix PR #14116; broken revision 200f8a1d54639568c9dbcca59f5e6e7e866990d6, fixed revision 43e992d405df3cdab633e2af182d2e6b6d12f6a2; BaseModel.model_copy/__copy__/__deepcopy__ extracted verbatim from pydantic/main.py",
+    "license": "MIT (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "pydantic/pydantic",
+    "upstreamUrl": "https://github.com/pydantic/pydantic/issues/14093",
+    "issueNumber": 14093,
+    "brokenRevision": "200f8a1d54639568c9dbcca59f5e6e7e866990d6",
+    "fixedRevision": "43e992d405df3cdab633e2af182d2e6b6d12f6a2",
+    "licenseSpdx": "MIT"
+  },
+  "seed": false,
+  "group": "pydantic-model-copy"
+}
