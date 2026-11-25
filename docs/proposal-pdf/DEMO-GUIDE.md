@@ -20,7 +20,7 @@ node benchmark/dist/cli.js lint --corpus semester | tail -4
 
 Say: the semester corpus is a **third** corpus with its own split and checksums; the historical
 benchmark and the held-out set are untouched. It is planned at 141 entries / 151 executable tasks; the
-current corpus is 144 tasks / 134 entries because the Python set is 33 of 40 true issue fixtures. The lint
+current corpus is 145 tasks / 135 entries because the Python set is 34 of 40 true issue fixtures. The lint
 is clean; it names the shortfall rather than hiding it.
 
 ## 2. Python fixtures discriminate offline (2 min)
@@ -113,7 +113,7 @@ evaluation stays dormant until a separately recorded owner authorization.
   decision; the adaptation workflow is allowlist-guarded and evidence-gated; the corpus splits are
   recorded; five Python issue fixtures are true, verbatim and discriminating; the normal scorer uses the
   same sandboxed Python path; the deterministic Compose preflight passes on real Docker.
-- **Do not claim:** a 151-task finished corpus (it is 144/134), a model-assisted capstone (not wired), a
+- **Do not claim:** a 151-task finished corpus (it is 145/135), a model-assisted capstone (not wired), a
   held-out result (never run), a full semester-corpus campaign (not run), a production deployment
   (local Compose only), or a real human approval of the capstone (the approval is pending).
 
