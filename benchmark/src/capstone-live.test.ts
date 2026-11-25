@@ -162,6 +162,8 @@ async function run(
     stack?: FakeStack;
     transport?: Transport;
     scriptedDecision?: { actor: string; outcome: 'approved' | 'denied'; rationale: string };
+    maxBuildAttempts?: number;
+    maxRepairAttempts?: number;
   } = {},
 ): Promise<{ report: Awaited<ReturnType<typeof runCapstoneLive>>; stack: FakeStack }> {
   const stack = options.stack ?? new FakeStack();
@@ -180,8 +182,47 @@ async function run(
     now,
     ...(options.transport === undefined ? {} : { transport: options.transport }),
     ...(options.scriptedDecision === undefined ? {} : { scriptedDecision: options.scriptedDecision }),
+    ...(options.maxBuildAttempts === undefined ? {} : { maxBuildAttempts: options.maxBuildAttempts }),
+    ...(options.maxRepairAttempts === undefined ? {} : { maxRepairAttempts: options.maxRepairAttempts }),
   });
   return { report, stack };
+}
+
+const SAFE_SERVER = [
+  "import { readFileSync } from 'node:fs';",
+  "import { createServer } from 'node:http';",
+  "const config = JSON.parse(readFileSync(new URL('./config.json', import.meta.url), 'utf8'));",
+  'createServer((request, response) => {',
+  "  if (request.url === '/health') { response.writeHead(200); response.end('ok'); return; }",
+  '  response.writeHead(200); response.end(String(config.message));',
+  "}).listen(Number(config.port), '127.0.0.1');",
+  '',
+].join('\n');
+
+function transportWith(handler: (prompt: string) => unknown): Transport {
+  return (_url, init) => {
+    const content = JSON.stringify(handler(init.body ?? ''));
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      json: () =>
+        Promise.resolve({
+          choices: [{ message: { content }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 10, completion_tokens: 5 },
+        }),
+      text: () => Promise.resolve(content),
+    });
+  };
+}
+
+function appBuild(marker = ''): { summary: string; files: { path: string; content: string }[] } {
+  return {
+    summary: 'a small service',
+    files: [
+      { path: 'server.mjs', content: `${SAFE_SERVER}// revision ${marker}\n` },
+      { path: 'config.json', content: JSON.stringify({ port: 8080, message: 'ok' }) },
+    ],
+  };
 }
 
 function labels(entries: readonly CapstoneLiveEntry[]): string[] {
@@ -321,6 +362,113 @@ describe('capstone-live: the production loop', () => {
     expect(report.state.phase).toBe('blocked');
     expect(report.reason).toMatch(/child_process|process-spawning/u);
     expect(stack.built).toHaveLength(0);
+  });
+
+  it('feeds an independent build rejection back to the coder for a bounded revision', async () => {
+    const prompts: string[] = [];
+    let buildCount = 0;
+    let buildReviews = 0;
+    const transport = transportWith((prompt) => {
+      prompts.push(prompt);
+      if (prompt.includes('CAPSTONE BUILD')) {
+        buildCount += 1;
+        return appBuild(String(buildCount));
+      }
+      if (prompt.includes('CAPSTONE REVIEW') && prompt.includes('Review the build')) {
+        buildReviews += 1;
+        return buildReviews === 1
+          ? { accepted: false, findings: ['bind to 127.0.0.1, not 0.0.0.0'] }
+          : { accepted: true, findings: [] };
+      }
+      if (prompt.includes('CAPSTONE REPAIR')) {
+        return { config: { port: 8080, message: 'ok' }, rationale: 'restore the port' };
+      }
+      return { accepted: true, findings: [] };
+    });
+    const { report, stack } = await run({
+      stack: new FakeStack(),
+      transport,
+      scriptedDecision: { actor: 'owner@local', outcome: 'approved', rationale: 'offline' },
+    });
+    expect(report.ok, report.reason ?? '').toBe(true);
+    expect(report.state.reviews.filter((review) => review.kind === 'build')).toHaveLength(2);
+    const buildPrompts = prompts.filter((prompt) => prompt.includes('CAPSTONE BUILD'));
+    expect(buildPrompts).toHaveLength(2);
+    expect(buildPrompts[1]).toContain('bind to 127.0.0.1, not 0.0.0.0');
+    expect(stack.built).toHaveLength(3);
+  });
+
+  it('feeds an independent repair rejection back to the coder for a bounded revision', async () => {
+    const prompts: string[] = [];
+    let repairReviews = 0;
+    let repairCount = 0;
+    const transport = transportWith((prompt) => {
+      prompts.push(prompt);
+      if (prompt.includes('CAPSTONE BUILD')) {
+        return appBuild();
+      }
+      if (prompt.includes('CAPSTONE REVIEW') && prompt.includes('Review the repair')) {
+        repairReviews += 1;
+        return repairReviews === 1
+          ? { accepted: false, findings: ['the repaired port must equal 8080'] }
+          : { accepted: true, findings: [] };
+      }
+      if (prompt.includes('CAPSTONE REPAIR')) {
+        repairCount += 1;
+        return {
+          config: { port: 8080, message: 'ok', revision: repairCount },
+          rationale: `restore the port, revision ${String(repairCount)}`,
+        };
+      }
+      return { accepted: true, findings: [] };
+    });
+    const { report } = await run({
+      transport,
+      scriptedDecision: { actor: 'owner@local', outcome: 'approved', rationale: 'offline' },
+    });
+    expect(report.ok, report.reason ?? '').toBe(true);
+    expect(report.state.reviews.filter((review) => review.kind === 'repair')).toHaveLength(2);
+    const repairPrompts = prompts.filter((prompt) => prompt.includes('CAPSTONE REPAIR'));
+    expect(repairPrompts).toHaveLength(2);
+    expect(repairPrompts[1]).toContain('the repaired port must equal 8080');
+  });
+
+  it('stops after the build revision bound rather than accepting a rejected build', async () => {
+    const transport = transportWith((prompt) =>
+      prompt.includes('CAPSTONE BUILD')
+        ? appBuild()
+        : prompt.includes('CAPSTONE REVIEW')
+          ? { accepted: false, findings: ['not acceptable'] }
+          : { accepted: true, findings: [] },
+    );
+    const stack = new FakeStack();
+    const { report } = await run({ stack, transport, maxBuildAttempts: 2 });
+    expect(report.ok).toBe(false);
+    expect(report.state.phase).toBe('blocked');
+    expect(report.reason).toMatch(/after 2 attempt/u);
+    expect(stack.built).toHaveLength(0);
+  });
+
+  it('stops after the repair revision bound rather than accepting a rejected repair', async () => {
+    const transport = transportWith((prompt) => {
+      if (prompt.includes('CAPSTONE BUILD')) {
+        return appBuild();
+      }
+      if (prompt.includes('CAPSTONE REVIEW') && prompt.includes('Review the repair')) {
+        return { accepted: false, findings: ['still wrong'] };
+      }
+      if (prompt.includes('CAPSTONE REPAIR')) {
+        return { config: { port: 8080, message: 'ok' }, rationale: 'restore the port' };
+      }
+      return { accepted: true, findings: [] };
+    });
+    const stack = new FakeStack();
+    const { report } = await run({ stack, transport, maxRepairAttempts: 2 });
+    expect(report.ok).toBe(false);
+    expect(report.state.phase).toBe('blocked');
+    expect(report.reason).toMatch(/after 2 attempt/u);
+    // The desired and incident images exist; no rejected repair was built.
+    expect(stack.built).toHaveLength(2);
   });
 });
 

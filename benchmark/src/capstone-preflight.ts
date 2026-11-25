@@ -269,6 +269,8 @@ export interface RepairAgent {
     /** The in-container configuration the diagnosis read; `unknown` because the runtime returns what JSON had. */
     actual: unknown;
     port: number;
+    /** Why a previous proposal was rejected, when a caller runs a bounded repair revision. */
+    feedback?: readonly string[];
   }) => Promise<unknown>;
 }
 

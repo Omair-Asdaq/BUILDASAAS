@@ -94,6 +94,9 @@ export interface CapstoneLiveOptions {
   scriptedDecision?: ScriptedDecision;
   now?: () => number;
   dockerBinary?: string;
+  /** Bounded revisions: a reviewer rejection is fed back to the model, never silently ignored. */
+  maxBuildAttempts?: number;
+  maxRepairAttempts?: number;
   /** Injected by a unit test; the default is the real production stack. */
   stack?: CapstoneDeploymentStack;
 }
@@ -120,6 +123,11 @@ export interface CapstoneLiveState {
   projectId: string;
   service: string;
   environment: 'staging';
+  /** Declared route identities (provider, model, family), never a credential. */
+  routes: {
+    coder: { provider: string; model: string; family: string };
+    reviewer: { provider: string; model: string; family: string };
+  };
   phase:
     | 'prepared'
     | 'built'
@@ -690,6 +698,7 @@ export class ModelRepairAgent implements RepairAgent {
     desired: Record<string, unknown>;
     actual: unknown;
     port: number;
+    feedback?: readonly string[];
   }): Promise<unknown> {
     const prompt = [
       'CAPSTONE REPAIR',
@@ -697,6 +706,13 @@ export class ModelRepairAgent implements RepairAgent {
       `Desired configuration: ${JSON.stringify(input.desired)}`,
       `Configuration inside the running container: ${JSON.stringify(input.actual)}`,
       `The container publishes 127.0.0.1:${String(input.port)} and the image exposes port ${String(CONTAINER_PORT)}.`,
+      ...(input.feedback === undefined || input.feedback.length === 0
+        ? []
+        : [
+            'A previous repair proposal was rejected by an independent reviewer for these reasons:',
+            ...input.feedback.map((finding) => `- ${finding}`),
+            'Return a corrected proposal that resolves them.',
+          ]),
       'Return ONLY a JSON object of the form {"config": {"port": <number>, "message": "<string>"},',
       '"rationale": "<one sentence>"}. The repaired configuration must be the desired one.',
     ].join('\n');
@@ -846,7 +862,17 @@ function parseApp(response: { summary?: unknown; files?: unknown }): AppFiles {
     throw new Error('the build contains a process-spawning or dynamic-evaluation construct');
   }
   const imports = [...server.matchAll(/\bfrom\s+['"]([^'"]+)['"]/gu)].map((match) => match[1]);
-  const allowed = new Set(['node:http', 'node:fs', 'node:path', 'node:url', 'node:process']);
+  const allowed = new Set([
+    'node:http',
+    'http',
+    'node:fs',
+    'fs',
+    'node:path',
+    'path',
+    'node:url',
+    'url',
+    'node:process',
+  ]);
   for (const specifier of imports) {
     if (specifier === undefined || !allowed.has(specifier)) {
       throw new Error(`the build imports '${String(specifier)}', which is outside the capstone allowlist`);
@@ -860,6 +886,30 @@ function parseApp(response: { summary?: unknown; files?: unknown }): AppFiles {
     throw new Error(`the build's config.json is not {"port":${String(CONTAINER_PORT)},"message":"..."}`);
   }
   return { server, config: { port: CONTAINER_PORT, message: config.message } };
+}
+
+function capstoneBuildPrompt(productName: string, brief: string, feedback: readonly string[]): string {
+  return [
+    'CAPSTONE BUILD',
+    `Product: ${productName}`,
+    'Written brief:',
+    brief,
+    '',
+    ...(feedback.length === 0
+      ? []
+      : [
+          'A previous build was rejected by an independent reviewer for these reasons:',
+          ...feedback.map((finding) => `- ${finding}`),
+          'Return a corrected build that resolves every finding.',
+          '',
+        ]),
+    'Return ONLY JSON: {"summary": "...", "files": [{"path": "server.mjs", "content": "..."},',
+    '{"path": "config.json", "content": "..."}]}.',
+    'server.mjs must use only node:http and node:fs, read ./config.json next to the module, answer',
+    'GET /health with 200 and the text "ok", answer every other path with the configured message, and',
+    `listen on config.port on 127.0.0.1 (loopback only; never 0.0.0.0). config.json must be`,
+    `{"port":${String(CONTAINER_PORT)},"message":"..."}. No child_process, no eval, no other modules.`,
+  ].join('\n');
 }
 
 function releaseOf(built: BuiltImage, reviewReference: string): ReleaseIdentity {
@@ -1045,6 +1095,14 @@ export async function runCapstoneLive(options: CapstoneLiveOptions): Promise<Cap
     projectId: brief.projectId,
     service: brief.service ?? 'web',
     environment: 'staging',
+    routes: {
+      coder: { provider: options.coder.provider, model: options.coder.model, family: options.coder.family },
+      reviewer: {
+        provider: options.reviewer.provider,
+        model: options.reviewer.model,
+        family: options.reviewer.family,
+      },
+    },
     phase: 'prepared',
     images: { desired: null, broken: null, repaired: null },
     deployments: { desired: null, broken: null, repaired: null, rollback: null },
@@ -1071,64 +1129,82 @@ export async function runCapstoneLive(options: CapstoneLiveOptions): Promise<Cap
   };
 
   try {
-    // 1. The model authors the build from the written brief.
-    const buildReply = await coderModel.complete(
-      [
-        'CAPSTONE BUILD',
-        `Product: ${brief.productName}`,
-        'Written brief:',
-        brief.brief,
-        '',
-        'Return ONLY JSON: {"summary": "...", "files": [{"path": "server.mjs", "content": "..."},',
-        '{"path": "config.json", "content": "..."}]}.',
-        'server.mjs must use only node:http and node:fs, read ./config.json next to the module, answer',
-        `GET /health with 200 and the text "ok", answer every other path with the configured message, and`,
-        `listen on config.port on 0.0.0.0. config.json must be {"port":${String(CONTAINER_PORT)},"message":"..."}.`,
-        'No child_process, no eval, no other modules.',
-      ].join('\n'),
-    );
-    modelCost += buildReply.costUsd;
-    const app = parseApp(fromModelJson<{ summary?: unknown; files?: unknown }>(buildReply.text));
-    writeFileSync(join(appDir, 'server.mjs'), app.server, 'utf8');
-    writeFileSync(join(appDir, 'config.json'), `${JSON.stringify(app.config, null, 2)}\n`, 'utf8');
-    record(
-      'model build',
-      mode === 'live' ? 'model-assisted' : 'mock',
-      'written',
-      `server.mjs and config.json authored from the brief (${mode === 'live' ? 'real model' : 'deterministic fake'})`,
-    );
-
-    // 2. Independent review of the authored source, before any image is built.
-    const buildReview = await reviewer.review({
-      kind: 'build',
-      evidence: [
-        `brief: ${brief.brief}`,
-        `server.mjs: ${app.server.slice(0, 2_000)}`,
-        `config.json: ${JSON.stringify(app.config)}`,
-      ],
-    });
-    state.reviews.push(buildReview);
-    record(
-      'independent build review',
-      mode === 'live' ? 'model-assisted' : 'mock',
-      buildReview.accepted ? 'accepted' : 'rejected',
-      `independent ${String(buildReview.independent)}; family ${buildReview.family}; findings ${buildReview.findings.join('; ') || 'none'}`,
-    );
-    if (!buildReview.accepted || !buildReview.independent) {
+    // 1. The model authors the build from the written brief. A reviewer rejection is fed back to the
+    //    model for a bounded revision; it is never ignored, and a run that exhausts the bound stops.
+    let app: AppFiles | null = null;
+    let buildReview: CapstoneReview | null = null;
+    const maxBuildAttempts = options.maxBuildAttempts ?? 3;
+    let buildFeedback: string[] = [];
+    let lastBuildRefusal: string | null = null;
+    let sawBuildReview = false;
+    for (let attempt = 1; attempt <= maxBuildAttempts; attempt += 1) {
+      const buildReply = await coderModel.complete(
+        capstoneBuildPrompt(brief.productName, brief.brief, buildFeedback),
+      );
+      modelCost += buildReply.costUsd;
+      let candidate: AppFiles;
+      try {
+        candidate = parseApp(fromModelJson<{ summary?: unknown; files?: unknown }>(buildReply.text));
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        lastBuildRefusal = reason;
+        record('model build', mode === 'live' ? 'model-assisted' : 'mock', 'refused', `attempt ${String(attempt)}: ${reason}`);
+        buildFeedback = [`the previous build was rejected before review: ${reason}`];
+        continue;
+      }
+      writeFileSync(join(appDir, 'server.mjs'), candidate.server, 'utf8');
+      writeFileSync(join(appDir, 'config.json'), `${JSON.stringify(candidate.config, null, 2)}\n`, 'utf8');
+      record(
+        'model build',
+        mode === 'live' ? 'model-assisted' : 'mock',
+        'written',
+        `attempt ${String(attempt)}: server.mjs and config.json authored from the brief (${mode === 'live' ? 'real model' : 'deterministic fake'})`,
+      );
+      const review = await reviewer.review({
+        kind: 'build',
+        evidence: [
+          `brief: ${brief.brief}`,
+          `server.mjs: ${candidate.server.slice(0, 2_000)}`,
+          `config.json: ${JSON.stringify(candidate.config)}`,
+        ],
+      });
+      sawBuildReview = true;
+      state.reviews.push(review);
+      record(
+        'independent build review',
+        mode === 'live' ? 'model-assisted' : 'mock',
+        review.accepted ? 'accepted' : 'rejected',
+        `attempt ${String(attempt)}; independent ${String(review.independent)}; family ${review.family}; findings ${review.findings.join('; ') || 'none'}`,
+      );
+      if (review.accepted && review.independent) {
+        app = candidate;
+        buildReview = review;
+        break;
+      }
+      buildFeedback =
+        review.findings.length > 0
+          ? [...review.findings]
+          : ['the reviewer rejected the build without naming a finding'];
+    }
+    if (app === null || buildReview === null) {
       state.phase = 'blocked';
-      state.reason = 'the independent reviewer did not accept the model-authored build';
+      state.reason = sawBuildReview
+        ? `the independent reviewer did not accept the model-authored build after ${String(maxBuildAttempts)} attempt(s)`
+        : `the model-authored build was refused after ${String(maxBuildAttempts)} attempt(s): ${lastBuildRefusal ?? 'no valid build'}`;
       save();
       return { ok: false, state, statePath: statePath(workDir), entries, reason: state.reason };
     }
+    const acceptedApp = app;
+    const acceptedBuildReview = buildReview;
 
     // 3. Build and deploy the desired release through the production subsystem.
     const desired = await stack.build({
       runId,
       workspacePath: appDir,
-      reviewReference: `capstone: independent build review, family ${buildReview.family}`,
+      reviewReference: `capstone: independent build review, family ${acceptedBuildReview.family}`,
     });
     state.images.desired = desired;
-    const desiredRelease = releaseOf(desired, `capstone: independent build review, family ${buildReview.family}`);
+    const desiredRelease = releaseOf(desired, `capstone: independent build review, family ${acceptedBuildReview.family}`);
     record('build desired image', 'real', 'built', `${desired.imageRef} digest ${desired.digest.slice(0, 12)}…`);
     const first = await stack.deploy({ runId, release: desiredRelease });
     state.deployments.desired = first.deploymentId;
@@ -1156,7 +1232,7 @@ export async function runCapstoneLive(options: CapstoneLiveOptions): Promise<Cap
     state.phase = 'deployed';
 
     // 4. The benign incident: a configuration mismatch the deploy does not reject.
-    const brokenConfig = { port: 9000, message: app.config.message };
+    const brokenConfig = { port: 9000, message: acceptedApp.config.message };
     writeFileSync(join(appDir, 'config.json'), `${JSON.stringify(brokenConfig, null, 2)}\n`, 'utf8');
     const broken = await stack.build({
       runId: `${runId}-broken`,
@@ -1209,47 +1285,72 @@ export async function runCapstoneLive(options: CapstoneLiveOptions): Promise<Cap
       );
     }
 
-    // 6. The model repairs it; a different family reviews the repair independently.
-    const proposed = await repairAgent.repair({
-      desired: app.config,
-      actual,
-      port: await stack.publishedPort(desiredRelease).catch(() => CONTAINER_PORT),
-    });
-    if (typeof proposed !== 'object' || proposed === null || Array.isArray(proposed)) {
+    // 6. The model repairs it; a different family reviews the repair independently. A rejection is fed
+    //    back for a bounded revision, exactly as the build review is.
+    const maxRepairAttempts = options.maxRepairAttempts ?? 2;
+    let proposal: Record<string, unknown> | null = null;
+    let repairReview: CapstoneReview | null = null;
+    let repairFeedback: string[] = [];
+    const publishedPort = await stack.publishedPort(desiredRelease).catch(() => CONTAINER_PORT);
+    for (let attempt = 1; attempt <= maxRepairAttempts; attempt += 1) {
+      const proposed = await repairAgent.repair({
+        desired: acceptedApp.config,
+        actual,
+        port: publishedPort,
+        ...(repairFeedback.length === 0 ? {} : { feedback: repairFeedback }),
+      });
+      if (typeof proposed !== 'object' || proposed === null || Array.isArray(proposed)) {
+        const reason = `the repair agent returned ${typeof proposed}, not a configuration object`;
+        record('model repair', repairAgent.label, 'refused', `attempt ${String(attempt)}: ${reason}`);
+        repairFeedback = [reason];
+        continue;
+      }
+      const candidate = proposed as Record<string, unknown>;
+      record(
+        'model repair',
+        repairAgent.label,
+        'proposed',
+        `attempt ${String(attempt)}: wrote ${JSON.stringify(candidate)}; ${repairAgent.describe}`,
+      );
+      const review = await reviewer.review({
+        kind: 'repair',
+        evidence: [
+          `desired: ${JSON.stringify(acceptedApp.config)}`,
+          `in-container: ${JSON.stringify(actual)}`,
+          `repair proposal: ${JSON.stringify(candidate)}`,
+          `published port: ${String(publishedPort)}`,
+        ],
+      });
+      state.reviews.push(review);
+      record(
+        'independent repair review',
+        mode === 'live' ? 'model-assisted' : 'mock',
+        review.accepted ? 'accepted' : 'rejected',
+        `attempt ${String(attempt)}; independent ${String(review.independent)}; family ${review.family}; findings ${review.findings.join('; ') || 'none'}`,
+      );
+      if (review.accepted && review.independent) {
+        proposal = candidate;
+        repairReview = review;
+        break;
+      }
+      repairFeedback =
+        review.findings.length > 0
+          ? [...review.findings]
+          : ['the reviewer rejected the repair without naming a finding'];
+    }
+    if (proposal === null || repairReview === null) {
       state.phase = 'blocked';
-      state.reason = `the repair agent returned ${typeof proposed}, not a configuration object`;
+      state.reason = `the independent reviewer did not accept the repair after ${String(maxRepairAttempts)} attempt(s)`;
       save();
       return { ok: false, state, statePath: statePath(workDir), entries, reason: state.reason };
     }
-    const proposal = proposed as Record<string, unknown>;
-    record('model repair', repairAgent.label, 'proposed', `wrote ${JSON.stringify(proposal)}; ${repairAgent.describe}`);
-    const repairReview = await reviewer.review({
-      kind: 'repair',
-      evidence: [
-        `desired: ${JSON.stringify(app.config)}`,
-        `in-container: ${JSON.stringify(actual)}`,
-        `repair proposal: ${JSON.stringify(proposal)}`,
-        `published port: ${String(CONTAINER_PORT)}`,
-      ],
-    });
-    state.reviews.push(repairReview);
-    record(
-      'independent repair review',
-      mode === 'live' ? 'model-assisted' : 'mock',
-      repairReview.accepted ? 'accepted' : 'rejected',
-      `independent ${String(repairReview.independent)}; family ${repairReview.family}; findings ${repairReview.findings.join('; ') || 'none'}`,
-    );
-    if (!repairReview.accepted || !repairReview.independent) {
-      state.phase = 'blocked';
-      state.reason = 'the independent reviewer did not accept the repair';
-      save();
-      return { ok: false, state, statePath: statePath(workDir), entries, reason: state.reason };
-    }
-    writeFileSync(join(appDir, 'config.json'), `${JSON.stringify(proposal, null, 2)}\n`, 'utf8');
+    const acceptedProposal = proposal;
+    const acceptedRepairReview = repairReview;
+    writeFileSync(join(appDir, 'config.json'), `${JSON.stringify(acceptedProposal, null, 2)}\n`, 'utf8');
     const repaired = await stack.build({
       runId: `${runId}-repaired`,
       workspacePath: appDir,
-      reviewReference: `capstone: independent repair review, family ${repairReview.family}`,
+      reviewReference: `capstone: independent repair review, family ${acceptedRepairReview.family}`,
     });
     state.images.repaired = repaired;
     state.phase = 'repaired';
@@ -1265,8 +1366,8 @@ export async function runCapstoneLive(options: CapstoneLiveOptions): Promise<Cap
       operations,
       evidence: [
         `incident: configuration mismatch (port 9000 vs 8080)`,
-        `repair: ${JSON.stringify(proposal)}`,
-        `repair review: family ${repairReview.family}, accepted ${String(repairReview.accepted)}`,
+        `repair: ${JSON.stringify(acceptedProposal)}`,
+        `repair review: family ${acceptedRepairReview.family}, accepted ${String(acceptedRepairReview.accepted)}`,
         `image: ${repaired.imageRef} digest ${repaired.digest}`,
       ],
       requiredRoles: ['owner'],

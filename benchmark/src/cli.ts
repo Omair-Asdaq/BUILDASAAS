@@ -1020,7 +1020,7 @@ async function commandCapstonePreflight(root: string, flags: Map<string, string>
       console.error(`capstone-preflight refused — ${decision.reason}`);
       return 1;
     }
-    const coder = liveRouteFrom(process.env, 'CODER');
+    const coder = liveRouteFrom(process.env, 'MODEL_');
     const budget = {
       maxTokens: Number(process.env.LIVE_BUDGET_TOKENS ?? 2_048),
       capUsd: routeCap,
@@ -1118,7 +1118,7 @@ async function commandCapstoneLive(root: string, flags: Map<string, string>): Pr
       console.error(`capstone-live refused — ${decision.reason}`);
       return 1;
     }
-    coder = liveRouteFrom(process.env, 'CODER');
+    coder = liveRouteFrom(process.env, 'MODEL_');
     const reviewerRoute = liveReviewerRouteFrom(process.env, true);
     if (reviewerRoute === undefined) {
       console.error('capstone-live refused — an independent reviewer route is required');
