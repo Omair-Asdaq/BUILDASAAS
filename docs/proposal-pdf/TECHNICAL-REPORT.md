@@ -242,16 +242,15 @@ Commands were run in this worktree; exit codes were observed.
 | `pnpm typecheck` | PASS — 52/52 |
 | `pnpm lint` | PASS — exit 0 |
 | `pnpm verify:docs` | PASS |
-| benchmark full suite, serial (`--maxWorkers=1 --minWorkers=1`) | PASS — 419 + 3 self-test; Docker-gated skipped (see §7 note) |
-| worker full suite, serial | PASS — 162; 23 service-gated skipped |
-| contracts | PASS — 16 |
+| benchmark full suite, serial (`--maxWorkers=1 --minWorkers=1`) | PASS — 428 + 3 self-test; 10 Docker-gated skipped |
+| worker `capstone-loop.integration.test.ts` (Docker + isolated Postgres) | PASS — 1/1 |
+| worker `release-acceptance.integration.test.ts` (Docker + isolated Postgres) | PASS — 1/1 |
 | `lint --corpus semester` | PASS — 151 tasks, 0 problems; every set at its planned size |
 | `discriminate --corpus semester` (3.12 image) | PASS — 151/151 discriminating, 0 unmeasurable; 151 references clean |
 | `discriminate --corpus semester --sets semester-python-bugfix` | PASS — 40/40 discriminating; 40 references clean |
 | `lint --corpus semester` with pytest #6750 in the scored set | PASS (guard) — `python-issue-supplemental`; the 2020 issue is refused |
-| `SEMESTER_PYTHON_DOCKER=1` scorer test | PASS — broken fails, fixed reference passes |
 | `capstone-live --confirm-docker --mode offline` | PASS — production image builder/Compose/DeploymentService; deploy → benign failure → model repair (mock) → independent review → labelled approval → redeploy → lesson |
-| `CAPSTONE_DOCKER=1 vitest run src/capstone-live.integration.test.ts` | PASS — 1/1 against real Docker (39 s) |
+| `CAPSTONE_DOCKER=1 vitest run src/capstone-live.integration.test.ts` | PASS — 2/2 against real Docker (63 s), including pending→human-decision→resume |
 | `capstone-live --leave-pending` + `capstone-resume` | PASS — approval stays pending; resume changed nothing |
 | `capstone-live --mode live` without `LIVE_MODEL=1` | refused — the live spend gate is real |
 | `capstone-preflight --confirm-docker` | PASS — real Compose; loopback; in-container checks |
@@ -281,8 +280,8 @@ retries).
   semester-corpus ablation campaign has been run.
 - **Environment.** The Python suites require the pinned `buildasaas-semester-python:3.12` image (the PEP
   695 fixtures need 3.12, and the image pins the pure-Python dependencies); a missing image is a failure,
-  not a skip. The capstone requires a Docker daemon and `node:22-alpine`. Postgres/Redis/Docker-gated
-  suites were not rerun after the last corpus change in this pass.
+  not a skip. The capstone requires a Docker daemon and `node:22-alpine`. Two worker Docker+PostgreSQL
+  integration suites were rerun on an isolated Compose project; the full `verify:db` tier was not.
 
 ---
 

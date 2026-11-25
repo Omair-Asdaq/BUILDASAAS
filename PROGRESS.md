@@ -76,9 +76,9 @@ Verification this pass (exit codes observed):
 | `pnpm verify:docs` | PASS |
 
 Honest residuals: no live model capstone and no paid campaign (the live gate refuses without the
-owner's caps); the persisted human approval is still pending; no test-split or held-out run; the
-Postgres/Redis/Docker-gated suites were not rerun after this pass's corpus change. None of those is a
-hidden green claim.
+owner's caps); the persisted human approval is still pending; no test-split or held-out run; the full
+`verify:db` tier was not rerun, though two worker Docker+PostgreSQL integration suites were. None of
+those is a hidden green claim.
 
 ## Resume 2026-11-25 (recovery continuation) — the corpus, and the gate that judges it
 
