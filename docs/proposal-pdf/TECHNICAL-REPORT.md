@@ -45,33 +45,44 @@ pinned by tests.
 | Repeated pattern | 10 pairs | 20 | 20 |
 | Deployment/maintenance | 15 | 15 | 15 |
 | Capstone brief | 1 | 1 | 1 |
-| **Total** | **141** | **151** | **125 tasks / 115 entries** |
+| **Total** | **141** | **151** | **138 tasks / 128 entries** |
 
 - **Split.** Category-stratified: each set is its own stratum, and whole `group`s (repository, failure
-  family, pair) stay together. The recorded split is 44 dev / 81 test; policy has 8 dev tasks, Python 3.
+  family, pair) stay together. The recorded split is **48 dev / 90 test** (34.8%); policy has 8 dev tasks.
   The earlier single-pool split put zero policy tasks in dev.
-- **Python fixtures.** Fourteen **true** issue-sourced tasks, each a verbatim extraction from the pinned
-  **broken** revision and checked against the upstream test cases:
+- **Python fixtures.** **Twenty-five counted** true issue-sourced tasks, each a verbatim extraction from
+  the pinned **broken** revision and checked against the upstream test cases:
   - pydantic #13507 — constraints chained after `ge`/`lt`/`le` dropped;
   - pydantic #13653 — native length/ordering constraints add a redundant Python check;
   - pydantic #14056 — `ByteSize.human_readable` shows `1024.0KiB` just below `1.0MiB`;
   - pydantic #14089 — `copy`/`deepcopy` of a `defer_build` mock raises `RecursionError`;
+  - pydantic #13957 — `_type_convert` passes `is_class` to `ForwardRef` on Python 3.10.0;
+  - pydantic #13631 — JSON schema discriminator mapping keys for a `bool` discriminator;
+  - pydantic #13764 — supported constraints for `datetime` types;
+  - pydantic #14093 — deep-copying a self-referential model recurses;
+  - pydantic #13460 — `ValidateAs` serialises with the wrong type;
+  - pydantic #13938 — JSON Schema for an `Unpack[TypedDict]` argument;
   - attrs #1575 — `ClassVar` forward reference not recognised;
   - pytest #15052 — `getlocation` reports the line after the fixture definition;
   - pytest #14909 — a failed monkeypatch mutation leaves a stale undo entry;
-  - packaging #1318 — a non-string version raises `TypeError` instead of `InvalidVersion`;
-  - packaging #1315 — `str(Marker(...))` drops a nested group's parentheses;
-  - packaging #1449 — deeply nested markers raise `RecursionError` instead of `InvalidMarker`;
   - pytest #15337 — `NodeId.__str__` fails when the cache attribute is missing;
   - pytest #14637 — trailing diff skipping fails when the first characters differ;
   - pytest #14912 — shared deprecation warning instances accumulate tracebacks;
-  - pydantic #13957 — `_type_convert` passes `is_class` to `ForwardRef` on Python 3.10.0.
+  - pytest #14492 — `Code.getargs` treats `co_flags` masks as counts;
+  - pytest #11933 — re-emitted warnings are attributed to the stdlib `warnings` module;
+  - pytest #14724 — `--no-summary` disables the `pytest_terminal_summary` hook;
+  - packaging #1318 — a non-string version raises `TypeError` instead of `InvalidVersion`;
+  - packaging #1315 — `str(Marker(...))` drops a nested group's parentheses;
+  - packaging #1449 — deeply nested markers raise `RecursionError` instead of `InvalidMarker`;
+  - packaging #1500 — a `===` specifier followed by a spaced one is rejected;
+  - urllib3 #5346 — a cache lookup replaces the stored `PoolKey`;
+  - werkzeug #3127 — `WWW-Authenticate` with no parameters serialises with a trailing space.
 
-  Each pins the issue URL, broken revision, fixed revision and SPDX licence. The other **26 are
-  missing**, not placeholders. Another valid reproduction — pytest #6750 — was extracted, but the issue
-  was **opened in February 2020**; it is kept under `benchmark/semester/unscored/` as **supplemental**
-  and is not counted toward the forty. The earlier authored fixture families were likewise rejected and
-  live outside the scored set; the loader never reads them.
+  Each pins the issue URL, broken revision, fixed revision and SPDX licence. The other **15 are
+  missing**, not placeholders. Two further reproductions are on disk but **supplemental**, because the
+  issues were opened before the 2024-01-01 recency cutoff: click #2110 and pytest #10210. pytest #6750
+  was likewise kept under `benchmark/semester/unscored/` as supplemental. The earlier authored fixture
+  families were rejected and live outside the scored set; the loader never reads them.
 - **Issue selection and recency.** `benchmark/semester/issue-selected.json` records **46 validated
   repo+issue pairs: 40 recent, counted toward the required forty, and 6 supplemental**. The cutoff is
   an issue opened on or after **2024-01-01**; `benchmark/semester/issue-provenance.json` records both
@@ -220,7 +231,7 @@ retries).
 
 ## 8. Limitations and risks
 
-- **Dataset incomplete.** 26 of the 40 Python tasks are missing. The corpus is 125 tasks / 115 entries,
+- **Dataset incomplete.** 15 of the 40 Python tasks are missing. The corpus is 138 tasks / 128 entries,
   not the planned 141 / 151. The report says so rather than counting curated content as a finished set.
 - **Thin stages.** Concept, architecture and portfolio are deterministic scaffolds. Research extraction
   and the agent-path build are model-backed; deployment is local Compose staging only.
