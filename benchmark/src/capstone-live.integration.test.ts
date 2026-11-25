@@ -5,7 +5,12 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { runCapstoneLive, type CapstoneLiveState } from './capstone-live.js';
+import {
+  decideCapstone,
+  resumeCapstoneLive,
+  runCapstoneLive,
+  type CapstoneLiveState,
+} from './capstone-live.js';
 import type { LiveRoute } from './live-executor.js';
 
 /**
@@ -84,6 +89,50 @@ describe.skipIf(!docker)('capstone-live against real Docker Compose', () => {
         { encoding: 'utf8', env: { ...process.env, RELEASE_IMAGE: 'buildasaas-capstone/placeholder:unset' } },
       );
       expect((listed.stdout ?? '').trim()).toBe('');
+    },
+    300_000,
+  );
+
+  it(
+    'stops at a pending approval, applies a separate human decision and resumes the redeploy',
+    async () => {
+      const workDir = mkdtempSync(join(tmpdir(), 'capstone-live-resume-'));
+      dirs.push(workDir);
+      const first = await runCapstoneLive({
+        workDir,
+        brief: {
+          projectId: 'capstone-invoice-api',
+          productName: 'Invoice API',
+          brief: 'A tiny HTTP service with a health route and a configured message.',
+        },
+        coder: route('capstone-offline-coder', 'offline-coder-family'),
+        reviewer: route('capstone-offline-reviewer', 'offline-reviewer-family'),
+        budget: { maxTokens: 10_000, capUsd: 0.01 },
+        mode: 'offline',
+      });
+      expect(first.state.phase).toBe('awaiting-approval');
+      expect(first.state.approval?.outcome).toBeNull();
+      expect(first.state.redeployed).toBe(false);
+
+      // No decision yet: resume must not act.
+      const untouched = await resumeCapstoneLive({ workDir: first.state.workDir });
+      expect(untouched.state.phase).toBe('awaiting-approval');
+      expect(untouched.reason).toMatch(/pending/u);
+
+      // A human decision is written through the separate channel, then the run resumes.
+      const decided = decideCapstone({
+        workDir: first.state.workDir,
+        actor: 'owner@local',
+        outcome: 'approved',
+        rationale: 'integration: reviewed the repair and its evidence',
+      });
+      expect(decided.outcome).toBe('approved');
+      const resumed = await resumeCapstoneLive({ workDir: first.state.workDir });
+      expect(resumed.ok).toBe(true);
+      expect(resumed.state.phase).toBe('completed');
+      expect(resumed.state.approval?.decidedBy).toBe('human');
+      expect(resumed.state.redeployed).toBe(true);
+      expect(resumed.state.lessonRetrieved).toBe(true);
     },
     300_000,
   );

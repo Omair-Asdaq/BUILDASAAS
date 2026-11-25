@@ -67,7 +67,7 @@ Verification this pass (exit codes observed):
 | `lint --corpus semester` | PASS — 151 tasks, 0 problems |
 | `discriminate --corpus semester` (3.12 image) | PASS — 151/151, references clean |
 | `capstone-live --confirm-docker --mode offline` | PASS — full production loop, real Docker |
-| `CAPSTONE_DOCKER=1 vitest run src/capstone-live.integration.test.ts` | PASS — 1/1 |
+| `CAPSTONE_DOCKER=1 vitest run src/capstone-live.integration.test.ts` | PASS — 2/2; full loop and pending→human-decision→resume |
 | worker `capstone-loop.integration.test.ts` (Docker + Postgres) | PASS — 1/1; deploy → operate → alert → approval → rollback → portfolio |
 | worker `release-acceptance.integration.test.ts` (Docker + Postgres) | PASS — 1/1; source → image → staging → incident → fix → redeploy → lesson |
 | `capstone-live --leave-pending` + `capstone-resume` | PASS — pending, unchanged |

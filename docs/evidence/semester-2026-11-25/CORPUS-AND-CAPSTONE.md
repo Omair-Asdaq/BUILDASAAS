@@ -130,8 +130,13 @@ checkout limit. The image digests they produced are in `state.json`. Key entries
 
 ```
 CAPSTONE_DOCKER=1 pnpm --filter @buildasaas/benchmark exec vitest run src/capstone-live.integration.test.ts
-1 passed (39 s)
+2 passed (63 s)
 ```
+
+The second real-Docker test stops at `awaiting-approval`, confirms a resume with no decision changes
+nothing, writes a decision through `decideCapstone` (the human channel), and resumes: the repaired
+release is redeployed, verified healthy and the lesson is retrieved. That is the durable resumable
+approval proven with the production stack, not only with a fake.
 
 **Pending approval, resumable, not fabricated:**
 
@@ -218,7 +223,7 @@ with a wrong owner hash was refused and executed nothing. The rater protocol is 
 | `node benchmark/dist/cli.js check --corpus semester` | PASS — split/checksums OK; not frozen |
 | `discriminate --corpus semester` (3.12) | PASS — **151/151**, references clean |
 | `capstone-live --mode offline` | PASS — full production loop, real Docker |
-| `CAPSTONE_DOCKER=1 vitest run src/capstone-live.integration.test.ts` | PASS — 1/1 (39 s) |
+| `CAPSTONE_DOCKER=1 vitest run src/capstone-live.integration.test.ts` | PASS — 2/2 (63 s): full loop and pending→human-decision→resume |
 | worker `capstone-loop.integration.test.ts` (Docker + Postgres) | PASS — 1/1 (26 s) |
 | worker `release-acceptance.integration.test.ts` (Docker + Postgres) | PASS — 1/1 (24 s) |
 | `capstone-live --leave-pending` + `capstone-resume` | PASS — pending, unchanged, no decision invented |

@@ -1,0 +1,12 @@
+
+[1m[7m[36m RUN [39m[27m[22m [36mv2.1.9 [39m[90mC:/Users/abort/Desktop/projectts/AI SAAS BUILDER/BUILDASAAS-pdf-proposal-completion/benchmark[39m
+
+ [32m✓[39m src/capstone-live.integration.test.ts [2m([22m[2m2 tests[22m[2m)[22m[33m 62890[2mms[22m[39m
+   [33m[2m✓[22m[39m capstone-live against real Docker Compose[2m > [22mbuilds an image, observes a benign failure, repairs it, records a durable approval, redeploys healthy and retrieves the lesson [33m31278[2mms[22m[39m
+   [33m[2m✓[22m[39m capstone-live against real Docker Compose[2m > [22mstops at a pending approval, applies a separate human decision and resumes the redeploy [33m31612[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m1 passed[39m[22m[90m (1)[39m
+[2m      Tests [22m [1m[32m2 passed[39m[22m[90m (2)[39m
+[2m   Start at [22m 02:20:16
+[2m   Duration [22m 66.15s[2m (transform 1.33s, setup 0ms, collect 2.72s, tests 62.89s, environment 0ms, prepare 187ms)[22m
+

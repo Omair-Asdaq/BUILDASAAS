@@ -196,7 +196,7 @@
       "pdfProtocolEvidence": [
         "docs/evidence/semester-2026-11-25/capstone-preflight-success.json: benign failure observed, diagnose from in-container config, repair, independent review, verified redeploy, lesson retrieved",
         "docs/evidence/semester-2026-11-25/capstone-live-offline/runs/: the production image builder, Docker Compose provider and DeploymentService ran the whole loop; desired deploy succeeded, the port-mismatch incident was observed unhealthy from the running container, the repair was reviewed independently, the approval was recorded, the repaired release verified healthy at a new loopback port, and the lesson was written and read back through buildRetrievalContext",
-        "CAPSTONE_DOCKER=1 vitest run src/capstone-live.integration.test.ts: 1 passed against real Docker (39s)",
+        "CAPSTONE_DOCKER=1 vitest run src/capstone-live.integration.test.ts: 2 passed against real Docker (63s); the second stops at awaiting-approval, refuses to act on resume with no decision, then a separate decideCapstone decision resumes the redeploy",
         "apps/worker/src/capstone-loop.integration.test.ts 1 passed (26s) with DATABASE_URL and DEPLOYMENT_DOCKER=1: deploy → operate → alert → human approval → rollback → portfolio, real Docker and PostgreSQL",
         "apps/worker/src/release-acceptance.integration.test.ts 1 passed (24s) with DATABASE_URL and DEPLOYMENT_DOCKER=1: source → real image build → Compose staging → incident → approval → fixed rebuild → redeploy → verified lesson, real Docker and PostgreSQL",
         "docs/evidence/semester-2026-11-25/capstone-live-pending/runs/: a capstone stopped at awaiting-approval with approvals.json/state.json persisted; `capstone-resume` reported still pending and redeployed nothing; no decision was fabricated",
@@ -469,6 +469,7 @@
       "pdfProtocolEvidence": [
         "benchmark/src/capstone-live.ts: model-authored build from a written brief, ModelRepairAgent as the real caller of the 1c0e7a0 RepairAgent seam, ModelReviewer with a declared distinct family, FileApprovalStore durable pending approval, DockerImageBuilder + DockerComposeProvider + DeploymentService, buildRetrievalContext lesson retrieval",
         "docs/evidence/semester-2026-11-25/capstone-live-offline/runs/: full offline production run completed (36s), with state.json phase completed and knowledge.json retrievable",
+        "docs/evidence/semester-2026-11-25/capstone-live-integration.log: 2/2 against real Docker, including a pending approval that only resumes after a separate human decision",
         "apps/worker/src/capstone-loop.integration.test.ts and release-acceptance.integration.test.ts: 1/1 each against real Docker and an isolated PostgreSQL (26s/24s), proving the worker's operate→remediate→rollback→lesson path and a real source→image→Compose→incident→fix→redeploy→knowledge flow",
         "docs/evidence/semester-2026-11-25/capstone-live-pending/runs/: a pending approval left resumable; resume changed nothing and refused to invent a decision",
         "docs/evidence/semester-2026-11-25/capstone-live-live-gate.log: --mode live refused without LIVE_MODEL=1 (the live spend gate is real, not claimed)",
