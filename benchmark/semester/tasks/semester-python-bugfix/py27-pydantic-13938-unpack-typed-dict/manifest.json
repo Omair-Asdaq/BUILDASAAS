@@ -1,0 +1,23 @@
+{
+  "id": "py27-pydantic-13938-unpack-typed-dict",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pydantic/pydantic #13938 — JSON Schema for Unpack[TypedDict] arguments",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pydantic/pydantic#13938 (https://github.com/pydantic/pydantic/issues/13938), merged fix PR #13953; broken revision a1752092ad4dc6123814e22cd58786f9e7ec6cda, fixed revision a813d406d144cff8ef9848e791769216666e7a0a; GenerateJsonSchema.kw_arguments_schema extracted verbatim from pydantic/json_schema.py",
+    "license": "MIT (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "pydantic/pydantic",
+    "upstreamUrl": "https://github.com/pydantic/pydantic/issues/13938",
+    "issueNumber": 13938,
+    "brokenRevision": "a1752092ad4dc6123814e22cd58786f9e7ec6cda",
+    "fixedRevision": "a813d406d144cff8ef9848e791769216666e7a0a",
+    "licenseSpdx": "MIT"
+  },
+  "seed": false,
+  "group": "pydantic-json-schema-arguments"
+}
