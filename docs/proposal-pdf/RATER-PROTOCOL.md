@@ -96,8 +96,8 @@ denominator in both arms, never only from one arm's failures.
 
 - Each arm runs the same test-split tasks three times; per-task outcomes are paired by immutable task id.
 - The paired difference is the per-task success difference (left − right); the report gives the mean,
-  a bootstrap 95 % interval (10,000 resamples, fixed seed recorded in `compare.json`) and a two-sided
-  sign test p-value.
+  a bootstrap 95 % interval (10,000 resamples, fixed seed recorded in the campaign's comparison
+  record) and a two-sided sign test p-value.
 - The primary comparison is **C-revised vs A** and **C-revised vs B** on task success with cost shown
   alongside. Ablations are descriptive; they are not post-hoc significance claims.
 - If both arms are at the measured ceiling, the comparison is reported **NOT MEASURABLE**, never as a
@@ -127,8 +127,8 @@ denominator in both arms, never only from one arm's failures.
 
 ## 9. Artifacts a campaign must leave
 
-Under `benchmark/results/<campaign>/`: `manifest.json` (freeze hash, split checksum, protocol hash,
-checklist hash, seed), `results.json` and `results.partial.jsonl`, `transcripts/`,
-`ratings/<rater>/<task>.json`, `ratings/adjudication.json`, `kappa.json`, `compare.json`, and
-`README.md` with the honest verdict for every criterion. The rater protocol and the sheet template are
-part of the deliverable, not an afterthought.
+Under `benchmark/results/<campaign>/`: a campaign manifest (freeze hash, split checksum, protocol hash,
+checklist hash, seed), the full and partial results, the transcripts, each rater's sheets under a
+ratings directory, the adjudication record, the kappa record, the comparison record, and a README with
+the honest verdict for every criterion. The rater protocol and the sheet template are part of the
+deliverable, not an afterthought.
