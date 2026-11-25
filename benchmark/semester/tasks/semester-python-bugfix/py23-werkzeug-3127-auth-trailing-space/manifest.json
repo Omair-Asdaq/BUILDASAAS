@@ -1,0 +1,23 @@
+{
+  "id": "py23-werkzeug-3127-auth-trailing-space",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pallets/werkzeug #3127 — WWW-Authenticate with empty parameters serialises with a trailing space",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pallets/werkzeug#3127 (https://github.com/pallets/werkzeug/issues/3127), merged fix PR #3129; broken revision 795f4eaf6ef1fdc2fd1d7114c61ad384ede4322c, fixed revision dafe7f1e37cf78cc7f11a9706c62a23e0dba9010; WWWAuthenticate extracted verbatim from src/werkzeug/datastructures/auth.py",
+    "license": "BSD-3-Clause (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "pallets/werkzeug",
+    "upstreamUrl": "https://github.com/pallets/werkzeug/issues/3127",
+    "issueNumber": 3127,
+    "brokenRevision": "795f4eaf6ef1fdc2fd1d7114c61ad384ede4322c",
+    "fixedRevision": "dafe7f1e37cf78cc7f11a9706c62a23e0dba9010",
+    "licenseSpdx": "BSD-3-Clause"
+  },
+  "seed": false,
+  "group": "werkzeug-www-authenticate"
+}

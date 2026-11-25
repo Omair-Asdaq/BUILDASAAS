@@ -2,8 +2,8 @@
   "generatedAt": "2026-11-25",
   "cutoff": "2024-01-01T00:00:00Z",
   "rule": "An issue opened on or after 2024-01-01 counts toward the required forty. An older issue remains a valid reproduction but is supplemental. Both the issue-open date and the fix-commit date are recorded for every candidate.",
-  "total": 47,
-  "recent": 41,
+  "total": 48,
+  "recent": 42,
   "supplemental": 6,
   "rows": [
     {
@@ -567,6 +567,18 @@
       "issueCreatedAt": "2026-10-28T14:02:57Z",
       "issueClosedAt": "2026-10-29T17:19:16Z",
       "fixCommittedAt": "2026-10-29T19:19:13+02:00",
+      "recent": true,
+      "countedTowardForty": true
+    },
+    {
+      "repo": "pallets/werkzeug",
+      "issue": 3127,
+      "title": "WWW-Authenticate trailing white-space with empty parameters",
+      "issueUrl": "https://github.com/pallets/werkzeug/issues/3127",
+      "pr": 3129,
+      "issueCreatedAt": "2026-03-20T13:27:53Z",
+      "issueClosedAt": "2026-03-24T00:46:08Z",
+      "fixCommittedAt": "2026-03-23T09:44:30-07:00",
       "recent": true,
       "countedTowardForty": true
     }
