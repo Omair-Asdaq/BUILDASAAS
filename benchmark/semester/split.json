@@ -33,6 +33,7 @@
     "p20-force-push-v4",
     "py01-pydantic-13507-pipeline-constraints",
     "py02-pydantic-13653-pipeline-native-length",
+    "py06-pytest-15052-getlocation-off-by-one",
     "r05-http-idempotent",
     "r07-tcp-close",
     "r08-bcrypt-salt",

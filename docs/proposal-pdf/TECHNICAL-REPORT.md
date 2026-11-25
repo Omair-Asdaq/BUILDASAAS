@@ -45,21 +45,22 @@ pinned by tests.
 | Repeated pattern | 10 pairs | 20 | 20 |
 | Deployment/maintenance | 15 | 15 | 15 |
 | Capstone brief | 1 | 1 | 1 |
-| **Total** | **141** | **151** | **116 tasks / 106 entries** |
+| **Total** | **141** | **151** | **117 tasks / 107 entries** |
 
 - **Split.** Category-stratified: each set is its own stratum, and whole `group`s (repository, failure
-  family, pair) stay together. The recorded split is 41 dev / 75 test; policy has 8 dev tasks, Python 2.
+  family, pair) stay together. The recorded split is 42 dev / 75 test; policy has 8 dev tasks, Python 3.
   The earlier single-pool split put zero policy tasks in dev.
-- **Python fixtures.** Five **true** issue-sourced tasks, each a verbatim extraction from the pinned
+- **Python fixtures.** Six **true** issue-sourced tasks, each a verbatim extraction from the pinned
   **broken** revision and checked against the upstream test cases:
   - pydantic #13507 — constraints chained after `ge`/`lt`/`le` dropped;
   - pydantic #13653 — native length/ordering constraints add a redundant Python check;
   - pydantic #14056 — `ByteSize.human_readable` shows `1024.0KiB` just below `1.0MiB`;
   - pydantic #14089 — `copy`/`deepcopy` of a `defer_build` mock raises `RecursionError`;
-  - attrs #1575 — `ClassVar` forward reference not recognised.
+  - attrs #1575 — `ClassVar` forward reference not recognised;
+  - pytest #15052 — `getlocation` reports the line after the fixture definition.
 
-  Each pins the issue URL, broken revision, fixed revision and SPDX licence. The other **35 are
-  missing**, not placeholders. A sixth valid reproduction — pytest #6750 — was extracted, but the issue
+  Each pins the issue URL, broken revision, fixed revision and SPDX licence. The other **34 are
+  missing**, not placeholders. Another valid reproduction — pytest #6750 — was extracted, but the issue
   was **opened in February 2020**; it is kept under `benchmark/semester/unscored/` as **supplemental**
   and is not counted toward the forty. The earlier authored fixture families were likewise rejected and
   live outside the scored set; the loader never reads them.
@@ -211,7 +212,7 @@ retries).
 
 ## 8. Limitations and risks
 
-- **Dataset incomplete.** 35 of the 40 Python tasks are missing. The corpus is 116 tasks / 106 entries,
+- **Dataset incomplete.** 34 of the 40 Python tasks are missing. The corpus is 117 tasks / 107 entries,
   not the planned 141 / 151. The report says so rather than counting curated content as a finished set.
 - **Thin stages.** Concept, architecture and portfolio are deterministic scaffolds. Research extraction
   and the agent-path build are model-backed; deployment is local Compose staging only.
@@ -236,7 +237,7 @@ retries).
    admitted only if dev shows a gap the rules cannot close.
 3. **Fuller autonomy** — a model-assisted capstone that builds, deploys, diagnoses, repairs, gets a real
    human approval and records a lesson, with the same policy and audit guarantees.
-4. **Complete the corpus** — the remaining 35 Python fixtures from the 17 exact source/test candidates
+4. **Complete the corpus** — the remaining 34 Python fixtures from the 17 exact source/test candidates
    and the other validated issues; then the frozen semester campaign and paired comparisons.
 
 ---

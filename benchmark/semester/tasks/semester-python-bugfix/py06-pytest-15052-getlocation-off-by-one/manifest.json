@@ -1,0 +1,23 @@
+{
+  "id": "py06-pytest-15052-getlocation-off-by-one",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pytest-dev/pytest #15052 — getlocation reports the line after the definition",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pytest-dev/pytest#15052 (https://github.com/pytest-dev/pytest/issues/15052), merged fix PR #15053; broken revision 99ab2acccff15f757260a1e1fbb0d2a47fc01041, fixed revision 56a92c19d4a71152c594726efc9deb5f0e126e99; extracted verbatim from src/_pytest/compat.py",
+    "license": "MIT (upstream LICENSE.upstream copied into the snapshot)",
+    "repository": "pytest-dev/pytest",
+    "upstreamUrl": "https://github.com/pytest-dev/pytest/issues/15052",
+    "issueNumber": 15052,
+    "brokenRevision": "99ab2acccff15f757260a1e1fbb0d2a47fc01041",
+    "fixedRevision": "56a92c19d4a71152c594726efc9deb5f0e126e99",
+    "licenseSpdx": "MIT"
+  },
+  "seed": false,
+  "group": "pytest-compat-getlocation"
+}

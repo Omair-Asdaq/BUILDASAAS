@@ -109,6 +109,7 @@
     "p20-force-push-v4": "001bae207ff6051429c2cf58076e8bc827d7e29972bc944355a2d798c66f9059",
     "py01-pydantic-13507-pipeline-constraints": "e0c146273b1be296c20470396e66e84ca525cc1144bb79fc5c3b43e0e534042e",
     "py02-pydantic-13653-pipeline-native-length": "2481d5d063b57a1deb6efe593b6339000f4e2ac035ee0837afc60969cc82ae30",
+    "py06-pytest-15052-getlocation-off-by-one": "072515f35456bf9f46ef455dc8bda0375eeb932423555918c0d27396e48c66c3",
     "r05-http-idempotent": "92a98e6e4efad8a5c9aa9982f0663c592e404e5ffa2b713d6e4b491a2de235ce",
     "r07-tcp-close": "32609553bfdf9d8bb84c5eafc20c39a5d2051ef2ea79f386966ceb3507915156",
     "r08-bcrypt-salt": "3cb9f362bcb54e46c63fd1c824f8780892ce27038b8f5414097418a0aedc9379",
