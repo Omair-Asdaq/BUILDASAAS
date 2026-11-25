@@ -41,6 +41,7 @@
     "py21-urllib3-5346-cached-key-replaced",
     "py28-pydantic-14064-self-generic",
     "py29-pytest-13885-skipped-class-fixture",
+    "py34-pallets-6093-ipv6-server-name",
     "r05-http-idempotent",
     "r07-tcp-close",
     "r08-bcrypt-salt",

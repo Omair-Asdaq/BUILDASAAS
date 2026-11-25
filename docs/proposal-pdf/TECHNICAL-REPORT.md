@@ -45,12 +45,12 @@ pinned by tests.
 | Repeated pattern | 10 pairs | 20 | 20 |
 | Deployment/maintenance | 15 | 15 | 15 |
 | Capstone brief | 1 | 1 | 1 |
-| **Total** | **141** | **151** | **144 tasks / 134 entries** |
+| **Total** | **141** | **151** | **145 tasks / 135 entries** |
 
 - **Split.** Category-stratified: each set is its own stratum, and whole `group`s (repository, failure
   family, pair) stay together. The recorded split is **48 dev / 90 test** (34.8%); policy has 8 dev tasks.
   The earlier single-pool split put zero policy tasks in dev.
-- **Python fixtures.** **Thirty-one counted** true issue-sourced tasks, each a verbatim extraction from
+- **Python fixtures.** **Thirty-two counted** true issue-sourced tasks, each a verbatim extraction from
   the pinned **broken** revision and checked against the upstream test cases:
   - pydantic #13507 — constraints chained after `ge`/`lt`/`le` dropped;
   - pydantic #13653 — native length/ordering constraints add a redundant Python check;
@@ -82,7 +82,8 @@ pinned by tests.
   - packaging #1449 — deeply nested markers raise `RecursionError` instead of `InvalidMarker`;
   - packaging #1500 — a `===` specifier followed by a spaced one is rejected;
   - urllib3 #5346 — a cache lookup replaces the stored `PoolKey`;
-  - werkzeug #3127 — `WWW-Authenticate` with no parameters serialises with a trailing space.
+  - werkzeug #3127 — `WWW-Authenticate` with no parameters serialises with a trailing space;
+  - flask #6093 — an IPv6 `SERVER_NAME` is split on its first colon.
 
   Each pins the issue URL, broken revision, fixed revision and SPDX licence. The other **15 are
   missing**, not placeholders. Two further reproductions are on disk but **supplemental**, because the
@@ -237,7 +238,7 @@ retries).
 
 ## 8. Limitations and risks
 
-- **Dataset incomplete.** 9 of the 40 Python tasks are missing. The corpus is 144 tasks / 134 entries,
+- **Dataset incomplete.** 8 of the 40 Python tasks are missing. The corpus is 145 tasks / 135 entries,
   not the planned 141 / 151. The report says so rather than counting curated content as a finished set.
 - **Thin stages.** Concept, architecture and portfolio are deterministic scaffolds. Research extraction
   and the agent-path build are model-backed; deployment is local Compose staging only.

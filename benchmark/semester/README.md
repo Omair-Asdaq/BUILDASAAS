@@ -23,7 +23,7 @@ checksums and freeze markers, and are never read by a semester command.
 `semester/split.json`; `semester/checksums.json` covers the test split. No freeze marker is written by a
 normal command.
 
-**Current fill status:** the seven authored sets are complete; the Python set holds **31 of the required
+**Current fill status:** the seven authored sets are complete; the Python set holds **32 of the required
 forty** counted true issue fixtures, each extracted verbatim from its pinned broken revision and checked
 against the upstream test cases:
 
@@ -32,11 +32,12 @@ against the upstream test cases:
 - pytest #11933, #13564, #13885, #14189, #14462, #14492, #14637, #14724, #14909, #14912, #15052, #15337 (12)
 - packaging #1204, #1315, #1318, #1449, #1500 (5)
 - urllib3 #5346 (1)
+- flask #6093 (1)
 - werkzeug #3127 (1)
 
 Two further reproductions are on disk but are **supplemental**: click #2110 and pytest #10210 were opened
 before the 2024-01-01 recency cutoff, so they are valid evidence but do not count toward the forty, and
-the lint keeps them out of that total. The remaining **9 of the forty are missing**, not placeholders.
+the lint keeps them out of that total. The remaining **8 of the forty are missing**, not placeholders.
 The authored fixture families were rejected as issue-sourced and live under `semester/unscored/`; they are
 never loaded by the corpus. pytest #6750 is also under `semester/unscored/` as supplemental (opened
 February 2020). The planned 141-entry / 151-executable shape is therefore not yet reached.
@@ -77,8 +78,9 @@ current status is printed by the lint and recorded in `docs/proposal-pdf/traceab
 
 - TypeScript suites run under the repository's own vitest on the host, with a **minimal environment**
   (`minimalHostEnv`), because they are authored fixtures.
-- Python suites run in a **Docker sandbox**, never on the host: `python:3.11-slim`
-  (`SEMESTER_PYTHON_IMAGE`), `--network none`, `--cap-drop ALL`, `--read-only`, bounded memory/pids,
+- Python suites run in a **Docker sandbox**, never on the host: `python:3.11-slim`, or the pinned
+  `buildasaas-semester-python:1` image built from `benchmark/semester/python-sandbox.Dockerfile` which adds the
+  pure-Python packages the vendored upstream modules import (`SEMESTER_PYTHON_IMAGE`), `--network none`, `--cap-drop ALL`, `--read-only`, bounded memory/pids,
   only the scratch score root mounted. Every declared acceptance file is executed.
 - A discriminating suite must fail on the pristine snapshot **with an assertion**, and pass cleanly on
   the task's `reference/` overlay. A missing dependency, a generic traceback or a runner that could not

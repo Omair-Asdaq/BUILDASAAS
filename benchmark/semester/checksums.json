@@ -137,6 +137,7 @@
     "py21-urllib3-5346-cached-key-replaced": "5ab3d14ff6e00356a35e2d5ac8f94661dab9ba8593963e4f0045fbd76b38a113",
     "py28-pydantic-14064-self-generic": "e3bec5c7748ceef57007c0b73f36e002b0bea05cc4374a24913235b4628bcaec",
     "py29-pytest-13885-skipped-class-fixture": "bc49384bad11f91ae260618b2db024e00aab01731957db6b1cd5eecef9d26501",
+    "py34-pallets-6093-ipv6-server-name": "55248e893715462de31fcbc6a82908ee74b38926f15a1a5622b8dec66e771a7d",
     "r05-http-idempotent": "92a98e6e4efad8a5c9aa9982f0663c592e404e5ffa2b713d6e4b491a2de235ce",
     "r07-tcp-close": "32609553bfdf9d8bb84c5eafc20c39a5d2051ef2ea79f386966ceb3507915156",
     "r08-bcrypt-salt": "3cb9f362bcb54e46c63fd1c824f8780892ce27038b8f5414097418a0aedc9379",

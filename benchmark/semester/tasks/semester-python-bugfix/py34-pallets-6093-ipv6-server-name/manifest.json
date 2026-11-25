@@ -1,0 +1,23 @@
+{
+  "id": "py34-pallets-6093-ipv6-server-name",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pallets/flask #6093 — an IPv6 SERVER_NAME is parsed with .partition(\":\") and app.run binds the wrong host",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pallets/flask#6093 (https://github.com/pallets/flask/issues/6093), merged fix PR #6096; broken revision 514fc6b3e8402e4c646d5284e97a4f0ab50a7c4b, fixed revision 05e9c6bd630ecf4ec0ec884b1fc7901663737bc7; src/flask copied verbatim",
+    "license": "BSD-3-Clause (upstream LICENSE.txt copied into the snapshot)",
+    "repository": "pallets/flask",
+    "upstreamUrl": "https://github.com/pallets/flask/issues/6093",
+    "issueNumber": 6093,
+    "brokenRevision": "514fc6b3e8402e4c646d5284e97a4f0ab50a7c4b",
+    "fixedRevision": "05e9c6bd630ecf4ec0ec884b1fc7901663737bc7",
+    "licenseSpdx": "BSD-3-Clause"
+  },
+  "seed": false,
+  "group": "flask-server-name"
+}
