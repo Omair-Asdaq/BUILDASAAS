@@ -63,14 +63,15 @@ Every task carries `provenance.source` and `provenance.license`. A **public Pyth
 - `brokenRevision` (the fix commit's parent) and `fixedRevision` (the merged fix commit),
 - `licenseSpdx`.
 
-**Recency is part of the selection.** `issue-provenance.json` records both the issue's **opened** date
-and the fix commit's date for every audited candidate. A pair opened on or after **2024-01-01** counts
-toward the required forty; an older pair is a valid reproduction but supplemental. The current audit is
-**57 pairs: 50 recent and 7 supplemental**; the seven older issues (pytest #9924, #6750, #10210, #8321,
-#1139, #3850 and click #2110) are listed in `issue-selected.json`'s `supplemental` array and never fill a
-scored slot. All **40** scored Python fixtures are recent. The authoring lint refuses a scored Python task
-whose pair is only supplemental (`python-issue-supplemental`) or absent from the recent `selected` list
-(`python-issue-not-selected`), so an old issue cannot silently fill the forty.
+**Recency is part of the selection.** `issue-selected.json` holds **76 link-validated repo+issue pairs**
+(the candidate pool). `issue-provenance.json` is the narrower **recency audit of 57 candidates**, and it
+records both the issue's **opened** date and the fix commit's date for every one. A pair opened on or
+after **2024-01-01** counts toward the required forty; an older pair is a valid reproduction but
+supplemental. The audit is **50 recent and 7 supplemental**; the seven older issues (pytest #9924, #6750,
+#10210, #8321, #1139, #3850 and click #2110) are listed in `issue-selected.json`'s `supplemental` array
+and never fill a scored slot. All **40** scored Python fixtures are recent. The authoring lint refuses a
+scored Python task whose pair is only supplemental (`python-issue-supplemental`) or absent from the
+recent `selected` list (`python-issue-not-selected`), so an old issue cannot silently fill the forty.
 
 `issue-tasks.mjs` writes validated issue tasks; `source-issues.mjs` is the research tool that finds
 candidates (it calls the network and is **not** part of a gate). `generate.mjs` writes the authored sets

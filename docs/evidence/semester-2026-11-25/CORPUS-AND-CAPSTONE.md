@@ -210,6 +210,7 @@ with a wrong owner hash was refused and executed nothing. The rater protocol is 
 | `pnpm --filter @buildasaas/benchmark build` | PASS |
 | benchmark suite, serial (excl. self-test) | PASS — **428 passed, 10 Docker-gated skipped** (`benchmark-test-serial-rest-2.log`) |
 | benchmark self-test | PASS — 3/3 |
+| `vitest run src/protocol.test.ts` | PASS — 9/9; every historical artifact hash still matches |
 | `node benchmark/dist/cli.js check --corpus semester` | PASS — split/checksums OK; not frozen |
 | `discriminate --corpus semester` (3.12) | PASS — **151/151**, references clean |
 | `capstone-live --mode offline` | PASS — full production loop, real Docker |

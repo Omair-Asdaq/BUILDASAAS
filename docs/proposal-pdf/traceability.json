@@ -243,7 +243,9 @@
         "docs/evidence/semester-2026-11-24/"
       ],
       "implementationEvidence": [],
-      "pdfProtocolEvidence": []
+      "pdfProtocolEvidence": [
+        "benchmark/src/protocol.test.ts 9 passed: the SHA-256 of every historical artifact (lessons.json, router-1.json, the old split/checksums, the held-out freeze/checksums/split) still matches the pre-work baseline; this was rerun after the corpus change"
+      ]
     },
     {
       "id": "DAT-01",
