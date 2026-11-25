@@ -1,0 +1,23 @@
+{
+  "id": "py24-packaging-1500-arbitrary-equality",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pypa/packaging #1500 — Requirement() rejects valid PEP 508 strings that contain a === specifier",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pypa/packaging#1500 (https://github.com/pypa/packaging/issues/1500), merged fix PR #1531; broken revision a00861f4cb12f5705a95e277862cdcd7387abfde, fixed revision 5a7d3386d2777180a381eb947f21293124ce8df5; src/packaging copied verbatim (only _parser.py differs)",
+    "license": "Apache-2.0 OR BSD-2-Clause (upstream LICENSE, LICENSE.APACHE and LICENSE.BSD copied into the snapshot)",
+    "repository": "pypa/packaging",
+    "upstreamUrl": "https://github.com/pypa/packaging/issues/1500",
+    "issueNumber": 1500,
+    "brokenRevision": "a00861f4cb12f5705a95e277862cdcd7387abfde",
+    "fixedRevision": "5a7d3386d2777180a381eb947f21293124ce8df5",
+    "licenseSpdx": "Apache-2.0 OR BSD-2-Clause"
+  },
+  "seed": false,
+  "group": "packaging-parser"
+}

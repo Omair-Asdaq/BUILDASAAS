@@ -2,8 +2,8 @@
   "generatedAt": "2026-11-25",
   "cutoff": "2024-01-01T00:00:00Z",
   "rule": "An issue opened on or after 2024-01-01 counts toward the required forty. An older issue remains a valid reproduction but is supplemental. Both the issue-open date and the fix-commit date are recorded for every candidate.",
-  "total": 48,
-  "recent": 42,
+  "total": 49,
+  "recent": 43,
   "supplemental": 6,
   "rows": [
     {
@@ -579,6 +579,18 @@
       "issueCreatedAt": "2026-03-20T13:27:53Z",
       "issueClosedAt": "2026-03-24T00:46:08Z",
       "fixCommittedAt": "2026-03-23T09:44:30-07:00",
+      "recent": true,
+      "countedTowardForty": true
+    },
+    {
+      "repo": "pypa/packaging",
+      "issue": 1500,
+      "title": "Requirement() rejects valid PEP 508 strings when a === specifier is followed by another specifier containing a space",
+      "issueUrl": "https://github.com/pypa/packaging/issues/1500",
+      "pr": 1531,
+      "issueCreatedAt": "2026-11-07T16:09:35Z",
+      "issueClosedAt": "2026-11-13T22:08:16Z",
+      "fixCommittedAt": "2026-11-13T17:08:14-05:00",
       "recent": true,
       "countedTowardForty": true
     }
