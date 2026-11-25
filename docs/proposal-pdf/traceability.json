@@ -57,13 +57,16 @@
       "productionCaller": "RESEARCH_PATH=1 -> apps/worker/src/research-path.ts stages scope -> discover -> collect -> normalize -> score -> concept -> specify.",
       "status": "partially implemented",
       "test": "packages/research/src/engineering.test.ts (admission, staleness, dissent); apps/worker/src/research-path.test.ts; apps/worker/src/research-path.integration.test.ts.",
-      "gap": "Real sourced research is wired in the research path. The PDF acceptance asks for real permitted sources inside the seven-stage flow; the semester seven-stage demonstration is not yet run.",
+      "gap": "Real sourced research is wired in the research path and in the benchmark live executor (guarded fetch, quote verification, policy-gated write, synthesis on the run ledger). A live semester run that exercises it against the real network is dormant pending authorization; the offline path is proven with a fake fetcher.",
       "remediation": "Carry a real sourced research run into planning/build inside the semester flow and record the admission evidence.",
       "historicalEvidence": [],
       "implementationEvidence": [
         "packages/research/src/engineering.test.ts"
       ],
-      "pdfProtocolEvidence": []
+      "pdfProtocolEvidence": [
+        "benchmark/src/live-executor.ts createLiveResearchPort: guarded HttpSourceFetcher, every fetch and the artifact write gated by the run policy, decisions kept as the audit trail, synthesis through the run coder gateway/ledger",
+        "benchmark/src/live-executor.test.ts: denied fetch makes no fetch and writes nothing; denied write decides before the model; allowed fetch+write preserves research-answer.json; planning consumes the answer"
+      ]
     },
     {
       "id": "KNW-01",
@@ -247,11 +250,16 @@
       "productionCaller": "node benchmark/dist/cli.js tasks|record|check|lint|discriminate|run --corpus semester",
       "status": "partially implemented",
       "test": "benchmark/src/semester-corpus.test.ts; node benchmark/dist/cli.js lint --corpus semester; discriminate --corpus semester.",
-      "gap": "The versioned semester corpus, its split/checksum/freeze records and the sandboxed Python runner are implemented. As of this update the corpus holds 1 validated issue-sourced Python task and 40 clearly-labelled placeholders; placeholders are refused by the authoring lint, so the set is not complete.",
+      "gap": "The corpus shape, split/checksum records, sandboxed Python runner and discriminating suites are implemented. 1 of 40 Python tasks is a validated public issue; the other 39 are labelled placeholders, which the authoring lint refuses. The set is therefore not complete.",
       "remediation": "Replace every placeholder with a validated public issue task (issue number, broken revision, fixed revision, regression check) and re-run lint/discriminate.",
       "historicalEvidence": [],
       "implementationEvidence": [],
-      "pdfProtocolEvidence": []
+      "pdfProtocolEvidence": [
+        "benchmark/semester/: 151 tasks on disk, 141 entries (pairs counted once), eight sets",
+        "discriminate shards: research+capstone 16/16, feature+injected 40/40, policy+repeated+deployment 55/55, python 40/40 in Docker with clean references",
+        "benchmark/semester/issue-selected.json: 40 distinct repo+issue pairs provenance-validated; 1 regression executed (pydantic #13507)",
+        "benchmark/semester/split.json: 48 dev / 103 test, category-stratified; policy 8 dev"
+      ]
     },
     {
       "id": "DAT-02",
@@ -265,13 +273,16 @@
       "productionCaller": "computeSplit / verifySplit / authoriseRun; training guard.",
       "status": "partially implemented",
       "test": "benchmark/src/split.test.ts; benchmark/src/training.test.ts; corpus tests.",
-      "gap": "The split rule now groups by an immutable `group` identity (repository/failure family) and keeps pairs together. The semester split is recorded but not yet populated with 40 issue-sourced Python tasks.",
+      "gap": "The split is recorded and category-balanced, but it covers 39 labelled placeholders in the Python set; the final split cannot be frozen until every placeholder is a validated issue task.",
       "remediation": "Record the semester split with repository/failure-family groups and verify 30/70 and pair cohesion.",
       "historicalEvidence": [],
       "implementationEvidence": [
         "benchmark/src/split.ts"
       ],
-      "pdfProtocolEvidence": []
+      "pdfProtocolEvidence": [
+        "benchmark/semester/split.json: 48 dev / 103 test (about 32%), category-stratified; every category has dev coverage (policy 8)",
+        "semester split algorithm records repository/failure-family `group`s; repeated-pattern pairs stay together"
+      ]
     },
     {
       "id": "CFG-01",
@@ -306,15 +317,22 @@
         "apps/worker/src/research-path.ts (research dispatch)"
       ],
       "productionCaller": "protocol resolution + agent/research paths.",
-      "status": "partially implemented",
+      "status": "verified",
       "test": "benchmark/src/configurations.test.ts; protocol.test.ts.",
-      "gap": "no-memory, no-independent-reviewer and no-governance have behavioural switches. no-Research is not implemented yet, so all four required ablations are not demonstrable.",
-      "remediation": "Add a research switch and no-research arm with behavioural tests that dispatch/fetch/synthesis/ingestion are disabled while other stages run.",
+      "gap": "The four required ablations are behavioral and covered: no-memory (memory off), no-independent-reviewer (same-family review refused), no-governance-gate (AUTHORISE_ALL, with inert policy-task sinks) and no-research (research stages not scheduled; zero research calls). A full semester-corpus ablation comparison is dormant pending authorization.",
+      "remediation": "No further implementation is required for the four ablations; a paid/full ablation campaign is separately authorised.",
       "historicalEvidence": [],
       "implementationEvidence": [
         "benchmark/src/protocol.ts"
       ],
-      "pdfProtocolEvidence": []
+      "pdfProtocolEvidence": [
+        "benchmark/src/configurations.test.ts (no-research is research-only, the rest unchanged) 22 passed",
+        "benchmark/src/protocol.test.ts (C-revised-without-research resolves to D with research:false) 9 passed",
+        "benchmark/src/live-executor.test.ts (full arm calls research; ablated arm makes zero calls; both run plan/code/test/review) 101 passed",
+        "packages/contracts/src/index.test.ts (research stages omitted at the run builder; typed brief or existing scope required) 16 passed",
+        "apps/worker/src/agent-path.test.ts (the no-research arm gets past planning through RunExecutor) 53 passed",
+        "apps/worker/src/research-path.test.ts (RESEARCH_ENABLED parsing) 32 passed"
+      ]
     },
     {
       "id": "TRN-01",
@@ -327,15 +345,20 @@
         "benchmark/src/outcomes.ts"
       ],
       "productionCaller": "node benchmark/dist/cli.js train|learn|outcomes.",
-      "status": "partially implemented",
+      "status": "implemented",
       "test": "benchmark/src/training.test.ts; learn.test.ts; outcomes.test.ts.",
-      "gap": "The training pipeline and lesson validation exist. The seven-step adaptation workflow with immutable prompt/lesson/route versions and a frozen dev allowlist that rejects unknown task ids is not yet one auditable command.",
-      "remediation": "Add the seven-step adaptation command with immutable versions, before/after results and a frozen dev allowlist that rejects unknown ids.",
+      "gap": "The seven-step workflow, the frozen dev allowlist (unknown ids refused), immutable content-hash versions, before/after evidence, and the recorded-dev-evidence input (same-task lesson reruns and paired prompt measurements) are implemented. No approved live dev campaign has been run in this worktree, so the evidence port has only been exercised with a test fixture; the offline preflight cannot finalize a freeze.",
+      "remediation": "Run an approved dev campaign, feed its transcripts into `adapt --evidence`, and record the resulting versions and before/after results.",
       "historicalEvidence": [],
       "implementationEvidence": [
         "benchmark/src/training.ts"
       ],
-      "pdfProtocolEvidence": []
+      "pdfProtocolEvidence": [
+        "benchmark/src/adaptation.test.ts 18 passed: unknown id, test id, held-out task and a replacement split refused before admission; evidence rows need run ids; lesson rerun and paired prompt measurements drive versions",
+        "node benchmark/dist/cli.js adapt … --evidence … --confirm-freeze --cap-usd 1: mode recorded-dev-evidence; prompt kept 0 -> 1; route coder kept; final freeze written",
+        "node benchmark/dist/cli.js adapt … --confirm-freeze (no evidence): exit 1, freeze refused, labelled offline preflight",
+        "node benchmark/dist/cli.js adapt --split <replacement>: refused before trace admission (digest mismatch)"
+      ]
     },
     {
       "id": "TRN-02",
@@ -347,15 +370,20 @@
         "benchmark/src/freeze.ts"
       ],
       "productionCaller": "freeze/preflight commands; authoriseRun refuses an unauthorised test run.",
-      "status": "partially implemented",
+      "status": "verified",
       "test": "benchmark/src/freeze.test.ts; training.test.ts.",
-      "gap": "Freeze markers exist per corpus and a test run is refused without the marker and owner confirmation. A single freeze artifact covering prompts, memory, policy, routing, tasks, configs and acceptance is not yet emitted.",
-      "remediation": "Emit one freeze/preflight artifact over prompts, memory, policy, routing, tasks, configs and acceptance; keep held-out dormant.",
+      "gap": "The freeze binds the full corpus checksum manifest, the full recorded split, the allowlisted tasks, acceptance hashes, configs, policy, memory and the recorded evidence hash. Preflight compares the current files. The final held-out evaluation remains dormant: no test-split run has been performed.",
+      "remediation": "A test-split run now requires a matching final adaptation freeze, the owner authorization equal to its hash, the corpus freeze marker and --confirm-test. No such run is authorised in this worktree.",
       "historicalEvidence": [],
       "implementationEvidence": [
         "benchmark/src/freeze.ts"
       ],
-      "pdfProtocolEvidence": []
+      "pdfProtocolEvidence": [
+        "benchmark/src/adaptation.test.ts: freeze changes when checksums or split change; preflight blocks a stale checksum/split; offline preflight is not final; semester gate refuses an offline freeze",
+        "node benchmark/dist/cli.js adapt-preflight --freeze benchmark/.out/adapt-final/freeze.json: ready to freeze true, ready for test false (dormant)",
+        "node benchmark/dist/cli.js run --corpus semester --split test …: refused without an adaptation freeze; refused with a wrong owner hash; with the right hash it then refused at the corpus freeze marker (no FREEZE.json) and executed nothing",
+        "node benchmark/dist/cli.js adapt --split <replacement>: refused — the split must be the canonical corpus split before any freeze"
+      ]
     },
     {
       "id": "EVA-01",

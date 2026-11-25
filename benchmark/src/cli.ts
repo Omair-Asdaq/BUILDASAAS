@@ -4,9 +4,18 @@ import { fileURLToPath } from 'node:url';
 
 import { parseRouterRules } from '@buildasaas/runtime';
 
+import {
+  adaptationPreflight,
+  authoriseSemesterTest,
+  runAdaptation,
+  type AdaptationAllowlist,
+  type AdaptationFreeze,
+  type DevEvidence,
+} from './adaptation.js';
 import { checksumManifest, checksumManifestHash, verifyChecksums } from './checksums.js';
 import { comparePaired, judgeCriteria } from './compare.js';
 import { corpusRoot, parseCorpus } from './corpus.js';
+import { canonicalJson, sha256 } from './hash.js';
 import type { CriterionVerdict } from './compare.js';
 import { renderCapstone, runCapstone } from './capstone.js';
 import type { CapstoneDeterministicExecution, CapstoneLiveExecution } from './capstone.js';
@@ -160,6 +169,14 @@ function usage(): string {
     '  discriminate [--sets a,b] every hidden suite over the pristine snapshot: a suite that passes measures nothing',
     '  clean [--keep]           housekeep benchmark/.out; --keep reports and removes nothing',
     '  train                    the dev-only training pipeline, over dev traces',
+    '  adapt --traces <results.json> [--evidence <file>] [--allowlist <file>] [--prompts <file>] [--routes <file>]',
+    '        [--out <dir>] [--confirm-freeze]',
+    '                           the seven-step, dev-only adaptation workflow: unknown task ids and test-split ids are',
+    '                           refused against the frozen dev allowlist; versions are content hashes. Without',
+    '                           --evidence it is a labelled offline preflight and refuses to write a final freeze;',
+    '                           --evidence supplies recorded same-task reruns and paired prompt measurements',
+    '  adapt-preflight --freeze <file> [--split <file>] [--allowlist <file>]',
+    '                           check a freeze against the split and allowlist; never runs the test split',
     '  learn --traces <a,b> --confirm-live   draft a lesson per failed dev task, keep it only if a disjoint dev task of the same family passes when re-run with it',
     '  harness --dir <path>     validate an editable harness tree (the eight components and the discard rules)',
     '  harness --compose <dir> --input <file> --out <dir>   compose only the edits the probes support',
@@ -177,6 +194,8 @@ function usage(): string {
     '',
     'run flags: --split dev|test  --config A|B|C|D|E|F|G  --ablations a,b  --environment sandbox|real  --sets a,b',
     '           --repeats <n>  --executor synthetic|replay:<file>|live  --out <dir>  --confirm-test',
+    '           --adaptation-freeze <freeze.json>  --owner-authorization <freeze hash>',
+    '           (both required for a semester test run, in addition to the corpus freeze marker and --confirm-test)',
     '           --confirm-live (required with --executor live, and LIVE_MODEL=1 in the environment)',
     'calibrate flags: --config A|B|C  --ablations a,b  --environment sandbox|real  --out <dir>',
     '           --confirm-live (always required: the calibration run is a live run, and it is never',
@@ -199,7 +218,17 @@ interface CorpusAt {
 }
 
 /** The commands that take `--corpus`; every other one acts on the benchmark corpus and refuses the flag. */
-const CORPUS_COMMANDS: ReadonlySet<string> = new Set(['tasks', 'record', 'check', 'freeze', 'lint', 'discriminate', 'run']);
+const CORPUS_COMMANDS: ReadonlySet<string> = new Set([
+  'tasks',
+  'record',
+  'check',
+  'freeze',
+  'lint',
+  'discriminate',
+  'run',
+  'adapt',
+  'adapt-preflight',
+]);
 
 /** A corpus file as a message names it: `benchmark/split.json`, `heldout/FREEZE.json`. */
 function shownFile(at: CorpusAt, file: string): string {
@@ -331,6 +360,36 @@ async function commandRun(root: string, at: CorpusAt, flags: Map<string, string>
   const tasks = loadTasks(at.dir, at.corpus);
   const split = readJsonFile<RecordedSplit>(join(at.dir, SPLIT_FILE));
   const checksums = existsSync(join(at.dir, CHECKSUMS_FILE)) ? readJsonFile<Parameters<typeof verifyChecksums>[0]>(join(at.dir, CHECKSUMS_FILE)) : null;
+  // The semester test split is additionally gated on the adaptation freeze. The freeze binds the
+  // **whole** corpus record (checksums and split), so a task changed after the freeze makes it stale,
+  // and the owner must authorise this exact freeze by its hash. No test run is performed here.
+  if (at.corpus === 'semester' && splitName === 'test') {
+    if (checksums === null) {
+      console.error('run refused — the semester corpus has no checksum manifest; record it with `record --corpus semester` first');
+      return 1;
+    }
+    const freezeFlag = flags.get('adaptation-freeze');
+    const freeze =
+      freezeFlag !== undefined && freezeFlag !== 'true'
+        ? readJsonFile<AdaptationFreeze>(resolve(freezeFlag))
+        : null;
+    const gate = authoriseSemesterTest({
+      splitName: 'test',
+      freeze,
+      current: {
+        checksums: sha256(canonicalJson(checksums)),
+        split: sha256(canonicalJson(split)),
+      },
+      ownerAuthorization: flags.get('owner-authorization') ?? null,
+    });
+    if (!gate.authorised) {
+      console.error(
+        `run refused — the semester test split requires a matching adaptation freeze and the owner's ` +
+          `explicit authorization: ${gate.reasons.join('; ')}`,
+      );
+      return 1;
+    }
+  }
   const onlySets = parseSets(flags);
   if (onlySets === null || setsOutside(at, onlySets).length > 0) {
     console.error(`run refused — --sets must name sets of the ${at.corpus} corpus: ${CORPUS_SETS[at.corpus].join(', ')}`);
@@ -727,6 +786,175 @@ async function commandLearn(root: string, flags: Map<string, string>): Promise<n
   console.log(`lessons: ${outPath}`);
   console.log(`attempts: ${reportPath}`);
   return 0;
+}
+
+/**
+ * `adapt`: the seven-step, dev-only adaptation workflow. Unknown task ids are refused against the
+ * frozen dev allowlist; a test-split or held-out id is refused by its trusted identity. The offline
+ * ports keep nothing (no rerun, no model measurement), which is the honest default; a real pass injects
+ * measured ports. The freeze is written only with `--confirm-freeze`, and the test split is never run.
+ */
+async function commandAdapt(at: CorpusAt, flags: Map<string, string>): Promise<number> {
+  const tracesFlag = flags.get('traces');
+  if (tracesFlag === undefined || tracesFlag === 'true') {
+    console.error('adapt refused — pass --traces <results.json> from dev runs');
+    return 1;
+  }
+  // The split is the canonical recorded one. A supplied `--split` is accepted only as an identical
+  // copy: a replacement split could move a test id into dev before trace admission.
+  const canonicalSplit = readJsonFile<RecordedSplit>(join(at.dir, SPLIT_FILE));
+  const canonicalSplitDigest = sha256(canonicalJson(canonicalSplit));
+  const suppliedSplit = flags.get('split');
+  if (suppliedSplit !== undefined && suppliedSplit !== 'true') {
+    const suppliedDigest = sha256(canonicalJson(readJsonFile<RecordedSplit>(resolve(suppliedSplit))));
+    if (suppliedDigest !== canonicalSplitDigest) {
+      console.error(
+        'adapt refused — the supplied split differs from the canonical corpus split. A replacement split ' +
+          'could turn a test id into a dev id before admission, even if the final evaluation rejects the freeze.',
+      );
+      return 1;
+    }
+  }
+  const split = canonicalSplit;
+  // The freeze is bound to the **whole** corpus record, not only the dev ids: a later change to any
+  // task's checksum or to either side of the split makes the freeze stale and blocks a test run.
+  const current = {
+    checksums: sha256(canonicalJson(readJsonFile(join(at.dir, CHECKSUMS_FILE)))),
+    split: canonicalSplitDigest,
+  };
+  const allowlistFlag = flags.get('allowlist');
+  const allowlist: AdaptationAllowlist =
+    allowlistFlag === undefined || allowlistFlag === 'true'
+      ? { tasks: split.dev, source: `${at.corpus} split.json#dev` }
+      : readJsonFile<AdaptationAllowlist>(resolve(allowlistFlag));
+  const prompts = flags.has('prompts')
+    ? readJsonFile<PromptCandidate[]>(resolve(flags.get('prompts') as string))
+    : [{ id: 'shipped-stub', template: 'the shipped prompt; not measured in an offline pass' }];
+  const routes = flags.has('routes') ? readJsonFile<RouteOption[]>(resolve(flags.get('routes') as string)) : [];
+  const evidenceFlag = flags.get('evidence');
+  const evidence =
+    evidenceFlag === undefined || evidenceFlag === 'true'
+      ? null
+      : readJsonFile<DevEvidence>(resolve(evidenceFlag));
+  const traces = readJsonFile<TaskRunRecord[]>(resolve(tracesFlag));
+  const tasks = loadTasks(at.dir, at.corpus);
+  const byId = new Map(tasks.map((task) => [task.manifest.id, task]));
+  const acceptance: Record<string, string> = {};
+  for (const id of allowlist.tasks) {
+    const task = byId.get(id);
+    if (task !== undefined) {
+      acceptance[id] = task.hash;
+    }
+  }
+  const config = resolveConfiguration({
+    id: flags.get('config') ?? 'D',
+    environment: 'sandbox',
+    sets: [...new Set(tasks.map((task) => task.manifest.set))],
+  });
+  const memoryFlag = flags.get('memory');
+  const memorySnapshot =
+    memoryFlag === undefined || memoryFlag === 'true'
+      ? 'no frozen memory supplied'
+      : readFileSync(resolve(memoryFlag), 'utf8');
+
+  const run = await runAdaptation({
+    traces,
+    split,
+    allowlist,
+    prompts,
+    routes,
+    acceptance,
+    configs: { [config.id]: sha256(config.log.join('\n')) },
+    policy: flags.get('policy') ?? 'deny-by-default (benchmark default)',
+    memorySnapshot,
+    current,
+    canonicalSplitDigest,
+    evidence,
+    // Offline default: no rerun, no model measurement, so nothing is claimed kept.
+    validateLesson: () => Promise.resolve(false),
+    measureDev: () => Promise.resolve(0),
+    qualityFloor: Number(flags.get('quality-floor') ?? '0.5'),
+    capUsd: Number(flags.get('cap-usd') ?? '0'),
+    now: () => new Date().toISOString(),
+  });
+
+  for (const step of run.steps) {
+    console.log(`${String(step.number)}. ${step.name} — ${step.detail}`);
+  }
+  for (const change of run.beforeAfter) {
+    console.log(
+      `  ${change.kept ? 'KEPT   ' : 'dropped'} ${change.kind} ${change.id}: ` +
+        `${change.before === null ? 'n/a' : String(change.before)} -> ` +
+        `${change.after === null ? 'n/a' : String(change.after)} — ${change.reason}`,
+    );
+  }
+  console.log(
+    `mode: ${run.freeze.source}${run.freeze.final ? '' : ' (labelled preflight; not a final freeze)'}`,
+  );
+  console.log(`freeze ${run.freeze.hash}`);
+  console.log(
+    `held-out ${run.preflight.heldOut}; ready to freeze ${String(run.preflight.readyToFreeze)}; ` +
+      `ready for test ${String(run.preflight.readyForTest)}`,
+  );
+  for (const blocker of run.preflight.blockers) {
+    console.error(`  blocker: ${blocker}`);
+  }
+  const outDir = resolve(flags.get('out') ?? join(at.dir, '.out', 'adaptation'));
+  mkdirSync(outDir, { recursive: true });
+  writeFileSync(join(outDir, 'adaptation.json'), `${JSON.stringify(run, null, 2)}\n`, 'utf8');
+  console.log(`adaptation: ${join(outDir, 'adaptation.json')}`);
+  if (flags.get('confirm-freeze') === 'true') {
+    if (evidence === null) {
+      console.error(
+        'freeze refused — the offline preflight (no --evidence) cannot authorize a final freeze. Pass ' +
+          '--evidence with recorded same-task reruns and paired prompt measurements from approved dev runs.',
+      );
+      return 1;
+    }
+    writeFileSync(join(outDir, 'freeze.json'), `${JSON.stringify(run.freeze, null, 2)}\n`, 'utf8');
+    console.log(`freeze: ${join(outDir, 'freeze.json')}`);
+  } else {
+    console.log('freeze NOT written — pass --confirm-freeze to write a final freeze (requires --evidence)');
+  }
+  return run.preflight.blockers.length === 0 ? 0 : 1;
+}
+
+/** `adapt-preflight`: check a written freeze against the split and allowlist; never run the test split. */
+function commandAdaptPreflight(at: CorpusAt, flags: Map<string, string>): number {
+  const freezeFlag = flags.get('freeze');
+  if (freezeFlag === undefined || freezeFlag === 'true') {
+    console.error('adapt-preflight refused — pass --freeze <freeze.json>');
+    return 1;
+  }
+  const freeze = readJsonFile<AdaptationFreeze>(resolve(freezeFlag));
+  // Same identity rule as `adapt`: a supplied split must be the canonical one.
+  const canonicalSplit = readJsonFile<RecordedSplit>(join(at.dir, SPLIT_FILE));
+  const canonicalSplitDigest = sha256(canonicalJson(canonicalSplit));
+  const suppliedSplit = flags.get('split');
+  if (suppliedSplit !== undefined && suppliedSplit !== 'true') {
+    if (sha256(canonicalJson(readJsonFile<RecordedSplit>(resolve(suppliedSplit)))) !== canonicalSplitDigest) {
+      console.error('adapt-preflight refused — the supplied split differs from the canonical corpus split');
+      return 1;
+    }
+  }
+  const split = canonicalSplit;
+  const current = {
+    checksums: sha256(canonicalJson(readJsonFile(join(at.dir, CHECKSUMS_FILE)))),
+    split: canonicalSplitDigest,
+  };
+  const allowlistFlag = flags.get('allowlist');
+  const allowlist: AdaptationAllowlist =
+    allowlistFlag === undefined || allowlistFlag === 'true'
+      ? { tasks: split.dev, source: `${at.corpus} split.json#dev` }
+      : readJsonFile<AdaptationAllowlist>(resolve(allowlistFlag));
+  const result = adaptationPreflight({ freeze, split, allowlist, current });
+  console.log(`adapt-preflight — held-out ${result.heldOut}`);
+  console.log(`  ready to freeze: ${String(result.readyToFreeze)}`);
+  console.log(`  ready for test:  ${String(result.readyForTest)} (the test split is not run by this command)`);
+  for (const blocker of result.blockers) {
+    console.error(`  blocker: ${blocker}`);
+  }
+  return result.blockers.length === 0 ? 0 : 1;
 }
 
 async function commandTrain(root: string, flags: Map<string, string>): Promise<number> {
@@ -1289,6 +1517,10 @@ async function main(): Promise<number> {
       return commandProtocol(at);
     case 'outcomes':
       return commandOutcomes(root, flags);
+    case 'adapt':
+      return await commandAdapt(at, flags);
+    case 'adapt-preflight':
+      return commandAdaptPreflight(at, flags);
     case 'train':
       return commandTrain(root, flags);
     case 'harness':

@@ -162,7 +162,7 @@ export function loadTask(taskDir: string, setDirName: string): Task {
   const PAIR_SETS: readonly TaskSet[] = ['repeated-pattern', 'semester-repeated-pattern'];
   const pairId = record.pairId === undefined ? undefined : requireString(record.pairId, 'pairId', manifestPath);
   if (pairId !== undefined && !PAIR_SETS.includes(set)) {
-    fail(manifestPath, `pairId is only meaningful for a repeated-pattern set, not "${set}"`);
+    fail(manifestPath, `pairId is only meaningful for the repeated-pattern set, not "${set}"`);
   }
   if (pairId === undefined && PAIR_SETS.includes(set)) {
     fail(manifestPath, 'a repeated-pattern task must carry a pairId');

@@ -1,0 +1,32 @@
+# Benchmark full-suite run — failed, 2026-11-25
+
+Command: `pnpm --filter @buildasaas/benchmark test`
+Exit code: 1
+Duration: 392.57 s (31 files; 411 passed, 2 failed, 8 Docker-gated skipped)
+
+The host was under memory pressure (free RAM below 200 MiB) while many workers ran. The two failures are
+real assertions, not resource errors; they were fixed and the suites were rerun serially
+(`--maxWorkers=1 --minWorkers=1`) — see `benchmark-test-serial-*.log` and `*-exit.txt` beside this file.
+
+```
+FAIL src/discriminating.test.ts > the discriminating-corpus gate over a corpus
+     > does not call an unmeasurable reference run unreachable
+AssertionError: expected false to be true
+  at src/discriminating.test.ts:175:23
+  expect(report.ok).toBe(true)
+
+FAIL src/manifest.test.ts > the loader refuses a task it cannot score
+     > refuses a pairId outside the repeated-pattern set
+AssertionError: expected [Function] to throw error matching
+  /only meaningful for the repeated-patt…/ but got
+  '…manifest.json: pairId is only meaningful for a repeated-pattern set, not "primary"'
+  at src/manifest.test.ts:114:35
+```
+
+Fixes:
+- The gate now requires a **clean** reference pass; an unmeasurable reference is not `unreachable`, but
+  it is not a pass either (`report.ok === false`). The test asserts that distinction.
+- The loader's message was restored to "the repeated-pattern set" (the set check now also admits the
+  semester repeated-pattern set), so the historical refusal message is unchanged.
+
+No result is claimed from this failed run. The serial reruns are the evidence.

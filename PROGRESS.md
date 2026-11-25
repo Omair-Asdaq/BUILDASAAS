@@ -12,6 +12,73 @@ record is `docs/`.
 | Working tree | the semester pass is committed; `context.md`/`important_details.md` are local notes |
 | Toolchain | Node 24.15, pnpm 12.6.0, Turbo 2.11.4 |
 
+## Resume 2026-11-25 — semester corpus, no-Research ablation, evidence-gated adaptation
+
+Checkpoints on `feat/pdf-proposal-completion`: `9d9fb12` (the semester corpus and sandboxed runner),
+`4e38888` (the no-Research ablation and live research wiring). The adaptation/freeze work below is the
+current pass.
+
+- **A third corpus, `benchmark/semester/`.** 151 tasks on disk, 141 entries (a repeated-pattern pair is
+  one entry, two tasks), eight sets: research 15, python bug-fix 40, feature 20, injected fault 20,
+  policy 20, repeated-pattern 20 (10 pairs), deployment/maintenance 15, capstone 1. Its own
+  `split.json`, `checksums.json` and future freeze marker; the historical benchmark and held-out H are
+  untouched.
+- **Category-stratified split.** Each set is its own stratum; whole `group`s (repository, failure
+  family, pair) stay together. Recorded 48 dev / 103 test (about 32%), policy 8 dev. The earlier
+  single-pool split had 0 of 20 policy tasks in dev.
+- **Sandboxed Python acceptance.** Python suites run only in Docker (`python:3.11-slim`,
+  `--network none`, `--cap-drop ALL`, read-only root, bounded memory/pids), execute every declared
+  acceptance file, are discriminating only on a real assertion, and require a clean reference pass.
+  Host vitest runs with a minimal environment.
+- **Issue-sourced Python.** `issue-selected.json` holds 40 distinct repo+issue pairs whose issue/PR
+  pages and local broken/fixed revisions were validated. 1 task is generated verbatim (pydantic
+  #13507 / #13516) and passes Docker discrimination; the other 39 are labelled placeholders, which the
+  authoring lint refuses, so the incomplete set is visible.
+- **No-Research is a run-builder decision.** `research: false` is on the resolved configuration and the
+  `no-research` ablation of C. `productStages`/`capstoneStages` omit the research stages entirely; the
+  arm requires a typed brief (`spec`) or a separately approved scope (`scopeRun`), so planning never
+  fails on a same-run brief that does not exist. The worker does not register research handlers when
+  `RESEARCH_ENABLED=0`.
+- **The benchmark executor reads the flag.** The full arm runs the research step; the ablated arm makes
+  zero research calls. Both run the same plan → code → test → review stages. The record carries the
+  research evidence.
+- **The research step is gated and audited.** Every fetch and the artifact write pass through the run's
+  policy; decisions are returned as the audit trail. The fetch is the guarded `HttpSourceFetcher`; the
+  synthesis call uses the run's own coder gateway and ledger. A denied fetch is never made; a denied
+  write is decided before the model. The verified answer is appended to the brief planning consumes.
+- **The adaptation workflow and freeze.** `adapt` runs the seven steps against a frozen dev allowlist;
+  unknown ids, test ids and held-out tasks are refused by trusted identity. Versions are content hashes.
+  Without `--evidence` it is a labelled offline preflight and refuses to write a final freeze.
+  `--evidence` supplies recorded same-task lesson reruns and paired prompt measurements (with run ids);
+  lessons validate only on before-failed/after-passed, prompts are measured from paired rows, and routes
+  come from measured routes. The freeze binds the full checksum manifest, the full split, tasks,
+  acceptance, configs, policy, memory and the evidence hash. `adapt-preflight` compares the current
+  files. The split used by adaptation must be the **canonical corpus split**: a supplied `--split` is
+  accepted only if its digest matches, so a replacement split cannot relabel a test id as dev before
+  trace admission. A semester test run needs a matching **final** freeze,
+  `--owner-authorization <freeze hash>`, the corpus freeze marker and `--confirm-test`; no test run was
+  performed.
+
+Verification this pass (exit codes observed):
+
+| Command | Result |
+|---|---|
+| `pnpm build && pnpm typecheck && pnpm lint` | PASS — 0 |
+| `pnpm --filter @buildasaas/contracts test` | PASS — 16 |
+| `pnpm --filter @buildasaas/worker exec vitest run --maxWorkers=1 --minWorkers=1` | PASS — 162 passed, 23 service-gated skipped; `docs/evidence/semester-2026-11-25/worker-test-serial.log` |
+| `pnpm --filter @buildasaas/benchmark exec vitest run --maxWorkers=1 --minWorkers=1 --exclude src/self-test.test.ts` | PASS — 410 passed, 8 Docker-gated skipped; `…/benchmark-test-serial-rest.log` |
+| `… vitest run src/self-test.test.ts --maxWorkers=1 --minWorkers=1` | PASS — 3; `…/benchmark-test-serial-self-test.log` (the earlier parallel run failed two real assertions under memory pressure; the failed log and the fixes are in `…/benchmark-test-failed.log`) |
+| `node benchmark/dist/cli.js discriminate --corpus semester` (shards) | PASS — 151/151 discriminating, 0 broken, 0 unmeasurable; references clean |
+| `node benchmark/dist/cli.js adapt … --confirm-freeze` (no evidence) | refused — offline preflight cannot finalize; exit 1 |
+| `node benchmark/dist/cli.js adapt … --evidence … --confirm-freeze --cap-usd 1` | final freeze written; mode `recorded-dev-evidence` |
+| `node benchmark/dist/cli.js adapt-preflight --freeze …` | ready to freeze true; ready for test false (dormant) |
+| `node benchmark/dist/cli.js run --corpus semester --split test …` | refused without a freeze; wrong owner hash refused; right hash then refused at the corpus freeze marker; nothing executed |
+| `pnpm verify:docs` | PASS |
+
+Honest residuals: 39 of the 40 Python tasks are still placeholders; no approved live dev campaign has
+exercised the evidence port (the CLI check used a labelled fixture); the full semester evaluation and
+the final held-out run remain dormant; the capstone preflight, technical report and demo guide remain.
+
 ## Resume 2026-11-24 — reproducible gates, handoff, acceptance path, and a new B dev comparison
 
 From the pause at commit `74c17cc`:

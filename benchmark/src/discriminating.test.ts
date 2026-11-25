@@ -151,14 +151,15 @@ describe('the discriminating-corpus gate over a corpus', () => {
     expect(seen).toEqual(['pristine', 'reference']);
   });
 
-  it('does not call an unmeasurable reference run unreachable', async () => {
+  it('does not call an unmeasurable reference run unreachable, but does not pass it either', async () => {
     const root = corpusRoot();
     const dir = writeTaskFixture(root, { id: 'ref-timeout', set: 'primary' });
     mkdirSync(join(dir, 'reference', 'src'), { recursive: true });
     writeFileSync(join(dir, 'reference', 'src', 'value.ts'), 'export const value = 1;\n', 'utf8');
     const tasks = loadTasks(root);
     // The pristine run discriminates, but the reference run could not be measured (a timeout). That is
-    // a fact about this machine, not "no run can satisfy the suite".
+    // a fact about this machine, not "no run can satisfy the suite" — so it is not `unreachable`. It is
+    // also not a clean reference pass, so the gate has not passed.
     const runner: SuiteRunner = {
       label: 'scripted',
       run: ({ scoreDir }: SuiteRequest) =>
@@ -172,7 +173,8 @@ describe('the discriminating-corpus gate over a corpus', () => {
 
     expect(report.rows[0]?.referencePasses).toBeNull();
     expect(report.unreachable).toEqual([]);
-    expect(report.ok).toBe(true);
+    expect(report.rows[0]?.referenceDetail).toMatch(/could not be measured/);
+    expect(report.ok).toBe(false);
   });
 
   it('does not report a gate that ran nothing as passing', async () => {
