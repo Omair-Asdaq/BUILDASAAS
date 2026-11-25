@@ -59,3 +59,47 @@ One more counted fixture landed after the table above, verified the same way:
 
 The counted total is **26 of 40**; the other 14 are missing, not placeholders. The validated pool's
 remaining recent candidates still need a package the `--network none` sandbox cannot install.
+
+## Second block of fixtures (same day, continuing the recovery continuation)
+
+Every one of these was extracted verbatim at its pinned broken and fixed revision, and judged by
+`node benchmark/dist/cli.js discriminate --corpus semester --sets semester-python-bugfix` — the gate, not the
+fast helper — because the gate is what decides whether a suite measures anything.
+
+| Task | Snapshot failure |
+|---|---|
+| py30-pytest-14462-timedelta-relative | `AssertionError: a timedelta was accepted as a relative tolerance` |
+| py31-pytest-14189-caplog-filtering | `AssertionError: … not found in [] : the nested block removed the filter the outer block still needs` |
+| py32-packaging-1204-pickle-prereleases | `AssertionError: None != True : prereleases=True was not preserved across a pickle round trip` |
+| py33-pytest-13564-wrapped-fixture | `AssertionError: a fixture hidden behind a decorator is not reported at all` |
+| py34-pallets-6093-ipv6-server-name | `AssertionError: an IPv6 SERVER_NAME was not parsed: invalid literal for int() with base 10: ':1]:8080'` |
+
+Result: **34 suite(s): 34 discriminating, 0 non-discriminating, 0 unmeasurable**; 34 ship a reference and 0 of
+those fail it (exit 0).
+
+### Two tasks were withdrawn rather than shimmed
+
+- **pydantic #13991** (`create_generic_submodel`) needs pydantic's real three-deep call path: the function
+  decides `called_globally` from `f_locals is f_globals` three frames up, which a harness cannot reproduce
+  without inventing the call site. Removed rather than published with a fake frame.
+- **pytest #14396** (`Pytester.makepyfile`) is a type-annotation change only — no runtime behaviour — so no
+  acceptance can discriminate it. Not admitted.
+
+### The sandbox image, and why it exists
+
+`benchmark/semester/python-sandbox.Dockerfile` pins the pure-Python packages the vendored modules import
+(`typing_inspection`, `annotated_types`, `pluggy`, `iniconfig`, `six`, `freezegun`) and, for a vendored
+application, `werkzeug`, `jinja2`, `click`, `itsdangerous`, `blinker`. `docker run --rm --network none
+buildasaas-semester-python:2 python -c "import …"` proves they import offline, and the gate run above used
+`SEMESTER_PYTHON_IMAGE=buildasaas-semester-python:2`. Without an image providing a fixture's imports the gate
+calls that fixture `unmeasurable` — correctly — rather than letting it pass.
+
+### One id was renamed for a real reason
+
+`py34-flask-6093-…` contains the substring `sk-6093-…`, which the corpus's own credential heuristic reads as
+an `sk-…` API key, so `lint --corpus semester` refused it. The id is now
+`py34-pallets-6093-ipv6-server-name`; the repository is still recorded in full in `provenance.repository`.
+The check was not weakened or whitelisted.
+
+`node benchmark/dist/cli.js lint --corpus semester` — 145 tasks, **0 problems**. `pnpm verify:docs` — OK.
+Counted fixtures: **thirty-two of the required forty**; the other 8 are missing, not placeholders.
