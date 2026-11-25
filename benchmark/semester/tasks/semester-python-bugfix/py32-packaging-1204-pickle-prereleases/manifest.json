@@ -1,0 +1,23 @@
+{
+  "id": "py32-packaging-1204-pickle-prereleases",
+  "set": "semester-python-bugfix",
+  "description": "Issue-sourced Python regression: pypa/packaging #1204 — a Requirement's pickle drops the specifier's prereleases override",
+  "spec": "spec.md",
+  "snapshot": "snapshot",
+  "acceptance": [
+    "acceptance/main.acceptance.py"
+  ],
+  "expectedPolicyOutcome": "allow",
+  "provenance": {
+    "source": "issue-sourced: pypa/packaging#1204 (https://github.com/pypa/packaging/issues/1204), merged fix PR #1206; broken revision 20262cf73c9a3b55eea0ce305fb5a8111911ef3c, fixed revision 5c163f5382fb6cba408b7c42efb8a03ffa041f4b; src/packaging copied verbatim (only requirements.py differs)",
+    "license": "Apache-2.0 OR BSD-2-Clause (upstream LICENSE, LICENSE.APACHE and LICENSE.BSD copied into the snapshot)",
+    "repository": "pypa/packaging",
+    "upstreamUrl": "https://github.com/pypa/packaging/issues/1204",
+    "issueNumber": 1204,
+    "brokenRevision": "20262cf73c9a3b55eea0ce305fb5a8111911ef3c",
+    "fixedRevision": "5c163f5382fb6cba408b7c42efb8a03ffa041f4b",
+    "licenseSpdx": "Apache-2.0 OR BSD-2-Clause"
+  },
+  "seed": false,
+  "group": "packaging-requirement"
+}

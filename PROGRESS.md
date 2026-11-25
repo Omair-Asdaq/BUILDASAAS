@@ -27,9 +27,9 @@ checkout; the commands and exit codes are in `docs/evidence/semester-2026-11-25/
   pass a `color` context setting), py26 pytest #10210 (`approx` accepts a nested container of a different
   type), py27 pydantic #13938 (the JSON schema for an `Unpack[TypedDict]` argument). Each is extracted
   verbatim at its pinned broken and fixed revision and fails its own assertion on the snapshot.
-- **The Python set is 29 counted fixtures + 2 supplemental.** click #2110 (2021) and pytest #10210 (2022)
-  predate the 2024-01-01 recency cutoff, so they are valid reproductions that do not count; 31 fixtures are
-  on disk. The required forty is therefore at **29 of 40**. The other 11 are missing, not placeholders.
+- **The Python set is 30 counted fixtures + 2 supplemental.** click #2110 (2021) and pytest #10210 (2022)
+  predate the 2024-01-01 recency cutoff, so they are valid reproductions that do not count; 32 fixtures are
+  on disk. The required forty is therefore at **30 of 40**. The other 10 are missing, not placeholders.
 - **The validated issue pool is deeper.** `validate-issues.mjs` matched only the squash subject
   `… (#N)`; every GitHub merge commit is instead `Merge pull request #N from …`, so it had silently
   rejected pairs the corpus already depended on (pytest #15052, #14909). It now recognises both, reads the

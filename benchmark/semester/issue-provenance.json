@@ -2,8 +2,8 @@
   "generatedAt": "2026-11-25",
   "cutoff": "2024-01-01T00:00:00Z",
   "rule": "An issue opened on or after 2024-01-01 counts toward the required forty. An older issue remains a valid reproduction but is supplemental. Both the issue-open date and the fix-commit date are recorded for every candidate.",
-  "total": 52,
-  "recent": 45,
+  "total": 53,
+  "recent": 46,
   "supplemental": 7,
   "rows": [
     {
@@ -627,6 +627,18 @@
       "issueCreatedAt": "2026-02-13T01:22:16Z",
       "issueClosedAt": "2026-08-26T09:07:21Z",
       "fixCommittedAt": "2026-08-26T11:07:19+02:00",
+      "recent": true,
+      "countedTowardForty": true
+    },
+    {
+      "repo": "pypa/packaging",
+      "issue": 1204,
+      "title": "Requirement pickle drops specifier prereleases",
+      "issueUrl": "https://github.com/pypa/packaging/issues/1204",
+      "pr": 1206,
+      "issueCreatedAt": "2026-05-31T03:38:09Z",
+      "issueClosedAt": "2026-06-01T04:05:44Z",
+      "fixCommittedAt": "2026-06-01T00:05:43-04:00",
       "recent": true,
       "countedTowardForty": true
     }

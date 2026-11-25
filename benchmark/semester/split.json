@@ -123,6 +123,7 @@
     "py27-pydantic-13938-unpack-typed-dict",
     "py30-pytest-14462-timedelta-relative",
     "py31-pytest-14189-caplog-filtering",
+    "py32-packaging-1204-pickle-prereleases",
     "r01-flask-404",
     "r02-mdn-201",
     "r03-mdn-429",
