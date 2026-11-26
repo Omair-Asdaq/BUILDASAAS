@@ -6,11 +6,60 @@ record is `docs/`.
 
 | | |
 |---|---|
-| Last updated | 2026-11-25 |
+| Last updated | 2026-11-26 |
 | Branch | `feat/pdf-proposal-completion` |
 | Commit | see `git log` on this branch; each slice is committed separately |
 | Working tree | `context.md`/`important_details.md` are local notes |
 | Toolchain | Node 24.15, pnpm 12.6.0, Turbo 2.11.4 |
+
+## 2026-11-26 — task-aware during-run checks (offline remediation of the seven blocked passes)
+
+The development campaign's `DEV-HARNESS-ERRATA-2026-11-26.json` records seven candidates (five
+`semester-python-bugfix`, two `semester-research`) that were `unresolved` with a **passing** hidden suite
+because one universal `LIVE_AGENT_CHECKS` list — the TypeScript `check.mjs` — exited 2 on workspaces with
+no TypeScript. The revision bound was exhausted before final acceptance ran.
+
+- **`benchmark/src/task-checks.ts`** replaces the universal precheck with a plan derived from the task's
+  manifest and set: the configured TypeScript checks for TypeScript sets; a Python compile check
+  (`python -c`, bytes so PEP 263/BOM behave as the interpreter does) in the same `python:3.11-slim` the
+  hidden `.py` suite uses; and an offline answer-shape/citation-evidence check (`node -e`, acceptance
+  image) that requires a permitted source with a quoted claim and never sees the answer key. A set/
+  acceptance mismatch, a snapshot without the source its set requires, an unknown set, or an empty plan
+  for a configuration that runs checks is refused **before the first model call**.
+- **`AgentPathCheck` gained `image`.** The runtime's tester, the E/F loop and the reduced path honour
+  `check.image ?? config.image`, so the Python check runs under the correct isolated interpreter at every
+  stage checks already ran at. Final acceptance, `applyScore` qualification and the independent review
+  are unchanged.
+- **QA is not run on Python or research tasks.** It is TypeScript by construction
+  (`qa/spec.acceptance.ts` + vitest) and would only fail on code it cannot import; D still reviews.
+- **`benchmark/acceptance/check.mjs`** resolves its compiler from its own directory then the repository
+  root; a missing compiler is an image defect (exit 2). Container behaviour is unchanged.
+- **Tests (offline, normal entry points):** `task-checks.test.ts` (20; passing/failing TS, Python and
+  research fixtures through the real commands), `task-checks.executor.test.ts` (7; A/B/D through
+  `createLiveExecutor`, per-check image, QA applicability, empty-plan refusal, malformed task before a
+  call), `task-checks.replay.test.ts` (10; errata hashes + all seven recorded workspaces replay through
+  their new check). The seven stay `unresolved` / `endToEnd: unverified`; no result file was edited.
+- **Evidence:** `docs/evidence/semester-2026-11-25/DEV-HARNESS-CHECK-REMEDIATION-2026-11-26.md` has the
+  replay output, the A/B/D audit and every command.
+
+Verification this pass:
+
+| Command | Result |
+|---|---|
+| `pnpm typecheck` / `pnpm lint` | PASS — 52/52 tasks / 0 problems |
+| benchmark/runtime `typecheck` + `build` | PASS |
+| new task-check suites (3 files) | PASS — 37/37 |
+| runtime `agent-path.test.ts` + `single-agent-audit.test.ts` | PASS — 105/105 |
+| benchmark suite serial (excl. self-test) | 476 passed, 11 skipped; **2 pre-existing failures** unrelated to this change |
+| `node benchmark/dist/cli.js self-test` | PASS — 64 checks |
+| `node scripts/verify-docs.mjs` | PASS |
+
+The two failures read committed live state, not this code: commit `8502e11` recorded the owner-approved
+capstone redeploy, so `campaign-gates.test.ts` sees `completed`/`approved` instead of pending, and the
+gitignored `benchmark/.out/live-pass.json` now carries dev-campaign spend, so `cost-estimate.test.ts`
+cannot reconcile it to the three capstone attempts. Neither test imports the changed code; fixing that
+state is a separate decision. No provider call, Docker run, benchmark run, test-split/held-out execution
+or deployment was made.
 
 ## Resume 2026-11-26 — the seven-arm campaign, the fail-closed gates, and the approval packet
 

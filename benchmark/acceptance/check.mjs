@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
-import { readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /**
  * The sandbox's build check: typecheck every TypeScript file in the mounted workspace with the
@@ -42,7 +43,24 @@ if (files.length === 0) {
   process.exit(2);
 }
 
-const tsc = join('/opt/acceptance', 'node_modules', 'typescript', 'bin', 'tsc');
+// The compiler installed beside this script in the image (`/opt/acceptance/node_modules`). Resolving it
+// from the script's own directory rather than a hard-coded path keeps the container behaviour identical
+// while letting the same entry point be exercised offline from a checkout, where the compiler lives at
+// the repository root. A missing compiler is an infrastructure failure (exit 2), never a code failure.
+const here = dirname(fileURLToPath(import.meta.url));
+const candidates = [
+  join(here, 'node_modules', 'typescript', 'bin', 'tsc'),
+  join(here, '..', '..', 'node_modules', 'typescript', 'bin', 'tsc'),
+  join(root, 'node_modules', 'typescript', 'bin', 'tsc'),
+];
+const tsc = candidates.find((candidate) => existsSync(candidate));
+if (tsc === undefined) {
+  console.error(
+    `check: no TypeScript compiler found (looked in ${candidates.join(', ')}); this is an image defect, not a code failure`,
+  );
+  process.exit(2);
+}
+
 const result = spawnSync(
   process.execPath,
   [

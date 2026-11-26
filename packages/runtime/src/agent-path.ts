@@ -190,6 +190,12 @@ export interface ApprovalHandoff {
 export interface AgentPathCheck {
   name: string;
   command: readonly string[];
+  /**
+   * The image this check runs in. Absent uses `AgentPathConfig.image`, which is every historical
+   * caller's behaviour. A task-aware caller uses it when a check needs a different toolchain than the
+   * agent's own image — a Python syntax check must run under the Python interpreter, not under node.
+   */
+  image?: string;
 }
 
 /**
@@ -1594,7 +1600,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     for (const check of deps.config.checks) {
       authorize('sandbox_exec', `sandbox:${check.name}`);
       const result = await deps.runner.run({
-        image: deps.config.image,
+        image: check.image ?? deps.config.image,
         command: [...check.command],
         // The check is about the run's own tree, so it has to run *in* it: without the mount it sees
         // the image's directory and its verdict is about the wrong workspace.

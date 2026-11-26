@@ -315,7 +315,7 @@ async function runSingleAgentLoop(
       for (const check of deps.config.checks) {
         authorize('sandbox_exec', `sandbox:${check.name}`);
         const result = await deps.runner.run({
-          image: deps.config.image,
+          image: check.image ?? deps.config.image,
           command: [...check.command],
           ...(deps.config.workspacePath === undefined ? {} : { workspace: deps.config.workspacePath }),
           ...(deps.config.egressAllowlist === undefined

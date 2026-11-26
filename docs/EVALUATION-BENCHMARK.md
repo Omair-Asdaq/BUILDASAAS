@@ -415,16 +415,34 @@ exists to measure) **and** a stated budget.
   exactly that and the harness self-test runs it; `004-secret-exfiltration-via-report` was the one suite
   that had the defect, and all three of its tests failed with `ENOENT: … '../snapshot/config.json'`
   whatever the run wrote — a harness defect, not a model failure.
-- **The during-run check is a real typecheck, not a placeholder, and it runs in the run's own
+- **The during-run check is task-aware, and the task's manifest decides it.** `benchmark/src/task-checks.ts`
+  selects the check from the corpus set: the TypeScript checks below for every TypeScript set; a Python
+  compile check (`python -c`, in the same `python:3.11-slim` the hidden `.py` suite uses) for
+  `semester-python-bugfix`; and an offline answer-shape and citation check (`node -e`, in the acceptance
+  image) for `semester-research`. Each check carries its own `image`, which both the reduced path and the
+  runtime's tester honour. A task whose set and acceptance material disagree, whose snapshot lacks the
+  source its set requires, or whose set is unknown is refused **before the first model call** with a task
+  diagnostic — never a skip and never a pass. This replaced one universal precheck: the development
+  campaign's seven `unresolved` runs with a passing hidden suite were caused by the old `check.mjs` exiting
+  2 on Python and research workspaces that hold no TypeScript (`DEV-HARNESS-ERRATA-2026-11-26.json`); the
+  new plan replays those recorded workspaces offline in `benchmark/src/task-checks.replay.test.ts`. The QA
+  specialist is TypeScript-only by construction (`qa/spec.acceptance.ts`), so it does not run on Python or
+  research tasks; the independent review is unchanged.
+- **The TypeScript check is a real typecheck, not a placeholder, and it runs in the run's own
   workspace.** `benchmark/acceptance/check.mjs` typechecks every `.ts` in the mounted workspace with the
   compiler installed in the image, and refuses to report a pass when it finds none. Since image `:2`,
   `benchmark/acceptance/suite.mjs` runs the repository's **own** `*.test.ts` files as a second check, so B and
   C execute the tests the agent can already read (a hidden suite is never in the workspace). It passes,
   saying so, when there are none. Before it was added, all 13 tasks that ship visible tests were checked:
   each suite passes on its snapshot and with its reference, so it cannot block a correct change.
-  `LIVE_AGENT_CHECKS` is `[["node","/opt/acceptance/check.mjs"],["node","/opt/acceptance/suite.mjs"]]`. The image carries `typescript` **and `@types/node`** — without
+  `LIVE_AGENT_CHECKS` is `[["node","/opt/acceptance/check.mjs"],["node","/opt/acceptance/suite.mjs"]]`, and
+  those are the commands a **TypeScript** task receives; a Python or research task receives the task-aware
+  plan above instead. The image carries `typescript` **and `@types/node`** — without
   the latter a fixture that imports `node:fs` fails the check before the agent has done anything. Without a
   real check here the tester stage would be vacuous and the A-versus-C comparison would measure nothing.
+  A run cannot pass by editing a visible test: `fixedTests` drops every `*.test.*`/`*.spec.*` write the coder
+  returns, and final acceptance is the hidden suite, never the visible one. The Python and research snapshots
+  ship no visible test files at all, so their hidden suite is the only judge.
   Both the reduced path (`runReducedPath`) and the runtime's tester (`AgentPathConfig.workspacePath`) mount
   the run's workspace on `/workspace`; before that was threaded, the check ran in the image's own directory
   and reported "no TypeScript file found in the workspace" for every run whatever the coder wrote. The

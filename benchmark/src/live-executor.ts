@@ -71,6 +71,8 @@ import type {
 
 import { corpusOfSet } from './corpus.js';
 import { sha256 } from './hash.js';
+import { ACCEPTANCE_IMAGE, PYTHON_ACCEPTANCE_IMAGE } from './images.js';
+import { checksFor, taskLanguage } from './task-checks.js';
 import { openScoreRootToContainer, writeScoreRoot } from './discriminating.js';
 import type { Executor, RunInput } from './executors.js';
 import { snapshotProfile } from './offline-route.js';
@@ -111,23 +113,7 @@ export function reducedPromptVersion(version: string): string {
   return `benchmark/reduced-${version.slice(version.indexOf('/') + 1)}`;
 }
 
-/**
- * The image this repository builds from `benchmark/acceptance/`, and the one a hidden acceptance suite
- * runs in unless `LIVE_ACCEPTANCE_IMAGE` names another.
- *
- * A hidden test imports `vitest` and is TypeScript, and the sandbox runs an image with no network and a
- * read-only rootfs, so the suite can only run in an image that already contains a runner. The harness
- * self-test fails if this tag drifts from the build script in `benchmark/package.json`.
- */
-export const ACCEPTANCE_IMAGE = 'buildasaas-acceptance:2';
-
-/**
- * The sandbox image a **Python** hidden suite runs in. It is the same pinned image the offline
- * discriminating gate uses, so a Python task is scored by the same interpreter in both places. The
- * image must be present locally (`docker pull python:3.11-slim`); a missing image is a scored failure,
- * never a skip.
- */
-export const PYTHON_ACCEPTANCE_IMAGE = 'python:3.11-slim';
+export { ACCEPTANCE_IMAGE, PYTHON_ACCEPTANCE_IMAGE } from './images.js';
 
 /**
  * The **default** `max_tokens` for a live completion; a run overrides it with `LIVE_AGENT_MAX_TOKENS`.
@@ -1129,7 +1115,7 @@ async function runReducedPath(deps: {
     // The workspace is mounted, so the check runs against the files this run wrote. Without it the
     // check scans the image's own directory and its verdict is about the wrong tree.
     const result = await deps.runner.run({
-      image: deps.image,
+      image: check.image ?? deps.image,
       command: [...check.command],
       workspace: deps.workspaceDir,
     });
@@ -1857,6 +1843,33 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
     // appended here, so planning consumes the artifact rather than the run merely leaving a file behind.
     let effectiveSpec = spec;
     try {
+      // Task-aware checks, derived from the manifest and the set before any model call. A Python
+      // workspace is compiled by the Python interpreter, a research answer is checked for its shape
+      // and citations, and a TypeScript workspace is typechecked — the universal TypeScript precheck
+      // that blocked seven correct candidates is gone. A malformed or unsupported task throws here and
+      // is recorded as a failed run naming the task, never as a model failure.
+      const taskChecks = checksFor(task, {
+        typescript: options.checks,
+        typescriptImage: options.image,
+        ...(options.pythonAcceptanceImage === undefined
+          ? {}
+          : { pythonImage: options.pythonAcceptanceImage }),
+        ...(options.acceptanceImage === undefined ? {} : { researchImage: options.acceptanceImage }),
+      });
+      // A configuration that runs checks must have one. Refused here, before a model is called, with
+      // the configuration named — the runtime's own "zero checks, so nothing passed" would arrive only
+      // after a paid plan and code stage. A runs none by definition, so it is exempt.
+      if (configuration.verification !== 'none' && taskChecks.length === 0) {
+        throw new Error(
+          `task ${task.manifest.id}: configuration ${configuration.id} runs checks but none were ` +
+            'configured (LIVE_AGENT_CHECKS); a path whose only checks are skipped can never pass',
+        );
+      }
+      // The QA specialist is TypeScript by construction: it writes `qa/spec.acceptance.ts` before the
+      // coder starts and runs it with vitest. On a Python or research workspace it can only fail on
+      // code it cannot import, which would re-block the candidates the task-aware checks just
+      // unblocked. It therefore runs only where it applies; the independent review is untouched.
+      const taskQa = taskLanguage(task) === 'typescript' ? (options.qa ?? QA_DEFAULTS) : undefined;
       if (configuration.research) {
         const startedResearch = now();
         if (options.research === undefined) {
@@ -1920,7 +1933,7 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
           runner,
           config: {
             image: options.image,
-            checks: [...options.checks],
+            checks: [...taskChecks],
             maxRevisions: options.maxRevisions,
             fixedTests: FIXED_TESTS,
             workspacePath: workspaceDir,
@@ -1948,13 +1961,13 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
         // C, C's ablations and D: the real agent path, with its bounded revision loop and its review.
         const agentPathConfig = {
           image: options.image,
-          checks: [...options.checks],
+          checks: [...taskChecks],
           maxRevisions: options.maxRevisions,
           fixedTests: FIXED_TESTS,
           // The tester's checks run inside the run's own tree: the agent path mounts this at
           // `/workspace` rather than leaving a check to scan the image's directory.
           workspacePath: workspaceDir,
-          ...(configuration.qa ? { qa: options.qa ?? QA_DEFAULTS } : {}),
+          ...(configuration.qa && taskQa !== undefined ? { qa: taskQa } : {}),
           // D: the model is shown what the task points at, the plan is typed, and the task is routed.
           ...(configuration.context === 'fixed' ? {} : { context: configuration.context }),
           ...(configuration.typedPlan ? { typedPlan: true } : {}),
@@ -2037,7 +2050,7 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
           runner,
           configuration,
           image: options.image,
-          checks: options.checks,
+          checks: taskChecks,
           spec: effectiveSpec,
           now,
           onStage: enterStage,

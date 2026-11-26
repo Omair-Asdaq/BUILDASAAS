@@ -10,6 +10,8 @@ export * from './metrics.js';
 export * from './reporter.js';
 export * from './executors.js';
 export * from './live-executor.js';
+export * from './images.js';
+export * from './task-checks.js';
 export * from './discriminating.js';
 export * from './runner.js';
 export * from './training.js';
