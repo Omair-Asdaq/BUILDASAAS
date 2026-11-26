@@ -12,6 +12,62 @@ record is `docs/`.
 | Working tree | `context.md`/`important_details.md` are local notes |
 | Toolchain | Node 24.15, pnpm 12.6.0, Turbo 2.11.4 |
 
+## 2026-11-26 — offline remediation of the two blocked gates, the stale image and the restart plan
+
+Offline continuation of the handoff in `benchmark/.out/HARNESS-RESTART-HANDOFF-2026-11-26.md`. Everything
+below ran offline: **no provider call, no Docker benchmark run, no test-split or held-out execution, no
+deployment, no approval decision.** The benchmark stays paused. Full evidence:
+`docs/evidence/semester-2026-11-25/HARNESS-REMEDIATION-VERIFICATION-2026-11-26.md`.
+
+- **Both prior failures reproduced first, then fixed.** `REPRODUCED-FAILURES-2026-11-26.json` runs the
+  HEAD gate scripts against the current state: both exit 1 for the exact recorded reasons (a genuinely
+  completed run refused as "not awaiting-approval"; the shared ledger refused because it no longer equals
+  the capstone attempts alone).
+- **Approval packet represents both states.** `approval-packet.mjs` (schema 2) classifies from disk into
+  `pending`, `decided` or `inconsistent`, verifies the repaired digest/loopback/additional spend in both,
+  offers a decision only when one is genuinely open, refuses a state that contradicts its approval, and
+  supports `APPROVAL_EXPECTED` to pin the state a reader is told to expect. A test calls the real
+  `decideCapstone` on a temp copy of the decided record and proves a second decision is refused. The prior
+  pending packet is preserved byte-identically as `APPROVAL-PACKET-pending-2026-11-25.json`.
+- **Cost gate attributes the ledger per scope.** `benchmark/src/ledger-attribution.ts` (pure, 9 tests)
+  refuses a double count, an over-claim and a corrupt ledger, and reports unexplained spend as
+  `unattributed`. `cost-estimate.mjs` now names the capstone scope (3 attempts, $0.0069485) and the dev
+  campaign scope (79 runs, $0.90729625) separately; together they equal the ledger's 82 runs /
+  $0.91424475 with $0 unattributed. The prior artifact is preserved as
+  `COST-AND-THROUGHPUT-single-scope-2026-11-26.json`.
+- **The acceptance image was stale, and is now reconciled.** `buildasaas-acceptance:2` carried the
+  pre-5858a27 `check.mjs` (`f53afe75…`, a hard-coded compiler path) while the committed checker is
+  `f4f83541…`. Rebuilt from the current source as `buildasaas-acceptance:2-f4f83541` (content id
+  `sha256:62631f4b…`), the historical tag untouched. `acceptance-image-verify.mjs` hashes every entry point
+  against the committed file and proves `check.mjs` discriminates TypeScript in Docker (valid 0, type
+  error 2 with `TS2322`, empty 2); it exits 1 on `:2`, so the gate can fail.
+- **Development-only restart, planned and preflighted.** `restart-preflight.mjs` + `scripts/run-dev-restart.ps1`
+  (defaults to preflight). Scope: the 18 dev tasks in `semester-python-bugfix` + `semester-research`,
+  config D, 2 routes, on DeepSeek V4.1 Flash + GLM-5.3 Flash. Previous budget 400k tokens/run and 16k per
+  completion; worst measured run 98,062 tokens. Recommended 1.5× step: 600k/run, 24,576/completion. With
+  the ledger at $0.91424475 the `$3.10` cap does not fit the `$4.14` worst case and the `$12.56` cap does;
+  caps are unchanged. Modeled incremental $0.206726 avg / $1.544773 worst; ceiling $4.14.
+- **The seven errata candidates re-executed in real Docker.** All 7 pass their task-aware check in the
+  correct image (`ERRATA-DOCKER-CHECK-2026-11-26.json`); all 5 Python candidates pass the real hidden
+  scorer through `DockerSandboxRunner` (`ERRATA-DOCKER-SCORE-2026-11-26.json`). The seven stay
+  `unresolved` / `endToEnd: unverified`; no recorded result was edited.
+
+Verification this pass:
+
+| Command | Result |
+|---|---|
+| `pnpm --filter @buildasaas/benchmark exec vitest run --maxWorkers=1 --minWorkers=1 --exclude src/self-test.test.ts` | PASS — 497 passed, 11 skipped (2 Docker-gated files); the 2 prior failures gone |
+| `pnpm typecheck` | PASS — 52/52 |
+| `pnpm lint` | PASS — 0 problems |
+| `node benchmark/dist/cli.js self-test` | PASS — 64 checks |
+| `node scripts/verify-docs.mjs` | PASS |
+| `cost-estimate` / `approval-packet` / `restart-preflight` / `acceptance-image-verify` | PASS — exit 0 each |
+| Docker check replay (7) / Docker scorer (5) of the errata candidates | PASS — 7/7 and 5/5 |
+
+Still blocked externally (unchanged): the live restart is a supervisor decision (spends money, benchmark
+paused); two runs crossed the `$0.115` per-route cap, a cap change needing a separate owner decision; and
+a held-out campaign still needs the freeze hash authorization, the marker and a recorded budget.
+
 ## 2026-11-26 — task-aware during-run checks (offline remediation of the seven blocked passes)
 
 The development campaign's `DEV-HARNESS-ERRATA-2026-11-26.json` records seven candidates (five

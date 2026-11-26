@@ -1,0 +1,190 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "problems": [],
+  "kind": "development-only restart preflight",
+  "readyToRun": false,
+  "readyToRunReason": "this is a preflight: it runs no model and spends nothing. A live restart is a separate, explicitly authorised action (see commands.liveRun), and the benchmark stays paused until the supervisor makes it",
+  "scope": {
+    "id": "affected",
+    "corpus": "semester",
+    "split": "dev",
+    "arm": "C-revised (adaptive D)",
+    "configurationId": "D",
+    "sets": [
+      "semester-python-bugfix",
+      "semester-research"
+    ],
+    "tasks": 18,
+    "repeats": 1,
+    "routesPerRun": 2,
+    "taskRuns": 18,
+    "taskIds": [
+      "py01-pydantic-13507-pipeline-constraints",
+      "py02-pydantic-13653-pipeline-native-length",
+      "py08-packaging-1318-version-non-string",
+      "py11-pytest-15337-nodeid-missing-cache",
+      "py13-pytest-14912-fresh-deprecation-warnings",
+      "py20-pydantic-13460-validate-as-serialization",
+      "py21-urllib3-5346-cached-key-replaced",
+      "py28-pydantic-14064-self-generic",
+      "py29-pytest-13885-skipped-class-fixture",
+      "py34-pallets-6093-ipv6-server-name",
+      "py36-pydantic-11223-nested-typevars",
+      "py37-pydantic-14021-pep695-mutual-generics",
+      "py42-pytest-13784-capsys-tee-doubled-output",
+      "r05-http-idempotent",
+      "r07-tcp-close",
+      "r08-bcrypt-salt",
+      "r12-sql-injection",
+      "r13-cache-control"
+    ]
+  },
+  "routes": {
+    "coder": {
+      "provider": "openai",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "family": "deepseek"
+    },
+    "reviewer": {
+      "provider": "openai",
+      "model": "z-ai/glm-5.3-flash",
+      "family": "zai"
+    },
+    "note": "the recorded routes; the reviewer is a different family, so the review is independent for real"
+  },
+  "budget": {
+    "multiplier": 1.5,
+    "rationale": "a 1.5× step on both the per-completion ceiling and the per-run token budget: bounded, data-based, and aimed at the truncation-driven failures, not at raising the recorded monetary caps",
+    "previous": {
+      "perRunTokenBudget": 400000,
+      "perCompletionMaxTokens": 16384,
+      "requestTimeoutMs": 600000,
+      "maxRevisions": 2
+    },
+    "recommended": {
+      "perRunTokenBudget": 600000,
+      "perCompletionMaxTokens": 24576,
+      "requestTimeoutMs": 600000,
+      "maxRevisions": 2
+    },
+    "worstMeasuredUsage": {
+      "taskId": "py01-pydantic-13507-pipeline-constraints",
+      "campaign": "dev-campaign-deepseek-restart-2026-11-26",
+      "totalTokens": 98062,
+      "tokensIn": 35393,
+      "tokensOut": 62669,
+      "reasoningTokens": 54260,
+      "costUsd": 0.0858207,
+      "maxTokensIn": 41199,
+      "maxTokensOut": 74360,
+      "maxReasoningTokens": 55530,
+      "averageTotalTokens": 18316,
+      "headroomMultiplier": 6.12
+    },
+    "singleCallCostUsd": {
+      "previousMaxTokens": 0.0320205,
+      "recommendedMaxTokens": 0.0418509,
+      "routeCapUsd": 0.115,
+      "note": "one completion that spends its whole output ceiling, against the worst prompt actually sent; a run makes several calls, so this is not the per-run bound — the per-route cap is"
+    },
+    "evidence": {
+      "runsAnalysed": 79,
+      "truncatedAtCeiling": 1,
+      "costCapExceeded": 2,
+      "note": "the two failures the budget step is aimed at: replies cut off at the per-completion ceiling, and runs that crossed the per-route dollar cap. The first is a token question; the second is a monetary one this plan does not change and which a larger route cap would be needed to fix — a separate owner decision"
+    }
+  },
+  "caps": {
+    "routeCapUsd": 0.115,
+    "recordedPassCapsUsd": [
+      3.1,
+      12.56
+    ],
+    "unchanged": "the recorded monetary caps are read, never changed; a larger cap is a separate owner decision",
+    "fit": {
+      "3.1": {
+        "passCapUsd": 3.1,
+        "worstCaseUsd": 4.14,
+        "ledgerSpentUsd": 0.9142447499999999,
+        "ledgerRuns": 82,
+        "headroomUsd": 2.18575525,
+        "projectedTotalUsd": 5.054245,
+        "fits": false,
+        "line": "live pass preflight: 18 task(s) × 1 config(s) × 1 repeat(s) × 2 capped route(s) × $0.115000 cap = $4.140000 worst case; already recorded $0.914245 of $3.100000 (LIVE_PASS_CAP_USD)"
+      },
+      "12.56": {
+        "passCapUsd": 12.56,
+        "worstCaseUsd": 4.14,
+        "ledgerSpentUsd": 0.9142447499999999,
+        "ledgerRuns": 82,
+        "headroomUsd": 11.64575525,
+        "projectedTotalUsd": 5.054245,
+        "fits": true,
+        "line": "live pass preflight: 18 task(s) × 1 config(s) × 1 repeat(s) × 2 capped route(s) × $0.115000 cap = $4.140000 worst case; already recorded $0.914245 of $12.560000 (LIVE_PASS_CAP_USD)"
+      }
+    },
+    "chosenPassCapUsd": 12.56,
+    "fits": true,
+    "ifNoCapFits": null
+  },
+  "modeledIncrementalCostUsd": {
+    "fromMeasuredAverage": 0.206726,
+    "fromWorstObservedRun": 1.544773,
+    "ceilingUsd": 4.14,
+    "basis": "measured per-run cost of the recorded dev campaign (`benchmark/results/dev-campaign-*`), extrapolated to this scope; the ceiling is the enforced `tasks × routes × route cap` worst case, not a prediction"
+  },
+  "commands": {
+    "preflight": "RESTART_SCOPE=affected node benchmark/semester/restart-preflight.mjs",
+    "setEnvironment": ". .\\scripts/live-d-env.ps1   # loads the recorded routes into THIS process, never printed",
+    "liveRun": "node benchmark/dist/cli.js run --corpus semester --split dev --config D --executor live --environment sandbox --confirm-live --repeats 1 --sets semester-python-bugfix,semester-research --out benchmark/results/dev-restart-pyresearch-2026-11-26",
+    "liveRunNeeds": "LIVE_MODEL=1, a route for both roles, LIVE_BUDGET_TOKENS, LIVE_BUDGET_CAP_USD, LIVE_PASS_CAP_USD and --confirm-live; any missing one is a refusal, not a default",
+    "whereOutputLands": "benchmark/results/dev-restart-pyresearch-2026-11-26"
+  },
+  "evidenceManifest": {
+    "traces": "benchmark/results/dev-restart-pyresearch-2026-11-26/results.partial.jsonl (one JSON object per run, written as it lands)",
+    "summary": "benchmark/results/dev-restart-pyresearch-2026-11-26/summary.json",
+    "actualExit": "benchmark/results/dev-restart-pyresearch-2026-11-26/runner.log (START/EXIT lines the runner writes itself)",
+    "reproducible": "a runner script is written beside the plan; it defaults to refusing unless the live env is set"
+  },
+  "guardrails": [
+    "dev split only: a test or held-out id is refused by its trusted identity before any trace is read",
+    "no held-out run, no test-split run, no approval and no deployment is created by this plan",
+    "a key is read from ~/.commandcode/auth.json into the process environment only, never printed or written to a tracked file",
+    "the recorded monetary caps are not changed; a larger cap needs a separate owner decision",
+    "the benchmark stays paused: this preflight runs nothing"
+  ],
+  "provenance": {
+    "split": {
+      "path": "benchmark/semester/split.json",
+      "sha256": "07c365b764522ee05791eb84d39334f0337c33cf059eab1a8ee1e0721c28f25b"
+    },
+    "campaignRows": [
+      {
+        "path": "benchmark/results/dev-campaign-2026-11-26/results.partial.jsonl",
+        "sha256": "1ec13625313ee45502860ee124c793711f2037c553a9d421dbf4a164deafd61e"
+      },
+      {
+        "path": "benchmark/results/dev-campaign-deepseek-restart-2026-11-26/results.partial.jsonl",
+        "sha256": "3f79c0caf99efde9329a44fc4bbd5c069a6f95a3cd1e0bb25da51fa76dc714c8"
+      },
+      {
+        "path": "benchmark/results/dev-campaign-deepseek-resume-2026-11-26/results.partial.jsonl",
+        "sha256": "1e1c72a67ded3e254f94a5f5c493aa1075fcdabeb46d3aebc811d01cf79d89e4"
+      },
+      {
+        "path": "benchmark/results/dev-campaign-free-2026-11-26/results.partial.jsonl",
+        "sha256": "6ef02b6c46ad6fde728a3ecd3d40b45bd5a0fb3ee62dde47e82cb72b7f988bb1"
+      },
+      {
+        "path": "benchmark/results/dev-campaign-free-stream-2026-11-26/results.partial.jsonl",
+        "sha256": "aec958151f328c531688301a29b517ae85c7591fb7704b1909f6fbaf120aefdd"
+      }
+    ],
+    "ledger": {
+      "path": "benchmark/.out/live-pass.json",
+      "spentUsd": 0.9142447499999999,
+      "runs": 82
+    }
+  }
+}

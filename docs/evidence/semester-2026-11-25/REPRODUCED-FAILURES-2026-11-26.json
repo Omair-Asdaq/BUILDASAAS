@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "note": "Reproduction of the two pre-existing failures with the HEAD (pre-change) gate scripts against the current live state. Both must exit 1: the approval packet refused a genuinely completed run, and the cost gate refused the shared ledger because it reconciled to the capstone attempts alone.",
+  "reproduced": {
+    "approvalPacket": true,
+    "costEstimate": true
+  },
+  "approvalPacket": {
+    "script": "HEAD:benchmark/semester/__head-approval-packet.mjs",
+    "exit": 1,
+    "artifactWritten": true,
+    "output": [
+      "approval packet: FAILED — C:\\Users\\abort\\AppData\\Local\\Temp\\head-repro-CMAqY8\\approval.json",
+      "  run capstone-1795642776757-a0cfdbab phase completed; approval db36e656-6845-47e3-b11a-d45e7b64bc43 (approved) requires owner",
+      "  repaired digest 23aa188555c95d0f07a2edb3df77a1ea749e3baca289980a1116dd7219845f3f matches build signature true; destination 127.0.0.1 (loopback only; the deployment provider refuses a non-loopback binding)",
+      "  additional provider spend 0 (resume deploys the built digest); remaining pass headroom $1.0857553 of $2",
+      "  problem: the run phase is completed, not awaiting-approval",
+      "  problem: the approval is already decided",
+      "  problem: the durable approval is decided"
+    ]
+  },
+  "costEstimate": {
+    "script": "HEAD:benchmark/semester/__head-cost-estimate.mjs",
+    "exit": 1,
+    "artifactWritten": true,
+    "output": [
+      "cost and throughput estimate (7 arms, 11 routes): FAILED — C:\\Users\\abort\\AppData\\Local\\Temp\\head-repro-CMAqY8\\cost.json",
+      "  actual    dev $0.408241 / 36 runs (A/B/C-revised only); capstone $0.006948 / 3 runs; held-out none",
+      "  projected dev $4.288111 (1 repeat), held-out $24.491710 (3 repeats), capstone $0.002936",
+      "  ceiling   dev $286.000000 (1 repeat) / $858.000000 (3), held-out $1633.500000 (3), capstone $1.000000 (pass cap $2.000000; fits: held-out false)",
+      "  time      dev 9.54 h, held-out 54.49 h (serial); capstone to gate 46526 ms",
+      "  problem: the live pass ledger does not record 3 runs",
+      "  problem: the ledger $0.9142447499999999 does not equal the attempts $0.0069485",
+      "  a projection is refused while the campaign model disagrees with the configuration code"
+    ]
+  }
+}

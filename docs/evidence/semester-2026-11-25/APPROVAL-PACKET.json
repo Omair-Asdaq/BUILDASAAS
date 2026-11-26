@@ -1,19 +1,21 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "ok": true,
   "problems": [],
   "kind": "live-capstone-approval-packet",
-  "decision": "a human must decide; this packet never approves, denies or resumes",
+  "state": "decided",
+  "decision": "already decided; this packet records the recorded decision and never re-decides or resumes",
+  "expected": "auto",
   "run": {
     "runId": "capstone-1795642776757-a0cfdbab",
     "mode": "live",
-    "phase": "awaiting-approval",
+    "phase": "completed",
     "projectId": "capstone-invoice-api",
     "service": "web",
     "environment": "staging",
     "workDir": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS-pdf-proposal-completion\\docs\\evidence\\semester-2026-11-25\\capstone-live-real-3\\runs\\capstone-1795642776757-a0cfdbab",
     "statePath": "docs/evidence/semester-2026-11-25/capstone-live-real-3/runs/capstone-1795642776757-a0cfdbab/state.json",
-    "stateSha256": "93da1136a074187841abb504a16f98b43b87d553dc6b5c55edd46840508eade3",
+    "stateSha256": "974735016e8374ee466ff6bc569f0fc3e51e54ea4db27e2c9096f2297b7e42f2",
     "routes": {
       "coder": {
         "provider": "openai",
@@ -28,7 +30,11 @@
     },
     "createdAt": "2026-11-25T21:39:36.757Z",
     "updatedAt": "2026-11-25T21:40:13.433Z",
-    "costUsdSoFar": 0.0023178499999999998
+    "costUsdSoFar": 0.0023178499999999998,
+    "redeployed": true,
+    "rolledBack": false,
+    "healthyAfterRedeploy": true,
+    "lessonRetrieved": true
   },
   "approval": {
     "id": "db36e656-6845-47e3-b11a-d45e7b64bc43",
@@ -39,8 +45,12 @@
       "owner"
     ],
     "actorForDecision": "owner@local (the store grants the owner role only to this actor)",
-    "decidedBy": "pending",
-    "outcome": null,
+    "decidedBy": "human",
+    "outcome": "approved",
+    "durableOutcome": "approved",
+    "durableActor": "owner@local",
+    "durableRole": "owner",
+    "durableDecidedAt": 1795666362747,
     "approvalsPath": "docs/evidence/semester-2026-11-25/capstone-live-real-3/runs/capstone-1795642776757-a0cfdbab/approvals.json"
   },
   "images": {
@@ -105,29 +115,31 @@
     "basis": "capstone-resume deploys the already-built repaired digest, verifies health and writes the lesson; it calls no model provider and rebuilds no image",
     "perRouteCapUsd": 0.5,
     "passCapUsd": 2,
-    "ledgerSpentUsd": 0.0069485,
-    "remainingPassHeadroomUsd": 1.9930515,
+    "ledgerSpentUsd": 0.9142447499999999,
+    "remainingPassHeadroomUsd": 1.0857553,
     "note": "Docker runs locally on the loopback interface; there is no provider charge to authorise for the resume itself"
   },
   "commands": {
-    "decideApproved": "node benchmark/dist/cli.js capstone-decide --workdir \"C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS-pdf-proposal-completion\\docs\\evidence\\semester-2026-11-25\\capstone-live-real-3\\runs\\capstone-1795642776757-a0cfdbab\" --actor owner@local --outcome approved --rationale \"<your rationale>\"",
-    "decideDenied": "node benchmark/dist/cli.js capstone-decide --workdir \"C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS-pdf-proposal-completion\\docs\\evidence\\semester-2026-11-25\\capstone-live-real-3\\runs\\capstone-1795642776757-a0cfdbab\" --actor owner@local --outcome denied --rationale \"<your rationale>\"",
+    "state": "decided",
+    "decisionAlreadyRecorded": "approved",
+    "decideRefused": "a second decision is refused by FileApprovalStore.decide (\"was already decided\")",
     "resume": "node benchmark/dist/cli.js capstone-resume --workdir \"C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS-pdf-proposal-completion\\docs\\evidence\\semester-2026-11-25\\capstone-live-real-3\\runs\\capstone-1795642776757-a0cfdbab\"",
-    "note": "decide once, then resume once. A denied decision rolls the environment back to the known-good release instead of redeploying the repair."
+    "note": "the decision is already recorded; capstone-resume applies it. Re-running capstone-decide is refused and changes nothing."
   },
   "guardrails": {
     "noProviderCall": true,
     "noApprovalFabricated": true,
     "noResumePerformed": true,
     "loopbackOnly": true,
-    "buildSignatureVerified": true
+    "buildSignatureVerified": true,
+    "decisionMatchesRun": true
   },
   "provenance": {
     "ledger": {
       "path": "benchmark/.out/live-pass.json",
-      "spentUsd": 0.0069485,
-      "runs": 3,
-      "sha256": "5de0f5cb8b92ccfb1bd344e8452e0de4aa2427aa3a073af8b728c453e8c7aa02"
+      "spentUsd": 0.9142447499999999,
+      "runs": 82,
+      "sha256": "6f3c1fcffcb2e7e0f899926b27e7c3ffee50ccbe2a804fc038580041a973f942"
     }
   }
 }
