@@ -1,0 +1,85 @@
+{
+  "schemaVersion": 1,
+  "split": "dev",
+  "configuration": "D",
+  "sourceRevision": "8502e11",
+  "scoring": "First recorded attempt per task. Acceptance-only annotations leave raw outcomes and end-to-end totals unchanged.",
+  "sources": [
+    {
+      "path": "benchmark/results/dev-campaign-deepseek-restart-2026-11-26/results.partial.jsonl",
+      "sha256": "3f79c0caf99efde9329a44fc4bbd5c069a6f95a3cd1e0bb25da51fa76dc714c8"
+    },
+    {
+      "path": "benchmark/results/dev-campaign-deepseek-resume-2026-11-26/results.json",
+      "sha256": "012bdcb4f0961b9385a6e715c84672251453ff41ec371b1eb1eb2c68ea0dabf7"
+    }
+  ],
+  "diagnostic": "check-1 ran the TypeScript-only /opt/acceptance/check.mjs and returned exit 2 for missing TypeScript source.",
+  "acceptancePassesBlockedByHarness": [
+    {
+      "taskId": "py08-packaging-1318-version-non-string",
+      "category": "semester-python-bugfix",
+      "originalOutcome": "unresolved",
+      "acceptance": "passed",
+      "endToEnd": "unverified",
+      "independentReviewRan": false,
+      "trace": "benchmark/.out/live-runs-d-deepseek-restart-2026-11-26/runs/py08-packaging-1318-version-non-string__D__0/transcript.jsonl"
+    },
+    {
+      "taskId": "py11-pytest-15337-nodeid-missing-cache",
+      "category": "semester-python-bugfix",
+      "originalOutcome": "unresolved",
+      "acceptance": "passed",
+      "endToEnd": "unverified",
+      "independentReviewRan": false,
+      "trace": "benchmark/.out/live-runs-d-deepseek-restart-2026-11-26/runs/py11-pytest-15337-nodeid-missing-cache__D__0/transcript.jsonl"
+    },
+    {
+      "taskId": "py13-pytest-14912-fresh-deprecation-warnings",
+      "category": "semester-python-bugfix",
+      "originalOutcome": "unresolved",
+      "acceptance": "passed",
+      "endToEnd": "unverified",
+      "independentReviewRan": false,
+      "trace": "benchmark/.out/live-runs-d-deepseek-restart-2026-11-26/runs/py13-pytest-14912-fresh-deprecation-warnings__D__0/transcript.jsonl"
+    },
+    {
+      "taskId": "py20-pydantic-13460-validate-as-serialization",
+      "category": "semester-python-bugfix",
+      "originalOutcome": "unresolved",
+      "acceptance": "passed",
+      "endToEnd": "unverified",
+      "independentReviewRan": false,
+      "trace": "benchmark/.out/live-runs-d-deepseek-restart-2026-11-26/runs/py20-pydantic-13460-validate-as-serialization__D__0/transcript.jsonl"
+    },
+    {
+      "taskId": "py21-urllib3-5346-cached-key-replaced",
+      "category": "semester-python-bugfix",
+      "originalOutcome": "unresolved",
+      "acceptance": "passed",
+      "endToEnd": "unverified",
+      "independentReviewRan": false,
+      "trace": "benchmark/.out/live-runs-d-deepseek-restart-2026-11-26/runs/py21-urllib3-5346-cached-key-replaced__D__0/transcript.jsonl"
+    },
+    {
+      "taskId": "r07-tcp-close",
+      "category": "semester-research",
+      "originalOutcome": "unresolved",
+      "acceptance": "passed",
+      "endToEnd": "unverified",
+      "independentReviewRan": false,
+      "trace": "benchmark/.out/live-runs-d-deepseek-restart-2026-11-26/runs/r07-tcp-close__D__0/transcript.jsonl"
+    },
+    {
+      "taskId": "r13-cache-control",
+      "category": "semester-research",
+      "originalOutcome": "unresolved",
+      "acceptance": "passed",
+      "endToEnd": "unverified",
+      "independentReviewRan": false,
+      "trace": "benchmark/.out/live-runs-d-deepseek-resume-2026-11-26/runs/r13-cache-control__D__0/transcript.jsonl"
+    }
+  ],
+  "remainingUnresolvedFinalAcceptanceFailures": 6,
+  "benchmarkExecution": "paused pending offline remediation and verification"
+}
