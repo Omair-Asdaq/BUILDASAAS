@@ -46,7 +46,14 @@ function runPreflight(env: Record<string, string> = {}): {
 interface Preflight {
   ok: boolean;
   readyToRun: boolean;
-  scope: { tasks: number; sets: string[]; configurationId: string; routesPerRun: number; taskIds: string[] };
+  scope: {
+    tasks: number;
+    sets: string[];
+    configurationId: string;
+    routesPerRun: number;
+    taskIds: string[];
+    checks: Record<string, { name: string; image: string; command: string[] }[]>;
+  };
   routes: { coder: { model: string; family: string }; reviewer: { model: string; family: string } };
   budget: {
     multiplier: number;
@@ -75,6 +82,15 @@ describe('the development-only restart preflight', () => {
     // Prospective C-revised = adaptive D, two capped routes.
     expect(plan.scope.configurationId).toBe('D');
     expect(plan.scope.routesPerRun).toBe(2);
+    // The Python set's check runs in the Python image; the research set's is the acceptance answer check;
+    // neither uses the TypeScript check.mjs that blocked the candidates.
+    expect(plan.scope.checks['semester-python-bugfix']?.[0]?.image).toBe('python:3.11-slim');
+    expect(plan.scope.checks['semester-research']?.[0]?.name).toBe('research-answer');
+    for (const checks of Object.values(plan.scope.checks)) {
+      for (const check of checks) {
+        expect(check.command.join(' ')).not.toContain('/opt/acceptance/check.mjs');
+      }
+    }
     // The recorded routes: DeepSeek coder, an independent GLM reviewer family.
     expect(plan.routes.coder.model).toBe('deepseek/deepseek-v4.1-flash');
     expect(plan.routes.reviewer.model).toBe('z-ai/glm-5.3-flash');

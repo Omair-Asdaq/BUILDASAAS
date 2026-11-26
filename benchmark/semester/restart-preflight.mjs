@@ -59,7 +59,7 @@ const read = (path) => readFileSync(path, 'utf8');
 const sha = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
 const load = async (name) => import(pathToFileURL(join(DIST, name)).href);
 
-for (const module of ['configurations.js', 'pass-budget.js', 'live-executor.js']) {
+for (const module of ['configurations.js', 'pass-budget.js', 'live-executor.js', 'manifest.js', 'task-checks.js']) {
   if (!existsSync(join(DIST, module))) {
     fail(`benchmark build output is missing (${module}); run \`pnpm --filter @buildasaas/benchmark build\` first`);
   }
@@ -101,6 +101,27 @@ if (SCOPE === 'full') {
 }
 check(scopeIds.length > 0, `the ${SCOPE} scope selected no dev task`);
 const setsInScope = [...new Set(scopeIds.map((id) => setOf.get(id)))];
+
+// The during-run checks each set gets, from the same task-aware planner the executor uses (it picks the
+// check from the manifest set, so the two affected sets — Python and research — never run the TypeScript
+// check that blocked them). `LIVE_AGENT_CHECKS` is still configured for the TypeScript sets, but the
+// planner ignores it for these sets; the record states exactly what will run.
+const { loadTask } = await load('manifest.js');
+const { checksFor } = await load('task-checks.js');
+const planFor = (id) => {
+  const task = loadTask(join(TASKS, setOf.get(id), id), setOf.get(id));
+  return checksFor(task, {
+    typescript: [{ name: 'check-1', command: ['node', '/opt/acceptance/check.mjs'] }],
+    pythonImage: process.env.LIVE_PYTHON_ACCEPTANCE_IMAGE ?? 'python:3.11-slim',
+    researchImage: process.env.LIVE_ACCEPTANCE_IMAGE ?? 'buildasaas-acceptance:2',
+  });
+};
+const checksBySet = {};
+for (const set of setsInScope) {
+  const sampleId = scopeIds.find((id) => setOf.get(id) === set);
+  const plan = planFor(sampleId);
+  checksBySet[set] = plan.map((check) => ({ name: check.name, image: check.image, command: check.command }));
+}
 
 // The configuration the errata touched: prospective C-revised is adaptive D. One run, one arm.
 const CONFIG_ID = 'D';
@@ -315,6 +336,10 @@ const report = {
     routesPerRun: routes,
     taskRuns: scopeIds.length * repeats,
     taskIds: scopeIds,
+    checks: checksBySet,
+    checksNote:
+      'the task-aware plan the executor builds per set; the Python and research sets never run the TypeScript ' +
+      'check.mjs that blocked them. Acceptance is scored separately, after the run, in the same images.',
   },
   routes: {
     coder: { provider: ROUTES.coder.provider, model: ROUTES.coder.model, family: ROUTES.coder.family },

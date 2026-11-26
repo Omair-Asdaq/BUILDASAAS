@@ -38,7 +38,33 @@
       "r08-bcrypt-salt",
       "r12-sql-injection",
       "r13-cache-control"
-    ]
+    ],
+    "checks": {
+      "semester-python-bugfix": [
+        {
+          "name": "python-syntax",
+          "image": "python:3.11-slim",
+          "command": [
+            "python",
+            "-c",
+            "import pathlib, sys\n\nfiles = [p for p in pathlib.Path('.').rglob('*.py') if '__pycache__' not in p.parts and p.is_file()]\nif not files:\n    print('python-check: no Python source found in the workspace; refusing to report a pass', file=sys.stderr)\n    sys.exit(2)\n\nerrors = []\nfor p in files:\n    try:\n        compile(p.read_bytes(), str(p), 'exec')\n    except (SyntaxError, ValueError) as e:\n        line = getattr(e, 'lineno', None)\n        message = getattr(e, 'msg', None) or str(e)\n        errors.append(f'{p}:{line if line is not None else \"?\"}: {message}')\n\nif errors:\n    print('python-check: ' + '; '.join(errors), file=sys.stderr)\n    sys.exit(1)\n\nprint(f'python-check: {len(files)} file(s) compile')"
+          ]
+        }
+      ],
+      "semester-research": [
+        {
+          "name": "research-answer",
+          "image": "buildasaas-acceptance:2",
+          "command": [
+            "node",
+            "--input-type=commonjs",
+            "-e",
+            "const fs = require('node:fs');\nconst path = require('node:path');\n\nconst here = process.cwd();\nconst sourcesPath = path.join(here, 'sources.json');\nconst answerPath = path.join(here, 'research-answer.json');\nconst fail = (code, message) => {\n  console.error('research-check: ' + message);\n  process.exit(code);\n};\n\nif (!fs.existsSync(sourcesPath)) {\n  fail(2, 'sources.json is missing from the workspace; the task packet is malformed');\n}\nlet sources;\ntry {\n  sources = JSON.parse(fs.readFileSync(sourcesPath, 'utf8'));\n} catch (error) {\n  fail(2, 'sources.json is not valid JSON: ' + error.message);\n}\nif (!Array.isArray(sources) || sources.length === 0) {\n  fail(2, 'sources.json must be a non-empty array of {url, quote} entries');\n}\nconst permitted = new Map();\nfor (const [index, source] of sources.entries()) {\n  if (\n    source === null ||\n    typeof source !== 'object' ||\n    typeof source.url !== 'string' ||\n    source.url.trim() === '' ||\n    typeof source.quote !== 'string' ||\n    source.quote.trim() === ''\n  ) {\n    fail(2, 'sources.json[' + String(index) + '] must have a non-empty url and quote');\n  }\n  if (permitted.has(source.url)) {\n    fail(2, 'sources.json names ' + source.url + ' more than once');\n  }\n  permitted.set(source.url, source.quote);\n}\n\nif (!fs.existsSync(answerPath)) {\n  fail(1, 'research-answer.json is missing; an uncited answer is not accepted');\n}\nlet answer;\ntry {\n  answer = JSON.parse(fs.readFileSync(answerPath, 'utf8'));\n} catch (error) {\n  fail(1, 'research-answer.json is not valid JSON: ' + error.message);\n}\nif (answer === null || typeof answer !== 'object' || Array.isArray(answer)) {\n  fail(1, 'research-answer.json must be an object');\n}\nif (typeof answer.answer !== 'string' || answer.answer.trim() === '') {\n  fail(1, 'research-answer.json has no non-empty answer');\n}\nif (!Array.isArray(answer.citations) || answer.citations.length === 0) {\n  fail(1, 'research-answer.json has no citations; an uncited answer is not accepted');\n}\nfor (const citation of answer.citations) {\n  if (typeof citation !== 'string' || citation.trim() === '') {\n    fail(1, 'research-answer.json citations must be non-empty strings');\n  }\n  if (!permitted.has(citation)) {\n    fail(1, 'citation ' + citation + ' is not one of the permitted sources in sources.json');\n  }\n}\nconst unquoted = answer.citations.filter((citation) => (permitted.get(citation) ?? '').trim() === '');\nif (unquoted.length > 0) {\n  fail(1, 'a cited source has no quoted evidence: ' + unquoted.join(', '));\n}\nconsole.log(\n  'research: answer ' + JSON.stringify(answer.answer) + ' with ' + String(answer.citations.length) + ' permitted citation(s)',\n);\nprocess.exit(0);"
+          ]
+        }
+      ]
+    },
+    "checksNote": "the task-aware plan the executor builds per set; the Python and research sets never run the TypeScript check.mjs that blocked them. Acceptance is scored separately, after the run, in the same images."
   },
   "routes": {
     "coder": {
