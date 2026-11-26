@@ -58,6 +58,8 @@ export const LIVE_ENV_VARIABLES = [
   'LIVE_ACCEPTANCE_COMMAND',
   // Read by `liveRunParts`: the image the hidden suite runs in, and the ceiling one acceptance run gets.
   'LIVE_ACCEPTANCE_IMAGE',
+  // Read by `liveRunParts`: the image a hidden Python (.py) suite and the Python check run in.
+  'LIVE_PYTHON_ACCEPTANCE_IMAGE',
   'LIVE_ACCEPTANCE_TIMEOUT_MS',
   // Read by `liveRunParts`: the timeout one model request gets.
   'LIVE_REQUEST_TIMEOUT_MS',

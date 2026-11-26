@@ -3,13 +3,16 @@
  * A reproducible cost ceiling and throughput estimate for the seven configurations the authoritative
  * two-page proposal requires, derived from evidence already on disk.
  *
- * It is a gate, not a guess: it re-reads the recorded dev-arm summaries, the live capstone states and
- * the pass ledger, refuses if a source is missing or has changed, **re-derives every arm's route count
- * from the compiled configuration code** (`resolveProtocolArm` + `routesPerRun`) and refuses if the
- * campaign model disagrees, then writes one machine-readable artifact. It separates four things that
- * must never be conflated:
+ * It is a gate, not a guess: it re-reads the recorded dev-arm summaries, the live capstone states, the
+ * dev campaign rows and the pass ledger, refuses if a source is missing or has changed, **re-derives every
+ * arm's route count from the compiled configuration code** (`resolveProtocolArm` + `routesPerRun`) and
+ * refuses if the campaign model disagrees, then writes one machine-readable artifact. It separates five
+ * things that must never be conflated:
  *
  *   actual    — dollars and milliseconds the evidence *measured* (or, for held-out, that no run exists)
+ *   ledger    — the shared pass ledger, attributed per scope: the capstone and the dev campaign are named
+ *               separately, a double count is refused, and any spend the evidence does not explain is
+ *               reported as `unattributed` rather than hidden
  *   projected — an estimate: measured per-task cost/turnaround extrapolated to a planned campaign
  *   ceiling   — the enforced worst case, `tasks × repeats × routes-per-run × per-route cap` per arm,
  *               summed **additively** over the seven arm invocations, exactly as `passPreflight` bounds
@@ -62,7 +65,7 @@ const perTask = (total, count) => total / count;
 // The seven-arm campaign model. It lives in compiled code so it cannot drift from the configuration
 // the runner actually uses; a missing build is a refusal, not a silent fallback to a guess.
 // ---------------------------------------------------------------------------------------------------
-for (const module of ['campaign-arms.js', 'protocol.js', 'live-executor.js']) {
+for (const module of ['campaign-arms.js', 'protocol.js', 'live-executor.js', 'ledger-attribution.js']) {
   if (!existsSync(join(DIST, module))) {
     fail(`benchmark build output is missing (${module}); run \`pnpm --filter @buildasaas/benchmark build\` first`);
   }
@@ -241,23 +244,100 @@ for (const name of readdirSync(EVID)) {
 }
 check(liveAttempts.length === 3, `expected 3 live capstone attempts, found ${String(liveAttempts.length)}`);
 const liveTotalRawUsd = liveAttempts.reduce((sum, attempt) => sum + attempt.costUsd, 0);
-const ledgerPath = join(ROOT, 'benchmark', '.out', 'live-pass.json');
-check(existsSync(ledgerPath), 'the live pass ledger is missing');
-const ledger = existsSync(ledgerPath) ? JSON.parse(read(ledgerPath)) : null;
-check(ledger !== null && ledger.runs === 3, 'the live pass ledger does not record 3 runs');
-check(
-  ledger !== null && Math.abs(ledger.spentUsd - liveTotalRawUsd) < 1e-9,
-  `the ledger $${String(ledger?.spentUsd)} does not equal the attempts $${String(liveTotalRawUsd)}`,
+
+// ---------------------------------------------------------------------------------------------------
+// The shared pass ledger holds every live run this checkout made, not only the capstone: the three
+// capstone attempts **and** the semester development campaign. It must be attributed per scope, never
+// reconciled against one scope as if the others did not exist. `attributeLedger` (compiled from
+// `benchmark/src/ledger-attribution.ts`) is the rule; it refuses a double count and a claim larger than
+// the ledger, and it reports unexplained spend honestly rather than hiding it.
+// ---------------------------------------------------------------------------------------------------
+const { attributeLedger } = await import(
+  new URL(`file://${join(DIST, 'ledger-attribution.js').replace(/\\/gu, '/')}`).href
 );
+const ledgerPath = join(ROOT, 'benchmark', '.out', 'live-pass.json');
+const ledger = existsSync(ledgerPath) ? JSON.parse(read(ledgerPath)) : null;
+
+// The development campaign is on disk as one directory per invocation under benchmark/results/. Each row
+// is one run; the directory name is the run key's prefix, so a run from two directories is one key.
+const RESULTS = join(ROOT, 'benchmark', 'results');
+const devCampaignDirs = existsSync(RESULTS)
+  ? readdirSync(RESULTS).filter(
+      (name) => name.startsWith('dev-campaign') && existsSync(join(RESULTS, name, 'results.partial.jsonl')),
+    )
+  : [];
+const devCampaignRows = [];
+for (const name of devCampaignDirs) {
+  const partial = join(RESULTS, name, 'results.partial.jsonl');
+  for (const line of read(partial).split(/\r?\n/u)) {
+    if (line.trim() === '') continue;
+    const row = JSON.parse(line);
+    devCampaignRows.push({
+      key: `${name}/${row.taskId}__${row.configuration}__${String(row.repeat)}`,
+      costUsd: typeof row.efficiency?.costUsd === 'number' ? row.efficiency.costUsd : 0,
+      source: `benchmark/results/${name}/results.partial.jsonl`,
+    });
+  }
+}
+const capstoneScope = {
+  id: 'capstone',
+  runs: liveAttempts.length,
+  costUsd: round(liveTotalRawUsd, 8),
+  basis: 'three live capstone attempts, enumerated from each run state.json',
+  sources: liveAttempts.map((attempt) => attempt.source),
+  runKeys: liveAttempts.map((attempt) => `capstone/${attempt.runId}`),
+};
+const devScope =
+  devCampaignRows.length === 0
+    ? null
+    : {
+        id: 'development-campaign',
+        runs: devCampaignRows.length,
+        costUsd: round(devCampaignRows.reduce((sum, row) => sum + row.costUsd, 0), 8),
+        basis:
+          'recorded semester dev campaign rows (C-revised / adaptive D), enumerated from each invocation’s results.partial.jsonl',
+        sources: [...new Set(devCampaignRows.map((row) => row.source))],
+        runKeys: devCampaignRows.map((row) => row.key),
+      };
+const attribution = attributeLedger({
+  ledger: ledger === null ? null : { spentUsd: ledger.spentUsd, runs: ledger.runs },
+  scopes: [capstoneScope, ...(devScope === null ? [] : [devScope])],
+});
+if (attribution.present) {
+  for (const problem of attribution.problems) {
+    check(false, `live pass ledger attribution: ${problem}`);
+  }
+} else {
+  // A missing ledger is an absence, named in the artifact, not a silent pass.
+  check(false, 'the live pass ledger is missing; its spend cannot be reconciled');
+}
 
 const capstoneActual = {
   scope: 'capstone',
   runs: liveAttempts.length,
   costUsd: round(liveTotalRawUsd, 7),
-  ledger: ledger === null ? null : { spentUsd: ledger.spentUsd, runs: ledger.runs, ceilingUsd: PASS_CAP_USD },
+  ledger:
+    ledger === null
+      ? null
+      : {
+          spentUsd: ledger.spentUsd,
+          runs: ledger.runs,
+          ceilingUsd: PASS_CAP_USD,
+          attributedToThisScopeUsd: capstoneScope.costUsd,
+        },
   attempts: liveAttempts,
   note: 'three live attempts; one was blocked by the reviewer (a preserved real finding), two reached awaiting-approval',
 };
+const devCampaignActual =
+  devScope === null
+    ? null
+    : {
+        scope: 'development-campaign',
+        runs: devScope.runs,
+        costUsd: devScope.costUsd,
+        basis: devScope.basis,
+        sources: devScope.sources,
+      };
 const toGate = liveAttempts.filter((attempt) => attempt.phase === 'awaiting-approval');
 const capstoneWallClockToGateMs =
   toGate.length === 0
@@ -391,6 +471,8 @@ const report = {
   problems,
   distinctions: {
     actual: 'measured by existing evidence on disk, named by source and sha256',
+    ledger:
+      'the shared pass ledger attributed per scope: capstone and dev campaign are named; a double count is refused and unexplained spend is reported as unattributed, never hidden',
     projected: 'an estimate: measured per-task figures extrapolated to the seven-arm campaign',
     ceiling: 'the enforced worst case from the pass-preflight formula, summed additively over the seven arms',
     heldOut: 'dormant: no test-split or held-out run exists, so its actual block is empty by construction',
@@ -415,7 +497,12 @@ const report = {
     passCapUsd: PASS_CAP_USD,
     capSources: 'docs/evidence/semester-2026-11-25/CORPUS-AND-CAPSTONE.md §4d; overridable for a re-costed campaign',
   },
-  actual: { development: devActual, capstone: capstoneActual, heldOut: heldOutActual },
+  actual: {
+    development: devActual,
+    developmentCampaign: devCampaignActual,
+    capstone: capstoneActual,
+    heldOut: heldOutActual,
+  },
   projected: {
     development: devProjectionOneRepeat,
     developmentThreeRepeats: devProjectionThreeRepeats,
@@ -425,6 +512,22 @@ const report = {
   },
   ceiling: ceilings,
   throughput,
+  passLedger: {
+    present: attribution.present,
+    path: 'benchmark/.out/live-pass.json',
+    ledger: attribution.ledger,
+    attributed: attribution.attributed,
+    scopes: attribution.scopes.map((scope) => ({
+      id: scope.id,
+      runs: scope.runs,
+      costUsd: scope.costUsd,
+      basis: scope.basis,
+      sources: scope.sources,
+    })),
+    unattributed: attribution.unattributed,
+    rule:
+      'the shared ledger is attributed per scope; a double count or a claim larger than the ledger is refused, and unexplained spend is reported, not hidden',
+  },
   provenance: {
     split: { path: 'benchmark/semester/split.json', sha256: sha(join(SEM, 'split.json')) },
     campaignModel: { path: 'benchmark/src/campaign-arms.ts', dist: 'benchmark/dist/campaign-arms.js', sha256: sha(join(DIST, 'campaign-arms.js')) },
@@ -441,8 +544,17 @@ writeFileSync(OUT, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
 const usd = (value) => `$${value.toFixed(6)}`;
 console.log(`cost and throughput estimate (${String(CAMPAIGN_ARMS.length)} arms, ${String(totalRoutes)} routes): ${report.ok ? 'OK' : 'FAILED'} — ${OUT}`);
 console.log(
-  `  actual    dev ${usd(devActual.costUsd)} / ${String(devActual.runs)} runs (A/B/C-revised only); ` +
+  `  actual    dev pilot ${usd(devActual.costUsd)} / ${String(devActual.runs)} runs (A/B/C-revised only); ` +
+    (devCampaignActual === null
+      ? 'dev campaign none; '
+      : `dev campaign ${usd(devCampaignActual.costUsd)} / ${String(devCampaignActual.runs)} runs; `) +
     `capstone ${usd(capstoneActual.costUsd)} / ${String(capstoneActual.runs)} runs; held-out none`,
+);
+console.log(
+  `  ledger    ${attribution.present ? `$${String(attribution.ledger.spentUsd)} / ${String(attribution.ledger.runs)} runs` : 'absent'}; ` +
+    `attributed $${String(attribution.attributed.spentUsd)} / ${String(attribution.attributed.runs)} runs across ` +
+    `${String(attribution.scopes.length)} scope(s); unattributed $${String(attribution.unattributed.spentUsd)} / ` +
+    `${String(attribution.unattributed.runs)} runs`,
 );
 console.log(
   `  projected dev ${usd(devProjectionOneRepeat.projectedCostUsd)} (1 repeat), ` +

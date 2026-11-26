@@ -42,6 +42,7 @@
     "test": "vitest run",
     "self-test": "node dist/cli.js self-test",
     "acceptance:image": "docker build -t buildasaas-acceptance:2 acceptance",
+    "acceptance:image:verify": "node semester/acceptance-image-verify.mjs",
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\""
   },
   "devDependencies": {

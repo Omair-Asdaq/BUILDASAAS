@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,7 +19,6 @@ import { CAMPAIGN_ARMS, REQUIRED_ABLATIONS } from './campaign-arms.js';
  */
 const BENCHMARK_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SCRIPT = resolve(BENCHMARK_ROOT, 'semester', 'cost-estimate.mjs');
-
 const dirs: string[] = [];
 afterAll(() => {
   for (const dir of dirs.splice(0)) {
@@ -78,12 +77,52 @@ describe('the cost gate covers the seven-arm campaign', () => {
       assumptions: Record<string, string>;
       ceiling: { heldOut: { threeRepeats: { worstCaseUsd: number; perArm: unknown[]; fitsUnderRecordedPassCap: boolean } } };
     };
-    expect(Object.keys(report.distinctions)).toEqual(expect.arrayContaining(['actual', 'projected', 'ceiling']));
+    expect(Object.keys(report.distinctions)).toEqual(
+      expect.arrayContaining(['actual', 'ledger', 'projected', 'ceiling']),
+    );
     expect(Object.keys(report.assumptions)).toEqual(
       expect.arrayContaining(['campaign', 'repeats', 'heldOutTasks', 'ablationBasis', 'additive']),
     );
     // Additive over the seven arms, and the recorded $2.00 pass cap cannot cover it.
     expect(report.ceiling.heldOut.threeRepeats.perArm).toHaveLength(7);
     expect(report.ceiling.heldOut.threeRepeats.fitsUnderRecordedPassCap).toBe(false);
+  });
+
+  it('attributes the shared pass ledger per scope rather than reconciling it to one scope', () => {
+    // On a checkout with the gitignored ledger, the gate must not pretend the ledger equals the three
+    // capstone attempts: it names each scope and reports any residual. Without the ledger it is an
+    // absence, and the gate refuses instead of passing a hidden zero.
+    const ledgerPath = join(BENCHMARK_ROOT, '.out', 'live-pass.json');
+    const { artifact: raw } = runGate();
+    const report = raw as {
+      ok: boolean;
+      problems: string[];
+      passLedger: {
+        present: boolean;
+        ledger: { spentUsd: number; runs: number } | null;
+        attributed: { spentUsd: number; runs: number };
+        scopes: { id: string; runs: number; costUsd: number }[];
+        unattributed: { spentUsd: number; runs: number };
+        rule: string;
+      };
+    };
+    if (!existsSync(ledgerPath)) {
+      expect(report.passLedger.present).toBe(false);
+      expect(report.ok).toBe(false);
+      expect(report.problems.join(' ')).toMatch(/ledger is missing/u);
+      return;
+    }
+    expect(report.passLedger.present).toBe(true);
+    const capstone = report.passLedger.scopes.find((scope) => scope.id === 'capstone');
+    // The capstone scope is exactly the three live attempts, not the whole ledger.
+    expect(capstone?.runs).toBe(3);
+    expect(capstone?.costUsd).toBeCloseTo(0.0069485, 7);
+    // Every scope plus the residual equals the ledger, with no double count.
+    const scopeRuns = report.passLedger.scopes.reduce((sum, scope) => sum + scope.runs, 0);
+    expect(report.passLedger.attributed.runs).toBe(scopeRuns);
+    expect(report.passLedger.attributed.runs + report.passLedger.unattributed.runs).toBe(
+      report.passLedger.ledger?.runs,
+    );
+    expect(report.passLedger.rule).toMatch(/attributed per scope/u);
   });
 });

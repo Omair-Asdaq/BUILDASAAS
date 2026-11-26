@@ -1,10 +1,12 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { afterAll, describe, expect, it } from 'vitest';
+
+import { decideCapstone } from './capstone-live.js';
 
 /**
  * The campaign preflight and the dev-campaign plan are gates the proposal's evaluation depends on. Each
@@ -22,14 +24,18 @@ afterAll(() => {
   }
 });
 
-function runScript(script: string, envName: string): { status: number | null; stdout: string; artifact: unknown } {
+function runScript(
+  script: string,
+  envName: string,
+  extraEnv: Record<string, string> = {},
+): { status: number | null; stdout: string; artifact: unknown } {
   const dir = mkdtempSync(join(tmpdir(), 'campaign-'));
   dirs.push(dir);
   const out = join(dir, 'out.json');
   const result = spawnSync(process.execPath, [resolve(BENCHMARK_ROOT, 'semester', script)], {
     cwd: BENCHMARK_ROOT,
     encoding: 'utf8',
-    env: { ...process.env, [envName]: out },
+    env: { ...process.env, [envName]: out, ...extraEnv },
   });
   return {
     status: result.status,
@@ -37,6 +43,11 @@ function runScript(script: string, envName: string): { status: number | null; st
     artifact: JSON.parse(readFileSync(out, 'utf8')),
   };
 }
+
+const EVID = resolve(BENCHMARK_ROOT, '..', 'docs', 'evidence', 'semester-2026-11-25');
+const PENDING_LIVE_RUN = resolve(EVID, 'capstone-live-real-2', 'runs', 'capstone-1795642500377-a8a82ecc');
+const DECIDED_LIVE_RUN = resolve(EVID, 'capstone-live-real-3', 'runs', 'capstone-1795642776757-a0cfdbab');
+const LEDGER = resolve(BENCHMARK_ROOT, '.out', 'live-pass.json');
 
 describe('the campaign preflight proves seven arms and fail-closed gates', () => {
   it('exits zero and records seven arms with a re-derived route count', () => {
@@ -99,44 +110,53 @@ describe('the dev campaign plan is reproducible and dev-only', () => {
   });
 });
 
-describe('the approval packet verifies the pending live run without deciding it', () => {
-  // The pending run is committed evidence, but the pass ledger it reconciles against lives under
-  // benchmark/.out (gitignored). On a clean checkout without it, this read-only check is skipped, not
-  // faked: the packet itself refuses when its inputs are missing.
-  const ledger = resolve(BENCHMARK_ROOT, '.out', 'live-pass.json');
-  const runState = resolve(
-    BENCHMARK_ROOT,
-    '..',
-    'docs',
-    'evidence',
-    'semester-2026-11-25',
-    'capstone-live-real-3',
-    'runs',
-    'capstone-1795642776757-a0cfdbab',
-    'state.json',
-  );
-  it.skipIf(!existsSync(ledger) || !existsSync(runState))(
-    'exits zero, confirms the repaired digest and loopback destination, and never fabricates a decision',
-    () => {
-    // This reads the one pending live run committed in this repository. It is a read-only check: the
-    // packet must not approve, deny or resume anything.
-    const { status, stdout, artifact } = runScript('approval-packet.mjs', 'APPROVAL_PACKET_OUT');
+interface Packet {
+  ok: boolean;
+  problems: string[];
+  state: 'pending' | 'decided' | 'inconsistent';
+  run: { phase: string; mode: string; redeployed: boolean; lessonRetrieved: boolean };
+  approval: {
+    id: string;
+    outcome: unknown;
+    decidedBy: string;
+    durableOutcome: unknown;
+    durableActor: string | null;
+    requiredRoles: string[];
+  };
+  images: { repaired: { buildSignatureVerified: boolean } };
+  destination: { safeLocal: boolean; serverBindsLoopback: boolean; serverBindsWildcard: boolean };
+  additionalCostCeiling: { providerSpendUsd: number };
+  commands: { state: string; decideApproved?: string; decideRefused?: string; resume: string };
+  guardrails: {
+    noApprovalFabricated: boolean;
+    noResumePerformed: boolean;
+    loopbackOnly: boolean;
+    buildSignatureVerified: boolean;
+    decisionMatchesRun: boolean;
+  };
+}
+
+describe('the approval packet represents both a pending and a decided run', () => {
+  // Both runs are committed evidence, but the pass ledger the packet reconciles against lives under
+  // benchmark/.out (gitignored), and the repaired build-context/image.iid is untracked (its path is long).
+  // On a clean checkout without either, these read-only checks are skipped, not faked: the packet itself
+  // refuses (fail-closed) when an input is missing, so a skip here is the honest outcome.
+  const haveBuildContext = (dir: string): boolean => existsSync(join(dir, 'build-context'));
+  const haveInputs =
+    existsSync(LEDGER) &&
+    existsSync(join(DECIDED_LIVE_RUN, 'state.json')) &&
+    existsSync(join(PENDING_LIVE_RUN, 'state.json')) &&
+    haveBuildContext(DECIDED_LIVE_RUN) &&
+    haveBuildContext(PENDING_LIVE_RUN);
+
+  it.skipIf(!haveInputs)('confirms the pending live run and offers the decision, without deciding it', () => {
+    const { status, stdout, artifact } = runScript('approval-packet.mjs', 'APPROVAL_PACKET_OUT', {
+      APPROVAL_RUN_DIR: PENDING_LIVE_RUN,
+    });
     expect(status, stdout).toBe(0);
-    const packet = artifact as {
-      ok: boolean;
-      run: { phase: string; mode: string };
-      approval: { id: string; outcome: unknown; decidedBy: string; requiredRoles: string[] };
-      images: { repaired: { buildSignatureVerified: boolean } };
-      destination: { safeLocal: boolean; serverBindsLoopback: boolean; serverBindsWildcard: boolean };
-      additionalCostCeiling: { providerSpendUsd: number };
-      guardrails: {
-        noApprovalFabricated: boolean;
-        noResumePerformed: boolean;
-        loopbackOnly: boolean;
-        buildSignatureVerified: boolean;
-      };
-    };
+    const packet = artifact as Packet;
     expect(packet.ok).toBe(true);
+    expect(packet.state).toBe('pending');
     expect(packet.run.mode).toBe('live');
     expect(packet.run.phase).toBe('awaiting-approval');
     expect(packet.approval.outcome).toBeNull();
@@ -148,7 +168,85 @@ describe('the approval packet verifies the pending live run without deciding it'
     // The destination is loopback-only and nothing was decided or resumed.
     expect(packet.destination).toMatchObject({ safeLocal: true, serverBindsLoopback: true, serverBindsWildcard: false });
     expect(packet.guardrails).toMatchObject({ noApprovalFabricated: true, noResumePerformed: true, loopbackOnly: true });
-    // The resume path calls no provider: the additional spend it needs is zero.
+    // A pending packet offers the decide commands; the resume path calls no provider, so spend is zero.
+    expect(packet.commands.state).toBe('pending');
+    expect(packet.commands.decideApproved).toMatch(/capstone-decide/u);
     expect(packet.additionalCostCeiling.providerSpendUsd).toBe(0);
   });
+
+  it.skipIf(!haveInputs)('records the decided live run honestly and refuses to offer a second decision', () => {
+    const { status, stdout, artifact } = runScript('approval-packet.mjs', 'APPROVAL_PACKET_OUT', {
+      APPROVAL_RUN_DIR: DECIDED_LIVE_RUN,
+    });
+    expect(status, stdout).toBe(0);
+    const packet = artifact as Packet;
+    expect(packet.ok).toBe(true);
+    expect(packet.state).toBe('decided');
+    expect(packet.run.mode).toBe('live');
+    expect(packet.run.phase).toBe('completed');
+    // The state and the durable record agree on a real, owner-approved decision.
+    expect(packet.approval.outcome).toBe('approved');
+    expect(packet.approval.durableOutcome).toBe('approved');
+    expect(packet.approval.durableActor).toBe('owner@local');
+    expect(packet.approval.requiredRoles).toContain('owner');
+    expect(packet.run.redeployed).toBe(true);
+    expect(packet.run.lessonRetrieved).toBe(true);
+    expect(packet.images.repaired.buildSignatureVerified).toBe(true);
+    // The decision matches where the run went; the packet offers no second decision.
+    expect(packet.guardrails.decisionMatchesRun).toBe(true);
+    expect(packet.guardrails.loopbackOnly).toBe(true);
+    expect(packet.commands.state).toBe('decided');
+    expect(packet.commands.decideApproved).toBeUndefined();
+    expect(packet.commands.decideRefused).toMatch(/already decided/u);
+    expect(packet.additionalCostCeiling.providerSpendUsd).toBe(0);
+  });
+
+  it.skipIf(!haveInputs)('refuses a run whose real state contradicts the state a reader was told to expect', () => {
+    // The decided run is consistent with itself; pinning `pending` must still refuse it, so a reader who
+    // is told to expect a pending approval can never be handed a completed one as if it were actionable.
+    const { status, stdout, artifact } = runScript('approval-packet.mjs', 'APPROVAL_PACKET_OUT', {
+      APPROVAL_RUN_DIR: DECIDED_LIVE_RUN,
+      APPROVAL_EXPECTED: 'pending',
+    });
+    expect(status, stdout).toBe(1);
+    const packet = artifact as Packet;
+    expect(packet.ok).toBe(false);
+    expect(packet.problems.join(' ')).toMatch(/APPROVAL_EXPECTED pins pending/u);
+  });
+
+  /**
+   * The packet's `decided` state is evidence, not just a report: the action gate behind it must refuse a
+   * second decision on the very record it read. This copies the decided run's `state.json` and
+   * `approvals.json` into a temp directory — never touching the committed record — and calls the real
+   * `decideCapstone` channel. A second decision is refused; the temp record's first decision stands.
+   */
+  it.skipIf(!existsSync(join(DECIDED_LIVE_RUN, 'state.json')))(
+    'the decision channel refuses a second decision on an already-decided run',
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), 'capstone-gate-'));
+      dirs.push(dir);
+      const approvalsCopy = JSON.parse(readFileSync(join(DECIDED_LIVE_RUN, 'approvals.json'), 'utf8')) as unknown[];
+      const stateCopy = JSON.parse(readFileSync(join(DECIDED_LIVE_RUN, 'state.json'), 'utf8')) as {
+        workDir: string;
+      };
+      // The run dir the store reads from is the copy, so the real approvals.json is untouched.
+      stateCopy.workDir = dir;
+      writeFileSync(join(dir, 'state.json'), JSON.stringify(stateCopy), 'utf8');
+      writeFileSync(join(dir, 'approvals.json'), JSON.stringify(approvalsCopy), 'utf8');
+
+      const first = approvalsCopy[0] as { id: string; outcome: string; actor: string };
+      expect(first.outcome).toBe('approved');
+      expect(() =>
+        decideCapstone({
+          workDir: dir,
+          actor: 'owner@local',
+          outcome: 'denied',
+          rationale: 'a second, contradictory decision must be refused',
+        }),
+      ).toThrow(/already decided/u);
+      // The copy still holds the original decision.
+      const after = JSON.parse(readFileSync(join(dir, 'approvals.json'), 'utf8')) as { outcome: string }[];
+      expect(after[0]?.outcome).toBe('approved');
+    },
+  );
 });

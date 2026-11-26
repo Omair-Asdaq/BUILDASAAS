@@ -13,6 +13,13 @@
  * A hidden test imports `vitest` and is TypeScript, and the sandbox runs an image with no network and a
  * read-only rootfs, so the suite can only run in an image that already contains a runner. The harness
  * self-test fails if this tag drifts from the build script in `benchmark/package.json`.
+ *
+ * The `:2` tag is the historical identity. It predates commit 5858a27, which changed `check.mjs` to
+ * resolve its compiler rather than hard-code its path, so an image built from the current source is a
+ * different image. A rebuilt, matching image is `buildasaas-acceptance:2-f4f83541` (content id
+ * `sha256:62631f4b…`); `acceptance-image-verify.mjs` (`pnpm --filter @buildasaas/benchmark
+ * acceptance:image:verify`) fails if an image's entry points differ from the committed files. Pin a
+ * digest (`buildasaas-acceptance@sha256:…`) where an immutable identity is required.
  */
 export const ACCEPTANCE_IMAGE = 'buildasaas-acceptance:2';
 

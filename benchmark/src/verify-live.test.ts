@@ -39,6 +39,7 @@ describe('the live-env preflight', () => {
     expect(lines.some((line) => line.includes('MODEL_NAME') && line.includes('absent'))).toBe(true);
     // The acceptance image and its timeout are read by `liveRunParts` too, so they are listed.
     expect(LIVE_ENV_VARIABLES).toContain('LIVE_ACCEPTANCE_IMAGE');
+    expect(LIVE_ENV_VARIABLES).toContain('LIVE_PYTHON_ACCEPTANCE_IMAGE');
     expect(LIVE_ENV_VARIABLES).toContain('LIVE_ACCEPTANCE_TIMEOUT_MS');
     expect(LIVE_ENV_VARIABLES).toContain('LIVE_REQUEST_TIMEOUT_MS');
   });
