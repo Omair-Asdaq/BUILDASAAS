@@ -5,3 +5,9 @@ EXIT=0  node benchmark/semester/campaign-preflight.mjs  [seven arms + fail-close
 EXIT=0  node benchmark/semester/dev-campaign.mjs  [reproducible dev-only campaign + precise spend]
 EXIT=0  node benchmark/semester/approval-packet.mjs  [pending live capstone approval packet]
 EXIT=0  node benchmark/semester/completion-evidence.mjs  [corpus 151/141/52/99 + live state]
+
+# The production CLI path also fails closed (no run executes):
+EXIT=1  run refused — the semester test split requires a matching adaptation freeze and the owner's explicit authorization: no adaptation freeze: pass --adaptation-freeze <freeze.json>
+EXIT=1  run refused — the semester test split requires a matching adaptation freeze and the owner's explicit authorization: the owner authorization is not the freeze hash: pass --owner-authorization <freeze hash> for this exact freeze
+EXIT=0  freeze: NOT FROZEN — no freeze marker at semester/FREEZE.json
+EXIT=0  a test-split run is REFUSED — no freeze marker at semester/FREEZE.json
