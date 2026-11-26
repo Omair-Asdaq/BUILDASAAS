@@ -11,11 +11,11 @@
       "owner"
     ],
     "raisedAt": 1795642813432,
-    "decidedAt": null,
-    "outcome": null,
-    "actor": null,
-    "role": null,
-    "rationale": null,
-    "latencyMs": null
+    "decidedAt": 1795666362747,
+    "outcome": "approved",
+    "actor": "owner@local",
+    "role": "owner",
+    "rationale": "Owner authorized item 1 in chat on 2026-11-26: redeploy the independently reviewed repair to local staging.",
+    "latencyMs": 23549315
   }
 ]

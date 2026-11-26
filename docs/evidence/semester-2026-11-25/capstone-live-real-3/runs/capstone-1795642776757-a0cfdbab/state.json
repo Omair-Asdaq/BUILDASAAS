@@ -18,7 +18,7 @@
       "family": "zai"
     }
   },
-  "phase": "awaiting-approval",
+  "phase": "completed",
   "images": {
     "desired": {
       "imageRef": "buildasaas-capstone/capstone-invoice-api/web:capstone-1795642776757-a0cfdbab-b9685b50602050b3-df74f5424295",
@@ -45,7 +45,7 @@
   "deployments": {
     "desired": "b206fc82-3fa1-43e8-b7cc-98d0bff414fe",
     "broken": "211fb789-06c6-47b6-bf20-93f95f144207",
-    "repaired": null,
+    "repaired": "5cbc5285-481d-4343-a46e-adbad9bdba49",
     "rollback": null
   },
   "reviews": [
@@ -85,16 +85,20 @@
     "operations": [
       "deploy web to staging"
     ],
-    "outcome": null,
-    "actor": null,
-    "rationale": null,
-    "decidedBy": "pending"
+    "outcome": "approved",
+    "actor": "owner@local",
+    "rationale": "Owner authorized item 1 in chat on 2026-11-26: redeploy the independently reviewed repair to local staging.",
+    "decidedBy": "human"
   },
-  "redeployed": false,
-  "healthyAfterRedeploy": false,
+  "redeployed": true,
+  "healthyAfterRedeploy": true,
   "rolledBack": false,
-  "lesson": null,
-  "lessonRetrieved": false,
+  "lesson": {
+    "symptom": "the web service failed its healthcheck after a configuration change",
+    "cause": "the deployed configuration names port 9000 while the image exposes and healthchecks port 8080",
+    "fix": "restore the desired configuration (port 8080) in config.json, rebuild the image, redeploy, and verify the in-container digest and /health"
+  },
+  "lessonRetrieved": true,
   "costUsd": 0.0023178499999999998,
   "modelledUsd": 0.0023178499999999998,
   "reason": null,
