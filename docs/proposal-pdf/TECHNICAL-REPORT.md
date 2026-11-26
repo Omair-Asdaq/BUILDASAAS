@@ -20,7 +20,10 @@ and a benchmark/evaluation harness.
 The production caller is the worker (`apps/worker/src/main.ts`), which registers stage handlers and runs
 them through `RunExecutor`. The stage-to-code map, with the real caller and the tests that exercise it,
 is `docs/SEMESTER-TRACEABILITY.md`. `packages/contracts` `capstoneStages` names the whole loop as one
-run; every irreversible step is still policy-gated.
+run; every irreversible step is still policy-gated. `apps/worker/src/seven-stage-loop.test.ts` proves
+the wiring offline: one `capstoneStages` run through a single `RunExecutor` executes every stage group in
+order under a real deny-by-default policy, each stage authorised by its own action, and the one
+irreversible stage (`deploy`) reaching a durable approval that a denial stops the run before.
 
 **What is a deterministic scaffold, and is labelled as such:** concept, architecture and portfolio
 generation are deterministic and report their own gate; they are never counted as verification of an
@@ -142,15 +145,20 @@ normal `createLiveExecutor().score` measured pydantic #14089: broken snapshot `p
 
 ## 4. Configurations and ablations
 
-| Arm | Implementation | Status |
-|---|---|---|
-| A | single agent, no tests/memory/review/governance | run on dev (12/12) |
-| B | single agent + test execution | run on dev (10/12) |
-| **C-revised** | adaptive D: routing, adaptive context, typed plan, memory, independent review, governance | run on dev (12/12) |
-| no-memory | memory off | behavioural switch |
-| no-independent-reviewer | same-family review refused | behavioural switch |
-| no-governance-gate | actions executed without authorisation; inert sinks | behavioural switch |
-| **no-research** | research dispatch/fetch/synthesis/ingestion off; other stages run | implemented this pass |
+The evaluation compares **seven** configurations (`requirements.json` `evaluation.arms`): A, B,
+prospective C-revised (adaptive D) and the four mandatory ablations. Each arm's independently-capped
+model routes are re-derived from the code (`resolveProtocolArm` + `routesPerRun`) and
+`benchmark/src/campaign-arms.test.ts` fails if the campaign model disagrees.
+
+| Arm | Implementation | Routes | Status |
+|---|---|---|---|
+| A | single agent, no tests/memory/review/governance | 1 | run on dev (12/12) |
+| B | single agent + test execution | 1 | run on dev (10/12) |
+| **C-revised** | adaptive D: routing, adaptive context, typed plan, memory, independent review, governance | 2 | run on dev (12/12) |
+| C-revised-without-memory | memory off | 2 | behavioural switch, not run |
+| C-revised-without-independent-reviewer | same-family review refused | 1 | behavioural switch, not run |
+| C-revised-without-governance | actions executed without authorisation; inert sinks, isolation active | 2 | behavioural switch, not run |
+| C-revised-without-research | research dispatch/fetch/synthesis/ingestion off; other stages run | 2 | implemented, not run |
 
 **No-research is a run-builder decision, not an in-run refusal.** `productStages(..., { research: false })`
 and `capstoneStages` omit the research stages entirely. The arm requires a typed brief (`spec`) or a
@@ -329,19 +337,24 @@ their own recorded authorization. A final benchmark evaluation requires a separa
 authorization and budget; the freeze/preflight and campaign gates refuse without them.
 
 `pnpm verify:cost` re-derives the recorded spend and projects the planned campaigns from evidence on
-disk, writing `docs/evidence/semester-2026-11-25/COST-AND-THROUGHPUT.json`. It keeps three quantities
+disk, writing `docs/evidence/semester-2026-11-25/COST-AND-THROUGHPUT.json`. It models the **seven**
+configurations the proposal requires — A, B, C-revised and the four mandatory ablations (no-memory,
+no-independent-reviewer, no-governance, no-research) — re-deriving each arm's route count from the
+compiled configuration code and refusing if the campaign model disagrees. It keeps three quantities
 apart, and a reader should not merge them:
 
 | Scope | Actual (measured) | Projected (estimate) | Ceiling (enforced worst case) |
 |---|---|---|---|
-| Development (52 dev tasks × 3 arms) | $0.408241 / 36 runs (historical 12-task pilot) | $1.769043 (1 repeat); $5.307128 (3 repeats) | $104.00 (1 repeat); $312.00 (3 repeats) |
-| Held-out (99 test tasks × 3 arms × 3 repeats) | **none** — never run | $10.103956 | $594.00 |
+| Development (52 dev tasks × 7 arms) | $0.408241 / 36 runs (historical 12-task pilot; A/B/C-revised only) | $4.288111 (1 repeat); $12.864333 (3 repeats) | $286.00 (1 repeat); $858.00 (3 repeats) |
+| Held-out (99 test tasks × 7 arms × 3 repeats) | **none** — never run | $24.491710 | $1633.50 |
 | Capstone (1 run) | $0.0069485 / 3 attempts | $0.002627 | $1.00 |
 
-The ceiling is `tasks × repeats × routes-per-run × $0.50` summed over the A (1 route), B (1) and
-C-revised (2) invocations — the same formula `passPreflight` applies before a live call. Projections
-extrapolate the historical dev pilot's per-task cost and are indicative, not measured on this corpus.
-The capstone's $1.00 ceiling fits the recorded $2.00 pass cap; dev and held-out do not, so a campaign
-needs a **separately recorded larger budget** before the gate would admit it. Serial throughput:
-dev ≈ 4.4 h (13.2 h at three repeats), held-out ≈ 25.2 h, capstone 36.7 s to the human gate plus the
-measured 32.4 s offline full loop.
+The ceiling is `tasks × repeats × routes-per-run × $0.50`, with each arm's own `passPreflight` worst case
+**summed additively** over the seven invocations: A (1 route), B (1), C-revised (2), no-memory (2),
+no-independent-reviewer (1), no-governance (2) and no-research (2), for 11 capped routes in total.
+Projections extrapolate the historical dev pilot's per-task cost and are indicative, not measured on this
+corpus; the four ablations, never run, are approximated by the measured C-revised arm and never assumed
+cheaper. The capstone's $1.00 ceiling fits the recorded $2.00 pass cap; the seven-arm dev and held-out
+campaigns do not, so a campaign needs a **separately recorded larger budget** before the gate would admit
+it. Serial throughput: dev ≈ 9.5 h (28.6 h at three repeats), held-out ≈ 54.5 h, capstone 36.7 s to the
+human gate plus the measured 32.4 s offline full loop.

@@ -147,18 +147,20 @@ evaluation stays dormant until a separately recorded owner authorization.
 pnpm verify:cost
 ```
 
-Expected: `cost and throughput estimate: OK`, re-derived from evidence on disk. It prints three
-different quantities, which the demo should keep distinct:
+Expected: `cost and throughput estimate (7 arms, 11 routes): OK`, re-derived from evidence on disk. It
+re-derives each arm's route count from the compiled configuration code and refuses if the campaign model
+disagrees. It prints three different quantities, which the demo should keep distinct:
 
-- **actual** — dev A/B/C-revised $0.408241 over 36 runs; the live capstone $0.0069485 over three
-  attempts (ledger `benchmark/.out/live-pass.json`); held-out **none**;
-- **projected** — an estimate: the 52-task dev campaign ≈ $1.769043, the 99-task held-out campaign at
-  three repeats ≈ $10.103956, one capstone ≈ $0.002627;
-- **ceiling** — the enforced worst case `tasks × repeats × routes × $0.50` per arm: dev $104.00,
-  held-out $594.00, capstone $1.00. The capstone fits the recorded $2.00 pass cap; dev and held-out do
-  not, so a campaign needs a separately recorded larger budget before the gate would admit it.
+- **actual** — dev A/B/C-revised $0.408241 over 36 runs (the four ablations were never run); the live
+  capstone $0.0069485 over three attempts (ledger `benchmark/.out/live-pass.json`); held-out **none**;
+- **projected** — an estimate: the 52-task dev campaign ≈ $4.288111 (one repeat) / $12.864333 (three),
+  the 99-task held-out campaign at three repeats ≈ $24.491710, one capstone ≈ $0.002627;
+- **ceiling** — the enforced worst case `tasks × repeats × routes × $0.50` **summed over all seven arms**:
+  dev $286.00 (one repeat) / $858.00 (three), held-out $1633.50, capstone $1.00. The capstone fits the
+  recorded $2.00 pass cap; the seven-arm campaigns do not, so a campaign needs a separately recorded
+  larger budget before the gate would admit it.
 
-Throughput, serial: dev ≈ 4.4 h (13.2 h at three repeats), held-out ≈ 25.2 h; the capstone reached the
+Throughput, serial: dev ≈ 9.5 h (28.6 h at three repeats), held-out ≈ 54.5 h; the capstone reached the
 human gate in 36.7 s (one attempt) and the measured full offline loop is 32.4 s.
 
 ## What to claim, and what not to

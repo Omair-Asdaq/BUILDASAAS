@@ -1,12 +1,20 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "ok": true,
   "problems": [],
   "distinctions": {
     "actual": "measured by existing evidence on disk, named by source and sha256",
-    "projected": "an estimate: measured per-task figures extrapolated to a planned campaign",
-    "ceiling": "the enforced worst case from the pass-preflight formula, not a prediction",
+    "projected": "an estimate: measured per-task figures extrapolated to the seven-arm campaign",
+    "ceiling": "the enforced worst case from the pass-preflight formula, summed additively over the seven arms",
     "heldOut": "dormant: no test-split or held-out run exists, so its actual block is empty by construction"
+  },
+  "assumptions": {
+    "campaign": "the seven configurations the proposal requires: A, B, C-revised, C-revised-without-memory, C-revised-without-independent-reviewer, C-revised-without-governance, C-revised-without-research",
+    "repeats": "3 repeats per arm, as requirements.json evaluation.testRepeats states",
+    "heldOutTasks": "99 held-out (test) tasks, as split.json and requirements.json state",
+    "routesSource": "each arm’s routes are re-derived from benchmark/dist (resolveProtocolArm + routesPerRun); a mismatch is a refusal",
+    "ablationBasis": "the four ablations have no recorded run; each is approximated by the measured C-revised per-task cost and wall clock",
+    "additive": "each arm is one run invocation, so the campaign ceiling is the additive sum of every arm’s passPreflight worst case"
   },
   "inputs": {
     "corpus": {
@@ -14,19 +22,72 @@
       "dev": 52,
       "test": 99
     },
-    "configs": {
-      "A": 1,
-      "B": 1,
-      "C-revised": 2
-    },
+    "arms": [
+      {
+        "id": "A",
+        "ablations": [],
+        "configurationId": "A",
+        "routesPerRun": 1
+      },
+      {
+        "id": "B",
+        "ablations": [],
+        "configurationId": "B",
+        "routesPerRun": 1
+      },
+      {
+        "id": "C-revised",
+        "ablations": [],
+        "configurationId": "D",
+        "routesPerRun": 2
+      },
+      {
+        "id": "C-revised-without-memory",
+        "ablations": [
+          "no-memory"
+        ],
+        "configurationId": "D",
+        "routesPerRun": 2
+      },
+      {
+        "id": "C-revised-without-independent-reviewer",
+        "ablations": [
+          "no-independent-reviewer"
+        ],
+        "configurationId": "D",
+        "routesPerRun": 1
+      },
+      {
+        "id": "C-revised-without-governance",
+        "ablations": [
+          "no-governance-gate"
+        ],
+        "configurationId": "D",
+        "routesPerRun": 2
+      },
+      {
+        "id": "C-revised-without-research",
+        "ablations": [
+          "no-research"
+        ],
+        "configurationId": "D",
+        "routesPerRun": 2
+      }
+    ],
+    "totalRoutes": 11,
     "finalRepeats": 3,
     "perRouteCapUsd": 0.5,
     "passCapUsd": 2,
-    "capSources": "docs/evidence/semester-2026-11-25/CORPUS-AND-CAPSTONE.md §4d; overridable for a re-costed pass"
+    "capSources": "docs/evidence/semester-2026-11-25/CORPUS-AND-CAPSTONE.md §4d; overridable for a re-costed campaign"
   },
   "actual": {
     "development": {
       "scope": "development",
+      "armsMeasured": [
+        "A",
+        "B",
+        "C-revised"
+      ],
       "basis": "historical 12-task dev pilot of the previous corpus; indicative for the semester corpus, not a semester result",
       "runs": 36,
       "costUsd": 0.408241,
@@ -115,23 +176,23 @@
   "projected": {
     "development": {
       "scope": "development",
-      "basis": "historical 12-task dev pilot per-arm cost and wall clock; indicative, not measured on this corpus",
       "tasks": 52,
-      "configs": 3,
+      "arms": 7,
       "repeats": 1,
-      "taskRuns": 156,
-      "projectedCostUsd": 1.769043,
-      "projectedSerialWallClockMs": 15891924
+      "taskRuns": 364,
+      "projectedCostUsd": 4.288111,
+      "projectedSerialWallClockMs": 34345493,
+      "basis": "sum over the seven arms of the measured per-task figure; the four ablations are approximated by C-revised"
     },
     "developmentThreeRepeats": {
       "scope": "development",
-      "basis": "historical 12-task dev pilot per-arm cost and wall clock; indicative, not measured on this corpus",
       "tasks": 52,
-      "configs": 3,
+      "arms": 7,
       "repeats": 3,
-      "taskRuns": 468,
-      "projectedCostUsd": 5.307128,
-      "projectedSerialWallClockMs": 47675771
+      "taskRuns": 1092,
+      "projectedCostUsd": 12.864333,
+      "projectedSerialWallClockMs": 103036479,
+      "basis": "sum over the seven arms of the measured per-task figure; the four ablations are approximated by C-revised"
     },
     "capstone": {
       "scope": "capstone",
@@ -144,14 +205,58 @@
     },
     "heldOut": {
       "scope": "held-out evaluation",
-      "basis": "historical 12-task dev pilot per-arm cost and wall clock; indicative, not measured on this corpus",
       "tasks": 99,
-      "configs": 3,
+      "arms": 7,
       "repeats": 3,
-      "taskRuns": 891,
-      "projectedCostUsd": 10.103956,
-      "projectedSerialWallClockMs": 90767333
-    }
+      "taskRuns": 2079,
+      "projectedCostUsd": 24.49171,
+      "projectedSerialWallClockMs": 196165604,
+      "basis": "sum over the seven arms of the measured per-task figure; the four ablations are approximated by C-revised"
+    },
+    "perArm": [
+      {
+        "arm": "A",
+        "basis": "measured (historical 12-task dev pilot)",
+        "costPerTaskUsd": 0.009219425,
+        "wallClockPerTaskMs": 99519.75
+      },
+      {
+        "arm": "B",
+        "basis": "measured (historical 12-task dev pilot)",
+        "costPerTaskUsd": 0.012689724999999999,
+        "wallClockPerTaskMs": 117375.08333333333
+      },
+      {
+        "arm": "C-revised",
+        "basis": "measured (historical 12-task dev pilot)",
+        "costPerTaskUsd": 0.012110904166666664,
+        "wallClockPerTaskMs": 88719.08333333333
+      },
+      {
+        "arm": "C-revised-without-memory",
+        "basis": "estimated: approximated by the measured C-revised arm (ablations share its routes; never assumed cheaper)",
+        "costPerTaskUsd": 0.012110904166666664,
+        "wallClockPerTaskMs": 88719.08333333333
+      },
+      {
+        "arm": "C-revised-without-independent-reviewer",
+        "basis": "estimated: approximated by the measured C-revised arm (ablations share its routes; never assumed cheaper)",
+        "costPerTaskUsd": 0.012110904166666664,
+        "wallClockPerTaskMs": 88719.08333333333
+      },
+      {
+        "arm": "C-revised-without-governance",
+        "basis": "estimated: approximated by the measured C-revised arm (ablations share its routes; never assumed cheaper)",
+        "costPerTaskUsd": 0.012110904166666664,
+        "wallClockPerTaskMs": 88719.08333333333
+      },
+      {
+        "arm": "C-revised-without-research",
+        "basis": "estimated: approximated by the measured C-revised arm (ablations share its routes; never assumed cheaper)",
+        "costPerTaskUsd": 0.012110904166666664,
+        "wallClockPerTaskMs": 88719.08333333333
+      }
+    ]
   },
   "ceiling": {
     "development": {
@@ -175,9 +280,30 @@
             "arm": "C-revised",
             "routesPerRun": 2,
             "worstCaseUsd": 52
+          },
+          {
+            "arm": "C-revised-without-memory",
+            "routesPerRun": 2,
+            "worstCaseUsd": 52
+          },
+          {
+            "arm": "C-revised-without-independent-reviewer",
+            "routesPerRun": 1,
+            "worstCaseUsd": 26
+          },
+          {
+            "arm": "C-revised-without-governance",
+            "routesPerRun": 2,
+            "worstCaseUsd": 52
+          },
+          {
+            "arm": "C-revised-without-research",
+            "routesPerRun": 2,
+            "worstCaseUsd": 52
           }
         ],
-        "worstCaseUsd": 104,
+        "worstCaseUsd": 286,
+        "totalRoutes": 11,
         "fitsUnderRecordedPassCap": false
       },
       "threeRepeats": {
@@ -200,9 +326,30 @@
             "arm": "C-revised",
             "routesPerRun": 2,
             "worstCaseUsd": 156
+          },
+          {
+            "arm": "C-revised-without-memory",
+            "routesPerRun": 2,
+            "worstCaseUsd": 156
+          },
+          {
+            "arm": "C-revised-without-independent-reviewer",
+            "routesPerRun": 1,
+            "worstCaseUsd": 78
+          },
+          {
+            "arm": "C-revised-without-governance",
+            "routesPerRun": 2,
+            "worstCaseUsd": 156
+          },
+          {
+            "arm": "C-revised-without-research",
+            "routesPerRun": 2,
+            "worstCaseUsd": 156
           }
         ],
-        "worstCaseUsd": 312,
+        "worstCaseUsd": 858,
+        "totalRoutes": 11,
         "fitsUnderRecordedPassCap": false
       }
     },
@@ -227,9 +374,30 @@
             "arm": "C-revised",
             "routesPerRun": 2,
             "worstCaseUsd": 297
+          },
+          {
+            "arm": "C-revised-without-memory",
+            "routesPerRun": 2,
+            "worstCaseUsd": 297
+          },
+          {
+            "arm": "C-revised-without-independent-reviewer",
+            "routesPerRun": 1,
+            "worstCaseUsd": 148.5
+          },
+          {
+            "arm": "C-revised-without-governance",
+            "routesPerRun": 2,
+            "worstCaseUsd": 297
+          },
+          {
+            "arm": "C-revised-without-research",
+            "routesPerRun": 2,
+            "worstCaseUsd": 297
           }
         ],
-        "worstCaseUsd": 594,
+        "worstCaseUsd": 1633.5,
+        "totalRoutes": 11,
         "fitsUnderRecordedPassCap": false
       }
     },
@@ -237,9 +405,9 @@
       "oneRun": {
         "tasks": 1,
         "repeats": 1,
+        "routesPerRun": 2,
         "perRouteCapUsd": 0.5,
         "passCapUsd": 2,
-        "routesPerRun": 2,
         "worstCaseUsd": 1,
         "fitsUnderRecordedPassCap": true
       }
@@ -247,35 +415,48 @@
   },
   "throughput": {
     "measured": {
-      "devWallClockPerTaskMs": 101871,
-      "devWallClockPerTaskHours": 0.028,
+      "devWallClockPerTaskPerArmMs": [
+        99520,
+        117375,
+        88719
+      ],
+      "devWallClockPerTaskSevenArmsMs": 660490,
       "capstoneWallClockToGateMs": 41601,
       "offlineFullLoopMs": 32400
     },
     "projected": {
       "development": {
-        "taskRuns": 156,
-        "serialHours": 4.414,
+        "taskRuns": 364,
+        "serialHours": 9.54,
         "atThreeRepeats": {
-          "taskRuns": 468,
-          "serialHours": 13.243
+          "taskRuns": 1092,
+          "serialHours": 28.621
         }
       },
       "heldOut": {
-        "taskRuns": 891,
-        "serialHours": 25.213
+        "taskRuns": 2079,
+        "serialHours": 54.49
       },
       "capstone": {
         "toGateMs": 41601,
         "fullLoopMs": 74001
       }
     },
-    "note": "serial projections: no concurrency is assumed. A parallel campaign lowers wall clock, never spend."
+    "assumptions": [
+      "serial projections: no concurrency is assumed. A parallel campaign lowers wall clock, never spend.",
+      "ablation wall clock and cost are approximated by the measured C-revised arm; a capability removed is not assumed cheaper.",
+      "the historical dev pilot ran 12 tasks per arm on the previous corpus; it is an indicative basis, not a semester measurement."
+    ]
   },
   "provenance": {
     "split": {
       "path": "benchmark/semester/split.json",
       "sha256": "07c365b764522ee05791eb84d39334f0337c33cf059eab1a8ee1e0721c28f25b"
+    },
+    "campaignModel": {
+      "path": "benchmark/src/campaign-arms.ts",
+      "dist": "benchmark/dist/campaign-arms.js",
+      "sha256": "db3ddc22f5e89aba316f8d85cdbf3583931f97453e41b0b8fac9c86183e29754"
     },
     "devArms": [
       {

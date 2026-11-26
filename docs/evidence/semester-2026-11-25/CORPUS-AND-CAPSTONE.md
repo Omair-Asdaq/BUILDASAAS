@@ -311,18 +311,21 @@ pnpm verify:cost
 ```
 
 The gate reads the dev summaries, the three live capstone states, the offline run and the pass ledger,
-refuses if a source is missing or the ledger disagrees with the attempts, and writes
-`COST-AND-THROUGHPUT.json`. It keeps **actual**, **projected** and **ceiling** apart:
+refuses if a source is missing or the ledger disagrees with the attempts, models all **seven** campaign
+arms (A, B, C-revised and the four mandatory ablations), re-derives each arm's route count from the
+compiled configuration code, and writes `COST-AND-THROUGHPUT.json`. It keeps **actual**, **projected**
+and **ceiling** apart:
 
 | Scope | Actual (measured) | Projected (estimate) | Ceiling (enforced) |
 |---|---|---|---|
-| Development (52 dev × A/B/C-revised) | $0.408241 / 36 runs (historical 12-task pilot) | $1.769043 (1 repeat) | $104.00 |
-| Held-out (99 test × 3 arms × 3 repeats) | **none** | $10.103956 | $594.00 |
+| Development (52 dev × 7 arms) | $0.408241 / 36 runs (historical 12-task pilot; A/B/C-revised only) | $4.288111 (1 repeat); $12.864333 (3) | $286.00 (1 repeat); $858.00 (3) |
+| Held-out (99 test × 7 arms × 3 repeats) | **none** | $24.491710 | $1633.50 |
 | Capstone (1 run) | $0.0069485 / 3 attempts | $0.002627 | $1.00 |
 
-The ceiling is the `passPreflight` formula `tasks × repeats × routes-per-run × $0.50`, summed over the
-A (1 route), B (1) and C-revised (2) invocations. The recorded `LIVE_PASS_CAP_USD` is $2.00, so the
-capstone's $1.00 ceiling fits while dev ($104.00) and held-out ($594.00) do not: a campaign needs a
-**separately recorded larger budget** and its own authorization, not a raised default. Serial
-throughput from the dev pilot is 101,871 ms/task: dev ≈ 4.4 h (13.2 h at three repeats), held-out ≈
-25.2 h, and the live capstone reached the human gate in 36.7 s.
+The ceiling is the `passPreflight` formula `tasks × repeats × routes-per-run × $0.50`, with each arm's
+own worst case **summed additively** over the seven invocations: A (1 route), B (1), C-revised (2),
+no-memory (2), no-independent-reviewer (1), no-governance (2) and no-research (2) — 11 capped routes.
+The recorded `LIVE_PASS_CAP_USD` is $2.00, so the capstone's $1.00 ceiling fits while dev ($286.00) and
+held-out ($1633.50) do not: a campaign needs a **separately recorded larger budget** and its own
+authorization, not a raised default. Serial throughput from the dev pilot is 101,871 ms/task/arm: dev ≈
+9.5 h (28.6 h at three repeats), held-out ≈ 54.5 h, and the live capstone reached the human gate in 36.7 s.

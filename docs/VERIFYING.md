@@ -67,14 +67,43 @@ node benchmark/dist/cli.js check               # the recorded split, checksums a
 `benchmark/semester/cost-estimate.mjs` re-derives the recorded spend and projects the planned campaigns
 from evidence on disk, spending nothing and running no split. It reads the three dev-arm summaries, the
 live capstone states, the offline run and the pass ledger; a missing source or a ledger that disagrees
-with the attempts exits 1. It writes `docs/evidence/semester-2026-11-25/COST-AND-THROUGHPUT.json` and
-keeps three quantities apart: **actual** (measured), **projected** (an estimate from the historical dev
-pilot) and **ceiling** (the enforced `tasks × repeats × routes-per-run × per-route-cap` worst case). At
-the recorded $0.50 route cap and $2.00 pass cap, the capstone's $1.00 ceiling fits and the dev ($104)
-and held-out ($594) ceilings do not — the number a campaign budget must cover.
+with the attempts exits 1. It models all **seven** configurations the proposal requires (A, B,
+C-revised and the four mandatory ablations), re-derives each arm's route count from the compiled
+configuration code (`benchmark/dist/campaign-arms.js`, itself checked by
+`benchmark/src/campaign-arms.test.ts`) and refuses if the model disagrees, then writes
+`docs/evidence/semester-2026-11-25/COST-AND-THROUGHPUT.json` and keeps three quantities apart:
+**actual** (measured), **projected** (an estimate from the historical dev pilot) and **ceiling** (the
+enforced `tasks × repeats × routes-per-run × per-route-cap` worst case, summed **additively** over the
+seven arms). At the recorded $0.50 route cap and $2.00 pass cap, the capstone's $1.00 ceiling fits while
+the seven-arm dev ($286.00) and held-out ($1633.50) ceilings do not — the number a campaign budget must
+cover.
 
 ```
-pnpm verify:cost                               # re-derive; writes COST-AND-THROUGHPUT.json
+pnpm verify:cost                               # build the model, re-derive; writes COST-AND-THROUGHPUT.json
+```
+
+## The campaign preflight (`pnpm verify:campaign`)
+
+`pnpm verify:campaign` runs three offline gates and spends nothing, calls no provider and never runs the
+test split. Each is a gate that exits 1 on a mismatch, and each writes a machine-readable artifact under
+`docs/evidence/semester-2026-11-25/`:
+
+- `campaign-preflight.mjs` → `CAMPAIGN-PREFLIGHT.json`: proves the seven-arm campaign is accounted for
+  (each arm's routes re-derived from `resolveProtocolArm` + `routesPerRun`), that 99 held-out tasks × 3
+  repeats is the shape, that the ceiling is **additive** over the seven arms, and that the corpus freeze
+  gate and the adaptation gate each **fail closed** (no confirmation, no marker, fewer than three
+  repeats, no final freeze, a wrong owner hash, a stale corpus) and open only on the exact final freeze.
+- `dev-campaign.mjs` → `DEV-CAMPAIGN.json`: the reproducible development-only adaptation campaign, as a
+  recipe and a preflight. It reports a precise worst-case spend for both a full 52-task campaign and the
+  12-task pilot, whether each fits the recorded cap, and the exact ceiling the owner must authorise. It
+  never spends (`readyToRun: false`).
+- `approval-packet.mjs` → `APPROVAL-PACKET.json`: the pending live capstone's approval packet — the run
+  and approval identity, the repaired digest verified against the builder's `image.iid`, the loopback
+  destination, the exact `capstone-decide`/`capstone-resume` commands and the additional cost ceiling
+  (the resume deploys the already-built digest, so it calls no provider). It never decides or resumes.
+
+```
+pnpm verify:campaign                            # three offline campaign gates; writes their artifacts
 ```
 
 ## The live gate (`pnpm verify:live`)

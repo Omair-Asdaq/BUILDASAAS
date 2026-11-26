@@ -1,35 +1,106 @@
 #!/usr/bin/env node
 /**
- * A reproducible cost ceiling and throughput estimate, derived from evidence already on disk.
+ * A reproducible cost ceiling and throughput estimate for the seven configurations the authoritative
+ * two-page proposal requires, derived from evidence already on disk.
  *
  * It is a gate, not a guess: it re-reads the recorded dev-arm summaries, the live capstone states and
- * the pass ledger, refuses if a source is missing or has changed, and writes one machine-readable
- * artifact. It separates three things that must never be conflated:
+ * the pass ledger, refuses if a source is missing or has changed, **re-derives every arm's route count
+ * from the compiled configuration code** (`resolveProtocolArm` + `routesPerRun`) and refuses if the
+ * campaign model disagrees, then writes one machine-readable artifact. It separates four things that
+ * must never be conflated:
  *
  *   actual    — dollars and milliseconds the evidence *measured* (or, for held-out, that no run exists)
  *   projected — an estimate: measured per-task cost/turnaround extrapolated to a planned campaign
- *   ceiling   — the enforced worst case, `tasks × configs × repeats × routes-per-run × per-route cap`
- *               summed over each configuration invocation, exactly as `passPreflight` bounds a pass
+ *   ceiling   — the enforced worst case, `tasks × repeats × routes-per-run × per-route cap` per arm,
+ *               summed **additively** over the seven arm invocations, exactly as `passPreflight` bounds
+ *               each one
+ *   assumptions — the named basis of every projection, printed in the artifact so a reader can reject it
  *
- * The recorded caps are the ones the live capstone was run under: LIVE_BUDGET_CAP_USD=$0.50 and
+ * The seven arms are A, B and prospective C-revised (adaptive D) plus the four mandatory ablations:
+ * no-memory, no-independent-reviewer, no-governance and no-research (`requirements.json`
+ * `evaluation.arms`). The per-arm route counts come from `benchmark/src/campaign-arms.ts`, compiled to
+ * `benchmark/dist/campaign-arms.js`; this script refuses if that build output is absent or if any arm's
+ * declared routes differ from what the real resolver computes.
+ *
+ * The recorded caps are the ones the live capstone ran under: LIVE_BUDGET_CAP_USD=$0.50 and
  * LIVE_PASS_CAP_USD=$2.00 (docs/evidence/semester-2026-11-25/CORPUS-AND-CAPSTONE.md §4d). They can be
- * overridden to re-cost a differently authorised pass; the defaults are the recorded ones.
+ * overridden to re-cost a differently authorised campaign; the defaults are the recorded ones.
  *
  * No model call, no paid provider, no Docker, no test split. The held-out numbers are projections only:
  * no held-out run has been performed and this script never performs one.
  *
- * Usage: node benchmark/semester/cost-estimate.mjs
+ * Usage: pnpm verify:cost        (builds the benchmark first, then runs this)
  */
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..', '..');
 const SEM = join(ROOT, 'benchmark', 'semester');
+const DIST = join(ROOT, 'benchmark', 'dist');
 const EVID = join(ROOT, 'docs', 'evidence', 'semester-2026-11-25');
 const OUT = process.env.COST_ESTIMATE_OUT ?? join(EVID, 'COST-AND-THROUGHPUT.json');
+
+const problems = [];
+const check = (condition, message) => {
+  if (!condition) {
+    problems.push(message);
+  }
+};
+const fail = (message) => {
+  console.error(`cost estimate refused — ${message}`);
+  process.exit(1);
+};
+const read = (path) => readFileSync(path, 'utf8');
+const sha = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
+const round = (value, places = 6) => Number(value.toFixed(places));
+const perTask = (total, count) => total / count;
+
+// ---------------------------------------------------------------------------------------------------
+// The seven-arm campaign model. It lives in compiled code so it cannot drift from the configuration
+// the runner actually uses; a missing build is a refusal, not a silent fallback to a guess.
+// ---------------------------------------------------------------------------------------------------
+for (const module of ['campaign-arms.js', 'protocol.js', 'live-executor.js']) {
+  if (!existsSync(join(DIST, module))) {
+    fail(`benchmark build output is missing (${module}); run \`pnpm --filter @buildasaas/benchmark build\` first`);
+  }
+}
+const { CAMPAIGN_ARMS, REQUIRED_ABLATIONS, HELDOUT_TASKS, FINAL_REPEATS, campaignCeiling } = await import(
+  new URL(`file://${join(DIST, 'campaign-arms.js').replace(/\\/gu, '/')}`).href
+);
+const { resolveProtocolArm } = await import(
+  new URL(`file://${join(DIST, 'protocol.js').replace(/\\/gu, '/')}`).href
+);
+const { routesPerRun } = await import(
+  new URL(`file://${join(DIST, 'live-executor.js').replace(/\\/gu, '/')}`).href
+);
+
+check(CAMPAIGN_ARMS.length === 7, `the campaign model has ${String(CAMPAIGN_ARMS.length)} arms, expected 7`);
+for (const id of REQUIRED_ABLATIONS) {
+  check(CAMPAIGN_ARMS.some((arm) => arm.id === id), `the campaign model is missing the required ablation ${id}`);
+}
+// Re-derive each arm's routes from the real resolver; a mismatch is a refusal, never a warning.
+const rederived = CAMPAIGN_ARMS.map((arm) => {
+  const resolved = resolveProtocolArm({
+    arm: arm.arm,
+    ablations: arm.ablations,
+    environment: 'sandbox',
+    sets: ['semester-policy'],
+  });
+  const routes = routesPerRun(resolved.configuration);
+  check(
+    routes === arm.routesPerRun,
+    `${arm.id}: the campaign model says ${String(arm.routesPerRun)} route(s) but the resolver computes ${String(routes)}`,
+  );
+  check(
+    resolved.configuration.id === arm.configurationId,
+    `${arm.id}: the campaign model says configuration ${arm.configurationId} but the resolver returns ${resolved.configuration.id}`,
+  );
+  return { id: arm.id, ablations: arm.ablations, configurationId: resolved.configuration.id, routesPerRun: routes };
+});
+const totalRoutes = rederived.reduce((sum, arm) => sum + arm.routesPerRun, 0);
 
 /** Caps the live capstone ran under; the defaults are the recorded ones (§4d). */
 function positiveEnv(name, fallback) {
@@ -42,29 +113,15 @@ function positiveEnv(name, fallback) {
 }
 const ROUTE_CAP_USD = positiveEnv('COST_ESTIMATE_ROUTE_CAP_USD', 0.5);
 const PASS_CAP_USD = positiveEnv('COST_ESTIMATE_PASS_CAP_USD', 2.0);
-/** The final evaluation protocol requires three repeats per arm (docs/proposal-pdf/TECHNICAL-REPORT.md). */
-const FINAL_REPEATS = 3;
-/** Every configuration invocation runs one arm; an independent review arms a second capped route. */
-const ROUTES_PER_ARM = { A: 1, B: 1, 'C-revised': 2 };
-
-const problems = [];
-const check = (condition, message) => {
-  if (!condition) {
-    problems.push(message);
-  }
-};
-const read = (path) => readFileSync(path, 'utf8');
-const sha = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
-const round = (value, places = 6) => Number(value.toFixed(places));
-const perTask = (total, count) => total / count;
 
 const split = JSON.parse(read(join(SEM, 'split.json')));
 check(split.dev.length === 52, `expected 52 dev tasks, found ${String(split.dev.length)}`);
-check(split.test.length === 99, `expected 99 test tasks, found ${String(split.test.length)}`);
+check(split.test.length === HELDOUT_TASKS, `expected ${String(HELDOUT_TASKS)} held-out tasks, found ${String(split.test.length)}`);
 
 // ---------------------------------------------------------------------------------------------------
 // actual — the historical dev arms (12 tasks each). These are a different corpus from the semester
-// one, so they are the *basis* of a projection, never a semester result.
+// one, so they are the *basis* of a projection, never a semester result. Only A, B and C-revised were
+// ever measured; the four ablations have no recorded run, and every projection for them says so.
 // ---------------------------------------------------------------------------------------------------
 const DEV_SUMMARIES = [
   { arm: 'A', path: join(ROOT, 'benchmark', 'results', 'a-dev-2026-11-23', 'summary.json') },
@@ -107,6 +164,7 @@ const devArms = DEV_SUMMARIES.map(({ arm, path }) => {
 
 const devActual = {
   scope: 'development',
+  armsMeasured: ['A', 'B', 'C-revised'],
   basis: 'historical 12-task dev pilot of the previous corpus; indicative for the semester corpus, not a semester result',
   runs: devArms.reduce((sum, arm) => sum + (arm?.tasks ?? 0), 0),
   costUsd: round(devArms.reduce((sum, arm) => sum + (arm?.costUsd ?? 0), 0)),
@@ -114,6 +172,38 @@ const devActual = {
   wallClockMs: devArms.reduce((sum, arm) => sum + (arm?.wallClockMs ?? 0), 0),
   arms: devArms,
 };
+
+const measuredByArm = new Map(devArms.filter((arm) => arm !== null).map((arm) => [arm.arm, arm]));
+
+/**
+ * Per-task cost/turnaround for **one arm**. A measured arm uses its own dev pilot. The four ablations
+ * were never run, so each is approximated by C-revised: an ablation removes one capability on the same
+ * routes, so the full arm is a conservative stand-in — it never assumes an ablation is cheaper.
+ * This assumption is printed in the artifact rather than buried here.
+ */
+function armPerTask(id) {
+  const measured = measuredByArm.get(id);
+  if (measured !== undefined) {
+    return {
+      arm: id,
+      basis: 'measured (historical 12-task dev pilot)',
+      costPerTaskUsd: measured.costPerTaskUsd,
+      wallClockPerTaskMs: measured.wallClockPerTaskMs,
+    };
+  }
+  const cRevised = measuredByArm.get('C-revised');
+  return {
+    arm: id,
+    basis: 'estimated: approximated by the measured C-revised arm (ablations share its routes; never assumed cheaper)',
+    costPerTaskUsd: cRevised?.costPerTaskUsd ?? null,
+    wallClockPerTaskMs: cRevised?.wallClockPerTaskMs ?? null,
+  };
+}
+const armBasis = CAMPAIGN_ARMS.map((arm) => armPerTask(arm.id));
+const costPerTaskSevenArmsUsd = armBasis.reduce((sum, arm) => sum + (arm.costPerTaskUsd ?? 0), 0);
+const wallClockPerTaskSevenArmsMs = armBasis.reduce((sum, arm) => sum + (arm.wallClockPerTaskMs ?? 0), 0);
+check(costPerTaskSevenArmsUsd > 0, 'no per-task cost to project from');
+check(wallClockPerTaskSevenArmsMs > 0, 'no per-task wall clock to project from');
 
 // ---------------------------------------------------------------------------------------------------
 // actual — the live capstone attempts. Enumerated from the evidence directories; cross-checked
@@ -151,7 +241,6 @@ for (const name of readdirSync(EVID)) {
 }
 check(liveAttempts.length === 3, `expected 3 live capstone attempts, found ${String(liveAttempts.length)}`);
 const liveTotalRawUsd = liveAttempts.reduce((sum, attempt) => sum + attempt.costUsd, 0);
-const liveTotalUsd = round(liveTotalRawUsd);
 const ledgerPath = join(ROOT, 'benchmark', '.out', 'live-pass.json');
 check(existsSync(ledgerPath), 'the live pass ledger is missing');
 const ledger = existsSync(ledgerPath) ? JSON.parse(read(ledgerPath)) : null;
@@ -199,29 +288,25 @@ const heldOutActual = {
 };
 
 // ---------------------------------------------------------------------------------------------------
-// projected — measured per-task cost and turnaround extrapolated to each planned campaign. Every
+// projected — measured per-task cost and turnaround extrapolated to the seven-arm campaign. Every
 // number here is an ESTIMATE with a named basis; none is a semester-corpus observation.
 // ---------------------------------------------------------------------------------------------------
-const costPerTaskAllArmsUsd = devArms.reduce((sum, arm) => sum + (arm?.costPerTaskUsd ?? 0), 0);
-const wallClockPerTaskAllArmsMs =
-  devArms.reduce((sum, arm) => sum + (arm?.wallClockPerTaskMs ?? 0), 0) / devArms.length;
-check(costPerTaskAllArmsUsd > 0, 'no dev per-task cost to project from');
-check(wallClockPerTaskAllArmsMs > 0, 'no dev per-task wall clock to project from');
+function project(scope, count, repeats) {
+  return {
+    scope,
+    tasks: count,
+    arms: CAMPAIGN_ARMS.length,
+    repeats,
+    taskRuns: count * CAMPAIGN_ARMS.length * repeats,
+    projectedCostUsd: round(costPerTaskSevenArmsUsd * count * repeats),
+    projectedSerialWallClockMs: Math.round(wallClockPerTaskSevenArmsMs * count * repeats),
+    basis: 'sum over the seven arms of the measured per-task figure; the four ablations are approximated by C-revised',
+  };
+}
 
-const tasks = (scope, count, repeats) => ({
-  scope,
-  basis: 'historical 12-task dev pilot per-arm cost and wall clock; indicative, not measured on this corpus',
-  tasks: count,
-  configs: Object.keys(ROUTES_PER_ARM).length,
-  repeats,
-  taskRuns: count * Object.keys(ROUTES_PER_ARM).length * repeats,
-  projectedCostUsd: round(costPerTaskAllArmsUsd * count * repeats),
-  projectedSerialWallClockMs: Math.round(wallClockPerTaskAllArmsMs * count * Object.keys(ROUTES_PER_ARM).length * repeats),
-});
-
-const devProjection = tasks('development', split.dev.length, 1);
-const devProjectionThreeRepeats = tasks('development', split.dev.length, FINAL_REPEATS);
-const heldOutProjection = tasks('held-out evaluation', split.test.length, FINAL_REPEATS);
+const devProjectionOneRepeat = project('development', split.dev.length, 1);
+const devProjectionThreeRepeats = project('development', split.dev.length, FINAL_REPEATS);
+const heldOutProjection = project('held-out evaluation', split.test.length, FINAL_REPEATS);
 
 const capstoneProjection = {
   scope: 'capstone',
@@ -239,39 +324,27 @@ const capstoneProjection = {
 };
 
 // ---------------------------------------------------------------------------------------------------
-// ceiling — the enforced worst case. Each configuration is one invocation, so the pass ceiling is the
-// sum of `tasks × 1 × repeats × routes × cap` over arms, exactly as `passPreflight` is applied.
+// ceiling — the enforced worst case, summed additively over the seven arm invocations. Each arm is one
+// `run` invocation, so its bound is the `passPreflight` formula with configs = 1.
 // ---------------------------------------------------------------------------------------------------
-function ceiling(count, repeats) {
-  const perArm = Object.entries(ROUTES_PER_ARM).map(([arm, routes]) => ({
-    arm,
-    routesPerRun: routes,
-    worstCaseUsd: round(count * repeats * routes * ROUTE_CAP_USD),
-  }));
-  const worstCaseUsd = round(perArm.reduce((sum, arm) => sum + arm.worstCaseUsd, 0));
-  return {
-    tasks: count,
-    repeats,
-    perRouteCapUsd: ROUTE_CAP_USD,
-    passCapUsd: PASS_CAP_USD,
-    perArm,
-    worstCaseUsd,
-    fitsUnderRecordedPassCap: worstCaseUsd <= PASS_CAP_USD,
-  };
-}
+const ceilingFor = (count, repeats) =>
+  campaignCeiling({ tasks: count, repeats, perRouteCapUsd: ROUTE_CAP_USD, passCapUsd: PASS_CAP_USD });
 
 const ceilings = {
-  development: { oneRepeat: ceiling(split.dev.length, 1), threeRepeats: ceiling(split.dev.length, FINAL_REPEATS) },
-  heldOut: { threeRepeats: ceiling(split.test.length, FINAL_REPEATS) },
+  development: {
+    oneRepeat: ceilingFor(split.dev.length, 1),
+    threeRepeats: ceilingFor(split.dev.length, FINAL_REPEATS),
+  },
+  heldOut: { threeRepeats: ceilingFor(split.test.length, FINAL_REPEATS) },
   capstone: {
     oneRun: {
       tasks: 1,
       repeats: 1,
+      routesPerRun: 2,
       perRouteCapUsd: ROUTE_CAP_USD,
       passCapUsd: PASS_CAP_USD,
-      routesPerRun: 2,
-      worstCaseUsd: round(1 * 1 * 2 * ROUTE_CAP_USD),
-      fitsUnderRecordedPassCap: 1 * 1 * 2 * ROUTE_CAP_USD <= PASS_CAP_USD,
+      worstCaseUsd: round(2 * ROUTE_CAP_USD),
+      fitsUnderRecordedPassCap: 2 * ROUTE_CAP_USD <= PASS_CAP_USD,
     },
   },
 };
@@ -282,15 +355,15 @@ const ceilings = {
 const hours = (ms) => round(ms / 3_600_000, 3);
 const throughput = {
   measured: {
-    devWallClockPerTaskMs: round(wallClockPerTaskAllArmsMs, 0),
-    devWallClockPerTaskHours: hours(wallClockPerTaskAllArmsMs),
+    devWallClockPerTaskPerArmMs: devArms.map((arm) => (arm === null ? null : round(arm.wallClockPerTaskMs, 0))),
+    devWallClockPerTaskSevenArmsMs: round(wallClockPerTaskSevenArmsMs, 0),
     capstoneWallClockToGateMs,
     offlineFullLoopMs: offlineWallClockMs,
   },
   projected: {
     development: {
-      taskRuns: devProjection.taskRuns,
-      serialHours: hours(devProjection.projectedSerialWallClockMs),
+      taskRuns: devProjectionOneRepeat.taskRuns,
+      serialHours: hours(devProjectionOneRepeat.projectedSerialWallClockMs),
       atThreeRepeats: {
         taskRuns: devProjectionThreeRepeats.taskRuns,
         serialHours: hours(devProjectionThreeRepeats.projectedSerialWallClockMs),
@@ -305,38 +378,56 @@ const throughput = {
       fullLoopMs: capstoneProjection.projectedWallClockFullLoopMs,
     },
   },
-  note: 'serial projections: no concurrency is assumed. A parallel campaign lowers wall clock, never spend.',
+  assumptions: [
+    'serial projections: no concurrency is assumed. A parallel campaign lowers wall clock, never spend.',
+    'ablation wall clock and cost are approximated by the measured C-revised arm; a capability removed is not assumed cheaper.',
+    'the historical dev pilot ran 12 tasks per arm on the previous corpus; it is an indicative basis, not a semester measurement.',
+  ],
 };
 
 const report = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   ok: problems.length === 0,
   problems,
   distinctions: {
     actual: 'measured by existing evidence on disk, named by source and sha256',
-    projected: 'an estimate: measured per-task figures extrapolated to a planned campaign',
-    ceiling: 'the enforced worst case from the pass-preflight formula, not a prediction',
+    projected: 'an estimate: measured per-task figures extrapolated to the seven-arm campaign',
+    ceiling: 'the enforced worst case from the pass-preflight formula, summed additively over the seven arms',
     heldOut: 'dormant: no test-split or held-out run exists, so its actual block is empty by construction',
+  },
+  assumptions: {
+    campaign: `the seven configurations the proposal requires: ${CAMPAIGN_ARMS.map((arm) => arm.id).join(', ')}`,
+    repeats: `${String(FINAL_REPEATS)} repeats per arm, as requirements.json evaluation.testRepeats states`,
+    heldOutTasks: `${String(HELDOUT_TASKS)} held-out (test) tasks, as split.json and requirements.json state`,
+    routesSource:
+      'each arm’s routes are re-derived from benchmark/dist (resolveProtocolArm + routesPerRun); a mismatch is a refusal',
+    ablationBasis:
+      'the four ablations have no recorded run; each is approximated by the measured C-revised per-task cost and wall clock',
+    additive:
+      'each arm is one run invocation, so the campaign ceiling is the additive sum of every arm’s passPreflight worst case',
   },
   inputs: {
     corpus: { tasks: split.dev.length + split.test.length, dev: split.dev.length, test: split.test.length },
-    configs: ROUTES_PER_ARM,
+    arms: rederived,
+    totalRoutes,
     finalRepeats: FINAL_REPEATS,
     perRouteCapUsd: ROUTE_CAP_USD,
     passCapUsd: PASS_CAP_USD,
-    capSources: 'docs/evidence/semester-2026-11-25/CORPUS-AND-CAPSTONE.md §4d; overridable for a re-costed pass',
+    capSources: 'docs/evidence/semester-2026-11-25/CORPUS-AND-CAPSTONE.md §4d; overridable for a re-costed campaign',
   },
   actual: { development: devActual, capstone: capstoneActual, heldOut: heldOutActual },
   projected: {
-    development: devProjection,
+    development: devProjectionOneRepeat,
     developmentThreeRepeats: devProjectionThreeRepeats,
     capstone: capstoneProjection,
     heldOut: heldOutProjection,
+    perArm: armBasis,
   },
   ceiling: ceilings,
   throughput,
   provenance: {
     split: { path: 'benchmark/semester/split.json', sha256: sha(join(SEM, 'split.json')) },
+    campaignModel: { path: 'benchmark/src/campaign-arms.ts', dist: 'benchmark/dist/campaign-arms.js', sha256: sha(join(DIST, 'campaign-arms.js')) },
     devArms: devArms.filter((arm) => arm !== null).map((arm) => ({ arm: arm.arm, source: arm.source, sha256: arm.sourceSha256 })),
     liveAttempts: liveAttempts.map((attempt) => ({ runId: attempt.runId, source: attempt.source, sha256: attempt.sourceSha256 })),
     passLedger: { path: 'benchmark/.out/live-pass.json', sha256: sha(ledgerPath) },
@@ -348,30 +439,32 @@ mkdirSync(dirname(OUT), { recursive: true });
 writeFileSync(OUT, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
 
 const usd = (value) => `$${value.toFixed(6)}`;
-console.log(`cost and throughput estimate: ${report.ok ? 'OK' : 'FAILED'} — ${OUT}`);
+console.log(`cost and throughput estimate (${String(CAMPAIGN_ARMS.length)} arms, ${String(totalRoutes)} routes): ${report.ok ? 'OK' : 'FAILED'} — ${OUT}`);
 console.log(
-  `  actual   dev ${usd(devActual.costUsd)} / ${String(devActual.runs)} runs; ` +
-    `capstone ${usd(capstoneActual.costUsd)} / ${String(capstoneActual.runs)} runs; ` +
-    `held-out none`,
+  `  actual    dev ${usd(devActual.costUsd)} / ${String(devActual.runs)} runs (A/B/C-revised only); ` +
+    `capstone ${usd(capstoneActual.costUsd)} / ${String(capstoneActual.runs)} runs; held-out none`,
 );
 console.log(
-  `  projected dev ${usd(devProjection.projectedCostUsd)} (1 repeat), ` +
+  `  projected dev ${usd(devProjectionOneRepeat.projectedCostUsd)} (1 repeat), ` +
     `held-out ${usd(heldOutProjection.projectedCostUsd)} (${String(FINAL_REPEATS)} repeats), ` +
     `capstone ${usd(capstoneProjection.projectedCostUsd)}`,
 );
 console.log(
-  `  ceiling  dev ${usd(ceilings.development.oneRepeat.worstCaseUsd)}, ` +
-    `held-out ${usd(ceilings.heldOut.threeRepeats.worstCaseUsd)}, ` +
+  `  ceiling   dev ${usd(ceilings.development.oneRepeat.worstCaseUsd)} (1 repeat) / ` +
+    `${usd(ceilings.development.threeRepeats.worstCaseUsd)} (3), ` +
+    `held-out ${usd(ceilings.heldOut.threeRepeats.worstCaseUsd)} (3), ` +
     `capstone ${usd(ceilings.capstone.oneRun.worstCaseUsd)} ` +
-    `(pass cap ${usd(PASS_CAP_USD)}; fits: dev ${String(ceilings.development.oneRepeat.fitsUnderRecordedPassCap)}, ` +
-    `held-out ${String(ceilings.heldOut.threeRepeats.fitsUnderRecordedPassCap)})`,
+    `(pass cap ${usd(PASS_CAP_USD)}; fits: held-out ${String(ceilings.heldOut.threeRepeats.fitsUnderRecordedPassCap)})`,
 );
 console.log(
-  `  time     dev ${String(throughput.projected.development.serialHours)} h, ` +
+  `  time      dev ${String(throughput.projected.development.serialHours)} h, ` +
     `held-out ${String(throughput.projected.heldOut.serialHours)} h (serial); ` +
     `capstone to gate ${String(capstoneWallClockToGateMs)} ms`,
 );
-for (const problem of problems) {
-  console.error(`  problem: ${problem}`);
+if (problems.length > 0) {
+  for (const problem of problems) {
+    console.error(`  problem: ${problem}`);
+  }
+  console.error('  a projection is refused while the campaign model disagrees with the configuration code');
 }
 process.exit(problems.length === 0 ? 0 : 1);

@@ -1,0 +1,89 @@
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { afterAll, describe, expect, it } from 'vitest';
+
+import { CAMPAIGN_ARMS, REQUIRED_ABLATIONS } from './campaign-arms.js';
+
+/**
+ * The cost and throughput gate must model the **seven** configurations the proposal requires, not a
+ * three-arm subset, and must emit actual, projected and ceiling separately. This runs the real script
+ * against the compiled model and reads back the artifact it writes, so a regression to three arms (or a
+ * ceiling that double-counts or drops an arm) fails here rather than only at review time.
+ *
+ * The gate writes to `COST_ESTIMATE_OUT`, which is pointed at a temp directory so this test never
+ * touches the tracked `docs/evidence/.../COST-AND-THROUGHPUT.json`.
+ */
+const BENCHMARK_ROOT = fileURLToPath(new URL('..', import.meta.url));
+const SCRIPT = resolve(BENCHMARK_ROOT, 'semester', 'cost-estimate.mjs');
+
+const dirs: string[] = [];
+afterAll(() => {
+  for (const dir of dirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function runGate(): { status: number | null; stdout: string; artifact: unknown } {
+  const dir = mkdtempSync(join(tmpdir(), 'cost-estimate-'));
+  dirs.push(dir);
+  const out = join(dir, 'COST-AND-THROUGHPUT.json');
+  const result = spawnSync(process.execPath, [SCRIPT], {
+    cwd: BENCHMARK_ROOT,
+    encoding: 'utf8',
+    env: { ...process.env, COST_ESTIMATE_OUT: out },
+  });
+  const artifact = readFileSync(out, 'utf8');
+  return {
+    status: result.status,
+    stdout: `${result.stdout ?? ''}${result.stderr ?? ''}`,
+    artifact: JSON.parse(artifact),
+  };
+}
+
+describe('the cost gate covers the seven-arm campaign', () => {
+  it('runs, exits zero, and records all seven arms with their re-derived routes', () => {
+    const { status, stdout, artifact } = runGate();
+    expect(status, stdout).toBe(0);
+    const report = artifact as {
+      ok: boolean;
+      inputs: { arms: { id: string; routesPerRun: number; configurationId: string }[]; totalRoutes: number };
+      assumptions: Record<string, string>;
+      actual: unknown;
+      projected: unknown;
+      ceiling: unknown;
+    };
+    expect(report.ok).toBe(true);
+    expect(report.inputs.arms.map((arm) => arm.id)).toEqual(CAMPAIGN_ARMS.map((arm) => arm.id));
+    expect(report.inputs.arms).toHaveLength(7);
+    for (const id of REQUIRED_ABLATIONS) {
+      expect(report.inputs.arms.some((arm) => arm.id === id)).toBe(true);
+    }
+    // The routes are re-derived from the resolver, not hard-coded by this test.
+    for (const arm of report.inputs.arms) {
+      const model = CAMPAIGN_ARMS.find((entry) => entry.id === arm.id);
+      expect(arm.routesPerRun, arm.id).toBe(model?.routesPerRun);
+      expect(arm.configurationId, arm.id).toBe(model?.configurationId);
+    }
+    expect(report.inputs.totalRoutes).toBe(CAMPAIGN_ARMS.reduce((sum, arm) => sum + arm.routesPerRun, 0));
+  });
+
+  it('keeps actual, projected and ceiling apart, with a named assumption for each', () => {
+    const { artifact } = runGate();
+    const report = artifact as {
+      distinctions: Record<string, string>;
+      assumptions: Record<string, string>;
+      ceiling: { heldOut: { threeRepeats: { worstCaseUsd: number; perArm: unknown[]; fitsUnderRecordedPassCap: boolean } } };
+    };
+    expect(Object.keys(report.distinctions)).toEqual(expect.arrayContaining(['actual', 'projected', 'ceiling']));
+    expect(Object.keys(report.assumptions)).toEqual(
+      expect.arrayContaining(['campaign', 'repeats', 'heldOutTasks', 'ablationBasis', 'additive']),
+    );
+    // Additive over the seven arms, and the recorded $2.00 pass cap cannot cover it.
+    expect(report.ceiling.heldOut.threeRepeats.perArm).toHaveLength(7);
+    expect(report.ceiling.heldOut.threeRepeats.fitsUnderRecordedPassCap).toBe(false);
+  });
+});

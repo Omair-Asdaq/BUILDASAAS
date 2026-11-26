@@ -1,0 +1,7 @@
+# Offline campaign gates — run 2026-11-26T08:35:33.0582691+05:00 on feat/pdf-proposal-completion
+
+EXIT=0  pnpm verify:cost (node benchmark/semester/cost-estimate.mjs)  [seven arms, additive ceiling]
+EXIT=0  node benchmark/semester/campaign-preflight.mjs  [seven arms + fail-closed freeze/holdout gates]
+EXIT=0  node benchmark/semester/dev-campaign.mjs  [reproducible dev-only campaign + precise spend]
+EXIT=0  node benchmark/semester/approval-packet.mjs  [pending live capstone approval packet]
+EXIT=0  node benchmark/semester/completion-evidence.mjs  [corpus 151/141/52/99 + live state]

@@ -12,6 +12,70 @@ record is `docs/`.
 | Working tree | `context.md`/`important_details.md` are local notes |
 | Toolchain | Node 24.15, pnpm 12.6.0, Turbo 2.11.4 |
 
+## Resume 2026-11-26 — the seven-arm campaign, the fail-closed gates, and the approval packet
+
+Offline continuation from `cefd19d`. Every change below is offline: no provider call, no Docker, no
+test-split or held-out run, and the pending live capstone approval was read only to confirm it is
+pending. The untracked `capstone-live-real-{-2,-3}/runs/.../build-context/` directories and every
+historical evidence file were preserved.
+
+- **The cost gate now models the seven required configurations.** `benchmark/src/campaign-arms.ts` is a
+  single source of truth for A, B, C-revised and the four ablations (no-memory, no-independent-reviewer,
+  no-governance, no-research), each with its route count. `benchmark/src/campaign-arms.test.ts` (5)
+  re-derives every route from `resolveProtocolArm` + `routesPerRun` and fails if the table disagrees.
+  `benchmark/semester/cost-estimate.mjs` imports the compiled model, refuses if it is missing or
+  disagrees, and emits **actual** (A/B/C-revised measured; the ablations never run), **projected**
+  ($4.288111 dev / $24.491710 held-out at three repeats) and an **additive ceiling** over 11 routes
+  ($286 dev / $1633.50 held-out / $1.00 capstone). `benchmark/src/cost-estimate.test.ts` (2) runs the
+  gate and asserts it covers seven arms and keeps the three quantities apart. `verify:cost` now builds
+  the model first.
+- **The campaign preflight proves the gates fail closed.** `benchmark/semester/campaign-preflight.mjs`
+  drives the real `authoriseRun` and `authoriseSemesterTest`: the corpus gate refuses without
+  confirmation, without a marker and with fewer than three repeats; the adaptation gate refuses with no
+  freeze, a wrong owner hash and a stale corpus, and opens only on the exact final freeze — while the
+  corpus gate still refuses, so a test run stays dormant. One held-out split: 99 tasks × 3 repeats × 7
+  arms = 2079 task-runs. Writes `CAMPAIGN-PREFLIGHT.json`.
+- **A reproducible dev-only adaptation campaign.** `benchmark/semester/dev-campaign.mjs` writes
+  `DEV-CAMPAIGN.json`: the exact `run`/`adapt`/`adapt-preflight` commands, the evidence-collection
+  manifest, and a precise spend — the 12-task pilot fits the recorded $3.10 cap (worst case $2.76) while
+  the full 52-task campaign needs $12.56 authorised (worst case $11.96). `readyToRun: false`: a paid
+  campaign is separately authorised.
+- **The approval packet for the pending live capstone.** `benchmark/semester/approval-packet.mjs` writes
+  `APPROVAL-PACKET.json` and verifies, against disk: the run is `live`/`awaiting-approval`; the approval
+  `db36e656-…` is undecided and requires `owner`; the repaired digest `23aa1885…` equals the builder's
+  `image.iid`; the destination is loopback-only; and the resume path calls no provider ($0 additional
+  spend; ledger $0.0069485 of $2.00). It prints the exact `capstone-decide`/`capstone-resume` commands
+  and never decides or resumes. `benchmark/src/campaign-gates.test.ts` (3) guards all three gates.
+- **SYS-01 is now verified offline.** `apps/worker/src/seven-stage-loop.test.ts` (2) runs one
+  `capstoneStages` request through a single `RunExecutor`: scope → discover → collect → normalize →
+  score → concept → specify → plan → code → test → review → build-image → deploy → operate → portfolio,
+  all succeeded under a real deny-by-default `PolicyEngine`, each stage authorised by its own action and
+  every handoff naming the same run. Only the irreversible `deploy` reaches a durable approval (owner),
+  and a denied deploy stops the run before `operate`/`portfolio`. The traceability entry moved to
+  `verified` with this evidence.
+- **Docs updated to the seven-arm numbers:** `TECHNICAL-REPORT.md` §1/§4/§10, `DEMO-GUIDE.md` §7,
+  `VERIFYING.md` (cost gate re-costed for seven arms, new `verify:campaign`), `CORPUS-AND-CAPSTONE.md` §8,
+  and `docs/proposal-pdf/traceability.json` (SYS-01, CFG-01, CFG-02, EVA-01, SUP-01, TRN-02, CAP-01).
+
+Verification this pass (exit codes observed; `docs/evidence/semester-2026-11-25/offline-gates-campaign.txt`):
+
+| Command | Result |
+|---|---|
+| `pnpm --filter @buildasaas/benchmark typecheck` / `@buildasaas/worker typecheck` | PASS — exit 0 |
+| `npx eslint` on the six new files | PASS — 0 errors |
+| `benchmark` suite, serial (excl. self-test) | PASS — 442 passed, 11 skipped (was 428; +4 new tests) |
+| `benchmark/src/campaign-arms.test.ts` / `cost-estimate.test.ts` / `campaign-gates.test.ts` | PASS — 5 / 2 / 3 |
+| `apps/worker` suite, serial | PASS — 164 passed, 23 skipped (was 162) |
+| `apps/worker/src/seven-stage-loop.test.ts` | PASS — 2 (one run, all seven stages; denied deploy halts) |
+| `node benchmark/dist/cli.js self-test` | PASS — 64 checks |
+| `pnpm verify:cost` / `campaign-preflight` / `dev-campaign` / `approval-packet` / `completion-evidence` | PASS — all exit 0 |
+| `node scripts/verify-docs.mjs` | PASS |
+
+Still blocked externally (unchanged, none a hidden green claim): the pending live approval needs a human
+`capstone-decide` then `capstone-resume`; a test-split or held-out campaign needs the owner authorization
+equal to the freeze hash, the corpus freeze marker and a separately recorded budget covering the
+$1633.50 seven-arm ceiling; no new provider call or paid campaign was made.
+
 ## Resume 2026-11-25 (continuation) — corpus complete, and the production capstone wired
 
 Evidence for every claim below: `docs/evidence/semester-2026-11-25/CORPUS-AND-CAPSTONE.md` and the raw

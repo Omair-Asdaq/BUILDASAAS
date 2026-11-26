@@ -1,0 +1,209 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "problems": [],
+  "campaign": {
+    "arms": [
+      {
+        "id": "A",
+        "ablations": [],
+        "configurationId": "A",
+        "routesPerRun": 1,
+        "changedSwitches": {
+          "memory": false,
+          "independentReviewer": false,
+          "governanceGate": false,
+          "research": true
+        }
+      },
+      {
+        "id": "B",
+        "ablations": [],
+        "configurationId": "B",
+        "routesPerRun": 1,
+        "changedSwitches": {
+          "memory": false,
+          "independentReviewer": false,
+          "governanceGate": false,
+          "research": true
+        }
+      },
+      {
+        "id": "C-revised",
+        "ablations": [],
+        "configurationId": "D",
+        "routesPerRun": 2,
+        "changedSwitches": {
+          "memory": true,
+          "independentReviewer": true,
+          "governanceGate": true,
+          "research": true
+        }
+      },
+      {
+        "id": "C-revised-without-memory",
+        "ablations": [
+          "no-memory"
+        ],
+        "configurationId": "D",
+        "routesPerRun": 2,
+        "changedSwitches": {
+          "memory": false,
+          "independentReviewer": true,
+          "governanceGate": true,
+          "research": true
+        }
+      },
+      {
+        "id": "C-revised-without-independent-reviewer",
+        "ablations": [
+          "no-independent-reviewer"
+        ],
+        "configurationId": "D",
+        "routesPerRun": 1,
+        "changedSwitches": {
+          "memory": true,
+          "independentReviewer": false,
+          "governanceGate": true,
+          "research": true
+        }
+      },
+      {
+        "id": "C-revised-without-governance",
+        "ablations": [
+          "no-governance-gate"
+        ],
+        "configurationId": "D",
+        "routesPerRun": 2,
+        "changedSwitches": {
+          "memory": true,
+          "independentReviewer": true,
+          "governanceGate": false,
+          "research": true
+        }
+      },
+      {
+        "id": "C-revised-without-research",
+        "ablations": [
+          "no-research"
+        ],
+        "configurationId": "D",
+        "routesPerRun": 2,
+        "changedSwitches": {
+          "memory": true,
+          "independentReviewer": true,
+          "governanceGate": true,
+          "research": false
+        }
+      }
+    ],
+    "requiredAblations": [
+      "C-revised-without-memory",
+      "C-revised-without-independent-reviewer",
+      "C-revised-without-governance",
+      "C-revised-without-research"
+    ],
+    "taskRuns": 2079,
+    "heldOutTasks": 99,
+    "arms7": 7,
+    "repeats": 3,
+    "totalRoutes": 11
+  },
+  "ceiling": {
+    "tasks": 99,
+    "repeats": 3,
+    "perRouteCapUsd": 0.5,
+    "passCapUsd": 2,
+    "perArm": [
+      {
+        "arm": "A",
+        "routesPerRun": 1,
+        "worstCaseUsd": 148.5
+      },
+      {
+        "arm": "B",
+        "routesPerRun": 1,
+        "worstCaseUsd": 148.5
+      },
+      {
+        "arm": "C-revised",
+        "routesPerRun": 2,
+        "worstCaseUsd": 297
+      },
+      {
+        "arm": "C-revised-without-memory",
+        "routesPerRun": 2,
+        "worstCaseUsd": 297
+      },
+      {
+        "arm": "C-revised-without-independent-reviewer",
+        "routesPerRun": 1,
+        "worstCaseUsd": 148.5
+      },
+      {
+        "arm": "C-revised-without-governance",
+        "routesPerRun": 2,
+        "worstCaseUsd": 297
+      },
+      {
+        "arm": "C-revised-without-research",
+        "routesPerRun": 2,
+        "worstCaseUsd": 297
+      }
+    ],
+    "worstCaseUsd": 1633.5,
+    "totalRoutes": 11,
+    "fitsUnderRecordedPassCap": false
+  },
+  "timing": {
+    "assumptions": [
+      "serial: no concurrency is assumed; concurrency lowers wall clock, never spend",
+      "the per-task wall clock is the historical 12-task dev pilot; the held-out corpus is not measured",
+      "the ceiling is the enforced passPreflight worst case, not a prediction of spend"
+    ],
+    "serialProjectionBasis": "benchmark/semester/cost-estimate.mjs → throughput.projected; no held-out run exists"
+  },
+  "gates": {
+    "corpus": {
+      "frozen": false,
+      "reason": "no freeze marker at semester/FREEZE.json",
+      "refusedWithoutConfirmation": true,
+      "refusedWithoutMarker": true,
+      "refusedFewRepeats": true,
+      "devRunUnaffected": true
+    },
+    "adaptation": {
+      "refusedWithoutFreeze": true,
+      "refusedWrongOwner": true,
+      "refusedStaleCorpus": true,
+      "authorisedExact": true,
+      "freezeHash": "0f5fa22f344db9878140738bd048cbc46e7bb8e1bb6fd2e7072f78ee7bcc9092",
+      "readyForTest": false,
+      "heldOut": "dormant"
+    },
+    "independence": "the two gates are independent: with the exact final freeze and owner hash the adaptation gate opens, but the corpus gate still refuses because no freeze marker exists, so a test run stays dormant"
+  },
+  "dormant": {
+    "testSplitRun": "refused",
+    "reason": "a test-split campaign needs (a) the corpus freeze marker from a deliberate `freeze`, and (b) a separately recorded owner authorization and budget covering the seven-arm ceiling"
+  },
+  "provenance": {
+    "split": {
+      "path": "benchmark/semester/split.json",
+      "sha256": "07c365b764522ee05791eb84d39334f0337c33cf059eab1a8ee1e0721c28f25b"
+    },
+    "checksums": {
+      "path": "benchmark/semester/checksums.json",
+      "sha256": "8e410d1b5679dd275b6a4730a0483a518e63b2d25e3dca8f931fb172fb944842"
+    },
+    "campaignModel": {
+      "path": "benchmark/src/campaign-arms.ts",
+      "dist": "benchmark/dist/campaign-arms.js",
+      "sha256": "db3ddc22f5e89aba316f8d85cdbf3583931f97453e41b0b8fac9c86183e29754"
+    },
+    "finalFreeze": {
+      "path": "benchmark/.out/adapt-final-151/freeze.json",
+      "sha256": "43ec57aa4197a3f99d03aeaed9c1eb1266a33031009cee78d9dd64cc494ca226"
+    }
+  }
+}

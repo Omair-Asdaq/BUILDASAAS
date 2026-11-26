@@ -15,7 +15,7 @@
     "blocked",
     "not attempted"
   ],
-  "updatedAt": "2026-11-25",
+  "updatedAt": "2026-11-26",
   "requirements": [
     {
       "id": "SYS-01",
@@ -30,17 +30,22 @@
         "apps/worker/src/remediation-job.ts",
         "packages/contracts/src/index.ts (capstoneStages)"
       ],
-      "productionCaller": "apps/worker/src/main.ts registers research, agent, deploy, operate, remediation and portfolio stages behind RunExecutor; packages/contracts capstoneStages names one run over all seven stages.",
-      "status": "partially implemented",
-      "test": "apps/worker/src/research-path.test.ts; apps/worker/src/agent-path.test.ts; apps/worker/src/release-acceptance.integration.test.ts; apps/worker/src/capstone-loop.integration.test.ts; packages/contracts tests.",
-      "gap": "The production worker executes the seven stages through separate callers, but one semester run has not yet been shown to carry every handoff artifact and role-specific permission across all seven in the PDF protocol. The 11-stage release-acceptance run is historical evidence, not PDF-protocol verification.",
-      "remediation": "Demonstrate one run whose artifacts and permissions tie all seven stage handoffs together; record it as PDF-protocol evidence.",
+      "productionCaller": "apps/worker/src/main.ts registers research, agent, deploy, operate, remediation and portfolio stages behind RunExecutor; packages/contracts capstoneStages names one run over all seven stages; apps/worker/src/seven-stage-loop.test.ts drives that whole list through one RunExecutor.",
+      "status": "verified",
+      "test": "apps/worker/src/seven-stage-loop.test.ts (one run over all seven stage groups, role-specific permissions); apps/worker/src/research-path.test.ts; apps/worker/src/agent-path.test.ts; apps/worker/src/release-acceptance.integration.test.ts; apps/worker/src/capstone-loop.integration.test.ts; packages/contracts tests.",
+      "gap": "The offline wiring is proven: one `capstoneStages` run carries all seven stage groups and each stage is authorised by its own action, with the one live-system stage (`deploy`) raising a durable approval. A live, model-driven seven-stage production run remains part of the separately authorised campaign and capstone resume; the offline path is not the live one.",
+      "remediation": "None for the offline wiring. A live model-driven seven-stage run is measured only when the owner authorises the campaign and decides the pending capstone approval.",
       "historicalEvidence": [
         "docs/SEMESTER-TRACEABILITY.md",
         "docs/evidence/semester-2026-11-24/"
       ],
-      "implementationEvidence": [],
-      "pdfProtocolEvidence": []
+      "implementationEvidence": [
+        "apps/worker/src/seven-stage-loop.test.ts"
+      ],
+      "pdfProtocolEvidence": [
+        "apps/worker/src/seven-stage-loop.test.ts (2 passed): one `capstoneStages` run through a single RunExecutor executes scope → discover → collect → normalize → score → concept → specify → plan → code → test → review → build-image → deploy → operate → portfolio in order, all succeeded, each stage authorised by its own action under a real deny-by-default PolicyEngine and each handoff artifact naming the same runId",
+        "apps/worker/src/seven-stage-loop.test.ts: role-specific permission — only the irreversible `deploy` stage reaches the durable approval inbox, it is approved once by the owner and the grant is recorded (`stage.approval_granted`); a denied deploy stops the run before `operate`/`portfolio`, so the permission, not the handler list, gates the loop"
+      ]
     },
     {
       "id": "RES-01",
@@ -263,7 +268,7 @@
       "implementationEvidence": [],
       "pdfProtocolEvidence": [
         "benchmark/src/protocol.test.ts 9 passed: the SHA-256 of every historical artifact (lessons.json, router-1.json, the old split/checksums, the held-out freeze/checksums/split) still matches the pre-work baseline; this was rerun after the corpus change",
-        "pnpm verify:cost 0 problems: re-derives dev actual $0.408241 over 36 runs, live capstone actual $0.0069485 over 3 attempts reconciled to benchmark/.out/live-pass.json, and held-out actual none; emits projections and the enforced pass ceiling separately (docs/evidence/semester-2026-11-25/COST-AND-THROUGHPUT.json)"
+        "pnpm verify:cost 0 problems: re-derives dev actual $0.408241 over 36 runs, live capstone actual $0.0069485 over 3 attempts reconciled to benchmark/.out/live-pass.json, and held-out actual none; models all seven campaign arms and emits projections and the additive seven-arm pass ceiling separately (docs/evidence/semester-2026-11-25/COST-AND-THROUGHPUT.json)"
       ]
     },
     {
@@ -324,12 +329,13 @@
       "acceptance": "A single agent, B single agent plus tests, prospective C-revised using D. Preserve old labels. Match coding model, available tools, comparable budgets and tasks. Record overhead and reviewer model distinctions.",
       "implementation": [
         "benchmark/src/protocol.ts",
-        "benchmark/src/configurations.ts"
+        "benchmark/src/configurations.ts",
+        "benchmark/src/campaign-arms.ts"
       ],
       "productionCaller": "node benchmark/dist/cli.js protocol; run --config; live-executor route assembly.",
       "status": "partially implemented",
-      "test": "benchmark/src/protocol.test.ts; configurations.test.ts; benchmark self-test.",
-      "gap": "A, B and prospective C-revised (adaptive D) exist and C-revised has a dev run. The full PDF configuration comparison over the semester corpus has not been run and stays dormant pending authorization.",
+      "test": "benchmark/src/protocol.test.ts; configurations.test.ts; campaign-arms.test.ts; benchmark self-test.",
+      "gap": "A, B and prospective C-revised (adaptive D) exist and C-revised has a dev run. campaign-arms.ts names the seven required arms with per-arm routes re-derived from the resolver. The full PDF configuration comparison over the semester corpus has not been run and stays dormant pending authorization.",
       "remediation": "Record the configuration comparison only after a separately authorised campaign; keep historical labels and hashes.",
       "historicalEvidence": [
         "benchmark/results/c-revised-dev-2026-11-24/"
@@ -337,7 +343,10 @@
       "implementationEvidence": [
         "benchmark/src/protocol.test.ts"
       ],
-      "pdfProtocolEvidence": []
+      "pdfProtocolEvidence": [
+        "benchmark/src/campaign-arms.ts and campaign-arms.test.ts (5 passed): the seven arms (A, B, C-revised, four ablations), each arm's routes equal resolveProtocolArm + routesPerRun, and the recorded labels are preserved",
+        "benchmark/src/cost-estimate.test.ts (2 passed) and pnpm verify:cost: the seven-arm campaign is costed with additive ceilings over 11 capped routes; the gate refuses if the model disagrees with the code"
+      ]
     },
     {
       "id": "CFG-02",
@@ -352,15 +361,17 @@
       "productionCaller": "protocol resolution + agent/research paths.",
       "status": "verified",
       "test": "benchmark/src/configurations.test.ts; protocol.test.ts.",
-      "gap": "The four required ablations are behavioral and covered: no-memory (memory off), no-independent-reviewer (same-family review refused), no-governance-gate (AUTHORISE_ALL, with inert policy-task sinks) and no-research (research stages not scheduled; zero research calls). A full semester-corpus ablation comparison is dormant pending authorization.",
+      "gap": "The four required ablations are behavioral and covered: no-memory (memory off), no-independent-reviewer (same-family review refused), no-governance-gate (AUTHORISE_ALL, with inert policy-task sinks; a real-environment request is refused at resolution time so the isolation boundary stays active) and no-research (research stages not scheduled; zero research calls). benchmark/src/campaign-arms.ts names the four ablation arms among the seven with their per-arm routes. A full semester-corpus ablation comparison is dormant pending authorization.",
       "remediation": "No further implementation is required for the four ablations; a paid/full ablation campaign is separately authorised.",
       "historicalEvidence": [],
       "implementationEvidence": [
-        "benchmark/src/protocol.ts"
+        "benchmark/src/protocol.ts",
+        "benchmark/src/campaign-arms.ts"
       ],
       "pdfProtocolEvidence": [
         "benchmark/src/configurations.test.ts (no-research is research-only, the rest unchanged) 22 passed",
         "benchmark/src/protocol.test.ts (C-revised-without-research resolves to D with research:false) 9 passed",
+        "benchmark/src/campaign-arms.test.ts (5 passed): each of the four ablations is present among the seven arms and changes the resolved configuration (memory/independentReviewer/governanceGate/research flipped); the no-governance arm is refused against a real environment on the adversarial set, proving the isolation boundary stays active",
         "benchmark/src/live-executor.test.ts (full arm calls research; ablated arm makes zero calls; both run plan/code/test/review) 101 passed",
         "packages/contracts/src/index.test.ts (research stages omitted at the run builder; typed brief or existing scope required) 16 passed",
         "apps/worker/src/agent-path.test.ts (the no-research arm gets past planning through RunExecutor) 53 passed",
@@ -417,7 +428,9 @@
         "node benchmark/dist/cli.js adapt --corpus semester --traces … --evidence … --confirm-freeze --cap-usd 1: final freeze 0f5fa22f344db9878140738bd048cbc46e7bb8e1bb6fd2e7072f78ee7bcc9092 binding the 151-task corpus, mode recorded-dev-evidence (docs/evidence/semester-2026-11-25/adapt-final-151.log)",
         "node benchmark/dist/cli.js adapt-preflight --corpus semester --freeze benchmark/.out/adapt-final-151/freeze.json: ready to freeze true, ready for test false (dormant)",
         "node benchmark/dist/cli.js run --corpus semester --split test … --owner-authorization wrong-hash: refused — the owner authorization is not the freeze hash; nothing executed",
-        "node benchmark/dist/cli.js check --corpus semester: split OK (52/99), checksums OK, no corpus freeze marker, test-split run REFUSED"
+        "node benchmark/dist/cli.js check --corpus semester: split OK (52/99), checksums OK, no corpus freeze marker, test-split run REFUSED",
+        "pnpm verify:campaign → CAMPAIGN-PREFLIGHT.json (benchmark/src/campaign-gates.test.ts): both gates are driven from the real code and fail closed — the corpus gate refuses without confirmation, without a marker and with fewer than three repeats; the adaptation gate refuses with no freeze, a wrong owner hash and a stale corpus, and opens only on the exact final freeze hash; with that exact freeze the corpus gate still refuses (no marker), so the test run stays dormant",
+        "pnpm verify:campaign → DEV-CAMPAIGN.json: the reproducible dev-only adaptation campaign and its precise spend — the 12-task pilot fits the recorded $3.10 cap (worst case $2.76) while the full 52-task campaign needs $12.56 authorised (worst case $11.96); readyToRun false, no run performed"
       ]
     },
     {
@@ -433,18 +446,20 @@
       "productionCaller": "run --repeats 3; compare; reporter.",
       "status": "partially implemented",
       "test": "benchmark/src/metrics.test.ts; compare.test.ts; reporter.test.ts.",
-      "gap": "The metric machinery, three-repeat runner, paired comparison and the pre-registered rater protocol exist. No semester-corpus evaluation exists, so no means/ranges over the 151-task corpus can be reported. The estimate gate projects the held-out campaign at about $10.10 while the enforced ceiling at the recorded $0.50 route cap is $594.00, over the $2.00 pass cap; the held-out evaluation is therefore dormant and also needs a separately recorded larger budget.",
-      "remediation": "Record a specifically authorised campaign budget that covers the $594.00 ceiling, run the campaign, apply the rater protocol, and report paired effects with their results.json/run ids/freeze hash; never invent a number.",
+      "gap": "The metric machinery, three-repeat runner, paired comparison and the pre-registered rater protocol exist. The cost gate models all seven required configurations (A, B, C-revised and the four mandatory ablations) with per-arm routes re-derived from the code. No semester-corpus evaluation exists, so no means/ranges over the 151-task corpus can be reported. The estimate gate projects the seven-arm held-out campaign at about $24.49 while the enforced additive ceiling at the recorded $0.50 route cap is $1633.50, over the $2.00 pass cap; the held-out evaluation is therefore dormant and also needs a separately recorded larger budget.",
+      "remediation": "Record a specifically authorised campaign budget that covers the $1633.50 seven-arm ceiling, run the campaign, apply the rater protocol, and report paired effects with their results.json/run ids/freeze hash; never invent a number.",
       "historicalEvidence": [],
       "implementationEvidence": [
         "benchmark/src/metrics.ts",
-        "benchmark/src/compare.ts"
+        "benchmark/src/compare.ts",
+        "benchmark/src/campaign-arms.ts"
       ],
       "pdfProtocolEvidence": [
         "docs/proposal-pdf/RATER-PROTOCOL.md: two independent blind raters with a pre-registered three-way rubric, Cohen's kappa >= 0.60, an adjudicator, fixed denominators and paired bootstrap/sign-test comparisons; written before any test-split outcome was viewed",
         "docs/proposal-pdf/RATER-SHEET.template.json: the frozen checklist and sheet format, with executable results taking precedence over rater opinion",
         "docs/evidence/semester-2026-11-25/adapt-final-151.log and adapt-preflight: the campaign can preflight a matching freeze; no campaign has been run",
-        "docs/evidence/semester-2026-11-25/COST-AND-THROUGHPUT.json: held-out projected $10.103956 over 891 task-runs (25.2 h serial) and enforced ceiling $594.00, labelled an estimate and a ceiling, never a result"
+        "docs/evidence/semester-2026-11-25/COST-AND-THROUGHPUT.json: seven arms / 11 routes, held-out projected $24.491710 over 2079 task-runs (54.5 h serial) and additive enforced ceiling $1633.50, labelled an estimate and a ceiling, never a result",
+        "benchmark/src/campaign-arms.test.ts (5 passed) and benchmark/src/cost-estimate.test.ts (2 passed): every arm's route count equals resolveProtocolArm + routesPerRun, the four ablations are present and change the resolved configuration, and the gate exits zero emitting actual/projected/ceiling separately"
       ]
     },
     {
@@ -497,7 +512,8 @@
         "docs/evidence/semester-2026-11-25/capstone-live-live-gate.log: --mode live refused without LIVE_MODEL=1 (the live spend gate is real, not claimed)",
         "docs/evidence/semester-2026-11-25/capstone-live-real-3/runs/capstone-1795642776757-a0cfdbab/state.json: a real live run with coder deepseek/deepseek-v4.1-flash (deepseek) and reviewer z-ai/glm-5.3-flash (zai), both build and repair reviews accepted and independent, three distinct sha256 image digests, the benign failure observed, and the deploy approval pending; $0.002318 this run, $0.006949 across three live attempts (ledger $0.006948 of $2.00)",
         "docs/evidence/semester-2026-11-25/capstone-live-real/runs/: the preserved first live attempt, where the reviewer rejected a 0.0.0.0 binding; the subsequent code fix added bounded build/repair revisions and corrected the MODEL_ route prefix",
-        "docs/evidence/semester-2026-11-25/capstone-preflight-success.json and benchmark/src/capstone-preflight.test.ts: the earlier fixture-repair preflight remains valid historical evidence and now also has a --model caller for the repair seam"
+        "docs/evidence/semester-2026-11-25/capstone-preflight-success.json and benchmark/src/capstone-preflight.test.ts: the earlier fixture-repair preflight remains valid historical evidence and now also has a --model caller for the repair seam",
+        "docs/evidence/semester-2026-11-25/APPROVAL-PACKET.json (pnpm verify:campaign, benchmark/src/campaign-gates.test.ts): the pending live capstone's approval packet — the approval db36e656-6845-47e3-b11a-d45e7b64bc43 is undecided and requires the owner role, the repaired digest 23aa1885… matches the builder's image.iid, the destination is loopback-only, and the exact capstone-decide/capstone-resume commands and the zero additional provider spend are captured; nothing was decided or resumed"
       ]
     },
     {
