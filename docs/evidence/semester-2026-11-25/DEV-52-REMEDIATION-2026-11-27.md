@@ -197,6 +197,9 @@ offline-proven change, and none of them is claimed as a live pass.
 | `node scripts/verify-docs.mjs` | PASS |
 | `node benchmark/dist/cli.js check --corpus semester` | PASS — 52 dev / 99 test; test split `4b65121a…` |
 | `RESTART_SCOPE=full node benchmark/semester/restart-preflight.mjs` | OK — 52 tasks, 7 sets, 0 problems; `fits: false` (see below) |
+| `run-dev-restart.ps1 -Scope full` / `-Scope affected` | refuse (exit 1) / plan only (exit 0) |
+| `SEMESTER_PYTHON_IMAGE=buildasaas-semester-python:3.12 discriminate --corpus semester` | **PASS — 151/151 discriminating, 0 non-discriminating, 0 unmeasurable; 151 references clean; py37 now measured** |
+| `… discriminate --corpus semester --sets semester-python-bugfix` | PASS — 40/40 (py37 was unmeasurable on 3.11) |
 | Docker: py37 broken vs reference on `buildasaas-semester-python:3.12` | FAIL / OK — discriminates |
 
 ## The restart's monetary position (unchanged caps, honestly reported)

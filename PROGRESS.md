@@ -72,6 +72,7 @@ Verification this pass:
 | `node benchmark/dist/cli.js check --corpus semester` | PASS — 52 dev / 99 test; test split `4b65121a…` |
 | `RESTART_SCOPE=full restart-preflight` | OK — 52 tasks, 0 problems; py37 → 3.12; `fits: false` |
 | `run-dev-restart.ps1 -Scope full` / `-Scope affected` | refuse (exit 1) / plan only (exit 0) |
+| `SEMESTER_PYTHON_IMAGE=…3.12 discriminate --corpus semester` | PASS — 151/151 discriminating, 0 unmeasurable; py37 now measured |
 | Docker py37 broken / reference on 3.12 | FAIL / OK — discriminates |
 
 **The restart's monetary position is a blocker that needs the owner.** The full-scope preflight now
