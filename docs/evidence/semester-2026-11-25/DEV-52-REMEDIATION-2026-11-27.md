@@ -7,6 +7,18 @@ test-split or held-out execution, no deployment, no approval decision. The origi
 frozen tests, the split and every checksum are byte-identical; `node benchmark/dist/cli.js check
 --corpus semester` still reports the recorded test-split hash `4b65121a…` and `52 dev / 99 test`.
 
+### A note on the two untracked `build-context/` directories
+
+`git status` shows two untracked directories under `docs/evidence/semester-2026-11-25/`:
+`capstone-live-real-2/runs/capstone-1795642500377-a8a82ecc/build-context/` and
+`capstone-live-real-3/runs/capstone-1795642776757-a0cfdbab/build-context/`. They are **not** part of this
+work and were **never committed** by it: `git ls-files` returns nothing for them, `git log --all --
+'…/build-context/*'` is empty, and their files are dated 2026-11-26 02:35 (a prior session), before this
+one began. They were already present and untracked at the start of this session. They are left exactly as
+found — not added, not modified, not deleted — which is what "preserve original evidence" requires. The
+only files this work adds under `docs/evidence/` are the two new `2026-11-27` Markdown/JSON artifacts it
+authors.
+
 ## What the run measured (the baseline this work targets)
 
 22 succeeded / 25 failed / 5 unresolved; 26 hidden-acceptance passes. The failures cluster into five
