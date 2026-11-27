@@ -11,3 +11,8 @@ which makes the skip happen as a fixture instead of as a collection-time special
 
 Repair the extracted method. The rest of the class is a labelled harness: it records registrations and
 supplies the two pytest names the method uses, and it does not stand in for the answer.
+
+The method is `_register_unittest_skip_fixture(cls)`, taking the decorated class. It registers exactly
+one autouse, class-scoped fixture named `_unittest_skip_fixture_<cls.__qualname__>` on the instance's
+`nodeid`; the fixture is callable with a `FixtureRequest` and raises
+`skip.Exception(cls.__unittest_skip_why__, _use_item_location=True)`.

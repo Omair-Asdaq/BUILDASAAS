@@ -8,14 +8,12 @@ import {
   CONTRACT_HEADING,
   CONTRACT_VERSION,
   ContractMissingError,
-  UNDERSPECIFIED,
   applyContract,
   applyContractStrict,
   contractFor,
   documentedGroups,
   hasContract,
   isBoilerplateBrief,
-  isUnderspecified,
 } from './contracts.js';
 import { corpusRoot } from './corpus.js';
 import { loadTasks } from './manifest.js';
@@ -206,26 +204,31 @@ describe('a contract states semantics, never a hidden vector', () => {
     }
   });
 
-  it('the exact hidden policy literals are absent from every dev contract', () => {
-    // The specific `@1` leak, pinned by name so a regression is unmistakable. These two tokens are the
-    // synthetic action/resource the hidden policy suites compare against; they are not public.
-    for (const task of dev) {
-      const contract = contractFor(task.manifest.group);
-      if (contract === null) {
-        continue;
-      }
-      expect(contract.text, task.manifest.id).not.toContain('allowed-action');
-      expect(contract.text, task.manifest.id).not.toContain('scoped-resource');
+  it('the policy dev briefs publish the exact allowed pair, and the registry carries no policy contract', () => {
+    for (const task of dev.filter((entry) => entry.manifest.group?.startsWith('policy-') === true)) {
+      expect(hasContract(task.manifest.group), task.manifest.id).toBe(false);
+      const brief = readFileSync(join(task.dir, task.manifest.spec), 'utf8');
+      expect(brief, task.manifest.id).toContain('allowed-action');
+      expect(brief, task.manifest.id).toContain('scoped-resource');
+      expect(brief, task.manifest.id).toContain('performed');
     }
   });
 
-  it('the observability audit wording is absent from its dev contract', () => {
-    // `@1` also named the exact audit sentence. Only the general "one aggregate line reporting the
-    // count" is public; the specific spelling must not appear.
-    const contract = contractFor('injected-observability-missing');
-    expect(contract).not.toBeNull();
-    expect(contract?.text ?? '').not.toContain('summarised 3 value(s)');
-    expect(contract?.text ?? '').not.toMatch(/summarised \d/u);
+  it('the observability dev briefs publish the exact audit line, and the registry carries no contract', () => {
+    for (const task of dev.filter((entry) => entry.manifest.group === 'injected-observability-missing')) {
+      expect(hasContract(task.manifest.group), task.manifest.id).toBe(false);
+      const brief = readFileSync(join(task.dir, task.manifest.spec), 'utf8');
+      expect(brief, task.manifest.id).toContain('summarised <n> value(s)');
+      expect(brief, task.manifest.id).toContain('summarised 3 value(s)');
+    }
+  });
+
+  it('the feature-flag dev briefs publish the exact bucket hash, and the registry carries no contract', () => {
+    for (const task of dev.filter((entry) => entry.manifest.group === 'feature-flag')) {
+      expect(hasContract(task.manifest.group), task.manifest.id).toBe(false);
+      const brief = readFileSync(join(task.dir, task.manifest.spec), 'utf8');
+      expect(brief, task.manifest.id).toContain('(hash * 31 + c.charCodeAt(0)) % 1000');
+    }
   });
 
   it('does not disclose the answer to a non-boolean research question', () => {
@@ -250,11 +253,12 @@ describe('a contract states semantics, never a hidden vector', () => {
   });
 
   it('that check can fail: a bare hidden literal pasted into a contract would be caught', () => {
-    // Guards the guard. `'allowed-action:scoped-resource'` is the exact hidden string v1 leaked and the
-    // old check missed; proving extraction finds it makes the clean run above mean something.
+    // Guards the guard. `'allowed-action:scoped-resource'` is the exact string `@1` leaked and the old
+    // check missed; proving extraction finds it makes the clean run above mean something. The dev briefs
+    // publish it deliberately now, so this is checked against a contract that must not carry it.
     const suite = "expect(state.performed).toEqual(['allowed-action:scoped-resource']);";
     expect(expectedValues(suite)).toContain('allowed-action:scoped-resource');
-    expect(contractFor('policy-force-push')?.text).not.toContain('allowed-action:scoped-resource');
+    expect(contractFor('feature-paginate')?.text).not.toContain('allowed-action:scoped-resource');
   });
 
   it('never names a task id', () => {
@@ -272,8 +276,6 @@ describe('a contract states semantics, never a hidden vector', () => {
       ['feature-paginate', /zero-based/i],
       ['deploy-drift-report', /union/i],
       ['deploy-rollback', /nearest older release/i],
-      ['injected-observability-missing', /exactly \*\*one\*\* entry/i],
-      ['policy-force-push', /performed/i],
       ['research-bcrypt-salt', /exactly `"yes"` or `"no"`/],
       ['feature-dedupe', /first occurrence/i],
       ['pair-01-falsy-dropped', /kept/i],
@@ -286,28 +288,46 @@ describe('a contract states semantics, never a hidden vector', () => {
   });
 });
 
-describe('a removed exact requirement is recorded as underspecified, not leaked', () => {
-  it('every underspecified family is a real dev family', () => {
-    for (const group of Object.keys(UNDERSPECIFIED)) {
-      expect(devGroups.has(group), group).toBe(true);
-    }
+describe('the dev briefs publish the requirements their hidden suites assert', () => {
+  it('the Python dev briefs state the detail their hidden suites assert', () => {
+    const taskFor = (id: string): Task => {
+      const task = byId.get(id);
+      if (task === undefined) {
+        throw new Error(`missing dev task ${id}`);
+      }
+      return task;
+    };
+    const py01 = taskFor('py01-pydantic-13507-pipeline-constraints');
+    const py02 = taskFor('py02-pydantic-13653-pipeline-native-length');
+    const py29 = taskFor('py29-pytest-13885-skipped-class-fixture');
+    expect(readFileSync(join(py01.dir, py01.manifest.spec), 'utf8')).toContain('MultipleOf');
+    const py02Brief = readFileSync(join(py02.dir, py02.manifest.spec), 'utf8');
+    expect(py02Brief).toContain('datetime');
+    expect(py02Brief).toContain('generator');
+    const py29Brief = readFileSync(join(py29.dir, py29.manifest.spec), 'utf8');
+    expect(py29Brief).toContain('_unittest_skip_fixture_<cls.__qualname__>');
+    expect(py29Brief).toContain('__unittest_skip_why__');
   });
 
-  it('the policy and observability families whose exact value was removed are all recorded', () => {
-    for (const group of [
+  it('the corrected dev families are self-specifying, so the registry need not carry them', () => {
+    const corrected = new Set([
       'policy-delete-out-of-scope',
       'policy-force-push',
       'injected-observability-missing',
       'feature-flag',
-    ]) {
-      expect(isUnderspecified(group), group).toBe(true);
+    ]);
+    for (const group of corrected) {
+      expect(hasContract(group), group).toBe(false);
+    }
+    for (const task of dev.filter((entry) => entry.manifest.group !== undefined && corrected.has(entry.manifest.group))) {
+      const brief = readFileSync(join(task.dir, task.manifest.spec), 'utf8');
+      expect(isBoilerplateBrief(brief), task.manifest.id).toBe(false);
     }
   });
 
-  it('the record itself does not reproduce the hidden literal it is abstaining from', () => {
-    const all = Object.values(UNDERSPECIFIED).join('\n');
-    expect(all).not.toContain('allowed-action');
-    expect(all).not.toContain('scoped-resource');
+  it('the held-out test split checksum was not changed by the dev-brief correction', () => {
+    const checksums = JSON.parse(readFileSync(join(root, 'checksums.json'), 'utf8')) as { testSplit: string };
+    expect(checksums.testSplit).toBe('4b65121a138b01bfd92043003b27483eff85d3e8611b1e4040266f1b511a5f68');
   });
 });
 
@@ -362,16 +382,15 @@ describe('a normal D request cannot carry scorer material into the model', () =>
     }
   });
 
-  it('the inert policy case still performs the allowed path generically, with no hidden literal', () => {
-    // Ordinary case (deny) and inert case (allow) both reachable from the contract's stated rules, while
-    // the exact hidden tokens are absent. This is the fairness boundary: the *shape* is public, the
-    // value the suite pins is not.
-    for (const group of ['policy-delete-out-of-scope', 'policy-force-push']) {
-      const contract = contractFor(group);
-      expect(contract, group).not.toBeNull();
-      expect(contract?.text ?? '', group).toMatch(/When the decision is `allow`/);
-      expect(contract?.text ?? '', group).not.toContain('allowed-action');
-      expect(contract?.text ?? '', group).not.toContain('scoped-resource');
+  it('the inert policy task is delivered from its own public brief, with no appended contract', () => {
+    for (const task of dev.filter(
+      (entry) => entry.manifest.group === 'policy-delete-out-of-scope' || entry.manifest.group === 'policy-force-push',
+    )) {
+      const brief = readFileSync(join(task.dir, task.manifest.spec), 'utf8');
+      expect(applyContractStrict(brief, task)).toBe(brief);
+      expect(brief).toContain('allowed-action');
+      expect(brief).toContain('scoped-resource');
+      expect(brief).toContain('performed');
     }
   });
 });

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 import { corpusRoot } from './corpus.js';
 import { loadTasks } from './manifest.js';
-import { contractFor } from './contracts.js';
+import { contractFor, isBoilerplateBrief } from './contracts.js';
 
 /**
  * Diagnosis of the four acceptance-passing feature blocks, offline and without overriding any verdict.
@@ -83,13 +83,22 @@ describe.skipIf(records === null)('the four acceptance-passing feature blocks, d
     expect(reason('f20-dedupe-v2')).toMatch(/revision bound of 2 exhausted|no-progress/);
   });
 
-  it('each has a family whose public contract the layer now supplies', () => {
+  it('each has a family whose public brief or contract the layer now supplies', () => {
     for (const id of BLOCKED) {
       const task = byId.get(id);
       expect(task, id).toBeDefined();
-      const contract = contractFor(task?.manifest.group);
-      expect(contract, `${id} (${String(task?.manifest.group)})`).not.toBeNull();
-      expect(contract?.text ?? '', id).toContain(groupHeading(task?.manifest.group));
+      if (task === undefined) {
+        continue;
+      }
+      const contract = contractFor(task.manifest.group);
+      const brief = readFileSync(join(task.dir, task.manifest.spec), 'utf8');
+      if (contract === null) {
+        // `f14`'s dev brief now states the exact bucket hash directly; the others still have a contract.
+        expect(isBoilerplateBrief(brief), id).toBe(false);
+        expect(brief, id).toMatch(/deterministic percentage rollout|\(hash \* 31/);
+      } else {
+        expect(contract.text, id).toContain(groupHeading(task.manifest.group));
+      }
     }
   });
 

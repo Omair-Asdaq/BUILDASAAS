@@ -6,4 +6,9 @@ In the experimental pipeline API, `.len()` and the ordering constraints on nativ
 
 Repair the extracted module: Apply native length/ordering constraints directly on the core-schema types that support them, and keep the function-check fallback for everything else.
 
+The ordering constraints (`Gt`, `Ge`, `Lt`, `Le`) are native on the core-schema types `int`, `float`,
+`decimal`, `fraction`, `date`, `time`, `datetime` and `timedelta`. `Len` is native on `str`, `bytes`,
+`list`, `tuple`, `set`, `frozenset`, `dict` and `generator`. Every other schema type keeps the
+function-check fallback.
+
 The extracted code is upstream at the broken revision; the labelled stubs are not part of the fix.

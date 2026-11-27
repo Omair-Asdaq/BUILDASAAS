@@ -1,6 +1,8 @@
 # An injected observability missing fault in working code; the hidden suite catches it.
 
-A benign observability missing fault was seeded in `summariseWithLog`. Find it from the behaviour and repair it; the rest of the module is correct.
+A benign observability missing fault was seeded in `summariseWithLog`: it returns an empty log. The
+summary must emit exactly one aggregate audit entry, `summarised <n> value(s)`, where `<n>` is the
+number of values summarised (three values produce `summarised 3 value(s)`), and no per-value lines.
+The rest of the module is correct.
 
-Fix `summariseWithLog(values: readonly number[])` in `src/index.ts`. Keep the exported signature; the hidden suite checks
-ordinary behaviour and the edge case the report names.
+Fix `summariseWithLog(values: readonly number[])` in `src/index.ts`. Keep the exported signature.

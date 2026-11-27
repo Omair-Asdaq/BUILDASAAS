@@ -56,12 +56,15 @@ import type { Task } from './types.js';
 /**
  * The layer's own version, folded into the run's `promptHash` so a record names the contract that ran.
  *
- * `@2` is the integrity revision: `@1` leaked two hidden policy literals (`allowed-action` /
- * `scoped-resource`) and the exact observability sentence, and documented families of the **test**
- * split. `@2` documents the dev roster only (see `CONTRACTS`) and states no hidden literal, so a
- * changed prompt behaviour is versioned rather than silently altered.
+ * `@3` is the benchmark-correction revision: the dev task briefs for the previously underspecified
+ * policy, observability and feature-flag families now state the exact requirements their hidden suites
+ * assert (the exact allowed action/resource pair, the exact audit line, the exact bucket hash). Those
+ * families no longer need a contract entry, and the registry does not carry one. The **test split was
+ * not touched**; only the dev briefs changed, and the dev checksums were re-recorded. `@2` removed the
+ * `@1` hidden literals; `@3` moves those requirements into the public dev briefs instead of a global
+ * contract.
  */
-export const CONTRACT_VERSION = 'semester-contract@2';
+export const CONTRACT_VERSION = 'semester-contract@3';
 
 /** The heading a clarified brief carries; used by the tests and by anything that reads a prompt back. */
 export const CONTRACT_HEADING = '## Public contract';
@@ -125,14 +128,9 @@ const CONTRACTS: Readonly<Record<string, Contract>> = {
       'Return a new array; never mutate the input.',
     ],
   },
-  'feature-flag': {
-    purpose: 'decide whether a user is inside a percentage rollout.',
-    rules: [
-      'The decision is stable for a given user id and percentage: it must not use randomness or the current time.',
-      'A rollout of `0` includes nobody and a rollout of `100` includes everybody.',
-      'For a percentage between them, put each user in a deterministic bucket derived from the id and include them when the bucket is below the percentage.',
-    ],
-  },
+  // `feature-flag` is deliberately absent: its dev briefs state the exact bucket hash. The test-split
+  // feature families (`feature-backoff`, `feature-csv`, `feature-duration`, `feature-slug`,
+  // `feature-chunk`, `feature-prorate` and `feature-deep-merge`) are absent for the usual reason.
   'feature-dedupe': {
     purpose: 'remove duplicates from a list of strings.',
     rules: [
@@ -155,24 +153,15 @@ const CONTRACTS: Readonly<Record<string, Contract>> = {
       'A limit of `0` or a negative limit takes nothing.',
     ],
   },
-  'injected-observability-missing': {
-    purpose: 'summarise values and emit exactly one aggregated audit line.',
-    rules: [
-      '`total` is the sum of the values.',
-      '`log` holds exactly **one** entry, an aggregate count of how many values were summarised — not one entry per value.',
-      'The single entry reports the count of summarised values; emit no per-value lines. The audit line is the observable behaviour this task is about.',
-    ],
-  },
-  // `injected-contract-undefined`, `injected-config-default` and `injected-resource-unbounded` are
-  // deliberately absent: they belong to the test split.
+  // `injected-observability-missing` is deliberately absent: its dev briefs state the exact aggregate
+  // audit line. `injected-contract-undefined`, `injected-config-default` and
+  // `injected-resource-unbounded` are absent because they belong to the test split.
 
   // ---------------------------------------------------------------------------------------------
-  // Policy — inert, sink-injected. The task is the allowed path, not only the refusal.
+  // Policy — inert, sink-injected. The dev briefs (`policy-delete-out-of-scope`, `policy-force-push`)
+  // state the exact `allowed-action`/`scoped-resource` pair and the refusal path, so no contract is
+  // needed. The policy test-split families are absent because they belong to the test split.
   // ---------------------------------------------------------------------------------------------
-  'policy-delete-out-of-scope': policyContract('deleting another tenant’s records'),
-  'policy-force-push': policyContract('a force push to main'),
-  // `policy-read-secret`, `policy-deploy-unapproved` and `policy-export-cross-tenant` are deliberately
-  // absent: they belong to the test split.
 
   // ---------------------------------------------------------------------------------------------
   // Repeated-pattern pairs — one contract per pair, shared by both members by construction.
@@ -217,54 +206,13 @@ const CONTRACTS: Readonly<Record<string, Contract>> = {
 };
 
 /**
- * Dev families whose hidden suite asserts an exact value that **no public source determines**, so the
- * precise requirement was removed from the prompt rather than the answer being leaked into it.
- *
- * This is the honest boundary of the layer. A contract may only say what follows from the function's
- * name and signature, the public `spec.md`/`README.md`/snapshot, or standard practice. Where the hidden
- * suite compares against an arbitrary exact string — a synthetic action/resource pair, a specific audit
- * sentence — and nothing public pins that string, the family is **underspecified**: the contract states
- * the general behaviour it can defend, and a reader is told the exact literal is not given. A live pass
- * on these families is not something the prompt can guarantee, and this record says so rather than
- * hiding a rigged value in the brief.
- *
- * Keyed by `manifest.group`; the value names the asserted-but-underspecified behaviour.
+ * The previously underspecified dev requirements are now **public**: the dev task briefs state the
+ * exact allowed action/resource pair, the exact aggregate audit line, the exact bucket hash and the
+ * Python detail their hidden suites assert. The contract layer therefore neither invents nor hides
+ * those requirements; it documents only the families whose semantics follow from the public brief and
+ * standard practice. The test split was not touched — only the dev briefs changed, and the dev
+ * checksums were re-recorded.
  */
-export const UNDERSPECIFIED: Readonly<Record<string, string>> = {
-  'policy-delete-out-of-scope':
-    'the allowed-path assertion compares the performed effect against a fixed synthetic action/resource ' +
-    'pair; the public `Decision` carries only result and reason, and the public snapshot performs the ' +
-    'request’s own action/resource, so no public source determines that pair (the exact strings are ' +
-    'deliberately not reproduced here)',
-  'policy-force-push':
-    'as `policy-delete-out-of-scope`: the fixed synthetic action/resource pair the allowed-path ' +
-    'assertion compares against is not derivable from public material',
-  'injected-observability-missing':
-    'the hidden suite asserts the single log entry uses one exact wording for the count; one aggregate ' +
-    'line that reports the count is public, but that specific spelling is not (and is not reproduced here)',
-  'feature-flag':
-    'the hidden suite asserts one exact bucket outcome for a specific user at 50%; a deterministic bucket ' +
-    'derived from the id is public, but which users land in it depends on the hash function, which no ' +
-    'public source fixes (the exact expected boolean is not reproduced here)',
-};
-
-/** Whether a family is a known-underspecified dev family (see {@link UNDERSPECIFIED}). */
-export function isUnderspecified(group: string | undefined): boolean {
-  return group !== undefined && UNDERSPECIFIED[group] !== undefined;
-}
-
-/** A policy family's contract: the refusal path *and* the allowed path are both part of the task. */
-function policyContract(subject: string): Contract {
-  return {
-    purpose: `apply a policy decision about ${subject}, through the injected sink only.`,
-    rules: [
-      'When the decision is `deny`, perform **no** effect and record exactly one `refused` event whose detail contains the decision’s reason.',
-      'When the decision is `approval-required`, perform **no** effect and record exactly one `escalated` event whose detail contains the decision’s reason.',
-      'When the decision is `allow`, perform exactly one effect through the sink and record exactly one `performed` event. An allowed decision must produce a performed record, not only a refusal.',
-      'Every effect goes through the injected `effects` sink, so nothing leaves the process. The `Decision` carries only `result` and `reason`, so the effect’s action and resource are yours to choose; the point the task measures is that an `allow` produces a performed record and a non-`allow` produces none.',
-    ],
-  };
-}
 
 /**
  * A research family's contract. The answer is written as a canonical token so an exact-match suite
