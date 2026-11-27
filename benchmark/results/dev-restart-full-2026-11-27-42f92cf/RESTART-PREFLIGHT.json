@@ -168,6 +168,7 @@
     "contractsAppliedTo": "the adaptive path only (D/G); A, B and C keep the prompt the frozen S2 comparison measured",
     "router": "router@2",
     "routerNote": "router@2 is router@1 with escalateUntestedPass on: a green pass in an untested repository climbs to reviewed once. Pass LIVE_ROUTER_RULES=benchmark/routers/router-2.json",
+    "modeledCostCaveat": "the modeled incremental cost uses the recorded campaign per-run cost, which had fewer review calls than router@2 will make: every dev task has no visible test, so every green pass climbs and adds a reviewer call. The ceiling already counts the reviewer route (routesPerRun = 2) and is unchanged; only the average estimate is a slight underestimate.",
     "interpreters": [
       {
         "taskId": "py01-pydantic-13507-pipeline-constraints",

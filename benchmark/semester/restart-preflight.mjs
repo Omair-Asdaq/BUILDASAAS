@@ -373,6 +373,11 @@ const report = {
     routerNote:
       'router@2 is router@1 with escalateUntestedPass on: a green pass in an untested repository climbs ' +
       'to reviewed once. Pass LIVE_ROUTER_RULES=benchmark/routers/router-2.json',
+    modeledCostCaveat:
+      'the modeled incremental cost uses the recorded campaign per-run cost, which had fewer review ' +
+      'calls than router@2 will make: every dev task has no visible test, so every green pass climbs ' +
+      'and adds a reviewer call. The ceiling already counts the reviewer route (routesPerRun = 2) and ' +
+      'is unchanged; only the average estimate is a slight underestimate.',
     interpreters: pythonInterpreters,
     interpreterNote:
       'each Python task runs its during-run check and its hidden suite on the same declared interpreter; ' +

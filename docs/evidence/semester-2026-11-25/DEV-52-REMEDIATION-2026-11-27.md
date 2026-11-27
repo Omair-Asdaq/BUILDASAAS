@@ -212,6 +212,12 @@ The only ways forward are the owner's: shrink the scope, start a fresh pass ledg
 cap. None is taken here, and the recorded caps are not edited. The token budget remains the recorded
 1.5× step (600,000/run, 24,576/completion) and the 600,000 ms provider timeout is unchanged.
 
+One honest caveat the artifact now states (`remediations.modeledCostCaveat`): the modelled *average*
+($0.597 / $4.463) uses the recorded campaign's per-run cost, which had fewer review calls than router@2
+will make — every dev task has no visible test, so every green pass climbs and adds a reviewer call.
+The **ceiling** already counts the reviewer route (`routesPerRun = 2`) and is unchanged; only the
+average is a slight underestimate.
+
 ## The dev-only launcher, and its fail-closed behaviour (measured)
 
 `scripts/run-dev-restart.ps1` takes `-Scope affected|full`, always runs the preflight first, then reads
