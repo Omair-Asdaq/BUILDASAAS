@@ -74,6 +74,8 @@ Verification this pass:
 | `run-dev-restart.ps1 -Scope full` / `-Scope affected` | refuse (exit 1) / plan only (exit 0) |
 | `SEMESTER_PYTHON_IMAGE=…3.12 discriminate --corpus semester` | PASS — 151/151 discriminating, 0 unmeasurable; py37 now measured |
 | Docker py37 broken / reference on 3.12 | FAIL / OK — discriminates |
+| `SANDBOX_DOCKER=1` runtime sandbox integration | PASS — 3/3, real Docker |
+| `turbo run test` (6 dependent packages) | PASS — 27/27 tasks |
 
 **The restart's monetary position is a blocker that needs the owner.** The full-scope preflight now
 reads the ledger's real spend: 52 × 2 × $0.115 = $11.96 worst case, with **$1.789747 already recorded

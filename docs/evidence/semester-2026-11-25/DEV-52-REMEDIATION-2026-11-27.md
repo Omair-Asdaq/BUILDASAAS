@@ -201,6 +201,8 @@ offline-proven change, and none of them is claimed as a live pass.
 | `SEMESTER_PYTHON_IMAGE=buildasaas-semester-python:3.12 discriminate --corpus semester` | **PASS — 151/151 discriminating, 0 non-discriminating, 0 unmeasurable; 151 references clean; py37 now measured** |
 | `… discriminate --corpus semester --sets semester-python-bugfix` | PASS — 40/40 (py37 was unmeasurable on 3.11) |
 | Docker: py37 broken vs reference on `buildasaas-semester-python:3.12` | FAIL / OK — discriminates |
+| `SANDBOX_DOCKER=1 vitest run src/agent-path-sandbox.integration.test.ts` | PASS — 3/3 against real Docker; the transient-replay change leaves normal sandbox behaviour intact |
+| `turbo run test` (model-gateway, runtime, worker, pipeline, agent-runtime) | PASS — 27/27 tasks |
 
 ## The restart's monetary position (unchanged caps, honestly reported)
 
