@@ -109,18 +109,71 @@ describe('the development-only restart preflight', () => {
     expect(plan.commands.preflight).toContain('restart-preflight.mjs');
   });
 
-  it('reports the fit honestly: the $3.10 cap cannot cover the affected scope, the $12.56 cap can', () => {
+  it('reports the fit honestly against the shared ledger: fits iff projected <= cap, and names the cap', () => {
     const { artifact } = runPreflight();
     const plan = artifact as Preflight & {
-      caps: { fit: Record<string, { fits: boolean; worstCaseUsd: number; headroomUsd: number }> };
+      caps: {
+        fit: Record<
+          string,
+          {
+            fits: boolean;
+            worstCaseUsd: number;
+            headroomUsd: number;
+            spentUsd: number;
+            projectedTotalUsd: number;
+            freshPass: { fits: boolean; headroomUsd: number; spentUsd: number };
+          }
+        >;
+        chosenPassCapUsd: number | null;
+        freshPassCapUsd: number | null;
+        needsFreshPass: boolean;
+      };
     };
-    // With the real ledger at $0.914…, the $3.10 recorded cap's $2.186 headroom is under the $4.14 worst
-    // case; the $12.56 cap's headroom covers it. The plan must name the one that fits, not claim either.
-    expect(plan.caps.fit['3.1']?.fits).toBe(false);
-    expect(plan.caps.fit['12.56']?.fits).toBe(true);
-    expect(plan.caps.chosenPassCapUsd).toBe(12.56);
+    // The invariant the fit must satisfy, for both recorded caps and both readings — never hard-coded to
+    // today's ledger, which moves as campaigns run.
+    for (const cap of ['3.1', '12.56']) {
+      const entry = plan.caps.fit[cap];
+      expect(entry, cap).toBeDefined();
+      expect(entry?.fits, cap).toBe((entry?.spentUsd ?? Infinity) + (entry?.worstCaseUsd ?? Infinity) <= Number(cap));
+      // A fresh pass has spent nothing, so it fits iff the worst case alone is within the cap.
+      expect(entry?.freshPass.spentUsd, cap).toBe(0);
+      expect(entry?.freshPass.fits, cap).toBe((entry?.worstCaseUsd ?? Infinity) <= Number(cap));
+    }
+    // The chosen cap is one that fits both readings; the fresh-pass cap is one that fits a fresh pass.
+    if (plan.caps.chosenPassCapUsd !== null) {
+      expect(plan.caps.fit[String(plan.caps.chosenPassCapUsd)]?.fits).toBe(true);
+      expect(plan.caps.needsFreshPass).toBe(false);
+    } else {
+      expect(plan.caps.needsFreshPass).toBe(true);
+    }
     // The ceiling is tasks × routes × cap, the enforced worst case.
     expect(plan.modeledIncrementalCostUsd.ceilingUsd).toBeCloseTo(plan.scope.tasks * 2 * 0.115, 5);
+  });
+
+  it('the full 52-task scope fits the $12.56 cap on a fresh pass, and does not raise any cap', () => {
+    const { status, stdout, artifact } = runPreflight({ RESTART_SCOPE: 'full' });
+    expect(status, stdout).toBe(0);
+    const plan = artifact as Preflight & {
+      caps: {
+        worstCaseUsd: number;
+        fit: Record<string, { fits: boolean; freshPass: { fits: boolean } }>;
+        chosenPassCapUsd: number | null;
+        freshPassCapUsd: number | null;
+        needsFreshPass: boolean;
+        unchanged: string;
+        recordedPassCapsUsd: number[];
+      };
+    };
+    expect(plan.scope.tasks).toBe(52);
+    // 52 × 2 routes × $0.115 = $11.96.
+    expect(plan.caps.worstCaseUsd).toBeCloseTo(11.96, 6);
+    // The $12.56 cap covers it on a fresh pass; the $3.10 cap cannot.
+    expect(plan.caps.fit['3.1']?.freshPass.fits).toBe(false);
+    expect(plan.caps.fit['12.56']?.freshPass.fits).toBe(true);
+    expect(plan.caps.freshPassCapUsd).toBe(12.56);
+    // The caps themselves are unchanged — the plan lists the recorded caps and says they are never changed.
+    expect(plan.caps.recordedPassCapsUsd).toEqual([3.1, 12.56]);
+    expect(plan.caps.unchanged).toMatch(/never changed/u);
   });
 
   it('refuses a scope name it does not know rather than guessing', () => {

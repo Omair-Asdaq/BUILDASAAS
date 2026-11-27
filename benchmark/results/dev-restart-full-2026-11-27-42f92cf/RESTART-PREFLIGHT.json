@@ -275,31 +275,68 @@
       12.56
     ],
     "unchanged": "the recorded monetary caps are read, never changed; a larger cap is a separate owner decision",
+    "worstCaseUsd": 11.96,
     "fit": {
       "3.1": {
+        "kind": "shared-ledger",
         "passCapUsd": 3.1,
         "worstCaseUsd": 11.96,
-        "ledgerSpentUsd": 1.7897467500000006,
-        "ledgerRuns": 134,
+        "spentUsd": 1.7897467500000006,
+        "spentRuns": 134,
         "headroomUsd": 1.31025325,
         "projectedTotalUsd": 13.749747,
         "fits": false,
-        "line": "live pass preflight: 52 task(s) × 1 config(s) × 1 repeat(s) × 2 capped route(s) × $0.115000 cap = $11.960000 worst case; already recorded $1.789747 of $3.100000 (LIVE_PASS_CAP_USD)"
-      },
-      "12.56": {
-        "passCapUsd": 12.56,
-        "worstCaseUsd": 11.96,
+        "line": "live pass preflight: 52 task(s) × 1 config(s) × 1 repeat(s) × 2 capped route(s) × $0.115000 cap = $11.960000 worst case; already recorded $1.789747 of $3.100000 (LIVE_PASS_CAP_USD)",
         "ledgerSpentUsd": 1.7897467500000006,
         "ledgerRuns": 134,
+        "freshPass": {
+          "kind": "fresh-pass",
+          "passCapUsd": 3.1,
+          "worstCaseUsd": 11.96,
+          "spentUsd": 0,
+          "spentRuns": 0,
+          "headroomUsd": 3.1,
+          "projectedTotalUsd": 11.96,
+          "fits": false,
+          "line": "live pass preflight: 52 task(s) × 1 config(s) × 1 repeat(s) × 2 capped route(s) × $0.115000 cap = $11.960000 worst case; already recorded $0.000000 of $3.100000 (LIVE_PASS_CAP_USD)"
+        }
+      },
+      "12.56": {
+        "kind": "shared-ledger",
+        "passCapUsd": 12.56,
+        "worstCaseUsd": 11.96,
+        "spentUsd": 1.7897467500000006,
+        "spentRuns": 134,
         "headroomUsd": 10.77025325,
         "projectedTotalUsd": 13.749747,
         "fits": false,
-        "line": "live pass preflight: 52 task(s) × 1 config(s) × 1 repeat(s) × 2 capped route(s) × $0.115000 cap = $11.960000 worst case; already recorded $1.789747 of $12.560000 (LIVE_PASS_CAP_USD)"
+        "line": "live pass preflight: 52 task(s) × 1 config(s) × 1 repeat(s) × 2 capped route(s) × $0.115000 cap = $11.960000 worst case; already recorded $1.789747 of $12.560000 (LIVE_PASS_CAP_USD)",
+        "ledgerSpentUsd": 1.7897467500000006,
+        "ledgerRuns": 134,
+        "freshPass": {
+          "kind": "fresh-pass",
+          "passCapUsd": 12.56,
+          "worstCaseUsd": 11.96,
+          "spentUsd": 0,
+          "spentRuns": 0,
+          "headroomUsd": 12.56,
+          "projectedTotalUsd": 11.96,
+          "fits": true,
+          "line": "live pass preflight: 52 task(s) × 1 config(s) × 1 repeat(s) × 2 capped route(s) × $0.115000 cap = $11.960000 worst case; already recorded $0.000000 of $12.560000 (LIVE_PASS_CAP_USD)"
+        }
       }
     },
     "chosenPassCapUsd": null,
     "fits": false,
-    "ifNoCapFits": "no recorded pass cap covers 52 task(s) with $1.7897467500000006 already recorded; the scope must shrink, the ledger must be a fresh pass, or the owner must record a larger cap"
+    "freshPassCapUsd": 12.56,
+    "freshPassFits": true,
+    "needsFreshPass": true,
+    "ledger": {
+      "path": "benchmark/.out/live-pass.json",
+      "spentUsd": 1.7897467500000006,
+      "runs": 134
+    },
+    "ifNoCapFits": "the $12.56 cap covers this scope only on a fresh pass: the shared ledger already holds $1.789747, which pushes the projected total over the cap. Archive the ledger for a new pass (the ceiling is unchanged) or record a larger cap"
   },
   "modeledIncrementalCostUsd": {
     "fromMeasuredAverage": 0.597208,

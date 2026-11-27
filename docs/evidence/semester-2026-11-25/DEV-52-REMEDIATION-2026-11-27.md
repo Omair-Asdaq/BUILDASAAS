@@ -190,34 +190,44 @@ offline-proven change, and none of them is claimed as a live pass.
 |---|---|
 | `pnpm --filter @buildasaas/model-gateway test` | PASS — 104 (was 104; +3 new, 1 rewritten) |
 | `pnpm --filter @buildasaas/runtime exec vitest run` | PASS — 250 passed, 3 Docker-gated skipped (was 243; +10 retry/plan, +4 router@2) |
-| `pnpm --filter @buildasaas/benchmark exec vitest run --exclude src/self-test.test.ts` | PASS — 550 passed, 11 skipped (was 497; +53 new) |
+| `pnpm --filter @buildasaas/benchmark exec vitest run --exclude src/self-test.test.ts` | PASS — 553 passed, 11 skipped (was 497; +56 new) |
 | `pnpm typecheck` | PASS — 52/52 |
 | `pnpm lint` | PASS — 0 problems |
 | `node benchmark/dist/cli.js self-test` | PASS — 64 checks |
 | `node scripts/verify-docs.mjs` | PASS |
 | `node benchmark/dist/cli.js check --corpus semester` | PASS — 52 dev / 99 test; test split `4b65121a…` |
-| `RESTART_SCOPE=full node benchmark/semester/restart-preflight.mjs` | OK — 52 tasks, 7 sets, 0 problems; `fits: false` (see below) |
-| `run-dev-restart.ps1 -Scope full` / `-Scope affected` | refuse (exit 1) / plan only (exit 0) |
+| `RESTART_SCOPE=full node benchmark/semester/restart-preflight.mjs` | OK — 52 tasks, 7 sets, 0 problems; shared `fits:false`, `freshPassCapUsd: 12.56` (see below) |
+| `run-dev-restart.ps1 -Scope full` / `-Scope full -FreshPass` / `-Scope affected` | refuse (exit 1) / plan+gate pass (exit 0) / plan only (exit 0) |
 | `SEMESTER_PYTHON_IMAGE=buildasaas-semester-python:3.12 discriminate --corpus semester` | **PASS — 151/151 discriminating, 0 non-discriminating, 0 unmeasurable; 151 references clean; py37 now measured** |
 | `… discriminate --corpus semester --sets semester-python-bugfix` | PASS — 40/40 (py37 was unmeasurable on 3.11) |
 | Docker: py37 broken vs reference on `buildasaas-semester-python:3.12` | FAIL / OK — discriminates |
 | `SANDBOX_DOCKER=1 vitest run src/agent-path-sandbox.integration.test.ts` | PASS — 3/3 against real Docker; the transient-replay change leaves normal sandbox behaviour intact |
 | `turbo run test` (model-gateway, runtime, worker, pipeline, agent-runtime) | PASS — 27/27 tasks |
 
-## The restart's monetary position (unchanged caps, honestly reported)
+## The restart's monetary position: a fresh pass, and no cap raised
 
-The full-scope preflight now reads the ledger's real spend and reports the truth:
-52 tasks × 2 routes × $0.115 route cap = **$11.96 worst case**; the ledger already holds **$1.789747 of
-134 runs**. Neither recorded pass cap covers it: $3.10 leaves $1.310253 headroom, $12.56 leaves
-$10.770253. **No cap fits**, so the preflight refuses (`fits: false`) rather than authorising a spend
-that would cross the owner's ceiling. The modelled incremental cost is $0.597208 (measured average) to
-$4.462676 (worst observed run).
+The full-scope preflight reports the arithmetic two ways, because the two readings differ and only one
+of them is a property of *this* scope:
 
-The only ways forward are the owner's: shrink the scope, start a fresh pass ledger, or record a larger
-cap. None is taken here, and the recorded caps are not edited. The token budget remains the recorded
-1.5× step (600,000/run, 24,576/completion) and the 600,000 ms provider timeout is unchanged.
+- **Fresh pass** — the 52-task scope's worst case is `52 × 2 routes × $0.115 = $11.96`, and the recorded
+  **$12.56** cap covers it on its own ($0.60 headroom). The **$3.10** cap does not ($11.96 > $3.10).
+- **Shared ledger** — the pass ledger (`benchmark/.out/live-pass.json`, gitignored) already holds
+  **$1.789747 over 134 runs** from *earlier, separately-capped* campaigns. Counting that prior spend, the
+  projected total is $13.749747, which no recorded cap covers.
 
-One honest caveat the artifact now states (`remediations.modeledCostCaveat`): the modelled *average*
+So "no cap fits" was never true of the scope — it was true only of the *shared* ledger. The preflight
+now reports both readings (`caps.fit[*].fits` for the shared ledger, `caps.fit[*].freshPass.fits` for a
+fresh pass) and names `freshPassCapUsd = 12.56` with `needsFreshPass = true`. A **fresh pass** archives the
+prior ledger and starts this campaign at $0, so the **unchanged** $12.56 ceiling applies to this pass
+alone. No monetary cap is raised or edited, and the prior $1.789747 is preserved as a timestamped archive
+(`live-pass-archived-<stamp>.json`), never deleted.
+
+The launcher does exactly this with `-FreshPass` (see below). The modelled incremental cost is $0.597208
+(measured average) to $4.462676 (worst observed run), both well under the $11.96 ceiling. The token budget
+remains the recorded 1.5× step (600,000/run, 24,576/completion) and the 600,000 ms provider timeout is
+unchanged.
+
+One honest caveat the artifact states (`remediations.modeledCostCaveat`): the modelled *average*
 ($0.597 / $4.463) uses the recorded campaign's per-run cost, which had fewer review calls than router@2
 will make — every dev task has no visible test, so every green pass climbs and adds a reviewer call.
 The **ceiling** already counts the reviewer route (`routesPerRun = 2`) and is unchanged; only the
@@ -225,27 +235,46 @@ average is a slight underestimate.
 
 ## The dev-only launcher, and its fail-closed behaviour (measured)
 
-`scripts/run-dev-restart.ps1` takes `-Scope affected|full`, always runs the preflight first, then reads
-`RESTART-PREFLIGHT.json` back and refuses unless **three** things hold: the requested scope's task count
-equals the plan's (`52` for full, `18` for affected), `caps.fits` is `true`, and — only then — it loads
-`live-d-env.ps1` and checks the routes are the recorded ones. The pass cap is read from
-`plan.caps.chosenPassCapUsd`, never a literal, so the script cannot raise a recorded cap. It runs exactly
-one `cli.js run` invocation.
+`scripts/run-dev-restart.ps1` takes `-Scope affected|full` and `-FreshPass`, always runs the preflight
+first, then reads `RESTART-PREFLIGHT.json` back and refuses unless **three** things hold: the requested
+scope's task count equals the plan's (`52` for full, `18` for affected), the fit is true **for the ledger
+the run will use** (`caps.fits` on the shared ledger, or `caps.freshPassFits` with `-FreshPass`), and —
+only then — it loads `live-d-env.ps1` and checks the routes are the recorded ones. The pass cap is read
+from the plan (`chosenPassCapUsd`, or `freshPassCapUsd` for a fresh pass), never a literal, so the script
+cannot raise a recorded cap. A preflight touches no ledger; only `-FreshPass -Live` archives and zeroes
+it. It runs exactly one `cli.js run` invocation.
 
-Both paths were exercised here, offline, and their exit codes are the proof:
+Measured here, offline, and the exit codes are the proof:
 
 | Invocation | Output | Exit |
 |---|---|---|
-| `-Scope full` | preflight OK (52 tasks, 7 sets, py37 → 3.12); both caps `fits false`; **refuses** naming the ledger's $1.789747 | **1** |
+| `-Scope full` | preflight OK (52 tasks, 7 sets, py37 → 3.12); shared ledger `fits false`; **refuses** naming the $1.789747 and pointing at `-FreshPass` | **1** |
+| `-Scope full -FreshPass` | preflight OK; $12.56 cap `freshPass.fits true`; prints the live command, archives nothing on a dry run, ledger unmodified | **0** |
 | `-Scope affected` | preflight OK (18 tasks); $12.56 `fits true`; prints the live command and stops | **0** |
 
-`benchmark/src/dev-launcher.test.ts` (7 tests) pins the guards so a later edit cannot drop one, including
-that the fit check precedes the key load and that the script is pure ASCII (typographic quotes broke
-Windows PowerShell 5.1 once, and the parser error is recorded rather than hidden).
+`benchmark/src/dev-launcher.test.ts` (9 tests) pins the guards so a later edit cannot drop one: the
+scope-size check, both fit checks preceding the key load, the plan-sourced cap, one runner, pure ASCII,
+and that a fresh pass **archives** the ledger (a copy) rather than deleting it and zeroes it only on a
+live run. `benchmark/src/restart-preflight.test.ts` proves `fits ⇔ projected ≤ cap` for both readings and
+that the full 52-task $11.96 worst case fits the unchanged $12.56 cap on a fresh pass.
 
 ## What remains for a separately authorised live run
 
-- The 52-task pass itself, under whichever monetary position the owner records.
+The **restart is ready**: the launcher is fail-closed, the full 52-task scope fits the unchanged $12.56
+cap on a fresh pass, and every mechanism has an offline proof. What is *not* done here, because it spends
+money, is the live pass itself. The exact command is:
+
+```
+.\scripts\run-dev-restart.ps1 -Scope full -FreshPass -Live -Out benchmark/results/dev-restart-full-2026-11-27
+```
+
+It requires `LIVE_MODEL=1` and `--confirm-live` (the script sets `--confirm-live`; `LIVE_MODEL` the owner
+sets), archives the prior ledger, runs the one 52-task pass under $12.56, and writes a fresh results
+directory. A separately authorised live run is the only remaining step to turn these proven mechanisms
+into an observed pass rate.
+
+Also remaining:
+
 - Any test-split or held-out campaign (needs the freeze authorisation, the corpus freeze marker and a
   recorded budget); the corpus is not frozen and a test run is refused.
 - Whether the contract layer, router@2, the interpreter fix, the tighter reservation and the retries

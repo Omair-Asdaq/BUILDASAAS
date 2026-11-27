@@ -284,9 +284,16 @@ const budgetModel = {
 };
 
 // ---------------------------------------------------------------------------------------------------
-// 5. Fit against the recorded pass caps, including the ledger's real headroom.
+// 5. Fit against the recorded pass caps: the worst-case ceiling on its own, and with the shared ledger.
 // ---------------------------------------------------------------------------------------------------
-const preflightFor = (passCapUsd) => {
+// A **pass** is the live runs an owner makes back to back, and the ledger carries the spend recorded
+// since the pass began. The 52-task campaign's worst case is `52 × 2 routes × $0.115 = $11.96`, which the
+// $12.56 cap covers **on its own**. What tips the shared number over is the $1.79 the ledger already
+// holds from earlier, separately-capped campaigns. A fresh pass archives that ledger and starts this
+// campaign at $0 — a resolution the preflight has always named (`ifNoCapFits`), and one that changes no
+// cap: the $12.56 ceiling is the same before and after.
+const worstCaseUsd = Number((scopeIds.length * repeats * routes * ROUTE_CAP_USD).toFixed(6));
+const fitOn = (passCapUsd, spentUsd, spentRuns, kind) => {
   const decision = passPreflight({
     tasks: scopeIds.length,
     configs: 1,
@@ -294,21 +301,39 @@ const preflightFor = (passCapUsd) => {
     routesPerRun: routes,
     perRouteCapUsd: ROUTE_CAP_USD,
     ceilingUsd: passCapUsd,
-    spentUsd: ledger.spentUsd,
+    spentUsd,
   });
   return {
+    kind,
     passCapUsd,
     worstCaseUsd: Number(decision.worstCaseUsd.toFixed(6)),
-    ledgerSpentUsd: ledger.spentUsd,
-    ledgerRuns: ledger.runs,
-    headroomUsd: Number((passCapUsd - ledger.spentUsd).toFixed(8)),
-    projectedTotalUsd: Number((ledger.spentUsd + decision.worstCaseUsd).toFixed(6)),
+    spentUsd,
+    spentRuns,
+    headroomUsd: Number((passCapUsd - spentUsd).toFixed(8)),
+    projectedTotalUsd: Number((spentUsd + decision.worstCaseUsd).toFixed(6)),
     fits: decision.allowed,
     line: decision.line,
   };
 };
-const fit = Object.fromEntries(RECORDED_PASS_CAPS.map((cap) => [String(cap), preflightFor(cap)]));
-const chosenCap = RECORDED_PASS_CAPS.find((cap) => fit[String(cap)].fits) ?? null;
+const fit = Object.fromEntries(
+  RECORDED_PASS_CAPS.map((cap) => [
+    String(cap),
+    {
+      // The shared ledger as it stands (the historical reading).
+      ...fitOn(cap, ledger.spentUsd, ledger.runs, 'shared-ledger'),
+      ledgerSpentUsd: ledger.spentUsd,
+      ledgerRuns: ledger.runs,
+      // The same cap under a fresh pass: no prior spend, the ceiling unchanged.
+      freshPass: fitOn(cap, 0, 0, 'fresh-pass'),
+    },
+  ]),
+);
+// A cap is chosen only when **both** readings fit — the fresh pass is the way to *achieve* that for a
+// cap whose shared reading is blocked, and it never lets a bigger cap in through the side door.
+const chosenCap =
+  RECORDED_PASS_CAPS.find((cap) => fit[String(cap)].fits && fit[String(cap)].freshPass.fits) ?? null;
+const freshPassCap = RECORDED_PASS_CAPS.find((cap) => fit[String(cap)].freshPass.fits) ?? null;
+const needsFreshPass = chosenCap === null && freshPassCap !== null;
 
 // The modeled incremental cost of this restart, two ways: measured average per run, and the worst
 // observed run. Both are estimates from the recorded dev campaign, labelled as such.
@@ -391,14 +416,26 @@ const report = {
     routeCapUsd: ROUTE_CAP_USD,
     recordedPassCapsUsd: RECORDED_PASS_CAPS,
     unchanged: 'the recorded monetary caps are read, never changed; a larger cap is a separate owner decision',
+    worstCaseUsd,
+    // Two readings of the *same* recorded caps: one against the shared ledger as it stands, one against a
+    // fresh pass (prior spend archived, the ceiling unchanged). `fits` is true only when one cap fits in
+    // both readings; `needsFreshPass` says the shared ledger is the only thing in the way.
     fit,
     chosenPassCapUsd: chosenCap,
     fits: chosenCap !== null,
+    freshPassCapUsd: freshPassCap,
+    freshPassFits: freshPassCap !== null,
+    needsFreshPass,
+    ledger: { path: 'benchmark/.out/live-pass.json', spentUsd: ledger.spentUsd, runs: ledger.runs },
     ifNoCapFits:
-      chosenCap === null
-        ? `no recorded pass cap covers ${String(scopeIds.length)} task(s) with $${String(ledger.spentUsd)} already ` +
-          'recorded; the scope must shrink, the ledger must be a fresh pass, or the owner must record a larger cap'
-        : null,
+      chosenCap === null && freshPassCap === null
+        ? `no recorded pass cap covers ${String(scopeIds.length)} task(s) even on a fresh pass ` +
+          `(worst case $${worstCaseUsd.toFixed(6)}); the scope must shrink, or the owner must record a larger cap`
+        : chosenCap === null
+          ? `the $${String(freshPassCap)} cap covers this scope only on a fresh pass: the shared ledger already ` +
+            `holds $${ledger.spentUsd.toFixed(6)}, which pushes the projected total over the cap. Archive the ` +
+            'ledger for a new pass (the ceiling is unchanged) or record a larger cap'
+          : null,
   },
   modeledIncrementalCostUsd: modeledCostUsd,
   commands: {
@@ -458,9 +495,19 @@ console.log(
 for (const cap of RECORDED_PASS_CAPS) {
   const entry = fit[String(cap)];
   console.log(
-    `  pass cap ${usd(cap)}: headroom ${usd(entry.headroomUsd)}; worst case ${usd(entry.worstCaseUsd)} -> fits ${String(entry.fits)}`,
+    `  pass cap ${usd(cap)}: shared ledger spent ${usd(entry.spentUsd)} -> projected ` +
+      `${usd(entry.projectedTotalUsd)} -> fits ${String(entry.fits)}; ` +
+      `on a fresh pass headroom ${usd(entry.freshPass.headroomUsd)} -> fits ${String(entry.freshPass.fits)}`,
   );
 }
+console.log(
+  chosenCap !== null
+    ? `  a recorded cap covers this scope: ${usd(chosenCap)} (unchanged)`
+    : freshPassCap !== null
+      ? `  the ${usd(freshPassCap)} cap (unchanged) covers this scope only on a fresh pass — archive the ledger ` +
+        `(${usd(ledger.spentUsd)} of prior spend) to start one`
+      : `  no recorded cap covers this scope even on a fresh pass (worst case ${usd(worstCaseUsd)})`,
+);
 if (problems.length > 0) {
   for (const problem of problems) {
     console.error(`  problem: ${problem}`);

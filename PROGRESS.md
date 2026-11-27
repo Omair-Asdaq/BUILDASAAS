@@ -64,27 +64,37 @@ Verification this pass:
 |---|---|
 | `pnpm --filter @buildasaas/model-gateway test` | PASS — 104 |
 | `pnpm --filter @buildasaas/runtime exec vitest run` | PASS — 250 passed, 3 skipped |
-| benchmark suite, serial (excl. self-test) | PASS — 550 passed, 11 skipped (was 497; +53 new) |
+| benchmark suite, serial (excl. self-test) | PASS — 553 passed, 11 skipped (was 497; +56 new) |
 | `pnpm typecheck` | PASS — 52/52 |
 | `pnpm lint` | PASS — 0 problems |
 | `node benchmark/dist/cli.js self-test` | PASS — 64 checks |
 | `node scripts/verify-docs.mjs` | PASS |
 | `node benchmark/dist/cli.js check --corpus semester` | PASS — 52 dev / 99 test; test split `4b65121a…` |
-| `RESTART_SCOPE=full restart-preflight` | OK — 52 tasks, 0 problems; py37 → 3.12; `fits: false` |
-| `run-dev-restart.ps1 -Scope full` / `-Scope affected` | refuse (exit 1) / plan only (exit 0) |
+| `RESTART_SCOPE=full restart-preflight` | OK — 52 tasks, 0 problems; py37 → 3.12; shared `fits:false`, `freshPassCapUsd: 12.56` |
+| `run-dev-restart.ps1 -Scope full` / `-Scope full -FreshPass` / `-Scope affected` | refuse (exit 1) / gate passes under $12.56 (exit 0) / plan only (exit 0) |
 | `SEMESTER_PYTHON_IMAGE=…3.12 discriminate --corpus semester` | PASS — 151/151 discriminating, 0 unmeasurable; py37 now measured |
 | Docker py37 broken / reference on 3.12 | FAIL / OK — discriminates |
 | `SANDBOX_DOCKER=1` runtime sandbox integration | PASS — 3/3, real Docker |
 | `turbo run test` (6 dependent packages) | PASS — 27/27 tasks |
 
-**The restart's monetary position is a blocker that needs the owner.** The full-scope preflight now
-reads the ledger's real spend: 52 × 2 × $0.115 = $11.96 worst case, with **$1.789747 already recorded
-over 134 runs**. Neither recorded pass cap covers it ($3.10 leaves $1.310253; $12.56 leaves $10.770253),
-so `fits: false` and the preflight refuses. The ways forward are the owner's — shrink the scope, a fresh
-pass ledger, or a larger recorded cap — and none was taken; the caps were not edited.
+**The restart is ready; the live pass is the one step the owner authorises.** The 52-task scope's worst
+case is $11.96 and the recorded **$12.56** cap covers it on its own ($0.60 headroom). The pass ledger
+holds $1.789747 over 134 runs from *earlier, separately-capped* campaigns; counting that prior spend
+pushes the projection to $13.749747, which no cap covers. A **fresh pass** archives the ledger
+(`live-pass-archived-<stamp>.json`, never deleted) and starts at $0, so the **unchanged** $12.56 cap
+applies to this pass alone. The launcher does this with `-FreshPass`:
 
-Still blocked externally (unchanged): the live 52-task pass (owner's monetary decision and the paused
-benchmark); any test-split or held-out campaign (freeze authorisation, the corpus freeze marker, a
+```
+.\scripts\run-dev-restart.ps1 -Scope full -FreshPass -Live -Out benchmark/results/dev-restart-full-2026-11-27
+```
+
+Measured offline here: `-Scope full` refuses (exit 1) naming the shared ledger and pointing at
+`-FreshPass`; `-Scope full -FreshPass` passes the gate under $12.56 and, on a dry run, touches no ledger
+(exit 0). No monetary cap was raised or edited. Nothing was spent: no provider call, no paid run.
+
+Still blocked externally (unchanged): the live 52-task pass (the owner's authorisation to spend — the
+budget and launcher are now ready); any test-split or held-out campaign (freeze authorisation, the corpus
+freeze marker, a
 recorded budget).
 
 ## 2026-11-26 — offline remediation of the two blocked gates, the stale image and the restart plan

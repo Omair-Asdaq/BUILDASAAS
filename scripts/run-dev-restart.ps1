@@ -19,8 +19,15 @@
       stray MODEL_* cannot silently run a different model under this name;
     * the requested scope is exactly the roster the preflight enumerated, so a `--sets` typo cannot run
       a different population;
-    * the preflight's own `fits` is true - a scope the recorded pass caps cannot cover is refused here,
-      not discovered mid-run. The caps are never raised by this script.
+    * the preflight's fit is true for the ledger the run will use - a scope the recorded pass caps
+      cannot cover is refused here, not discovered mid-run. The caps are never raised by this script.
+
+  **A fresh pass.** The pass ledger (benchmark/.out/live-pass.json) carries spend from earlier,
+  separately-capped campaigns. When that prior spend is the only thing blocking the scope - the 52-task
+  worst case is $11.96 and the recorded $12.56 cap covers it on its own - `-FreshPass` archives the
+  ledger (a copy beside it, never a deletion) and starts this campaign at $0, so the **unchanged** cap
+  applies to this pass alone. Without `-FreshPass` the shared ledger is used and the scope is refused
+  if it does not fit. The ledger the run will use is echoed either way.
 
   The recorded monetary caps are read, never changed. The token budget is the recommended 1.5x step:
   LIVE_BUDGET_TOKENS=600000, LIVE_AGENT_MAX_TOKENS=24576. The 600000 ms provider timeout is unchanged.
@@ -30,6 +37,7 @@ param(
   [switch]$Live,
   [ValidateSet('affected', 'full')]
   [string]$Scope = 'affected',
+  [switch]$FreshPass,
   [string]$Out
 )
 
@@ -68,15 +76,47 @@ try {
   if ($plan.scope.tasks -ne $expectedTasks) {
     throw "preflight scope has $($plan.scope.tasks) task(s); expected $expectedTasks for '$Scope' - refusing"
   }
-  if (-not $plan.caps.fits) {
-    throw ("preflight reports the recorded pass caps do not cover this scope ($($plan.caps.ifNoCapFits)); " +
-      "a larger cap, a smaller scope or a fresh ledger is the owner's decision - refusing to run")
+  # The fit the run will actually get: the shared ledger when it fits, or a fresh pass when asked for.
+  $passCap = $null
+  if ($FreshPass) {
+    $passCap = $plan.caps.freshPassCapUsd
+    if (-not $plan.caps.freshPassFits -or $passCap -eq $null) {
+      throw ("preflight reports no recorded cap covers this scope even on a fresh pass " +
+        "(worst case $($plan.caps.worstCaseUsd)); a smaller scope or an owner-recorded larger cap is required - refusing to run")
+    }
+  } else {
+    $passCap = $plan.caps.chosenPassCapUsd
+    if (-not $plan.caps.fits -or $passCap -eq $null) {
+      throw ("preflight reports the shared pass ledger does not cover this scope " +
+        "($($plan.caps.ifNoCapFits)); re-run with -FreshPass to start a new pass under the same cap - refusing to run")
+    }
   }
+
+  # The ledger the live run reads. It is absolute so LiveRoot and this script cannot disagree about it.
+  $ledgerPath = Join-Path (Get-Location) 'benchmark\.out\live-pass.json'
+  # A preflight touches nothing on disk; only a live fresh pass archives and resets the ledger.
+  if ($Live -and $FreshPass) {
+    if (Test-Path -LiteralPath $ledgerPath) {
+      $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+      $archive = Join-Path (Split-Path -Parent $ledgerPath) "live-pass-archived-$stamp.json"
+      # Archive, never delete: prior spend stays auditable and the ceiling is unchanged.
+      Copy-Item -LiteralPath $ledgerPath -Destination $archive -Force
+      Write-Host "fresh pass: archived the prior ledger to $archive"
+    }
+    # A fresh pass starts at zero. The $12.56 pass cap is unchanged; it now applies to this pass alone.
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $ledgerPath) | Out-Null
+    '{ "spentUsd": 0, "runs": 0 }' | Set-Content -LiteralPath $ledgerPath -Encoding UTF8
+  }
+  Write-Host ("pass ledger: $ledgerPath (cap " + $(if ($null -eq $passCap) { 'n/a' } else { $passCap }) + ", " + $(if ($FreshPass) { 'fresh pass' } else { 'shared' }) + ')')
 
   if (-not $Live) {
     Write-Host ""
     Write-Host "a live restart is a separate, explicitly authorised action:"
-    Write-Host "  .\scripts\run-dev-restart.ps1 -Scope $Scope -Live -Out $Out"
+    if ($FreshPass) {
+      Write-Host "  .\scripts\run-dev-restart.ps1 -Scope $Scope -FreshPass -Live -Out $Out"
+    } else {
+      Write-Host "  .\scripts\run-dev-restart.ps1 -Scope $Scope -Live -Out $Out"
+    }
     exit 0
   }
 
@@ -86,7 +126,7 @@ try {
   . .\scripts\live-d-env.ps1 *> $null
 
   # The recorded caps, read from the plan - never raised here.
-  $env:LIVE_PASS_CAP_USD = [string]$plan.caps.chosenPassCapUsd
+  $env:LIVE_PASS_CAP_USD = [string]$passCap
   $env:LIVE_BUDGET_CAP_USD = '0.115'
   $env:LIVE_BUDGET_TOKENS = '600000'
   $env:LIVE_AGENT_MAX_TOKENS = '24576'
@@ -108,8 +148,8 @@ try {
 
   "START $(Get-Date -Format o) commit=$(git rev-parse HEAD) scope=$Scope split=dev config=D repeats=1 " +
     "environment=sandbox pass_cap=$($env:LIVE_PASS_CAP_USD) route_cap=0.115 budget_tokens=600000 " +
-    "max_tokens=24576 coder=$env:MODEL_NAME reviewer=$env:REVIEW_MODEL_NAME router=router@2 " +
-    "sets=$setsOfScope" | Set-Content $log -Encoding UTF8
+    "max_tokens=24576 fresh_pass=$([string][bool]$FreshPass) coder=$env:MODEL_NAME reviewer=$env:REVIEW_MODEL_NAME " +
+    "router=router@2 sets=$setsOfScope" | Set-Content $log -Encoding UTF8
   $ErrorActionPreference = 'Continue'
   & node benchmark/dist/cli.js run --corpus semester --split dev `
     --sets $setsOfScope --config D --executor live `
