@@ -29,11 +29,13 @@ throughout (`sha256 6DE77ABA…40E77111C`, `$1.7897467500000006` / 134). Full ev
   `contract-scope.test.ts` (5) proves it through the real executor and actual plan messages with inert
   synthetic fixtures and an injected fake transport (no real test fixture is read or run).
 - **Single-runner lock on the dev launcher.** `scripts/run-dev-restart.ps1` takes
-  `benchmark/.out/dev-restart.lock` with an atomic `CreateNew` before the first child, holds it for the
-  invocation and releases it in `finally` on success or error; a second launcher is refused with the
-  shared-ledger/output explanation, and a hard-killed launcher's lock is documented as a manual
-  recovery. No process is inspected or killed. Testing found and fixed a real defect: the refusal path
-  tried to read a lock held with `FileShare.None`, so the I/O error replaced the refusal.
+  `benchmark/.out/dev-restart.lock` with an atomic `CreateNew`/`FileShare.None`/`DeleteOnClose` before
+  the first child, so Windows removes it when the handle closes — normal completion, error or a hard
+  kill — with no close-then-delete race. A second launcher is refused with the shared-ledger/output
+  explanation; a leftover file is a documented manual recovery. No process is inspected or killed.
+  Testing found and fixed a real defect: the refusal path tried to read a lock held with
+  `FileShare.None`, so the I/O error replaced the refusal; a scratch hard-kill check gave
+  `before-kill=True`, `after-kill=False`.
 - **Measured offline with fresh artifact paths:** full `-Scope full` refuses (52 tasks, real ledger
   `$13.749747 > $12.56`, exit 1); `-Scope sets semester-python-bugfix` fits 13 tasks (exit 0);
   the other six sets fit 39 tasks (exit 0) — 13 + 39 = 52, each on the unchanged cap. Ledger hash

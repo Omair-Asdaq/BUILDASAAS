@@ -116,10 +116,12 @@ describe('the dev launcher allows one runner at a time', () => {
   it('takes one atomic repository lock before it spawns any child', () => {
     // The lock is a file created with CreateNew, so two launchers cannot both create it.
     expect(script).toMatch(/\$lockPath\s*=\s*[^\n]*dev-restart\.lock/);
-    expect(script).toMatch(/\[System\.IO\.File\]::Open\([^\n]*\[System\.IO\.FileMode\]::CreateNew/);
+    expect(script).toMatch(/New-Object System\.IO\.FileStream\([^\n]*\[System\.IO\.FileMode\]::CreateNew/);
     expect(script).toMatch(/\[System\.IO\.FileShare\]::None/);
+    // DeleteOnClose makes the close itself remove the file: no close-then-delete window.
+    expect(script).toMatch(/\[System\.IO\.FileOptions\]::DeleteOnClose/);
     // It must be acquired before the preflight (the first child) and before any key is loaded.
-    const lockAt = script.indexOf('[System.IO.File]::Open');
+    const lockAt = script.indexOf('New-Object System.IO.FileStream');
     expect(lockAt).toBeGreaterThan(0);
     expect(lockAt).toBeLessThan(script.indexOf('benchmark/semester/restart-preflight.mjs'));
     expect(lockAt).toBeLessThan(script.indexOf('live-d-env.ps1 *>'));
@@ -127,16 +129,18 @@ describe('the dev launcher allows one runner at a time', () => {
 
   it('releases the lock on normal completion and on error, and never touches another process', () => {
     expect(script).toMatch(/finally\s*\{[\s\S]*\$lockStream\.Dispose\(\)/);
-    expect(script).toMatch(/finally\s*\{[\s\S]*Remove-Item -LiteralPath \$lockPath/);
-    // It only removes a lock it acquired: the removal is guarded by the acquired stream, so a launcher
-    // that was refused can never delete the owner's lock.
-    expect(script).toMatch(/if \(\$null -ne \$lockStream\)[\s\S]*Remove-Item -LiteralPath \$lockPath/);
+    // The close is the release (DeleteOnClose). A separate delete could remove a lock a new launcher
+    // acquired in the interval, so there must not be one.
+    expect(script).not.toMatch(/Remove-Item -LiteralPath \$lockPath/);
+    // It only disposes a lock it acquired, so a launcher that was refused cannot release the owner's.
+    expect(script).toMatch(/if \(\$null -ne \$lockStream\)[\s\S]*\$lockStream\.Dispose\(\)/);
     expect(code).not.toMatch(/Stop-Process|taskkill|Get-Process[^\n]*Stop-Process/iu);
   });
 
-  it('documents hard termination as a manual recovery and names the shared resources', () => {
-    expect(script).toMatch(/hard-killed launcher left the lock/u);
-    expect(script).toMatch(/delete \$lockPath by hand/u);
+  it('documents hard termination and a leftover file as a manual recovery', () => {
+    expect(script).toMatch(/hard-killed/u);
+    expect(script).toMatch(/leftover (file|lock)/u);
+    expect(script).toMatch(/remove \$lockPath/u);
     expect(script).toMatch(/live-pass\.json/u);
   });
 });

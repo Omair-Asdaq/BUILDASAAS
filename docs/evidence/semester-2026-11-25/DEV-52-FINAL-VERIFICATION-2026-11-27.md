@@ -88,18 +88,25 @@ so two independent invocations also collided on artifacts and traces.
 ### The fix (`scripts/run-dev-restart.ps1`)
 
 - A repository lock (`benchmark/.out/dev-restart.lock`) is taken with an **atomic** create
-  (`[System.IO.File]::Open(…, CreateNew, Write, None)`) **before the first child process** (the
-  production preflight). The stream is held open for the whole invocation, so a second launcher cannot
-  acquire it.
-- The lock is released in `finally` on normal completion and on error, guarded by
-  `if ($null -ne $lockStream)`, so a launcher that was refused can never delete the owner's lock.
-- The refusal names the lock, the shared ledger and the output tree. A **hard-killed** launcher leaves
-  the file; recovery is a deliberate manual delete after confirming no
-  `node benchmark\dist\cli.js run` is active. The script never inspects or kills another process
-  (`Stop-Process`/`taskkill` are absent).
+  (`New-Object System.IO.FileStream(…, CreateNew, Write, None, 4096, DeleteOnClose)`) **before the
+  first child process** (the production preflight). `FileShare.None` keeps a second launcher out for the
+  whole invocation, and `DeleteOnClose` makes the close itself remove the file, so there is no
+  close-then-delete window in which a new launcher could create a lock this one would then remove.
+- The stream is disposed in `finally` on normal completion and on error, guarded by
+  `if ($null -ne $lockStream)`, so a launcher that was refused can never release the owner's lock. There
+  is deliberately **no** separate `Remove-Item` for the lock.
+- The refusal names the lock, the shared ledger and the output tree. A **leftover** file (an older
+  launcher's, or one whose handle did not close) is a refusal and a deliberate manual recovery after
+  confirming no `node benchmark\dist\cli.js run` is active. The script never inspects or kills another
+  process (`Stop-Process`/`taskkill` are absent).
 - A real defect surfaced while testing the guard: the refusal path tried to read the owner's lock file,
   which a live launcher deliberately holds with `FileShare.None`, so the I/O error replaced the refusal.
   It now reads the owner defensively and always emits the single-runner message.
+- **Hard-termination check (measured, scratch path):** a throwaway holder opened
+  `%TEMP%\cc-hardkill-lock-test.lock` with `DeleteOnClose`; `Stop-Process -Id <that holder> -Force` gave
+  `before-kill=True`, `after-kill=False`. Windows removed the lock when the killed process's handle
+  closed, so a normal hard kill does not leave a stale lock. (Killing a wrapper PID instead of the
+  PowerShell child left the file held, which is why the check names the holder's own PID.)
 
 ### The measured checks (offline; no `-Live`, no key, no spend)
 
@@ -114,7 +121,9 @@ New distinct artifact/trace paths were used; each run wrote its own `RESTART-PRE
 
 13 + 39 = 52: the two disjoint dev batches cover the roster, and both pass the **unchanged** `$12.56`
 cap on the real ledger. The full scope still does not fit one invocation and is refused, never reset.
-The ledger SHA256 was identical before and after all four checks, and no lock file remained.
+The ledger SHA256 was identical before and after all four checks, and no lock file remained. The three
+`RESTART-PREFLIGHT.json` artifacts were regenerated with the final `DeleteOnClose` launcher and are
+byte-identical to the committed ones.
 
 ## 3. Focused regressions and affected gates (exact commands, exit codes)
 

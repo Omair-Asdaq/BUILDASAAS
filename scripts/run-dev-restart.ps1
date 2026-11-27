@@ -39,12 +39,14 @@
   **One launcher at a time.** Every invocation shares the operative pass ledger
   (benchmark\.out\live-pass.json) and the results tree, so two launchers - a full pass and a batch, or
   two batches - must never overlap: each would read the same ledger headroom and append to the same
-  traces. The script takes a repository lock (benchmark\.out\dev-restart.lock) with an atomic
-  create (CreateNew) before it spawns any child, keeps it open for the whole invocation, and removes it
-  in `finally` on normal completion or error. A launcher killed with a hard termination cannot release
-  the lock: the file remains, the next invocation refuses and names it, and a human deletes it by hand
-  after confirming no `node benchmark\dist\cli.js run` is active. This script never inspects or kills
-  another process.
+  traces. The script takes a repository lock (benchmark\.out\dev-restart.lock) with an atomic create
+  (CreateNew) before it spawns any child, keeps it open for the whole invocation, and opens it with
+  DeleteOnClose so Windows removes the file when the handle closes - on normal completion, on error,
+  and when a launcher is hard-killed. There is no close-then-delete window in which a second launcher
+  could create a lock this one would then remove. A leftover file (an older launcher's, or one whose
+  handle never closed) makes the next invocation refuse and name it; a human deletes it by hand after
+  confirming no `node benchmark\dist\cli.js run` is active. This script never inspects or kills another
+  process.
 #>
 [CmdletBinding()]
 param(
@@ -85,23 +87,26 @@ try {
   $expectedTasks = if ($Scope -eq 'full') { 52 } elseif ($Scope -eq 'sets') { $null } else { 18 }
 
   # Single-runner guard, before any child process exists. CreateNew is atomic, so exactly one launcher
-  # creates the file; the stream is held open (FileShare.None) for the whole invocation and released in
-  # `finally`. A hard-killed launcher leaves the file; the refusal below names it and the recovery is a
-  # deliberate manual delete, never this script touching a process it does not own.
+  # creates the file. It is held open (FileShare.None) with DeleteOnClose, so Windows removes it when the
+  # handle closes - normal completion, error, or a hard kill - and there is no window in which another
+  # launcher could create a lock this one would then delete. The refusal below names a leftover file and
+  # the recovery is a deliberate manual delete, never this script touching a process it does not own.
   $lockDir = Join-Path (Get-Location) 'benchmark\.out'
   if (-not (Test-Path -LiteralPath $lockDir)) { New-Item -ItemType Directory -Force -Path $lockDir | Out-Null }
   try {
-    $lockStream = [System.IO.File]::Open($lockPath, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+    $lockStream = New-Object System.IO.FileStream($lockPath, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None, 4096, [System.IO.FileOptions]::DeleteOnClose)
   } catch [System.IO.IOException] {
     # Never let reading the owner's metadata replace the refusal: a live launcher holds the file with
-    # FileShare.None, so it is deliberately unreadable here. A hard-killed launcher's file is readable.
+    # FileShare.None, so it is deliberately unreadable here. A leftover file from an older launcher is
+    # readable.
     $owner = 'owner metadata unreadable while the lock is held'
     try {
       if (Test-Path -LiteralPath $lockPath) { $owner = (Get-Content -Raw -LiteralPath $lockPath).Trim() }
     } catch { }
     throw ("another dev restart launcher holds the single-runner lock ($lockPath): $owner. " +
       "Only one launcher may run at a time because all of them share benchmark\.out\live-pass.json and the results tree. " +
-      "If no runner is active (look for 'node benchmark\dist\cli.js run'), a hard-killed launcher left the lock: delete $lockPath by hand and retry.")
+      "If no runner is active (look for 'node benchmark\dist\cli.js run'), a leftover lock (an older launcher, or one " +
+      "whose handle did not close) must be deleted by hand: remove $lockPath and retry.")
   }
   $lockBytes = [System.Text.Encoding]::UTF8.GetBytes("pid=$PID scope=$Scope out=$Out started=$(Get-Date -Format o)`n")
   $lockStream.Write($lockBytes, 0, $lockBytes.Length)
@@ -213,13 +218,10 @@ try {
   if ($log) { "LAUNCH_FAILED: $($_.Exception.GetType().Name): $($_.Exception.Message)" | Add-Content $log }
   throw
 } finally {
-  # Release the single-runner lock on normal completion and on any error. The stream is disposed first,
-  # then the file removed; a failure to remove it is not allowed to mask the run's own result.
+  # Dispose the lock on normal completion and on any error. DeleteOnClose makes the close itself remove
+  # the file, so there is no separate delete that could remove a lock a new launcher acquired in between.
   if ($null -ne $lockStream) {
     try { $lockStream.Dispose() } catch { }
-    try {
-      if (Test-Path -LiteralPath $lockPath) { Remove-Item -LiteralPath $lockPath -Force }
-    } catch { }
   }
   Pop-Location
 }
