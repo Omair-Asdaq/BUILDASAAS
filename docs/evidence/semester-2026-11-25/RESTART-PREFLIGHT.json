@@ -54,7 +54,7 @@
       "semester-research": [
         {
           "name": "research-answer",
-          "image": "buildasaas-acceptance:2",
+          "image": "buildasaas-acceptance:2-f4f83541",
           "command": [
             "node",
             "--input-type=commonjs",
@@ -78,6 +78,68 @@
       "family": "zai"
     },
     "note": "the recorded routes; the reviewer is a different family, so the review is independent for real"
+  },
+  "remediations": {
+    "contracts": "semester-contract@1",
+    "contractsAppliedTo": "the adaptive path only (D/G); A, B and C keep the prompt the frozen S2 comparison measured",
+    "router": "router@2",
+    "routerNote": "router@2 is router@1 with escalateUntestedPass on: a green pass in an untested repository climbs to reviewed once. Pass LIVE_ROUTER_RULES=benchmark/routers/router-2.json",
+    "interpreters": [
+      {
+        "taskId": "py01-pydantic-13507-pipeline-constraints",
+        "image": "python:3.11-slim"
+      },
+      {
+        "taskId": "py02-pydantic-13653-pipeline-native-length",
+        "image": "python:3.11-slim"
+      },
+      {
+        "taskId": "py08-packaging-1318-version-non-string",
+        "image": "python:3.11-slim"
+      },
+      {
+        "taskId": "py11-pytest-15337-nodeid-missing-cache",
+        "image": "python:3.11-slim"
+      },
+      {
+        "taskId": "py13-pytest-14912-fresh-deprecation-warnings",
+        "image": "python:3.11-slim"
+      },
+      {
+        "taskId": "py20-pydantic-13460-validate-as-serialization",
+        "image": "python:3.11-slim"
+      },
+      {
+        "taskId": "py21-urllib3-5346-cached-key-replaced",
+        "image": "python:3.11-slim"
+      },
+      {
+        "taskId": "py28-pydantic-14064-self-generic",
+        "image": "python:3.11-slim"
+      },
+      {
+        "taskId": "py29-pytest-13885-skipped-class-fixture",
+        "image": "python:3.11-slim"
+      },
+      {
+        "taskId": "py34-pallets-6093-ipv6-server-name",
+        "image": "python:3.11-slim"
+      },
+      {
+        "taskId": "py36-pydantic-11223-nested-typevars",
+        "image": "python:3.11-slim"
+      },
+      {
+        "taskId": "py37-pydantic-14021-pep695-mutual-generics",
+        "image": "buildasaas-semester-python:3.12"
+      },
+      {
+        "taskId": "py42-pytest-13784-capsys-tee-doubled-output",
+        "image": "python:3.11-slim"
+      }
+    ],
+    "interpreterNote": "each Python task runs its during-run check and its hidden suite on the same declared interpreter; py37 needs 3.12 (PEP 695) and was unmeasurable on the pinned 3.11",
+    "reservation": "the pre-call cost reservation bounds the prompt at the input rate and the output ceiling at the output rate; the $0.115 route cap, the failure threshold and the ledger accounting are unchanged"
   },
   "budget": {
     "multiplier": 1.5,
@@ -132,22 +194,22 @@
       "3.1": {
         "passCapUsd": 3.1,
         "worstCaseUsd": 4.14,
-        "ledgerSpentUsd": 0.9142447499999999,
-        "ledgerRuns": 82,
-        "headroomUsd": 2.18575525,
-        "projectedTotalUsd": 5.054245,
+        "ledgerSpentUsd": 1.7897467500000006,
+        "ledgerRuns": 134,
+        "headroomUsd": 1.31025325,
+        "projectedTotalUsd": 5.929747,
         "fits": false,
-        "line": "live pass preflight: 18 task(s) × 1 config(s) × 1 repeat(s) × 2 capped route(s) × $0.115000 cap = $4.140000 worst case; already recorded $0.914245 of $3.100000 (LIVE_PASS_CAP_USD)"
+        "line": "live pass preflight: 18 task(s) × 1 config(s) × 1 repeat(s) × 2 capped route(s) × $0.115000 cap = $4.140000 worst case; already recorded $1.789747 of $3.100000 (LIVE_PASS_CAP_USD)"
       },
       "12.56": {
         "passCapUsd": 12.56,
         "worstCaseUsd": 4.14,
-        "ledgerSpentUsd": 0.9142447499999999,
-        "ledgerRuns": 82,
-        "headroomUsd": 11.64575525,
-        "projectedTotalUsd": 5.054245,
+        "ledgerSpentUsd": 1.7897467500000006,
+        "ledgerRuns": 134,
+        "headroomUsd": 10.77025325,
+        "projectedTotalUsd": 5.929747,
         "fits": true,
-        "line": "live pass preflight: 18 task(s) × 1 config(s) × 1 repeat(s) × 2 capped route(s) × $0.115000 cap = $4.140000 worst case; already recorded $0.914245 of $12.560000 (LIVE_PASS_CAP_USD)"
+        "line": "live pass preflight: 18 task(s) × 1 config(s) × 1 repeat(s) × 2 capped route(s) × $0.115000 cap = $4.140000 worst case; already recorded $1.789747 of $12.560000 (LIVE_PASS_CAP_USD)"
       }
     },
     "chosenPassCapUsd": 12.56,
@@ -209,8 +271,8 @@
     ],
     "ledger": {
       "path": "benchmark/.out/live-pass.json",
-      "spentUsd": 0.9142447499999999,
-      "runs": 82
+      "spentUsd": 1.7897467500000006,
+      "runs": 134
     }
   }
 }
