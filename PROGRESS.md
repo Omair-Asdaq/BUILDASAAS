@@ -51,6 +51,12 @@ concrete measured fact, not a guess.
   check now tolerates HTML entities/whitespace, and a correct prose "Yes. …" serialises to `"yes"`.
   Proven offline with injected fetchers/completers; a per-source diagnostic now names why a fetch
   produced no source.
+- **A fail-closed dev-only launcher** (`scripts/run-dev-restart.ps1 -Scope affected|full`). It always
+  runs the preflight, reads the artifact back, and refuses unless the scope's task count matches (52
+  full / 18 affected), `caps.fits` is true, and — only then — loads the recorded routes. The pass cap
+  is read from the plan, never a literal; one `cli.js run` invocation. Measured: `-Scope full` refuses
+  (exit 1, both caps `fits false`); `-Scope affected` fits $12.56 and prints the live command (exit 0).
+  `dev-launcher.test.ts` (7) pins the guards.
 
 Verification this pass:
 
@@ -58,13 +64,14 @@ Verification this pass:
 |---|---|
 | `pnpm --filter @buildasaas/model-gateway test` | PASS — 104 |
 | `pnpm --filter @buildasaas/runtime exec vitest run` | PASS — 250 passed, 3 skipped |
-| benchmark suite, serial (excl. self-test) | PASS — 533 passed, 11 skipped (was 497; +36 new) |
+| benchmark suite, serial (excl. self-test) | PASS — 540 passed, 11 skipped (was 497; +43 new) |
 | `pnpm typecheck` | PASS — 52/52 |
 | `pnpm lint` | PASS — 0 problems |
 | `node benchmark/dist/cli.js self-test` | PASS — 64 checks |
 | `node scripts/verify-docs.mjs` | PASS |
 | `node benchmark/dist/cli.js check --corpus semester` | PASS — 52 dev / 99 test; test split `4b65121a…` |
 | `RESTART_SCOPE=full restart-preflight` | OK — 52 tasks, 0 problems; py37 → 3.12; `fits: false` |
+| `run-dev-restart.ps1 -Scope full` / `-Scope affected` | refuse (exit 1) / plan only (exit 0) |
 | Docker py37 broken / reference on 3.12 | FAIL / OK — discriminates |
 
 **The restart's monetary position is a blocker that needs the owner.** The full-scope preflight now

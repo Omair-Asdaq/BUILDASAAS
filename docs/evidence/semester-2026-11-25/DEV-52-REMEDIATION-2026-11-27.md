@@ -165,7 +165,7 @@ offline-proven change, and none of them is claimed as a live pass.
 |---|---|
 | `pnpm --filter @buildasaas/model-gateway test` | PASS — 104 (was 104; +3 new, 1 rewritten) |
 | `pnpm --filter @buildasaas/runtime exec vitest run` | PASS — 250 passed, 3 Docker-gated skipped (was 243; +10 retry/plan, +4 router@2) |
-| `pnpm --filter @buildasaas/benchmark exec vitest run --exclude src/self-test.test.ts` | PASS — 533 passed, 11 skipped (was 497; +36 new) |
+| `pnpm --filter @buildasaas/benchmark exec vitest run --exclude src/self-test.test.ts` | PASS — 540 passed, 11 skipped (was 497; +43 new) |
 | `pnpm typecheck` | PASS — 52/52 |
 | `pnpm lint` | PASS — 0 problems |
 | `node benchmark/dist/cli.js self-test` | PASS — 64 checks |
@@ -186,6 +186,26 @@ $4.462676 (worst observed run).
 The only ways forward are the owner's: shrink the scope, start a fresh pass ledger, or record a larger
 cap. None is taken here, and the recorded caps are not edited. The token budget remains the recorded
 1.5× step (600,000/run, 24,576/completion) and the 600,000 ms provider timeout is unchanged.
+
+## The dev-only launcher, and its fail-closed behaviour (measured)
+
+`scripts/run-dev-restart.ps1` takes `-Scope affected|full`, always runs the preflight first, then reads
+`RESTART-PREFLIGHT.json` back and refuses unless **three** things hold: the requested scope's task count
+equals the plan's (`52` for full, `18` for affected), `caps.fits` is `true`, and — only then — it loads
+`live-d-env.ps1` and checks the routes are the recorded ones. The pass cap is read from
+`plan.caps.chosenPassCapUsd`, never a literal, so the script cannot raise a recorded cap. It runs exactly
+one `cli.js run` invocation.
+
+Both paths were exercised here, offline, and their exit codes are the proof:
+
+| Invocation | Output | Exit |
+|---|---|---|
+| `-Scope full` | preflight OK (52 tasks, 7 sets, py37 → 3.12); both caps `fits false`; **refuses** naming the ledger's $1.789747 | **1** |
+| `-Scope affected` | preflight OK (18 tasks); $12.56 `fits true`; prints the live command and stops | **0** |
+
+`benchmark/src/dev-launcher.test.ts` (7 tests) pins the guards so a later edit cannot drop one, including
+that the fit check precedes the key load and that the script is pure ASCII (typographic quotes broke
+Windows PowerShell 5.1 once, and the parser error is recorded rather than hidden).
 
 ## What remains for a separately authorised live run
 
