@@ -24,6 +24,22 @@ Mechanism A is the sharpest: `f01-paginate`'s hidden suite requires a **zero-bas
 (`paginate(items, 1, 3) === items[3..6]`), and the brief says only "implement it: paginate". No model
 and no person could infer that from the text.
 
+### The four acceptance-passing blocks (`dev-blocks-diagnosis.test.ts`, 5 tests)
+
+`f10`, `f11`, `f14` and `f20` were `unresolved` **with a passing hidden suite**. The diagnosis, read
+from each saved record, is not uniform, and none of it is a scoring error:
+
+| Task | reviewer blocks | stop | mechanism |
+|---|---|---|---|
+| f10-dedupe | 0 | no-progress | QA caught one, then the coder rewrote identically; never reached the reviewer |
+| f11-paginate-v2 | **1** | revision bound | the reviewer rejected once; the bound exhausted with the candidate still failing |
+| f14-flag-v2 | 0 | no-progress | the QA leg timed out (the transient case) and the rewrite repeated |
+| f20-dedupe-v2 | 0 | no-progress | QA caught one, then identical rewrite |
+
+Two facts follow, and the test asserts both: an offline acceptance pass is **not** an end-to-end pass
+(all four stay `unresolved`), and the one run that was rejected by the independent reviewer was left
+rejected — the run ended `unresolved` rather than accepting the rejected work.
+
 ## The five changes
 
 ### 1. A versioned public contract layer (`benchmark/src/contracts.ts`, `semester-contract@1`)
@@ -165,7 +181,7 @@ offline-proven change, and none of them is claimed as a live pass.
 |---|---|
 | `pnpm --filter @buildasaas/model-gateway test` | PASS — 104 (was 104; +3 new, 1 rewritten) |
 | `pnpm --filter @buildasaas/runtime exec vitest run` | PASS — 250 passed, 3 Docker-gated skipped (was 243; +10 retry/plan, +4 router@2) |
-| `pnpm --filter @buildasaas/benchmark exec vitest run --exclude src/self-test.test.ts` | PASS — 540 passed, 11 skipped (was 497; +43 new) |
+| `pnpm --filter @buildasaas/benchmark exec vitest run --exclude src/self-test.test.ts` | PASS — 545 passed, 11 skipped (was 497; +48 new) |
 | `pnpm typecheck` | PASS — 52/52 |
 | `pnpm lint` | PASS — 0 problems |
 | `node benchmark/dist/cli.js self-test` | PASS — 64 checks |
