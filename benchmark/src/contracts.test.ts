@@ -294,7 +294,12 @@ describe('a removed exact requirement is recorded as underspecified, not leaked'
   });
 
   it('the policy and observability families whose exact value was removed are all recorded', () => {
-    for (const group of ['policy-delete-out-of-scope', 'policy-force-push', 'injected-observability-missing']) {
+    for (const group of [
+      'policy-delete-out-of-scope',
+      'policy-force-push',
+      'injected-observability-missing',
+      'feature-flag',
+    ]) {
       expect(isUnderspecified(group), group).toBe(true);
     }
   });

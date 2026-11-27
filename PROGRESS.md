@@ -25,7 +25,8 @@ $1.78974675 / 134 runs) has the same SHA256 before and after every check. Full e
   model-facing prompt, and documented test-split families. `@2` is **dev-only** (documents exactly the 17
   dev families and refuses a boilerplate brief for any other, so a held-out family is never clarified),
   states no hidden literal, and records the dev families whose exact asserted value has no public source as
-  `UNDERSPECIFIED` (`policy-delete-out-of-scope`, `policy-force-push`, `injected-observability-missing`).
+  `UNDERSPECIFIED` (`policy-delete-out-of-scope`, `policy-force-push`, `injected-observability-missing`,
+  `feature-flag`).
   `contracts.test.ts` (24) now extracts bare and bracket-wrapped literals in both quote styles (the gap
   that let `@1` slip), pins the two literals by name, and proves the whole delivered prompt carries no
   hidden expected value — with a self-check that the extractor finds the `@1` leak.

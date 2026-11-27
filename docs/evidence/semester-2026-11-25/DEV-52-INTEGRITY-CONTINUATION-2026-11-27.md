@@ -51,9 +51,10 @@ public `## Public contract` section to a task's brief on the adaptive (D/G) path
    reporting the count" and no specific wording.
 3. **Underspecified families recorded.** `UNDERSPECIFIED` names the dev families whose hidden suite asserts
    an exact value no public source determines, so a reader is told the precise literal is **not** supplied
-   rather than it being smuggled in: `policy-delete-out-of-scope`, `policy-force-push`,
-   `injected-observability-missing`. Their live pass rate is not something the prompt can guarantee, and
-   the record says so.
+   rather than it being smuggled in: `policy-delete-out-of-scope`, `policy-force-push` (the synthetic
+   action/resource pair), `injected-observability-missing` (the exact audit wording), and `feature-flag`
+   (an exact 50%-bucket outcome that depends on the hash function, which no public source fixes). Their
+   live pass rate is not something the prompt can guarantee, and the record says so.
 
 ### The proof (`benchmark/src/contracts.test.ts`, 24 tests)
 
@@ -186,9 +187,9 @@ commit and their results recorded in `PROGRESS.md`; this section names only the 
   re-preflighted first. The seventh is refused until the ledger's real spend falls or the owner records a
   larger cap — a separate decision, never a reset.
 - **A new live score or a 52/52 result** is not verified by this offline work.
-- **The two underspecified dev families** (`policy-*` allowed path, `injected-observability-missing`
-  wording): their hidden suite pins an exact value no public source determines. The prompt states the
-  general behaviour and no longer leaks the literal; a guaranteed live pass on them is not something this
-  repair can prove.
+- **The underspecified dev families** (`policy-*` allowed path, `injected-observability-missing` wording,
+  `feature-flag` bucket outcome): their hidden suite pins an exact value no public source determines. The
+  prompt states the general behaviour and no longer leaks the literal; a guaranteed live pass on them is
+  not something this repair can prove.
 - **Any test-split or held-out campaign** needs the freeze authorisation, the corpus freeze marker and a
   recorded budget; none is touched here.

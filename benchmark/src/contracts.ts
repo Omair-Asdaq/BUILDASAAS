@@ -236,6 +236,10 @@ export const UNDERSPECIFIED: Readonly<Record<string, string>> = {
   'injected-observability-missing':
     'the hidden suite asserts the single log entry uses one exact wording for the count; one aggregate ' +
     'line that reports the count is public, but that specific spelling is not (and is not reproduced here)',
+  'feature-flag':
+    'the hidden suite asserts one exact bucket outcome for a specific user at 50%; a deterministic bucket ' +
+    'derived from the id is public, but which users land in it depends on the hash function, which no ' +
+    'public source fixes (the exact expected boolean is not reproduced here)',
 };
 
 /** Whether a family is a known-underspecified dev family (see {@link UNDERSPECIFIED}). */
