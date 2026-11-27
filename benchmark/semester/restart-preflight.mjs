@@ -480,7 +480,9 @@ const report = {
   remediations: {
     contracts: CONTRACT_VERSION,
     contractsAppliedTo:
-      'the adaptive path only (D/G); A, B and C keep the prompt the frozen S2 comparison measured',
+      'the semester dev split on the adaptive path only (D/G); A, B, C and any test/held-out split keep ' +
+      'the baseline specification and prompt, and the contract version enters promptHash only inside that ' +
+      'scope (one predicate decides both)',
     router: ROUTER_VERSION,
     routerNote:
       'router@2 is router@1 with escalateUntestedPass on: a green pass in an untested repository climbs ' +

@@ -401,7 +401,8 @@
         "benchmark/src/adaptation.test.ts 18 passed: unknown id, test id, held-out task and a replacement split refused before admission; evidence rows need run ids; lesson rerun and paired prompt measurements drive versions",
         "node benchmark/dist/cli.js adapt … --evidence … --confirm-freeze --cap-usd 1: mode recorded-dev-evidence; prompt kept 0 -> 1; route coder kept; final freeze written",
         "node benchmark/dist/cli.js adapt … --confirm-freeze (no evidence): exit 1, freeze refused, labelled offline preflight",
-        "node benchmark/dist/cli.js adapt --split <replacement>: refused before trace admission (digest mismatch)"
+        "node benchmark/dist/cli.js adapt --split <replacement>: refused before trace admission (digest mismatch)",
+        "benchmark/src/contract-scope.test.ts 5 passed (inert synthetic fixtures, injected fake transport): the public contract layer is delivered only when the task's set is the semester corpus AND the run's validated split is dev; a test-labeled shared family and a non-semester dev task receive the untouched baseline brief; a test-labeled undocumented boilerplate family runs normally, while the same family on dev is a recorded refusal before any model call; promptHash follows the same predicate (docs/evidence/semester-2026-11-25/DEV-52-FINAL-VERIFICATION-2026-11-27.md)"
       ]
     },
     {

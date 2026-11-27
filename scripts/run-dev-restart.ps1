@@ -35,6 +35,16 @@
 
   The recorded monetary caps are read, never changed. The token budget is the recommended 1.5x step:
   LIVE_BUDGET_TOKENS=800000, LIVE_AGENT_MAX_TOKENS=24576. The 600000 ms provider timeout is unchanged.
+
+  **One launcher at a time.** Every invocation shares the operative pass ledger
+  (benchmark\.out\live-pass.json) and the results tree, so two launchers - a full pass and a batch, or
+  two batches - must never overlap: each would read the same ledger headroom and append to the same
+  traces. The script takes a repository lock (benchmark\.out\dev-restart.lock) with an atomic
+  create (CreateNew) before it spawns any child, keeps it open for the whole invocation, and removes it
+  in `finally` on normal completion or error. A launcher killed with a hard termination cannot release
+  the lock: the file remains, the next invocation refuses and names it, and a human deletes it by hand
+  after confirming no `node benchmark\dist\cli.js run` is active. This script never inspects or kills
+  another process.
 #>
 [CmdletBinding()]
 param(
@@ -47,6 +57,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Push-Location -LiteralPath (Join-Path $PSScriptRoot '..')
+$lockPath = Join-Path (Get-Location) 'benchmark\.out\dev-restart.lock'
+$lockStream = $null
 try {
   $setList = @($Sets.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
   if ($Scope -eq 'sets' -and $setList.Count -eq 0) {
@@ -71,6 +83,29 @@ try {
   }
   # For `sets`, the expected count is read back from the preflight's own task list, not hand-typed.
   $expectedTasks = if ($Scope -eq 'full') { 52 } elseif ($Scope -eq 'sets') { $null } else { 18 }
+
+  # Single-runner guard, before any child process exists. CreateNew is atomic, so exactly one launcher
+  # creates the file; the stream is held open (FileShare.None) for the whole invocation and released in
+  # `finally`. A hard-killed launcher leaves the file; the refusal below names it and the recovery is a
+  # deliberate manual delete, never this script touching a process it does not own.
+  $lockDir = Join-Path (Get-Location) 'benchmark\.out'
+  if (-not (Test-Path -LiteralPath $lockDir)) { New-Item -ItemType Directory -Force -Path $lockDir | Out-Null }
+  try {
+    $lockStream = [System.IO.File]::Open($lockPath, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+  } catch [System.IO.IOException] {
+    # Never let reading the owner's metadata replace the refusal: a live launcher holds the file with
+    # FileShare.None, so it is deliberately unreadable here. A hard-killed launcher's file is readable.
+    $owner = 'owner metadata unreadable while the lock is held'
+    try {
+      if (Test-Path -LiteralPath $lockPath) { $owner = (Get-Content -Raw -LiteralPath $lockPath).Trim() }
+    } catch { }
+    throw ("another dev restart launcher holds the single-runner lock ($lockPath): $owner. " +
+      "Only one launcher may run at a time because all of them share benchmark\.out\live-pass.json and the results tree. " +
+      "If no runner is active (look for 'node benchmark\dist\cli.js run'), a hard-killed launcher left the lock: delete $lockPath by hand and retry.")
+  }
+  $lockBytes = [System.Text.Encoding]::UTF8.GetBytes("pid=$PID scope=$Scope out=$Out started=$(Get-Date -Format o)`n")
+  $lockStream.Write($lockBytes, 0, $lockBytes.Length)
+  $lockStream.Flush()
 
   # Preflight first, always: it writes RESTART-PREFLIGHT.json and prints the fit. A refusal here ends the
   # script before any key is loaded or any model is called. The artifact is written beside this run's
@@ -178,5 +213,13 @@ try {
   if ($log) { "LAUNCH_FAILED: $($_.Exception.GetType().Name): $($_.Exception.Message)" | Add-Content $log }
   throw
 } finally {
+  # Release the single-runner lock on normal completion and on any error. The stream is disposed first,
+  # then the file removed; a failure to remove it is not allowed to mask the run's own result.
+  if ($null -ne $lockStream) {
+    try { $lockStream.Dispose() } catch { }
+    try {
+      if (Test-Path -LiteralPath $lockPath) { Remove-Item -LiteralPath $lockPath -Force }
+    } catch { }
+  }
   Pop-Location
 }

@@ -86,6 +86,7 @@ import type {
   PathSummary,
   ResolvedConfiguration,
   RunStage,
+  SplitName,
   StageWallClock,
   Task,
   TaskRunRecord,
@@ -1585,23 +1586,46 @@ function onFixedPath(configuration: ResolvedConfiguration): boolean {
 }
 
 /**
- * Whether a configuration's runs receive the public contract layer.
+ * Whether a run is inside the only scope the public contract layer may enter: the **semester dev**
+ * split, on the adaptive path.
  *
- * Only the adaptive path (C-revised/D and G) does. A, B and C run the fixed path, and their prompts are
- * the ones the frozen S2 comparison was measured with; changing what their models read would make a
- * future A/B/C run incomparable to that recorded result. The remediation target is the D loop, so the
- * layer arrives exactly there and nowhere a frozen measurement depends on the old brief.
+ * `split` is the run's own validated split (`RunInput.split`, from the corpus's recorded split); the
+ * corpus is the task's immutable set metadata (`corpusOfSet`), never a caller's string. Both are
+ * required: a semester **test** task is a held-out fixture whose family may share an entry with a dev
+ * family, and a benchmark/held-out task is not in the adaptation scope at all. Neither may receive a
+ * clarified prompt, and neither may refuse a boilerplate brief because of a layer it is out of scope
+ * for — a test job must run the baseline specification exactly as it always did.
  */
-export function usesContractLayer(configuration: ResolvedConfiguration): boolean {
-  return configuration.orchestration === 'adaptive';
+export interface ContractScope {
+  task: Pick<Task, 'manifest'>;
+  split: SplitName;
 }
 
-function promptHash(configuration: ResolvedConfiguration): string {
+/** The one predicate selection and the prompt hash share. */
+export function isContractScope({ task, split }: ContractScope): boolean {
+  return split === 'dev' && corpusOfSet(task.manifest.set) === 'semester';
+}
+
+/**
+ * Whether a configuration's runs receive the public contract layer.
+ *
+ * Only the adaptive path (C-revised/D and G) inside the semester dev split does. A, B and C run the
+ * fixed path, and their prompts are the ones the frozen S2 comparison was measured with; changing what
+ * their models read would make a future A/B/C run incomparable to that recorded result. The
+ * remediation target is the D loop on the dev roster, so the layer arrives exactly there and nowhere a
+ * frozen measurement or a held-out task depends on the old brief.
+ */
+export function usesContractLayer(configuration: ResolvedConfiguration, scope: ContractScope): boolean {
+  return configuration.orchestration === 'adaptive' && isContractScope(scope);
+}
+
+function promptHash(configuration: ResolvedConfiguration, scope: ContractScope): string {
   const fixed = `${LIVE_PROMPT_VERSIONS.join('|')}|${configuration.id}`;
   const audit = configuration.finalAudit === true ? `|audit=${FINAL_AUDIT_PROMPT_VERSION}` : '';
-  // The public contract layer changes what the adaptive path's models read, so a D/G record must name
-  // it. It is absent from A/B/C's hash on purpose: those runs keep the prompt the frozen build used.
-  const contracts = usesContractLayer(configuration) ? `|contracts=${CONTRACT_VERSION}` : '';
+  // The public contract layer changes what the dev roster's models read, so a dev record must name it.
+  // It is absent from A/B/C's hash and from every test/held-out hash on purpose: those runs keep the
+  // baseline prompt, and the one predicate above decides both what is delivered and what is hashed.
+  const contracts = usesContractLayer(configuration, scope) ? `|contracts=${CONTRACT_VERSION}` : '';
   // E's single-agent loop has its own prompt set and hash; its frozen records name it.
   if (configuration.agents === 'single' && configuration.finalAudit === true) {
     return sha256(`${fixed}${audit}`).slice(0, 16);
@@ -1937,11 +1961,13 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
     const rawSpec = readFileSync(join(task.dir, task.manifest.spec), 'utf8');
     // The public contract layer: the brief every model receives is the task's own `spec.md` plus its
     // family's public contract when the recorded brief is the generated boilerplate. It is applied
-    // once, here, so plan, code, QA and the independent review (which reads `spec`) all see the same
-    // specification, and the run's `promptHash` names the contract version. It reaches only the
-    // adaptive path (D/G): A, B and C keep the prompt the frozen S2 comparison measured. A boilerplate
-    // brief for a family the layer does not document is a refusal before any call — never a blind run.
-    const spec = usesContractLayer(configuration) ? applyContractStrict(rawSpec, task) : rawSpec;
+    // once, inside the run's try block, so plan, code, QA and the independent review (which reads
+    // `spec`) all see the same specification, and a brief the layer refuses becomes a recorded failed
+    // run rather than an exception escaping the executor. It reaches only the semester **dev** split on
+    // the adaptive path (D/G): A, B and C keep the prompt the frozen S2 comparison measured, and a
+    // test/held-out run keeps the baseline specification it is entitled to. The same predicate decides
+    // whether the contract version enters `promptHash`.
+    let spec = rawSpec;
 
     let outcome: TaskRunRecord['outcome'] = 'succeeded';
     let nullReason: string | null = null;
@@ -1972,6 +1998,14 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
     // appended here, so planning consumes the artifact rather than the run merely leaving a file behind.
     let effectiveSpec = spec;
     try {
+      // The contract layer is applied first, before any model call, and inside this try: a boilerplate
+      // brief for a dev family it does not document is a **recorded failed run**, never an exception
+      // that crashes the runner. Out of scope (test/held-out, or a non-semester corpus) the brief below
+      // is exactly the task's own `spec.md`.
+      if (usesContractLayer(configuration, { task, split })) {
+        spec = applyContractStrict(rawSpec, task);
+        effectiveSpec = spec;
+      }
       // Task-aware checks, derived from the manifest and the set before any model call. A Python
       // workspace is compiled by the Python interpreter, a research answer is checked for its shape
       // and citations, and a TypeScript workspace is typechecked — the universal TypeScript precheck
@@ -2256,7 +2290,7 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
           ? null
           : recordedRoute(reviewerRoute, reviewerSlot.family),
       reviewerIndependent: configuration.independentReviewer || configuration.finalAudit === true,
-      promptHash: promptHash(configuration),
+      promptHash: promptHash(configuration, { task, split }),
       policyHash: policyHash(configuration, routerVersionOf(routing)),
       seed,
       outcome,

@@ -12,6 +12,49 @@ record is `docs/`.
 | Working tree | `context.md`/`important_details.md` are local notes |
 | Toolchain | Node 24.15, pnpm 12.6.0, Turbo 2.11.4 |
 
+## 2026-11-27 — final verification: contract split gating and single-runner lock
+
+Narrow offline continuation of `benchmark/.out/DEV-52-FINAL-VERIFICATION-2026-11-27.md` at `859dc1e`.
+**No model benchmark, no paid evaluation, no test-split or held-out fixture execution, no deployment,
+no budget raised or reset.** The pass ledger (`benchmark/.out/live-pass.json`) is byte-identical
+throughout (`sha256 6DE77ABA…40E77111C`, `$1.7897467500000006` / 134). Full evidence:
+`docs/evidence/semester-2026-11-25/DEV-52-FINAL-VERIFICATION-2026-11-27.md`.
+
+- **Contract layer gated by split *and* corpus.** `usesContractLayer`/`isContractScope` in
+  `benchmark/src/live-executor.ts` now require the run's validated split to be `dev` **and** the task's
+  set to belong to the semester corpus. `applyContractStrict` moved inside the run's `try`, so an
+  undocumented dev boilerplate brief is a recorded failed run (no model call) instead of an exception
+  escaping the executor. `promptHash` calls the same predicate, so `semester-contract@2` enters the
+  hash only where it is delivered. Test-split, held-out and A/B/C runs keep the baseline specification.
+  `contract-scope.test.ts` (5) proves it through the real executor and actual plan messages with inert
+  synthetic fixtures and an injected fake transport (no real test fixture is read or run).
+- **Single-runner lock on the dev launcher.** `scripts/run-dev-restart.ps1` takes
+  `benchmark/.out/dev-restart.lock` with an atomic `CreateNew` before the first child, holds it for the
+  invocation and releases it in `finally` on success or error; a second launcher is refused with the
+  shared-ledger/output explanation, and a hard-killed launcher's lock is documented as a manual
+  recovery. No process is inspected or killed. Testing found and fixed a real defect: the refusal path
+  tried to read a lock held with `FileShare.None`, so the I/O error replaced the refusal.
+- **Measured offline with fresh artifact paths:** full `-Scope full` refuses (52 tasks, real ledger
+  `$13.749747 > $12.56`, exit 1); `-Scope sets semester-python-bugfix` fits 13 tasks (exit 0);
+  the other six sets fit 39 tasks (exit 0) — 13 + 39 = 52, each on the unchanged cap. Ledger hash
+  identical before and after; lock absent afterwards.
+
+Verification this slice:
+
+| Command | Result |
+|---|---|
+| `pnpm --filter @buildasaas/benchmark typecheck` / `build` | PASS |
+| `contract-scope` + `contracts` + `dev-launcher` tests | PASS — 43 (5 / 24 / 14) |
+| `live-executor` + `restart-preflight` tests | PASS — 109 passed, 1 skipped |
+| benchmark suite, serial (excl. self-test) | PASS — 575 passed, 11 skipped (was 567) |
+| `pnpm typecheck` | PASS — 52/52 |
+| `pnpm lint` | first run 1 (2 real errors in the new test); after the fix 0 |
+| `run-dev-restart.ps1` lock-held / `-Scope full` / 13 / 39 | 1 / 1 / 0 / 0; ledger unchanged |
+
+**Still blocked externally (unchanged):** the live 52-task measurement needs the owner's authorisation
+and spend; any test-split or held-out campaign needs the freeze authorisation, marker and budget. No
+52/52 or live score is claimed here.
+
 ## 2026-11-27 — integrity continuation: hidden values out of the prompt, ledger reset out of the launcher
 
 Offline continuation of `benchmark/.out/DEV-52-INTEGRITY-CONTINUATION-2026-11-27.md`. **No provider

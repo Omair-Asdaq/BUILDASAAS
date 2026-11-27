@@ -43,6 +43,12 @@
  *
  * Contracts are keyed by the manifest's immutable `group` — the family every variant and both
  * members of a repeated-pattern pair share — never by id, so a variant cannot be singled out.
+ *
+ * The registry being dev-only is not the same as the **run** being dev-only: the live executor gates
+ * delivery on `isContractScope` (the semester corpus *and* the dev split, read from the run's validated
+ * split and the task's own set). A semester test task can share a group with a dev family, so the
+ * corpus alone is not enough; outside that scope the baseline `spec.md` is delivered unchanged and the
+ * contract version never enters `promptHash`. See `contract-scope.test.ts`.
  */
 
 import type { Task } from './types.js';
