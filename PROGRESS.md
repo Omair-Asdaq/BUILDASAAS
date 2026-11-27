@@ -12,6 +12,52 @@ record is `docs/`.
 | Working tree | `context.md`/`important_details.md` are local notes |
 | Toolchain | Node 24.15, pnpm 12.6.0, Turbo 2.11.4 |
 
+## 2026-11-27 — integrity continuation: hidden values out of the prompt, ledger reset out of the launcher
+
+Offline continuation of `benchmark/.out/DEV-52-INTEGRITY-CONTINUATION-2026-11-27.md`. **No provider
+call, no model benchmark, no paid run, no Docker campaign, no test-split/held-out fixture execution, no
+deployment, and no spending-ledger reset.** The pass ledger (`benchmark/.out/live-pass.json`,
+$1.78974675 / 134 runs) has the same SHA256 before and after every check. Full evidence:
+`docs/evidence/semester-2026-11-25/DEV-52-INTEGRITY-CONTINUATION-2026-11-27.md`.
+
+- **Hidden acceptance values removed (`semester-contract@2`).** `@1` put the exact policy token pair the
+  hidden suite asserts (`allowed-action`/`scoped-resource`) and the observability audit wording into the D
+  model-facing prompt, and documented test-split families. `@2` is **dev-only** (documents exactly the 17
+  dev families and refuses a boilerplate brief for any other, so a held-out family is never clarified),
+  states no hidden literal, and records the dev families whose exact asserted value has no public source as
+  `UNDERSPECIFIED` (`policy-delete-out-of-scope`, `policy-force-push`, `injected-observability-missing`).
+  `contracts.test.ts` (24) now extracts bare and bracket-wrapped literals in both quote styles (the gap
+  that let `@1` slip), pins the two literals by name, and proves the whole delivered prompt carries no
+  hidden expected value — with a self-check that the extractor finds the `@1` leak.
+- **Ledger reset removed.** `scripts/run-dev-restart.ps1` `-FreshPass` (copy + `{ "spentUsd": 0 }`) is
+  deleted and cannot be expressed; the script reads the ledger's SHA256 and never writes it. The preflight
+  computes the fit **only against the real ledger** (`freshPass*` fields gone, `caps.noReset` stated) and,
+  when the whole scope does not fit, models **sequential disjoint batches** (one dev set each, fixed order,
+  started from the live ledger + prior batches' ceiling, stopped at the first refusal). Token budget kept
+  at **800000/run** (not lowered), completion ceiling 24576, timeout 600000 ms; caps unchanged.
+- **Measured, offline.** `-Scope full` refuses on the real ledger (52 tasks → $13.749747 > $12.56;
+  exit 1), naming the batch scopes; `-Scope sets -Sets semester-research` and `-Scope affected` pass the
+  gate (exit 0) and spend nothing. Six of seven batches fit (46/52); `semester-repeated-pattern` is refused
+  until the ledger's real spend falls or the owner records a larger cap — never a reset.
+
+Verification this slice:
+
+| Command | Result |
+|---|---|
+| `pnpm --filter @buildasaas/benchmark typecheck` | PASS |
+| `pnpm --filter @buildasaas/benchmark exec vitest run --maxWorkers=1 --minWorkers=1 --exclude src/self-test.test.ts` | PASS — 567 passed, 11 skipped |
+| `pnpm --filter @buildasaas/runtime exec vitest run` | PASS — 250 passed, 3 skipped |
+| `pnpm typecheck` | PASS — 52/52 |
+| `pnpm lint` | PASS — 0 problems |
+| `node benchmark/dist/cli.js self-test` | PASS — 64 checks |
+| `node benchmark/dist/cli.js check --corpus semester` | PASS — 52 dev / 99 test; test split `4b65121a…` unchanged |
+| `node scripts/verify-docs.mjs` | PASS |
+| `restart-preflight` full / sets / affected + `run-dev-restart.ps1` scopes | 6/7 batches fit; full refuses (1), sets/affected pass (0); ledger SHA256 identical throughout |
+
+**Still blocked externally (unchanged):** the live pass (the owner's authorisation to spend); any
+test-split or held-out campaign (freeze authorisation, the corpus freeze marker, a recorded budget). A new
+live score or 52/52 is not verified by this offline work.
+
 ## 2026-11-27 — offline remediation of the 52-task dev roster's failure modes
 
 Offline continuation of the handoff in `benchmark/.out/DEV-52-OPTIMIZATION-GOAL-2026-11-27.md`. Every
@@ -80,9 +126,12 @@ Verification this pass:
 **The restart is ready; the live pass is the one step the owner authorises.** The 52-task scope's worst
 case is $11.96 and the recorded **$12.56** cap covers it on its own ($0.60 headroom). The pass ledger
 holds $1.789747 over 134 runs from *earlier, separately-capped* campaigns; counting that prior spend
-pushes the projection to $13.749747, which no cap covers. A **fresh pass** archives the ledger
-(`live-pass-archived-<stamp>.json`, never deleted) and starts at $0, so the **unchanged** $12.56 cap
-applies to this pass alone. The launcher does this with `-FreshPass`:
+pushes the projection to $13.749747, which no cap covers. > **Superseded 2026-11-27 (integrity
+continuation):** the `-FreshPass` ledger reset described in this paragraph was **removed** — the pass
+ledger is never zeroed or archived, and a full scope that does not fit the real ledger is modeled as
+sequential disjoint batches. The current position is stated at the top of this file and in
+`docs/evidence/semester-2026-11-25/DEV-52-INTEGRITY-CONTINUATION-2026-11-27.md`; the paragraph below is the
+historical record of the earlier session's (now rejected) plan.
 
 ```
 .\scripts\run-dev-restart.ps1 -Scope full -FreshPass -Live -Out benchmark/results/dev-restart-full-2026-11-27

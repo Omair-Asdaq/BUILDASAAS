@@ -27,10 +27,20 @@
  * them. A restart that needs a larger monetary cap is reported as needing a separate owner decision,
  * never silently re-costed.
  *
+ * **No ledger reset, ever.** An earlier revision of this plan offered a "fresh pass" that archived the
+ * operative pass ledger and started it at $0. That is not a costing decision, it is spending money the
+ * ledger has no record of: archiving a copy is not permission to zero the original. This revision reads
+ * the **real** ledger and nothing else. When the scope's worst case does not fit the recorded cap on
+ * that real ledger — the 52-task $11.96 against a $1.789747 ledger and a $12.56 cap projects to
+ * $13.749747 — the plan does not reset anything; it models **sequential disjoint dev batches**, each
+ * re-preflighted against the live ledger before it runs, stopping at the first refusal. The cap is
+ * unchanged, the ledger is untouched, and a batch simply does not run if it does not fit.
+ *
  * Usage:
  *   node benchmark/semester/restart-preflight.mjs                # writes RESTART-PREFLIGHT.json, runs nothing
  *   RESTART_PREFLIGHT_OUT=<path> node …                          # override the artifact path
- *   RESTART_SCOPE=affected|full|pilot                            # which dev tasks (default: affected)
+ *   RESTART_SCOPE=affected|full|pilot|sets                       # which dev tasks (default: affected)
+ *   RESTART_SETS=a,b                                             # with scope=sets: the sets to include
  */
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
@@ -69,8 +79,16 @@ const { passPreflight, readPassLedger } = await load('pass-budget.js');
 const { routesPerRun } = await load('live-executor.js');
 
 const SCOPE = (process.env.RESTART_SCOPE ?? 'affected').trim();
-if (!['affected', 'full', 'pilot'].includes(SCOPE)) {
-  fail(`RESTART_SCOPE is '${SCOPE}'; it must be 'affected', 'full' or 'pilot'`);
+if (!['affected', 'full', 'pilot', 'sets'].includes(SCOPE)) {
+  fail(`RESTART_SCOPE is '${SCOPE}'; it must be 'affected', 'full', 'pilot' or 'sets'`);
+}
+/** For `RESTART_SCOPE=sets`: the exact sets to include, in order. Empty means a refusal, not "all". */
+const REQUESTED_SETS = (process.env.RESTART_SETS ?? '')
+  .split(',')
+  .map((set) => set.trim())
+  .filter((set) => set !== '');
+if (SCOPE === 'sets' && REQUESTED_SETS.length === 0) {
+  fail('RESTART_SCOPE=sets needs RESTART_SETS=a,b naming the dev sets to include');
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -89,9 +107,16 @@ for (const set of readdirSync(TASKS)) {
 }
 const devIds = split.dev;
 const affectedIds = devIds.filter((id) => AFFECTED_SETS.includes(setOf.get(id)));
+const DEV_SETS = [...new Set(devIds.map((id) => setOf.get(id)))];
 let scopeIds;
 if (SCOPE === 'full') {
   scopeIds = devIds;
+} else if (SCOPE === 'sets') {
+  // Exact, disjoint batches: the dev tasks of the named sets only, and every name must be a real dev set.
+  const unknown = REQUESTED_SETS.filter((set) => !DEV_SETS.includes(set));
+  check(unknown.length === 0, `RESTART_SETS names set(s) that hold no dev task: ${unknown.join(', ')}`);
+  scopeIds = devIds.filter((id) => REQUESTED_SETS.includes(setOf.get(id)));
+  check(scopeIds.length > 0, `the sets scope selected no dev task for ${REQUESTED_SETS.join(', ')}`);
 } else if (SCOPE === 'pilot') {
   // The historical 12-task pilot size: the first 12 affected tasks (then any dev tasks) so the scope is
   // deterministic and reproducible. The affected sets come first because they are what the restart fixes.
@@ -169,12 +194,17 @@ const ROUTES = {
 };
 
 // ---------------------------------------------------------------------------------------------------
-// 3. The previous token budget and the worst measured usage, from the recorded dev-campaign rows.
+// 3. The operative token budget and the worst measured usage, from the recorded dev-campaign rows.
 // ---------------------------------------------------------------------------------------------------
-const PREVIOUS_BUDGET_TOKENS = 400_000; // LIVE_BUDGET_TOKENS the dev pass ran under
-const PREVIOUS_MAX_TOKENS = 16_384; // LIVE_AGENT_MAX_TOKENS (with a one-shot ×2 retry on truncation)
-const PREVIOUS_REQUEST_TIMEOUT_MS = 600_000; // LIVE_REQUEST_TIMEOUT_MS the dev pass ran under
-const PREVIOUS_MAX_REVISIONS = 2;
+// The **operative** per-run token budget is the 800000 the recorded 2026-11-27 dev-restart actually ran
+// under (`benchmark/results/dev-restart-full-2026-11-27-42f92cf/runner.log`: `budget_tokens=800000`,
+// `max_tokens=16384`). An earlier revision of this plan recommended 600000 (a 1.5x step from the older
+// dev-campaign's 400000) and the launcher applied it; the supervisor's instruction is to **keep 800000
+// tokens per task**, so that is the value this plan holds. No token budget is lowered here.
+const OPERATIVE_BUDGET_TOKENS = 800_000; // LIVE_BUDGET_TOKENS the 42f92cf dev-restart ran under
+const PREVIOUS_MAX_TOKENS = 16_384; // LIVE_AGENT_MAX_TOKENS the 42f92cf dev-restart ran under
+const REQUEST_TIMEOUT_MS = 600_000; // LIVE_REQUEST_TIMEOUT_MS, unchanged
+const MAX_REVISIONS = 2; // LIVE_AGENT_MAX_REVISIONS, unchanged
 
 const campaignDirs = existsSync(RESULTS)
   ? readdirSync(RESULTS).filter(
@@ -215,16 +245,18 @@ const truncated = rows.filter((row) => (row.nullReason ?? '').includes('finish_r
 const costCapped = rows.filter((row) => (row.nullReason ?? '').includes('cost cap exceeded'));
 
 // ---------------------------------------------------------------------------------------------------
-// 4. The bounded recommendation: a named multiplier, with the token and dollar implication of each.
+// 4. The operative budget: 800000 tokens/run held, the completion ceiling stepped once, timeout held.
 // ---------------------------------------------------------------------------------------------------
-// A bounded step of 1.5× on the per-completion ceiling and 1.5× on the per-run token budget. The single
-// most expensive call a 1.5× ceiling can produce is bounded below so a reader can see it does not, on its
-// own, cross the recorded route cap.
-const MULTIPLIER = 1.5;
-const RECOMMENDED_MAX_TOKENS = Math.round((PREVIOUS_MAX_TOKENS * MULTIPLIER) / 1024) * 1024; // 24,576
-const RECOMMENDED_BUDGET_TOKENS = Math.round((PREVIOUS_BUDGET_TOKENS * MULTIPLIER) / 1000) * 1000; // 600,000
-const RECOMMENDED_REQUEST_TIMEOUT_MS = PREVIOUS_REQUEST_TIMEOUT_MS; // unchanged: it was not the constraint
-const RECOMMENDED_MAX_REVISIONS = PREVIOUS_MAX_REVISIONS; // unchanged: the errata was a check defect, not revisions
+// The per-run token budget is **held at the 800000** the recorded dev-restart ran under; it is not lowered
+// and not inflated. The only step is on the per-completion ceiling (16384 → 24576, a bounded 1.5× step) so
+// a reply cut off at the ceiling has more room; this is the same value the launcher applies. The request
+// timeout (600000 ms) and the revision bound (2) are unchanged. The single most expensive call such a
+// ceiling can produce is bounded below, so a reader can see it does not, on its own, cross the route cap.
+const COMPLETION_MULTIPLIER = 1.5;
+const RECOMMENDED_MAX_TOKENS = Math.round((PREVIOUS_MAX_TOKENS * COMPLETION_MULTIPLIER) / 1024) * 1024; // 24,576
+const RECOMMENDED_BUDGET_TOKENS = OPERATIVE_BUDGET_TOKENS; // held: the 42f92cf run's 800000
+const RECOMMENDED_REQUEST_TIMEOUT_MS = REQUEST_TIMEOUT_MS; // unchanged: it was not the constraint
+const RECOMMENDED_MAX_REVISIONS = MAX_REVISIONS; // unchanged: the errata was a check defect, not revisions
 
 /** The dollar cost of one completion that spends every output token and a measured prompt, at a rate. */
 function completionCostUsd(maxTokens, promptTokens, rate) {
@@ -234,21 +266,23 @@ function completionCostUsd(maxTokens, promptTokens, rate) {
 }
 const worstPromptTokens = maxIn; // the largest prompt actually sent is the honest input basis
 const budgetModel = {
-  multiplier: MULTIPLIER,
+  completionMultiplier: COMPLETION_MULTIPLIER,
   rationale:
-    'a 1.5× step on both the per-completion ceiling and the per-run token budget: bounded, data-based, and ' +
-    'aimed at the truncation-driven failures, not at raising the recorded monetary caps',
-  previous: {
-    perRunTokenBudget: PREVIOUS_BUDGET_TOKENS,
+    'the per-run token budget is held at 800000 (what the recorded dev-restart ran under, and the value ' +
+    'the supervisor asked to keep); only the per-completion ceiling takes a bounded 1.5× step, aimed at ' +
+    'the truncation-driven failures, and no recorded monetary cap is raised',
+  recordedBaseline: {
+    perRunTokenBudget: OPERATIVE_BUDGET_TOKENS,
     perCompletionMaxTokens: PREVIOUS_MAX_TOKENS,
-    requestTimeoutMs: PREVIOUS_REQUEST_TIMEOUT_MS,
-    maxRevisions: PREVIOUS_MAX_REVISIONS,
+    requestTimeoutMs: REQUEST_TIMEOUT_MS,
+    maxRevisions: MAX_REVISIONS,
   },
-  recommended: {
+  operative: {
     perRunTokenBudget: RECOMMENDED_BUDGET_TOKENS,
     perCompletionMaxTokens: RECOMMENDED_MAX_TOKENS,
     requestTimeoutMs: RECOMMENDED_REQUEST_TIMEOUT_MS,
     maxRevisions: RECOMMENDED_MAX_REVISIONS,
+    heldFromRecordedRun: 'perRunTokenBudget, requestTimeoutMs and maxRevisions are the recorded values',
   },
   worstMeasuredUsage: {
     taskId: worst.taskId,
@@ -265,8 +299,8 @@ const budgetModel = {
     headroomMultiplier: Number((RECOMMENDED_BUDGET_TOKENS / total(worst)).toFixed(2)),
   },
   singleCallCostUsd: {
-    previousMaxTokens: completionCostUsd(PREVIOUS_MAX_TOKENS, worstPromptTokens, ROUTES.coder),
-    recommendedMaxTokens: completionCostUsd(RECOMMENDED_MAX_TOKENS, worstPromptTokens, ROUTES.coder),
+    recordedMaxTokens: completionCostUsd(PREVIOUS_MAX_TOKENS, worstPromptTokens, ROUTES.coder),
+    operativeMaxTokens: completionCostUsd(RECOMMENDED_MAX_TOKENS, worstPromptTokens, ROUTES.coder),
     routeCapUsd: ROUTE_CAP_USD,
     note:
       'one completion that spends its whole output ceiling, against the worst prompt actually sent; a run ' +
@@ -284,18 +318,21 @@ const budgetModel = {
 };
 
 // ---------------------------------------------------------------------------------------------------
-// 5. Fit against the recorded pass caps: the worst-case ceiling on its own, and with the shared ledger.
+// 5. Fit against the recorded pass caps, on the REAL ledger only. No reset, no fresh pass.
 // ---------------------------------------------------------------------------------------------------
-// A **pass** is the live runs an owner makes back to back, and the ledger carries the spend recorded
-// since the pass began. The 52-task campaign's worst case is `52 × 2 routes × $0.115 = $11.96`, which the
-// $12.56 cap covers **on its own**. What tips the shared number over is the $1.79 the ledger already
-// holds from earlier, separately-capped campaigns. A fresh pass archives that ledger and starts this
-// campaign at $0 — a resolution the preflight has always named (`ifNoCapFits`), and one that changes no
-// cap: the $12.56 ceiling is the same before and after.
+// A **pass** is the live runs an owner makes back to back, and the ledger carries every run's measured
+// spend since the pass began. The 52-task campaign's worst case is `52 × 2 routes × $0.115 = $11.96`.
+// Against the real ledger ($1.78974675 over 134 runs) that projects to $13.749747, which the $12.56 cap
+// does not cover. There is **no** fresh-pass escape here: zeroing the ledger would be spending money the
+// ledger has no record of, and archiving a copy first is not permission to do it. So the plan reports
+// the honest arithmetic and, when the whole scope does not fit, models **sequential disjoint batches**
+// (one per dev set, in a fixed order), each re-preflighted against the live ledger before it runs and
+// stopped at the first refusal. The cap is unchanged and the ledger is untouched either way.
 const worstCaseUsd = Number((scopeIds.length * repeats * routes * ROUTE_CAP_USD).toFixed(6));
-const fitOn = (passCapUsd, spentUsd, spentRuns, kind) => {
+/** One fit reading for `n` tasks against the recorded caps and a given prior spend. */
+const fitOn = (tasks, passCapUsd, spentUsd, spentRuns) => {
   const decision = passPreflight({
-    tasks: scopeIds.length,
+    tasks,
     configs: 1,
     repeats,
     routesPerRun: routes,
@@ -304,10 +341,10 @@ const fitOn = (passCapUsd, spentUsd, spentRuns, kind) => {
     spentUsd,
   });
   return {
-    kind,
     passCapUsd,
+    tasks,
     worstCaseUsd: Number(decision.worstCaseUsd.toFixed(6)),
-    spentUsd,
+    spentUsd: Number(spentUsd.toFixed(8)),
     spentRuns,
     headroomUsd: Number((passCapUsd - spentUsd).toFixed(8)),
     projectedTotalUsd: Number((spentUsd + decision.worstCaseUsd).toFixed(6)),
@@ -315,25 +352,75 @@ const fitOn = (passCapUsd, spentUsd, spentRuns, kind) => {
     line: decision.line,
   };
 };
+// The shared reading, per recorded cap, against the real ledger.
 const fit = Object.fromEntries(
-  RECORDED_PASS_CAPS.map((cap) => [
-    String(cap),
-    {
-      // The shared ledger as it stands (the historical reading).
-      ...fitOn(cap, ledger.spentUsd, ledger.runs, 'shared-ledger'),
-      ledgerSpentUsd: ledger.spentUsd,
-      ledgerRuns: ledger.runs,
-      // The same cap under a fresh pass: no prior spend, the ceiling unchanged.
-      freshPass: fitOn(cap, 0, 0, 'fresh-pass'),
-    },
-  ]),
+  RECORDED_PASS_CAPS.map((cap) => [String(cap), fitOn(scopeIds.length, cap, ledger.spentUsd, ledger.runs)]),
 );
-// A cap is chosen only when **both** readings fit — the fresh pass is the way to *achieve* that for a
-// cap whose shared reading is blocked, and it never lets a bigger cap in through the side door.
-const chosenCap =
-  RECORDED_PASS_CAPS.find((cap) => fit[String(cap)].fits && fit[String(cap)].freshPass.fits) ?? null;
-const freshPassCap = RECORDED_PASS_CAPS.find((cap) => fit[String(cap)].freshPass.fits) ?? null;
-const needsFreshPass = chosenCap === null && freshPassCap !== null;
+// The smallest recorded cap the real ledger + this whole scope fits under, or null. No future reading,
+// no reset: the ledger spent figure is the one on disk right now.
+const chosenCap = RECORDED_PASS_CAPS.find((cap) => fit[String(cap)].fits) ?? null;
+
+/**
+ * The sequential batching plan. A batch is one dev **set**; the batches are disjoint, cover the scope,
+ * and run in a fixed order. Each has its own fit reading starting from the live ledger and adding the
+ * prior batches' *ceiling* — the pessimistic assumption, since a batch may spend up to its worst case,
+ * which is what the ledger records incrementally anyway. A batch that does not fit is where the run
+ * stops: the sequencing never borrows against a later batch or a reset. `null` when the whole scope fits
+ * in one invocation (no batching needed).
+ */
+function batchPlan(wholeFits, passCapUsd) {
+  if (wholeFits || passCapUsd === null) {
+    return null;
+  }
+  // Fixed order: the declared roster order, so two readers derive the same sequence.
+  const order = DEV_SETS.filter((set) => setsInScope.includes(set));
+  const batches = [];
+  let priorSpend = ledger.spentUsd;
+  let runsSoFar = ledger.runs;
+  let stopped = false;
+  for (const [index, set] of order.entries()) {
+    const ids = scopeIds.filter((id) => setOf.get(id) === set);
+    const reading = fitOn(ids.length, passCapUsd, priorSpend, runsSoFar);
+    const status = stopped ? 'not-reached' : reading.fits ? 'fits' : 'refused';
+    batches.push({
+      order: index + 1,
+      set,
+      tasks: ids.length,
+      taskIds: ids,
+      fit: reading,
+      status,
+      // The production preflight this batch must pass (against the live ledger) before it runs.
+      command:
+        `RESTART_SCOPE=sets RESTART_SETS=${set} node benchmark/semester/restart-preflight.mjs`,
+    });
+    if (status === 'refused') {
+      // Everything after the first refusal is not reached; the run stops here.
+      stopped = true;
+    } else if (status === 'fits') {
+      // Pessimistic: the next batch starts as if this one spent its whole worst case.
+      priorSpend += reading.worstCaseUsd;
+      runsSoFar += ids.length;
+    }
+  }
+  const fits = batches.filter((batch) => batch.status === 'fits');
+  const coveredTasks = fits.reduce((sum, batch) => sum + batch.tasks, 0);
+  return {
+    cap: passCapUsd,
+    order,
+    batches,
+    batchesThatFit: fits.length,
+    batchesTotal: batches.length,
+    coveredTasks,
+    scopeTasks: scopeIds.length,
+    firstRefusal: batches.find((batch) => batch.status === 'refused')?.set ?? null,
+    note:
+      'sequential, disjoint, one set per invocation; each batch re-preflights against the live ledger ' +
+      '(RESTART_SCOPE=sets RESTART_SETS=<set>) before it runs, and the sequence stops at the first ' +
+      'refusal. Prior batches are counted at their worst case, not their measured spend, so a later ' +
+      'batch is never assumed cheaper than it can be. Nothing here resets the ledger or raises a cap.',
+  };
+}
+const batches = batchPlan(chosenCap !== null, chosenCap ?? RECORDED_PASS_CAPS[RECORDED_PASS_CAPS.length - 1]);
 
 // The modeled incremental cost of this restart, two ways: measured average per run, and the worst
 // observed run. Both are estimates from the recorded dev campaign, labelled as such.
@@ -416,26 +503,24 @@ const report = {
     routeCapUsd: ROUTE_CAP_USD,
     recordedPassCapsUsd: RECORDED_PASS_CAPS,
     unchanged: 'the recorded monetary caps are read, never changed; a larger cap is a separate owner decision',
+    noReset:
+      'the pass ledger is read, never reset or archived: archiving a copy is not permission to zero it. A ' +
+      'scope that does not fit the real ledger is not run as one invocation; it is modeled as sequential ' +
+      'disjoint batches, each re-preflighted against the live ledger and refused where it stops fitting',
     worstCaseUsd,
-    // Two readings of the *same* recorded caps: one against the shared ledger as it stands, one against a
-    // fresh pass (prior spend archived, the ceiling unchanged). `fits` is true only when one cap fits in
-    // both readings; `needsFreshPass` says the shared ledger is the only thing in the way.
+    // One reading per recorded cap, against the real ledger as it stands. No fresh-pass reading exists.
     fit,
     chosenPassCapUsd: chosenCap,
     fits: chosenCap !== null,
-    freshPassCapUsd: freshPassCap,
-    freshPassFits: freshPassCap !== null,
-    needsFreshPass,
     ledger: { path: 'benchmark/.out/live-pass.json', spentUsd: ledger.spentUsd, runs: ledger.runs },
     ifNoCapFits:
-      chosenCap === null && freshPassCap === null
-        ? `no recorded pass cap covers ${String(scopeIds.length)} task(s) even on a fresh pass ` +
-          `(worst case $${worstCaseUsd.toFixed(6)}); the scope must shrink, or the owner must record a larger cap`
-        : chosenCap === null
-          ? `the $${String(freshPassCap)} cap covers this scope only on a fresh pass: the shared ledger already ` +
-            `holds $${ledger.spentUsd.toFixed(6)}, which pushes the projected total over the cap. Archive the ` +
-            'ledger for a new pass (the ceiling is unchanged) or record a larger cap'
-          : null,
+      chosenCap === null
+        ? `no recorded pass cap covers ${String(scopeIds.length)} task(s) against the real ledger ` +
+          `($${ledger.spentUsd.toFixed(6)} already recorded + worst case $${worstCaseUsd.toFixed(6)}); ` +
+          'the scope must be split into batches or the owner must record a larger cap — a reset is not an option'
+        : null,
+    // Sequential disjoint batches (one dev set each) when the whole scope does not fit one invocation.
+    batches,
   },
   modeledIncrementalCostUsd: modeledCostUsd,
   commands: {
@@ -458,6 +543,7 @@ const report = {
     'no held-out run, no test-split run, no approval and no deployment is created by this plan',
     'a key is read from ~/.commandcode/auth.json into the process environment only, never printed or written to a tracked file',
     'the recorded monetary caps are not changed; a larger cap needs a separate owner decision',
+    'the pass ledger is never reset or archived: it is read and its spend is reported, and a scope that does not fit it is batched, not reset',
     'the benchmark stays paused: this preflight runs nothing',
   ],
   provenance: {
@@ -466,7 +552,15 @@ const report = {
       path: `benchmark/results/${name}/results.partial.jsonl`,
       sha256: sha(join(RESULTS, name, 'results.partial.jsonl')),
     })),
-    ledger: { path: 'benchmark/.out/live-pass.json', spentUsd: ledger.spentUsd, runs: ledger.runs },
+    ledger: {
+      path: 'benchmark/.out/live-pass.json',
+      sha256: existsSync(join(ROOT, 'benchmark', '.out', 'live-pass.json'))
+        ? sha(join(ROOT, 'benchmark', '.out', 'live-pass.json'))
+        : null,
+      spentUsd: ledger.spentUsd,
+      runs: ledger.runs,
+      note: 'read only; this preflight rewrites no ledger and archives no copy of one',
+    },
   },
 };
 
@@ -480,8 +574,8 @@ console.log(
     `(${setsInScope.join(', ')}); config ${configuration.id}, ${String(routes)} routes, ${String(repeats)} repeat`,
 );
 console.log(
-  `  budget previous ${String(PREVIOUS_BUDGET_TOKENS)}/run, ${String(PREVIOUS_MAX_TOKENS)}/completion; ` +
-    `recommended ${String(RECOMMENDED_BUDGET_TOKENS)}/run (${String(MULTIPLIER)}×), ${String(RECOMMENDED_MAX_TOKENS)}/completion`,
+  `  budget operative ${String(RECOMMENDED_BUDGET_TOKENS)}/run (held), ${String(RECOMMENDED_MAX_TOKENS)}/completion ` +
+    `(from ${String(PREVIOUS_MAX_TOKENS)}, ${String(COMPLETION_MULTIPLIER)}×), timeout ${String(RECOMMENDED_REQUEST_TIMEOUT_MS)}ms`,
 );
 console.log(
   `  worst measured run ${worst.taskId}: ${String(total(worst))} tokens ` +
@@ -495,19 +589,31 @@ console.log(
 for (const cap of RECORDED_PASS_CAPS) {
   const entry = fit[String(cap)];
   console.log(
-    `  pass cap ${usd(cap)}: shared ledger spent ${usd(entry.spentUsd)} -> projected ` +
-      `${usd(entry.projectedTotalUsd)} -> fits ${String(entry.fits)}; ` +
-      `on a fresh pass headroom ${usd(entry.freshPass.headroomUsd)} -> fits ${String(entry.freshPass.fits)}`,
+    `  pass cap ${usd(cap)}: ledger spent ${usd(entry.spentUsd)} + worst case ${usd(entry.worstCaseUsd)} ` +
+      `-> projected ${usd(entry.projectedTotalUsd)} -> fits ${String(entry.fits)}`,
   );
 }
 console.log(
   chosenCap !== null
-    ? `  a recorded cap covers this scope: ${usd(chosenCap)} (unchanged)`
-    : freshPassCap !== null
-      ? `  the ${usd(freshPassCap)} cap (unchanged) covers this scope only on a fresh pass — archive the ledger ` +
-        `(${usd(ledger.spentUsd)} of prior spend) to start one`
-      : `  no recorded cap covers this scope even on a fresh pass (worst case ${usd(worstCaseUsd)})`,
+    ? `  a recorded cap covers this whole scope on the real ledger: ${usd(chosenCap)} (unchanged)`
+    : `  no recorded cap covers this whole scope on the real ledger (worst case + spend ${usd(worstCaseUsd + ledger.spentUsd)})`,
 );
+if (batches !== null) {
+  console.log(
+    `  sequential disjoint batches under the ${usd(batches.cap)} cap: ${String(batches.batchesThatFit)}/${String(
+      batches.batchesTotal,
+    )} fit (${String(batches.coveredTasks)}/${String(batches.scopeTasks)} tasks)${
+      batches.firstRefusal === null ? '' : `, stops at '${batches.firstRefusal}'`
+    }`,
+  );
+  for (const batch of batches.batches) {
+    console.log(
+      `    ${String(batch.order)}. ${batch.set}: ${String(batch.tasks)} task(s) -> projected ` +
+        `${usd(batch.fit.projectedTotalUsd)} -> ${batch.status}`,
+    );
+  }
+}
+console.log('  the pass ledger is read, never reset: no fresh-pass zeroing is offered or performed');
 if (problems.length > 0) {
   for (const problem of problems) {
     console.error(`  problem: ${problem}`);

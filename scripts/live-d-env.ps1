@@ -48,9 +48,12 @@ $env:LIVE_AGENT_IMAGE = 'buildasaas-acceptance:2'
 $env:LIVE_ACCEPTANCE_IMAGE = 'buildasaas-acceptance:2'
 $env:LIVE_AGENT_CHECKS = '[["node","/opt/acceptance/check.mjs"],["node","/opt/acceptance/suite.mjs"]]'
 $env:LIVE_ACCEPTANCE_COMMAND = '["node","/opt/acceptance/run.mjs"]'
-$env:LIVE_AGENT_MAX_TOKENS = '16384'
+# The operative token budget: 800000/run held (what the 42f92cf dev-restart ran under), a 24576
+# per-completion ceiling, a 2-revision bound, and the unchanged 600000 ms request timeout. These match
+# what scripts/run-dev-restart.ps1 applies; a live run must not silently run a smaller budget.
+$env:LIVE_AGENT_MAX_TOKENS = '24576'
 $env:LIVE_AGENT_MAX_REVISIONS = '2'
-$env:LIVE_BUDGET_TOKENS = '400000'
+$env:LIVE_BUDGET_TOKENS = '800000'
 $env:LIVE_REQUEST_TIMEOUT_MS = '600000'
 
 # D has memory and lessons: it starts every run from the frozen, dev-only lessons file.

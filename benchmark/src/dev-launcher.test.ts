@@ -7,18 +7,27 @@ import { fileURLToPath } from 'node:url';
  * The dev launcher's fail-closed guarantees, checked against the script text and the preflight it reads.
  *
  * The script itself (`scripts/run-dev-restart.ps1`) is PowerShell and is exercised by hand in the
- * evidence (`DEV-52-REMEDIATION-2026-11-27.md`: the full scope runs the preflight and refuses with
- * `fits:false`; the affected scope fits and prints the live command, spending nothing). What a unit
- * test can pin is that the script still *contains* the guards, so a later edit cannot quietly drop one:
+ * evidence (`DEV-52-INTEGRITY-CONTINUATION-2026-11-27.md`: the full scope refuses on the real ledger and
+ * points at batches; a `-Scope sets` batch and the affected scope pass the gate and spend nothing). What
+ * a unit test can pin is that the script still *contains* the guards, so a later edit cannot quietly drop
+ * one:
  *
  *  - it reads the preflight artifact and refuses when the scope size is not the requested one;
- *  - it refuses when the fit is false for the ledger it will use, before it loads a key;
+ *  - it refuses when the fit is false for the **real** pass ledger, before it loads a key;
  *  - it takes the pass cap from the plan rather than a literal, so a cap is never raised here;
- *  - a fresh pass archives the ledger (a copy) and never deletes it.
+ *  - it never resets, archives or zeroes the pass ledger — the `-FreshPass` reset is gone and must not
+ *    come back.
  */
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const script = readFileSync(join(ROOT, 'scripts', 'run-dev-restart.ps1'), 'utf8');
+/**
+ * The script with its comments removed. The header documents that `-FreshPass` was removed, so the
+ * "never resets" checks must look at the operative code, not the prose explaining the removal.
+ */
+const code = script
+  .replace(/<#[\s\S]*?#>/g, ' ')
+  .replace(/(?<![\w"'`])#[^\n]*/g, ' ');
 
 describe('the dev launcher fails closed', () => {
   it('runs the preflight and checks the scope size against the requested scope', () => {
@@ -27,55 +36,56 @@ describe('the dev launcher fails closed', () => {
     expect(script).toMatch(/\$expectedTasks\s*=\s*if\s*\(\$Scope -eq 'full'\)\s*\{\s*52/);
   });
 
-  it('refuses when the fit is false for the ledger it will use, before any key is loaded', () => {
-    // Either the shared ledger fit (no -FreshPass) or the fresh-pass fit (-FreshPass) gates the run.
+  it('refuses when the fit is false for the real ledger it will use, before any key is loaded', () => {
+    // Only one fit reading exists now: the real ledger. There is no fresh-pass alternative to fall back on.
     expect(script).toMatch(/\$plan\.caps\.fits/);
-    expect(script).toMatch(/\$plan\.caps\.freshPassFits/);
-    // Every fit check must come before `. live-d-env.ps1`, so a refused scope never reads a key.
+    expect(script).toMatch(/\$plan\.caps\.chosenPassCapUsd/);
+    // The fit check must come before `. live-d-env.ps1`, so a refused scope never reads a key.
     const keyAt = script.indexOf('live-d-env.ps1 *>');
     expect(keyAt).toBeGreaterThan(0);
-    for (const marker of ['$plan.caps.fits', '$plan.caps.freshPassFits']) {
-      const at = script.indexOf(marker);
-      expect(at, marker).toBeGreaterThan(0);
-      expect(at, marker).toBeLessThan(keyAt);
-    }
+    const fitAt = script.indexOf('$plan.caps.fits');
+    expect(fitAt).toBeGreaterThan(0);
+    expect(fitAt).toBeLessThan(keyAt);
   });
 
   it('takes the pass cap from the plan, not a literal, so it can never raise a recorded cap', () => {
-    // The only place LIVE_PASS_CAP_USD is assigned is `[string]$passCap`, and `$passCap` itself is set
-    // only from the plan's chosen or fresh-pass cap — never a literal.
     const assignments = [...script.matchAll(/\$env:LIVE_PASS_CAP_USD\s*=\s*(.+)/g)].map((m) => (m[1] ?? '').trim());
     expect(assignments).toHaveLength(1);
     expect(assignments[0]).toContain('$passCap');
     expect(assignments[0]).not.toMatch(/\d/);
-    // Every assignment to $passCap is `$null` (the initialiser) or a plan field — never a number.
+    // Every assignment to $passCap is the plan's chosen cap — never a literal, never a fresh-pass value.
     const capSources = [...script.matchAll(/\$passCap\s*=\s*(.+)/g)].map((m) => (m[1] ?? '').trim());
-    expect(capSources.length).toBeGreaterThanOrEqual(2);
+    expect(capSources.length).toBeGreaterThanOrEqual(1);
     for (const source of capSources) {
-      expect(source, source).toMatch(/\$null|\$plan\.caps\.(chosenPassCapUsd|freshPassCapUsd)/);
+      expect(source, source).toMatch(/\$plan\.caps\.chosenPassCapUsd/);
       expect(source, source).not.toMatch(/\d/);
     }
   });
 
-  it('a fresh pass archives the ledger as a copy, never deletes it', () => {
-    expect(script).toMatch(/\$FreshPass/);
-    // The archive is a Copy-Item writing a timestamped sibling (`live-pass-archived-<stamp>.json`).
-    expect(script).toMatch(/Copy-Item[^\n]*\$ledgerPath/);
-    expect(script).toMatch(/live-pass-archived-\$stamp\.json/);
-    // And it never removes the ledger or its parent.
-    expect(script).not.toMatch(/Remove-Item[^\n]*live-pass/);
-    expect(script).not.toMatch(/Remove-Item[^\n]*\.out/);
+  it('never resets, archives or zeroes the pass ledger', () => {
+    // The operative reset (`-FreshPass` + `Copy-Item` + `{ "spentUsd": 0 }`) must be entirely gone from
+    // the code. The header comment may describe its removal; the executable script may not contain it.
+    expect(code).not.toMatch(/\$FreshPass/);
+    expect(code).not.toMatch(/-FreshPass/);
+    expect(code).not.toMatch(/live-pass-archived/);
+    expect(code).not.toMatch(/"spentUsd":\s*0/);
+    expect(code).not.toMatch(/Copy-Item[^\n]*live-pass/);
+    expect(code).not.toMatch(/Set-Content[^\n]*live-pass/);
+    expect(code).not.toMatch(/Remove-Item[^\n]*live-pass/);
+    // It reads the ledger's identity only (Get-FileHash over $ledgerPath never writes).
+    expect(code).toMatch(/Get-FileHash[^\n]*\$ledgerPath/);
+    expect(code).toMatch(/\$ledgerPath\s*=\s*[^\n]*live-pass/);
   });
 
-  it('archives and resets the ledger only for a live fresh pass, never on a preflight', () => {
-    // Both the archive and the zero are inside `if ($Live -and $FreshPass)`; a preflight exits before it.
-    const zero = script.indexOf('"spentUsd": 0');
-    expect(zero).toBeGreaterThan(0);
-    const guard = script.slice(Math.max(0, zero - 900), zero);
-    expect(guard).toMatch(/if\s*\(\s*\$Live\s+-and\s+\$FreshPass\s*\)/);
-    // And that guard precedes the preflight-only exit.
-    const exitAt = script.indexOf('if (-not $Live)');
-    expect(exitAt).toBeGreaterThan(zero);
+  it('never overwrites an existing preflight artifact, so a dry run cannot clobber recorded evidence', () => {
+    expect(script).toMatch(/Test-Path -LiteralPath \$preflightOut/);
+    expect(script).toMatch(/refusing to overwrite the existing preflight/);
+  });
+
+  it('supports a sequential, per-set batch scope for a scope that does not fit one invocation', () => {
+    expect(script).toMatch(/ValidateSet\('affected', 'full', 'sets'\)/);
+    expect(script).toMatch(/\$env:RESTART_SETS\s*=/);
+    expect(script).toContain('-Scope sets');
   });
 
   it('never sets the per-route cap above the recorded 0.115', () => {
@@ -87,9 +97,13 @@ describe('the dev launcher fails closed', () => {
     expect(script).toMatch(/\$env:LIVE_REQUEST_TIMEOUT_MS\s*=\s*'600000'/);
   });
 
+  it('keeps the 800000 token budget and a 24576 completion ceiling', () => {
+    expect(script).toMatch(/\$env:LIVE_BUDGET_TOKENS\s*=\s*'800000'/);
+    expect(script).toMatch(/\$env:LIVE_AGENT_MAX_TOKENS\s*=\s*'24576'/);
+  });
+
   it('runs one runner for one scope, and points at router@2', () => {
     expect(script).toContain('router-2.json');
-    // Exactly one `cli.js run` invocation: a second would be a second writer.
     expect([...script.matchAll(/benchmark\/dist\/cli\.js run /g)]).toHaveLength(1);
   });
 

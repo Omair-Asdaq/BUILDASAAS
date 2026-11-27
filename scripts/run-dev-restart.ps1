@@ -1,15 +1,17 @@
 #Requires -Version 5.1
 <#
-  The development-only dev-roster runner. Two scopes:
+  The development-only dev-roster runner. Three scopes:
 
       -Scope affected   semester-python-bugfix + semester-research (the errata's two sets; default)
       -Scope full       all seven dev sets, the exact 52-task roster
+      -Scope sets       one exact batch (RESTART_SETS=a,b), for a sequential, disjoint run
 
   Configuration D (prospective C-revised), one repeat, one runner. It DEFAULTS TO PREFLIGHT and runs
   nothing:
 
       .\scripts\run-dev-restart.ps1                       # the affected plan; spends nothing
       .\scripts\run-dev-restart.ps1 -Scope full           # the 52-task plan; spends nothing
+      .\scripts\run-dev-restart.ps1 -Scope sets -Sets semester-research   # one batch plan; spends nothing
       .\scripts\run-dev-restart.ps1 -Scope full -Live     # the separate, explicit live action (spends)
 
   Preflight needs no key and no network. `-Live` loads scripts/live-d-env.ps1 (the recorded routes),
@@ -19,52 +21,67 @@
       stray MODEL_* cannot silently run a different model under this name;
     * the requested scope is exactly the roster the preflight enumerated, so a `--sets` typo cannot run
       a different population;
-    * the preflight's fit is true for the ledger the run will use - a scope the recorded pass caps
-      cannot cover is refused here, not discovered mid-run. The caps are never raised by this script.
+    * the preflight's fit is true **for the real pass ledger** (benchmark/.out/live-pass.json) - a
+      scope the recorded pass caps cannot cover on that ledger is refused here, not discovered
+      mid-run. The caps are never raised by this script.
 
-  **A fresh pass.** The pass ledger (benchmark/.out/live-pass.json) carries spend from earlier,
-  separately-capped campaigns. When that prior spend is the only thing blocking the scope - the 52-task
-  worst case is $11.96 and the recorded $12.56 cap covers it on its own - `-FreshPass` archives the
-  ledger (a copy beside it, never a deletion) and starts this campaign at $0, so the **unchanged** cap
-  applies to this pass alone. Without `-FreshPass` the shared ledger is used and the scope is refused
-  if it does not fit. The ledger the run will use is echoed either way.
+  **The ledger is never reset.** An earlier revision offered a `-FreshPass` that archived the pass
+  ledger and started it at $0. That is gone and is not coming back: archiving a copy is not permission
+  to zero the original, and the ledger is the record of what was actually spent. When the whole scope
+  does not fit the real ledger - the 52-task worst case is $11.96 and the ledger holds $1.78974675, so
+  the projection $13.749747 crosses the $12.56 cap - the full scope is **refused** and the run is done
+  as sequential, disjoint batches (`-Scope sets`), each re-preflighted against the live ledger and
+  stopped at the first refusal. The cap is unchanged and the ledger is untouched either way.
 
   The recorded monetary caps are read, never changed. The token budget is the recommended 1.5x step:
-  LIVE_BUDGET_TOKENS=600000, LIVE_AGENT_MAX_TOKENS=24576. The 600000 ms provider timeout is unchanged.
+  LIVE_BUDGET_TOKENS=800000, LIVE_AGENT_MAX_TOKENS=24576. The 600000 ms provider timeout is unchanged.
 #>
 [CmdletBinding()]
 param(
   [switch]$Live,
-  [ValidateSet('affected', 'full')]
+  [ValidateSet('affected', 'full', 'sets')]
   [string]$Scope = 'affected',
-  [switch]$FreshPass,
+  [string]$Sets = '',
   [string]$Out
 )
 
 $ErrorActionPreference = 'Stop'
 Push-Location -LiteralPath (Join-Path $PSScriptRoot '..')
 try {
+  $setList = @($Sets.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
+  if ($Scope -eq 'sets' -and $setList.Count -eq 0) {
+    throw "-Scope sets needs -Sets a,b naming the dev sets to run"
+  }
+
   if ($Out -eq '') {
     $Out = if ($Scope -eq 'full') {
       'benchmark/results/dev-restart-full-2026-11-27'
+    } elseif ($Scope -eq 'sets') {
+      'benchmark/results/dev-restart-batch-' + ($setList -join '-')
     } else {
       'benchmark/results/dev-restart-pyresearch-2026-11-26'
     }
   }
   $setsOfScope = if ($Scope -eq 'full') {
     'semester-deployment-maintenance,semester-feature,semester-injected-fault,semester-policy,semester-python-bugfix,semester-research,semester-repeated-pattern'
+  } elseif ($Scope -eq 'sets') {
+    $setList -join ','
   } else {
     'semester-python-bugfix,semester-research'
   }
-  $expectedTasks = if ($Scope -eq 'full') { 52 } else { 18 }
+  # For `sets`, the expected count is read back from the preflight's own task list, not hand-typed.
+  $expectedTasks = if ($Scope -eq 'full') { 52 } elseif ($Scope -eq 'sets') { $null } else { 18 }
 
   # Preflight first, always: it writes RESTART-PREFLIGHT.json and prints the fit. A refusal here ends the
-  # script before any key is loaded or any model is called.
+  # script before any key is loaded or any model is called. The artifact is written beside this run's
+  # output, never into a historical evidence directory, so a dry run cannot overwrite recorded evidence.
   $env:RESTART_SCOPE = $Scope
-  $preflightOut = if ($Scope -eq 'full') {
-    'benchmark/results/dev-restart-full-2026-11-27-42f92cf/RESTART-PREFLIGHT.json'
-  } else {
-    'docs/evidence/semester-2026-11-25/RESTART-PREFLIGHT.json'
+  if ($Scope -eq 'sets') { $env:RESTART_SETS = $setsOfScope }
+  $preflightOut = "$Out/RESTART-PREFLIGHT.json"
+  # Never overwrite an existing preflight artifact: a recorded run's directory is evidence, and a dry run
+  # must not clobber it. A fresh `-Out` is required rather than a silent overwrite.
+  if (Test-Path -LiteralPath $preflightOut) {
+    throw "refusing to overwrite the existing preflight at $preflightOut; choose a fresh -Out for a new run"
   }
   $env:RESTART_PREFLIGHT_OUT = $preflightOut
   Write-Host "dev restart preflight, scope '$Scope' (no model is called):"
@@ -73,47 +90,47 @@ try {
 
   # Read the artifact back for the scope check and the fit, rather than trusting the console text.
   $plan = Get-Content -Raw -LiteralPath $preflightOut | ConvertFrom-Json
-  if ($plan.scope.tasks -ne $expectedTasks) {
+  if ($Scope -eq 'sets') {
+    # The plan enumerated exactly the requested sets' tasks; the runner will pass the same `--sets`.
+    if ($plan.scope.sets.Count -eq 0) { throw "preflight reports an empty scope for -Sets $setsOfScope - refusing" }
+    $expectedTasks = $plan.scope.tasks
+    $missing = @($setList | Where-Object { $plan.scope.sets -notcontains $_ })
+    if ($missing.Count -gt 0) { throw "preflight scope is missing requested set(s) $($missing -join ', ') - refusing" }
+  } elseif ($plan.scope.tasks -ne $expectedTasks) {
     throw "preflight scope has $($plan.scope.tasks) task(s); expected $expectedTasks for '$Scope' - refusing"
   }
-  # The fit the run will actually get: the shared ledger when it fits, or a fresh pass when asked for.
-  $passCap = $null
-  if ($FreshPass) {
-    $passCap = $plan.caps.freshPassCapUsd
-    if (-not $plan.caps.freshPassFits -or $passCap -eq $null) {
-      throw ("preflight reports no recorded cap covers this scope even on a fresh pass " +
-        "(worst case $($plan.caps.worstCaseUsd)); a smaller scope or an owner-recorded larger cap is required - refusing to run")
+
+  # The fit the run will actually get: ONLY against the real pass ledger. There is no fresh-pass
+  # alternative and no reset; a scope the recorded caps cannot cover on the ledger is refused here.
+  $passCap = $plan.caps.chosenPassCapUsd
+  if (-not $plan.caps.fits -or $null -eq $passCap) {
+    $hint = if ($plan.caps.batches -ne $null) {
+      $fitBatches = @($plan.caps.batches.batches | Where-Object { $_.status -eq 'fits' } | ForEach-Object { $_.set })
+      if ($fitBatches.Count -gt 0) {
+        "run it as sequential disjoint batches instead, each re-preflighted against the live ledger: " +
+          ($fitBatches | ForEach-Object { "-Scope sets -Sets $_" }) -join ' ; '
+      } else { 'no batch fits the real ledger either; a larger recorded cap is a separate owner decision' }
+    } else {
+      'the scope must shrink, or the owner must record a larger cap - a reset is not an option'
     }
-  } else {
-    $passCap = $plan.caps.chosenPassCapUsd
-    if (-not $plan.caps.fits -or $passCap -eq $null) {
-      throw ("preflight reports the shared pass ledger does not cover this scope " +
-        "($($plan.caps.ifNoCapFits)); re-run with -FreshPass to start a new pass under the same cap - refusing to run")
-    }
+    throw ("preflight reports the REAL pass ledger does not cover this scope " +
+      "($($plan.caps.ifNoCapFits)). $hint - refusing to run")
   }
 
   # The ledger the live run reads. It is absolute so LiveRoot and this script cannot disagree about it.
   $ledgerPath = Join-Path (Get-Location) 'benchmark\.out\live-pass.json'
-  # A preflight touches nothing on disk; only a live fresh pass archives and resets the ledger.
-  if ($Live -and $FreshPass) {
-    if (Test-Path -LiteralPath $ledgerPath) {
-      $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-      $archive = Join-Path (Split-Path -Parent $ledgerPath) "live-pass-archived-$stamp.json"
-      # Archive, never delete: prior spend stays auditable and the ceiling is unchanged.
-      Copy-Item -LiteralPath $ledgerPath -Destination $archive -Force
-      Write-Host "fresh pass: archived the prior ledger to $archive"
-    }
-    # A fresh pass starts at zero. The $12.56 pass cap is unchanged; it now applies to this pass alone.
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $ledgerPath) | Out-Null
-    '{ "spentUsd": 0, "runs": 0 }' | Set-Content -LiteralPath $ledgerPath -Encoding UTF8
-  }
-  Write-Host ("pass ledger: $ledgerPath (cap " + $(if ($null -eq $passCap) { 'n/a' } else { $passCap }) + ", " + $(if ($FreshPass) { 'fresh pass' } else { 'shared' }) + ')')
+  # Record the ledger's identity before anything runs, so the run's own START line names it. The file is
+  # never opened for writing here: this script neither resets nor archives it.
+  $ledgerBefore = if (Test-Path -LiteralPath $ledgerPath) {
+    (Get-FileHash -Algorithm SHA256 -LiteralPath $ledgerPath).Hash
+  } else { 'none' }
+  Write-Host ("pass ledger: $ledgerPath (sha256 $ledgerBefore, cap " + $(if ($null -eq $passCap) { 'n/a' } else { $passCap }) + ', shared - never reset)')
 
   if (-not $Live) {
     Write-Host ""
     Write-Host "a live restart is a separate, explicitly authorised action:"
-    if ($FreshPass) {
-      Write-Host "  .\scripts\run-dev-restart.ps1 -Scope $Scope -FreshPass -Live -Out $Out"
+    if ($Scope -eq 'sets') {
+      Write-Host "  .\scripts\run-dev-restart.ps1 -Scope sets -Sets $setsOfScope -Live -Out $Out"
     } else {
       Write-Host "  .\scripts\run-dev-restart.ps1 -Scope $Scope -Live -Out $Out"
     }
@@ -128,7 +145,7 @@ try {
   # The recorded caps, read from the plan - never raised here.
   $env:LIVE_PASS_CAP_USD = [string]$passCap
   $env:LIVE_BUDGET_CAP_USD = '0.115'
-  $env:LIVE_BUDGET_TOKENS = '600000'
+  $env:LIVE_BUDGET_TOKENS = '800000'
   $env:LIVE_AGENT_MAX_TOKENS = '24576'
   $env:LIVE_AGENT_MAX_REVISIONS = '2'
   $env:LIVE_REQUEST_TIMEOUT_MS = '600000'
@@ -147,8 +164,8 @@ try {
   }
 
   "START $(Get-Date -Format o) commit=$(git rev-parse HEAD) scope=$Scope split=dev config=D repeats=1 " +
-    "environment=sandbox pass_cap=$($env:LIVE_PASS_CAP_USD) route_cap=0.115 budget_tokens=600000 " +
-    "max_tokens=24576 fresh_pass=$([string][bool]$FreshPass) coder=$env:MODEL_NAME reviewer=$env:REVIEW_MODEL_NAME " +
+    "environment=sandbox pass_cap=$($env:LIVE_PASS_CAP_USD) route_cap=0.115 budget_tokens=800000 " +
+    "max_tokens=24576 ledger_sha256_before=$ledgerBefore coder=$env:MODEL_NAME reviewer=$env:REVIEW_MODEL_NAME " +
     "router=router@2 sets=$setsOfScope" | Set-Content $log -Encoding UTF8
   $ErrorActionPreference = 'Continue'
   & node benchmark/dist/cli.js run --corpus semester --split dev `

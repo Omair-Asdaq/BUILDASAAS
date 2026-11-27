@@ -1,5 +1,16 @@
 # Dev-roster remediation — evidence (2026-11-27)
 
+> **Partially superseded (2026-11-27, integrity continuation).** Two items in this record were corrected
+> offline; see `DEV-52-INTEGRITY-CONTINUATION-2026-11-27.md`. (1) The `semester-contract@1` layer leaked
+> the exact hidden policy literals `allowed-action`/`scoped-resource` and the observability audit wording
+> into the D prompt, and documented test-split families; it is now `semester-contract@2`, dev-only, with
+> those literals removed and the affected dev families recorded as underspecified. (2) The `-FreshPass`
+> ledger reset in `scripts/run-dev-restart.ps1` was removed: the pass ledger is never zeroed or archived,
+> and a full scope that does not fit the real ledger is modeled as sequential disjoint batches. The
+> measurements below (the recorded run, the Docker proofs, the 151-fixture discrimination) stand as what
+> that session observed; the 151/151 `discriminate` reached all 151 fixtures including 99 test fixtures with
+> no model call, which the continuation states explicitly.
+
 Scope: the 52-task semester **development** roster, configuration D (prospective C-revised), measured
 at commit `42f92cf` in `benchmark/results/dev-restart-full-2026-11-27-42f92cf/`. Every change below was
 developed and verified **offline**: no provider call, no paid run, no Docker benchmark campaign, no

@@ -43,6 +43,24 @@ function runPreflight(env: Record<string, string> = {}): {
   };
 }
 
+interface BatchPlan {
+  cap: number;
+  order: string[];
+  batches: {
+    order: number;
+    set: string;
+    tasks: number;
+    taskIds: string[];
+    status: 'fits' | 'refused' | 'not-reached';
+    fit: { fits: boolean; spentUsd: number; worstCaseUsd: number; projectedTotalUsd: number };
+  }[];
+  batchesThatFit: number;
+  batchesTotal: number;
+  coveredTasks: number;
+  scopeTasks: number;
+  firstRefusal: string | null;
+}
+
 interface Preflight {
   ok: boolean;
   readyToRun: boolean;
@@ -56,13 +74,21 @@ interface Preflight {
   };
   routes: { coder: { model: string; family: string }; reviewer: { model: string; family: string } };
   budget: {
-    multiplier: number;
-    previous: { perRunTokenBudget: number; perCompletionMaxTokens: number };
-    recommended: { perRunTokenBudget: number; perCompletionMaxTokens: number };
+    completionMultiplier: number;
+    recordedBaseline: { perRunTokenBudget: number; perCompletionMaxTokens: number; requestTimeoutMs: number };
+    operative: { perRunTokenBudget: number; perCompletionMaxTokens: number; requestTimeoutMs: number };
     worstMeasuredUsage: { totalTokens: number; taskId: string };
-    singleCallCostUsd: { recommendedMaxTokens: number; routeCapUsd: number };
+    singleCallCostUsd: { operativeMaxTokens: number; routeCapUsd: number };
   };
-  caps: { routeCapUsd: number; unchanged: string; fits: boolean; chosenPassCapUsd: number | null };
+  caps: {
+    routeCapUsd: number;
+    unchanged: string;
+    noReset: string;
+    fits: boolean;
+    chosenPassCapUsd: number | null;
+    ledger: { spentUsd: number; runs: number };
+    batches: BatchPlan | null;
+  };
   modeledIncrementalCostUsd: { fromMeasuredAverage: number; ceilingUsd: number };
   commands: { liveRun: string; preflight: string };
 }
@@ -95,85 +121,116 @@ describe('the development-only restart preflight', () => {
     expect(plan.routes.coder.model).toBe('deepseek/deepseek-v4.1-flash');
     expect(plan.routes.reviewer.model).toBe('z-ai/glm-5.3-flash');
     expect(plan.routes.reviewer.family).not.toBe(plan.routes.coder.family);
-    // A bounded step on both the per-run budget and the per-completion ceiling, above the previous values.
-    expect(plan.budget.multiplier).toBe(1.5);
-    expect(plan.budget.recommended.perRunTokenBudget).toBeGreaterThan(plan.budget.previous.perRunTokenBudget);
-    expect(plan.budget.recommended.perCompletionMaxTokens).toBeGreaterThan(plan.budget.previous.perCompletionMaxTokens);
+    // The operative per-run budget is HELD at 800000, not stepped; only the completion ceiling steps.
+    expect(plan.budget.completionMultiplier).toBe(1.5);
+    expect(plan.budget.operative.perRunTokenBudget).toBe(800_000);
+    expect(plan.budget.operative.perRunTokenBudget).toBe(plan.budget.recordedBaseline.perRunTokenBudget);
+    expect(plan.budget.operative.perCompletionMaxTokens).toBeGreaterThan(plan.budget.recordedBaseline.perCompletionMaxTokens);
+    expect(plan.budget.operative.requestTimeoutMs).toBe(600_000);
     // The worst measured run is the largest row, not a guess.
     expect(plan.budget.worstMeasuredUsage.totalTokens).toBeGreaterThan(0);
-    // The monetary caps are read, never changed; the plan says so.
+    // The monetary caps are read, never changed; the plan says so. It also states the no-reset rule.
     expect(plan.caps.routeCapUsd).toBeCloseTo(0.115, 6);
     expect(plan.caps.unchanged).toMatch(/never changed/u);
+    expect(plan.caps.noReset).toMatch(/never reset/u);
     // The live command is a separate, explicit action with --confirm-live.
     expect(plan.commands.liveRun).toContain('--confirm-live');
     expect(plan.commands.preflight).toContain('restart-preflight.mjs');
   });
 
-  it('reports the fit honestly against the shared ledger: fits iff projected <= cap, and names the cap', () => {
+  it('reports the fit honestly against the REAL ledger: fits iff spent + worst case <= cap, and no reset', () => {
     const { artifact } = runPreflight();
     const plan = artifact as Preflight & {
       caps: {
-        fit: Record<
-          string,
-          {
-            fits: boolean;
-            worstCaseUsd: number;
-            headroomUsd: number;
-            spentUsd: number;
-            projectedTotalUsd: number;
-            freshPass: { fits: boolean; headroomUsd: number; spentUsd: number };
-          }
-        >;
+        fit: Record<string, { fits: boolean; worstCaseUsd: number; spentUsd: number; projectedTotalUsd: number }>;
         chosenPassCapUsd: number | null;
-        freshPassCapUsd: number | null;
-        needsFreshPass: boolean;
       };
     };
-    // The invariant the fit must satisfy, for both recorded caps and both readings — never hard-coded to
-    // today's ledger, which moves as campaigns run.
+    // The invariant: one reading per cap, against the ledger on disk. There is no fresh-pass reading.
     for (const cap of ['3.1', '12.56']) {
       const entry = plan.caps.fit[cap];
       expect(entry, cap).toBeDefined();
       expect(entry?.fits, cap).toBe((entry?.spentUsd ?? Infinity) + (entry?.worstCaseUsd ?? Infinity) <= Number(cap));
-      // A fresh pass has spent nothing, so it fits iff the worst case alone is within the cap.
-      expect(entry?.freshPass.spentUsd, cap).toBe(0);
-      expect(entry?.freshPass.fits, cap).toBe((entry?.worstCaseUsd ?? Infinity) <= Number(cap));
+      // The spent figure is the ledger's own, not zero: a reset would show up as `0` here.
+      expect(entry?.spentUsd, cap).toBe(plan.caps.fit['3.1']?.spentUsd);
     }
-    // The chosen cap is one that fits both readings; the fresh-pass cap is one that fits a fresh pass.
+    // The chosen cap is the smallest recorded cap the real ledger fits under; null when no cap fits.
     if (plan.caps.chosenPassCapUsd !== null) {
       expect(plan.caps.fit[String(plan.caps.chosenPassCapUsd)]?.fits).toBe(true);
-      expect(plan.caps.needsFreshPass).toBe(false);
-    } else {
-      expect(plan.caps.needsFreshPass).toBe(true);
     }
     // The ceiling is tasks × routes × cap, the enforced worst case.
     expect(plan.modeledIncrementalCostUsd.ceilingUsd).toBeCloseTo(plan.scope.tasks * 2 * 0.115, 5);
   });
 
-  it('the full 52-task scope fits the $12.56 cap on a fresh pass, and does not raise any cap', () => {
+  it('the full 52-task scope does NOT fit the real ledger, so it is modeled as sequential batches', () => {
     const { status, stdout, artifact } = runPreflight({ RESTART_SCOPE: 'full' });
     expect(status, stdout).toBe(0);
     const plan = artifact as Preflight & {
       caps: {
         worstCaseUsd: number;
-        fit: Record<string, { fits: boolean; freshPass: { fits: boolean } }>;
+        fit: Record<string, { fits: boolean; spentUsd: number }>;
         chosenPassCapUsd: number | null;
-        freshPassCapUsd: number | null;
-        needsFreshPass: boolean;
+        fits: boolean;
+        batches: BatchPlan | null;
         unchanged: string;
         recordedPassCapsUsd: number[];
       };
     };
     expect(plan.scope.tasks).toBe(52);
-    // 52 × 2 routes × $0.115 = $11.96.
+    // 52 × 2 routes × $0.115 = $11.96 against a non-zero ledger: no recorded cap covers it in one pass.
     expect(plan.caps.worstCaseUsd).toBeCloseTo(11.96, 6);
-    // The $12.56 cap covers it on a fresh pass; the $3.10 cap cannot.
-    expect(plan.caps.fit['3.1']?.freshPass.fits).toBe(false);
-    expect(plan.caps.fit['12.56']?.freshPass.fits).toBe(true);
-    expect(plan.caps.freshPassCapUsd).toBe(12.56);
+    expect(plan.caps.fit['12.56']?.spentUsd).toBeGreaterThan(0);
+    expect(plan.caps.fits).toBe(false);
+    expect(plan.caps.chosenPassCapUsd).toBeNull();
     // The caps themselves are unchanged — the plan lists the recorded caps and says they are never changed.
     expect(plan.caps.recordedPassCapsUsd).toEqual([3.1, 12.56]);
     expect(plan.caps.unchanged).toMatch(/never changed/u);
+
+    // The batching model: disjoint sets covering the whole scope, in a fixed order, stopping at the first
+    // batch that does not fit. It never assumes a later batch is cheaper than its own worst case.
+    const batches = plan.caps.batches;
+    expect(batches).not.toBeNull();
+    if (batches === null) {
+      return;
+    }
+    const cap = batches.cap;
+    const order = batches.order;
+    expect(new Set(order).size).toBe(order.length);
+    // The batches are disjoint and cover exactly the scope's tasks.
+    const ids = batches.batches.flatMap((batch) => batch.taskIds);
+    expect(ids.length).toBe(52);
+    expect(new Set(ids).size).toBe(52);
+    expect(new Set(ids)).toEqual(new Set(plan.scope.taskIds));
+    // Each batch's fit is spent + worst case <= the cap (the chosen cap is null, so it uses $12.56).
+    for (const batch of batches.batches) {
+      expect(batch.fit.fits).toBe(batch.fit.spentUsd + batch.fit.worstCaseUsd <= cap);
+    }
+    // Once a batch is refused, everything after it is `not-reached`.
+    const firstRefusedAt = batches.batches.findIndex((batch) => batch.status === 'refused');
+    if (firstRefusedAt >= 0) {
+      for (const later of batches.batches.slice(firstRefusedAt + 1)) {
+        expect(later.status).toBe('not-reached');
+      }
+      expect(batches.firstRefusal).toBe(batches.batches[firstRefusedAt]?.set);
+    }
+  });
+
+  it('a per-set batch scope is a clean subset and fits the real ledger on its own', () => {
+    const { status, stdout, artifact } = runPreflight({ RESTART_SCOPE: 'sets', RESTART_SETS: 'semester-research' });
+    expect(status, stdout).toBe(0);
+    const plan = artifact as Preflight;
+    expect(plan.scope.sets).toEqual(['semester-research']);
+    // The batch's five research tasks, and no others.
+    expect(plan.scope.tasks).toBe(5);
+    expect(plan.scope.taskIds.every((id) => id.startsWith('r'))).toBe(true);
+    // With no batching needed, the batch plan is null.
+    expect(plan.caps.batches).toBeNull();
+  });
+
+  it('refuses a sets scope with no sets, rather than guessing', () => {
+    const { status, stdout } = runPreflight({ RESTART_SCOPE: 'sets', RESTART_SETS: '' });
+    expect(status).not.toBe(0);
+    expect(stdout).toMatch(/RESTART_SETS/u);
   });
 
   it('refuses a scope name it does not know rather than guessing', () => {

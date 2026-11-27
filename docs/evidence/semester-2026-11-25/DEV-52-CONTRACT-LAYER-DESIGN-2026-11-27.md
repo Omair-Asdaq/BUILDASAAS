@@ -1,5 +1,13 @@
 # Additive contract layer design (dev roster remediation, 2026-11-27)
 
+> **Revised to `semester-contract@2` (integrity continuation).** `@1` as designed below leaked the exact
+> hidden policy literals and the observability wording, and documented test-split families. `@2` is
+> **dev-only** (it documents exactly the dev-split families and refuses a boilerplate brief for any other,
+> so a held-out family is never clarified), states no hidden literal, and records the dev families whose
+> exact asserted value has no public source as `UNDERSPECIFIED`. See
+> `DEV-52-INTEGRITY-CONTINUATION-2026-11-27.md` §1. The rest of this document states why the layer exists
+> and why it is a separate, versioned file rather than an edit to `spec.md`.
+
 Evidence base: `benchmark/results/dev-restart-full-2026-11-27-42f92cf/results.json`
 (52 dev task-runs, config D, commit 42f92cf). 22 succeeded / 25 failed / 5 unresolved,
 26 hidden acceptance passes. No paid run is made in this work.
