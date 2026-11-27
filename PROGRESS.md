@@ -64,7 +64,7 @@ Verification this pass:
 |---|---|
 | `pnpm --filter @buildasaas/model-gateway test` | PASS — 104 |
 | `pnpm --filter @buildasaas/runtime exec vitest run` | PASS — 250 passed, 3 skipped |
-| benchmark suite, serial (excl. self-test) | PASS — 545 passed, 11 skipped (was 497; +48 new) |
+| benchmark suite, serial (excl. self-test) | PASS — 550 passed, 11 skipped (was 497; +53 new) |
 | `pnpm typecheck` | PASS — 52/52 |
 | `pnpm lint` | PASS — 0 problems |
 | `node benchmark/dist/cli.js self-test` | PASS — 64 checks |

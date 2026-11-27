@@ -117,6 +117,15 @@ and the reviewer is called; router@1 accepts the same pass with no reviewer; a r
 tests stays cheap under router@2 (the climb does not fire); the climb is bounded to one escalation and
 a rejecting reviewer is not overridden. The offline pre-plan route is identical under both routers.
 
+**The measured cost, stated rather than hidden.** `dev-route-projection.test.ts` (5 tests) routes the
+real 52-task dev roster offline: it is **48 `direct` + 4 `checked`**, and **none** of the 52 has a
+visible test of its own. So under router@2 every green pass on this roster climbs to a review — one
+review call per passing task. That is the price of the 18 accepted-on-checks failures this change
+targets, and it is affordable (the reviewer is DeepSeek/GLM at $0.15–$0.50/M, and the tighter
+reservation in change 3 has room under the $0.115 route cap). It is **not** free, and the "a tested
+repository stays cheap" property is about a corpus that has tests — this one, by construction, has
+none. The projection test asserts both the reach (52) and the empty tested set, so neither can drift.
+
 ## Research handoff (zero usage diagnosed, offline fix)
 
 The run recorded `calls: 0, sources: 0` on **all 15** research tasks. Two distinct defects:
@@ -181,7 +190,7 @@ offline-proven change, and none of them is claimed as a live pass.
 |---|---|
 | `pnpm --filter @buildasaas/model-gateway test` | PASS — 104 (was 104; +3 new, 1 rewritten) |
 | `pnpm --filter @buildasaas/runtime exec vitest run` | PASS — 250 passed, 3 Docker-gated skipped (was 243; +10 retry/plan, +4 router@2) |
-| `pnpm --filter @buildasaas/benchmark exec vitest run --exclude src/self-test.test.ts` | PASS — 545 passed, 11 skipped (was 497; +48 new) |
+| `pnpm --filter @buildasaas/benchmark exec vitest run --exclude src/self-test.test.ts` | PASS — 550 passed, 11 skipped (was 497; +53 new) |
 | `pnpm typecheck` | PASS — 52/52 |
 | `pnpm lint` | PASS — 0 problems |
 | `node benchmark/dist/cli.js self-test` | PASS — 64 checks |

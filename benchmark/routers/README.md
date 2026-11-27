@@ -78,6 +78,13 @@ reviewer reads the diff against the specification and may reject it. A repositor
 unaffected: the climb fires only when there are none, so cheap, testable cases stay cheap. The climb is bounded
 (one escalation, `maxRevisions` still bounds the loop) and the reviewer independence rule is unchanged.
 
+**The cost on this corpus is stated, not hidden.** The 52-task semester dev roster routes offline as 48 `direct` +
+4 `checked` with **no task carrying a visible test**, so under router@2 every green pass climbs to a review — one
+review call per passing task. That is the price of the 18 accepted-on-checks failures the climb targets, and
+`benchmark/src/dev-route-projection.test.ts` asserts both the reach (52) and the empty tested set so neither can
+drift. The "a tested repository stays cheap" property is about a corpus that has tests; this one, by construction,
+has none.
+
 router@1 is untouched and remains the held-out comparison's pre-registered rules; a run names the router it used in
 its `policyHash` and its outcome record's `routerVersion`. The dev launcher (`scripts/run-dev-restart.ps1`) points
 `LIVE_ROUTER_RULES` at `router-2.json`.
