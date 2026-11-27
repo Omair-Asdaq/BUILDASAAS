@@ -108,12 +108,17 @@ const setsInScope = [...new Set(scopeIds.map((id) => setOf.get(id)))];
 // planner ignores it for these sets; the record states exactly what will run.
 const { loadTask } = await load('manifest.js');
 const { checksFor } = await load('task-checks.js');
+const { CONTRACT_VERSION } = await load('contracts.js');
+const { pythonImageForTask } = await load('interpreters.js');
+const ROUTER_VERSION = 'router@2';
 const planFor = (id) => {
   const task = loadTask(join(TASKS, setOf.get(id), id), setOf.get(id));
+  // No `pythonImage` override: the plan then derives each Python task's interpreter from its own
+  // declaration, exactly as the executor does, so this preflight reports the image the run will use
+  // (py37 on 3.12 for PEP 695) rather than a single default it would not.
   return checksFor(task, {
     typescript: [{ name: 'check-1', command: ['node', '/opt/acceptance/check.mjs'] }],
-    pythonImage: process.env.LIVE_PYTHON_ACCEPTANCE_IMAGE ?? 'python:3.11-slim',
-    researchImage: process.env.LIVE_ACCEPTANCE_IMAGE ?? 'buildasaas-acceptance:2',
+    researchImage: process.env.LIVE_ACCEPTANCE_IMAGE ?? 'buildasaas-acceptance:2-f4f83541',
   });
 };
 const checksBySet = {};
@@ -122,6 +127,17 @@ for (const set of setsInScope) {
   const plan = planFor(sampleId);
   checksBySet[set] = plan.map((check) => ({ name: check.name, image: check.image, command: check.command }));
 }
+// Every Python task's declared interpreter, so the artifact names the image each one will use.
+const pythonInterpreters = scopeIds
+  .filter((id) => setOf.get(id) === 'semester-python-bugfix')
+  .map((id) => {
+    const task = loadTask(join(TASKS, 'semester-python-bugfix', id), 'semester-python-bugfix');
+    const hidden = task.manifest.acceptance
+      .filter((entry) => entry.toLowerCase().endsWith('.py'))
+      .map((entry) => readFileSync(join(task.dir, entry), 'utf8'))
+      .join('\n');
+    return { taskId: id, image: pythonImageForTask(id, 'semester-python-bugfix', hidden) };
+  });
 
 // The configuration the errata touched: prospective C-revised is adaptive D. One run, one arm.
 const CONFIG_ID = 'D';
@@ -345,6 +361,25 @@ const report = {
     coder: { provider: ROUTES.coder.provider, model: ROUTES.coder.model, family: ROUTES.coder.family },
     reviewer: { provider: ROUTES.reviewer.provider, model: ROUTES.reviewer.model, family: ROUTES.reviewer.family },
     note: 'the recorded routes; the reviewer is a different family, so the review is independent for real',
+  },
+  // The versions the run will use, each derived from the code that ships them rather than hand-typed, so
+  // a reader can see what changed since the recorded run. The contract layer and router@2 exist because
+  // of that run; the interpreter is per task and the gateway reservation is unchanged in threshold.
+  remediations: {
+    contracts: CONTRACT_VERSION,
+    contractsAppliedTo:
+      'the adaptive path only (D/G); A, B and C keep the prompt the frozen S2 comparison measured',
+    router: ROUTER_VERSION,
+    routerNote:
+      'router@2 is router@1 with escalateUntestedPass on: a green pass in an untested repository climbs ' +
+      'to reviewed once. Pass LIVE_ROUTER_RULES=benchmark/routers/router-2.json',
+    interpreters: pythonInterpreters,
+    interpreterNote:
+      'each Python task runs its during-run check and its hidden suite on the same declared interpreter; ' +
+      'py37 needs 3.12 (PEP 695) and was unmeasurable on the pinned 3.11',
+    reservation:
+      'the pre-call cost reservation bounds the prompt at the input rate and the output ceiling at the ' +
+      'output rate; the $0.115 route cap, the failure threshold and the ledger accounting are unchanged',
   },
   budget: budgetModel,
   caps: {

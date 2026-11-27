@@ -13,6 +13,7 @@ import {
   estimateTokens,
   routeKey,
   upperBoundCost,
+  upperBoundCostSplit,
 } from './index.js';
 import type { HttpResponse, Transport } from './index.js';
 
@@ -310,6 +311,62 @@ describe('model-gateway cache visibility', () => {
     expect(attributes[CACHE_ATTRIBUTES.kind]).toBe('exact');
     expect(attributes[CACHE_ATTRIBUTES.hit]).toBe(true);
     expect(attributes[CACHE_ATTRIBUTES.savedUsd]).toBeCloseTo(0.0006, 10);
+  });
+});
+
+describe('the pre-call cost reservation', () => {
+  // The bound a route with its own price reserves. Measured 2026-11-27: three dev tasks whose actual
+  // coder-route spend ($0.066–$0.080) was under the $0.115 cap were refused, because pricing the whole
+  // estimate (prompt + ceiling) at the output rate over-reserved.
+  const PRICE = { provider: 'openai' as const, model: 'deepseek/deepseek-v4.1-flash', inputPerMillion: 0.3, outputPerMillion: 1.2 };
+
+  it('prices each side at its own rate, and is strictly tighter than pricing everything at the output rate', () => {
+    const promptTokens = 11_412;
+    const maxTokens = 16_384;
+    const split = upperBoundCostSplit(PRICE, promptTokens, maxTokens);
+    const flat = upperBoundCost(PRICE, promptTokens + maxTokens);
+    expect(split).toBeCloseTo((promptTokens * 0.3 + maxTokens * 1.2) / 1e6, 10);
+    expect(split).toBeLessThan(flat);
+    expect(split).toBeLessThanOrEqual(flat);
+  });
+
+  it('is still an upper bound: no possible completion can cost more than the split reservation', () => {
+    for (const [promptTokens, maxTokens] of [
+      [11_412, 16_384],
+      [17_876, 32_768],
+      [100, 1_024],
+    ] as const) {
+      const split = upperBoundCostSplit(PRICE, promptTokens, maxTokens);
+      // The worst the provider can charge is every prompt token at input plus the whole ceiling at output.
+      const trueWorst = (promptTokens * PRICE.inputPerMillion + maxTokens * PRICE.outputPerMillion) / 1e6;
+      expect(split).toBeGreaterThanOrEqual(trueWorst - 1e-12);
+    }
+  });
+
+  it('a call that actually costs under the cap is not refused, and one over it still is', async () => {
+    const route = routeKey('openai', PRICE.model);
+    const prompt = 'x'.repeat(11_412 * 4); // ~11,412 prompt tokens
+    const reserve = upperBoundCostSplit(PRICE, 11_412, 16_384);
+    const answers = (): Transport => () =>
+      Promise.resolve(
+        jsonResponse(200, {
+          choices: [{ message: { content: 'ok' } }],
+          usage: { prompt_tokens: 11_412, completion_tokens: 100 },
+        }),
+      );
+    const build = (cap: number): DefaultModelGateway =>
+      new DefaultModelGateway({
+        providers: { openai: new OpenAiAdapter({ apiKey: 'k', transport: answers() }) },
+        routes: { M: [{ provider: 'openai', model: PRICE.model }] },
+        pricing: [PRICE],
+        defaultMaxTokens: 16_384,
+        providerCaps: new ProviderCostCaps({ [route]: cap }),
+      });
+
+    await expect(build(reserve + 0.001).complete({ tier: 'M', prompt, maxTokens: 16_384 })).resolves.toBeDefined();
+    await expect(build(reserve - 0.001).complete({ tier: 'M', prompt, maxTokens: 16_384 })).rejects.toThrow(
+      /cost cap exceeded/,
+    );
   });
 });
 

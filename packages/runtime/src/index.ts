@@ -13,6 +13,7 @@ export * from './orchestration/types.js';
 export * from './orchestration/profile.js';
 export * from './orchestration/router.js';
 export * from './orchestration/router-v1.js';
+export * from './orchestration/router-v2.js';
 export * from './orchestration/anomaly.js';
 export * from './orchestration/outcomes.js';
 export * from './sandbox-handler.js';

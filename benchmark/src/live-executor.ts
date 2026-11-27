@@ -72,11 +72,13 @@ import type {
 import { corpusOfSet } from './corpus.js';
 import { sha256 } from './hash.js';
 import { ACCEPTANCE_IMAGE, PYTHON_ACCEPTANCE_IMAGE } from './images.js';
+import { CONTRACT_VERSION, applyContractStrict } from './contracts.js';
+import { pythonImageForTask } from './interpreters.js';
 import { checksFor, taskLanguage } from './task-checks.js';
 import { openScoreRootToContainer, writeScoreRoot } from './discriminating.js';
 import type { Executor, RunInput } from './executors.js';
 import { snapshotProfile } from './offline-route.js';
-import { REASONING_EFFORTS, RUN_STAGES } from './types.js';
+import { REASONING_EFFORTS, RUN_STAGES, TASK_SETS } from './types.js';
 import type {
   ConfigurationId,
   ModelRoute,
@@ -207,7 +209,73 @@ export interface PolicyObservation {
 }
 
 /**
- * The live research step a configuration with `research: true` runs **before** the agent path. The
+ * Whether a fetched page contains a packet's quoted claim, tolerating what HTML does to a quotation and
+ * rejecting what it does not. A served page is HTML: entities are encoded, whitespace is reflowed, and a
+ * quotation may span a line break. The previous rule — `body.toLowerCase().includes(quote.toLowerCase())`
+ * — required the packet's exact characters, so a correct source whose page served `&mdash;` for `—` or
+ * collapsed a newline inside the sentence read as "the claim is not there". That is a matching defect,
+ * not a missing claim, and it is why all 15 research tasks recorded zero verified sources on 2026-11-27.
+ *
+ * The comparison normalises whitespace and the handful of entities a quotation carries, and nothing else:
+ * the claim's words must still appear contiguously, so a page that merely shares keywords is not evidence.
+ */
+export function quotePresent(body: string, quote: string): boolean {
+  const normalise = (text: string): string =>
+    text
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&amp;/gi, '&')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;|&apos;/gi, "'")
+      .replace(/&mdash;/gi, '—')
+      .replace(/&ndash;/gi, '–')
+      .replace(/&[a-z]+;/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+  const needle = normalise(quote);
+  return needle !== '' && normalise(body).includes(needle);
+}
+
+/**
+ * The canonical short form an exact-match research suite expects, from a model's answer.
+ *
+ * The 2026-11-27 run recorded two research failures that were **serialisation, not knowledge**: the model
+ * answered correctly and with a citation — `"Yes. Password hashes are supposed to be salted…"` — and the
+ * hidden suite compared that sentence with `"yes"`. The contract layer (`contracts.ts`) now tells the
+ * model what form to write; this normalisation is what makes a still-prose reply acceptable rather than
+ * a false negative, without ever inventing an answer.
+ *
+ * The rules, in order:
+ *  - a leading yes/no word is the answer: `"Yes. …"` → `"yes"`, `"No, but …"` → `"no"`. This is the
+ *    measured case, and it cannot turn a "no" into a "yes" because it reads the word the model wrote.
+ *  - a reply that already looks canonical (a single token, a code, a header name) is returned trimmed of
+ *    surrounding punctuation and quotes.
+ *  - anything else is returned verbatim: a prose answer to a prose question is the model's answer, and
+ *    shortening it would be this harness answering instead.
+ */
+export function canonicalResearchAnswer(answer: string): string {
+  const trimmed = answer.trim();
+  const unquoted = trimmed.replace(/^["'`]+|["'`]+$/g, '').trim();
+  // A bare yes/no (any case) is already the token.
+  if (/^(yes|no)$/i.test(unquoted)) {
+    return unquoted.toLowerCase();
+  }
+  const yesNo = /^(yes|no)\b[.!:,\s—-]/i.exec(unquoted);
+  if (yesNo !== null) {
+    return (yesNo[1] ?? '').toLowerCase();
+  }
+  // A one-token answer (possibly with a trailing period) is already canonical: `404.` → `404`.
+  if (/^\S+$/.test(unquoted)) {
+    return unquoted.replace(/[.,;!]+$/g, '');
+  }
+  return trimmed;
+}
+
+/**
+ * The live research port for one arm.
  * no-research arm never calls it, and both arms then run exactly the same downstream stages
  * (plan → code → test → review). It is a seam, not a stub: `createLiveResearchPort` performs the
  * search/fetch/verify/synthesise work; a test injects a counting fake.
@@ -787,7 +855,24 @@ export function acceptanceRunsFor(
   const other = task.manifest.acceptance.filter((entry) => !entry.toLowerCase().endsWith('.py'));
   const runs: AcceptanceRun[] = [];
   if (python.length > 0) {
-    const image = options.pythonAcceptanceImage ?? PYTHON_ACCEPTANCE_IMAGE;
+    // The interpreter is the task's declared one, so a PEP 695 fixture is scored on 3.12 rather than
+    // being called a model failure by an interpreter that cannot parse its own suite. An explicit
+    // `pythonAcceptanceImage` still wins (an operator pinning a digest), but the default is per task.
+    // The hidden source is read only to detect a declaration the registry lacks; a synthetic task (a
+    // unit test's fixture with no `dir` or no known set) falls back to the default image rather than
+    // being refused here. The real scorer always passes a loaded task, where the declaration is present.
+    const hidden =
+      typeof task.dir === 'string'
+        ? python
+            .filter((entry) => existsSync(join(task.dir, entry)))
+            .map((entry) => readFileSync(join(task.dir, entry), 'utf8'))
+            .join('\n')
+        : '';
+    const declared =
+      (TASK_SETS as readonly string[]).includes(task.manifest.set)
+        ? pythonImageForTask(task.manifest.id, task.manifest.set, hidden)
+        : PYTHON_ACCEPTANCE_IMAGE;
+    const image = options.pythonAcceptanceImage ?? declared;
     for (const relative of python) {
       runs.push({
         image,
@@ -1499,19 +1584,34 @@ function onFixedPath(configuration: ResolvedConfiguration): boolean {
   return configuration.orchestration === 'fixed' && configuration.context === 'fixed' && !configuration.typedPlan;
 }
 
+/**
+ * Whether a configuration's runs receive the public contract layer.
+ *
+ * Only the adaptive path (C-revised/D and G) does. A, B and C run the fixed path, and their prompts are
+ * the ones the frozen S2 comparison was measured with; changing what their models read would make a
+ * future A/B/C run incomparable to that recorded result. The remediation target is the D loop, so the
+ * layer arrives exactly there and nowhere a frozen measurement depends on the old brief.
+ */
+export function usesContractLayer(configuration: ResolvedConfiguration): boolean {
+  return configuration.orchestration === 'adaptive';
+}
+
 function promptHash(configuration: ResolvedConfiguration): string {
   const fixed = `${LIVE_PROMPT_VERSIONS.join('|')}|${configuration.id}`;
   const audit = configuration.finalAudit === true ? `|audit=${FINAL_AUDIT_PROMPT_VERSION}` : '';
+  // The public contract layer changes what the adaptive path's models read, so a D/G record must name
+  // it. It is absent from A/B/C's hash on purpose: those runs keep the prompt the frozen build used.
+  const contracts = usesContractLayer(configuration) ? `|contracts=${CONTRACT_VERSION}` : '';
   // E's single-agent loop has its own prompt set and hash; its frozen records name it.
   if (configuration.agents === 'single' && configuration.finalAudit === true) {
     return sha256(`${fixed}${audit}`).slice(0, 16);
   }
   if (onFixedPath(configuration)) {
-    return sha256(`${fixed}${audit}`).slice(0, 16);
+    return sha256(`${fixed}${audit}${contracts}`).slice(0, 16);
   }
   return sha256(
     `${fixed}|${ADAPTIVE_PROMPT_VERSIONS.join('|')}|${CONTEXT_POLICY_VERSION}|context=${configuration.context}|` +
-      `typed=${String(configuration.typedPlan)}|orchestration=${configuration.orchestration}${audit}`,
+      `typed=${String(configuration.typedPlan)}|orchestration=${configuration.orchestration}${audit}${contracts}`,
   ).slice(0, 16);
 }
 
@@ -1626,24 +1726,42 @@ export function createLiveResearchPort(options: { fetcher?: WebFetcher } = {}): 
     }
 
     const verified: { url: string; quote: string }[] = [];
+    // Per-source outcomes, so a zero-source run names *why*: the 2026-11-27 dev run recorded
+    // "no quoted claim was found verbatim on its cited page" for every research task, which is true but
+    // does not say whether the page was unreachable, returned the quote with different whitespace, or
+    // was refused — three different causes with three different fixes.
+    const diagnostics: string[] = [];
     for (const entry of packet) {
       if (typeof entry.url !== 'string' || typeof entry.quote !== 'string') {
+        diagnostics.push('a packet entry has no url or quote');
         continue;
       }
       // Denied before the fetcher is touched: a refused source has no side effect.
       if (!decide('web_fetch', entry.url)) {
+        diagnostics.push(`${entry.url}: the fetch was denied by policy`);
         continue;
       }
       const fetched = await fetcher.fetch(entry.url);
-      if (fetched.ok && fetched.body.toLowerCase().includes(entry.quote.toLowerCase())) {
-        verified.push({ url: entry.url, quote: entry.quote });
+      if (!fetched.ok) {
+        diagnostics.push(`${entry.url}: the fetch failed (status ${String(fetched.status)})`);
+        continue;
       }
+      if (!quotePresent(fetched.body, entry.quote)) {
+        diagnostics.push(
+          `${entry.url}: the fetched page did not contain the quoted claim verbatim ` +
+            `(${String(fetched.body.length)} chars fetched)`,
+        );
+        continue;
+      }
+      verified.push({ url: entry.url, quote: entry.quote });
     }
     if (verified.length === 0) {
       return {
         sources: 0,
         calls: 0,
-        detail: 'no quoted claim was found verbatim on its cited page; no answer was written',
+        detail:
+          'no quoted claim was found verbatim on its cited page; no answer was written' +
+          (diagnostics.length === 0 ? '' : ` — ${diagnostics.join('; ')}`),
         decisions,
       };
     }
@@ -1662,6 +1780,9 @@ export function createLiveResearchPort(options: { fetcher?: WebFetcher } = {}): 
     const prompt = [
       'You are a research agent. Answer the question using only the verified quotes below.',
       'Return JSON: {"answer": "<a short exact answer>", "citations": ["<one of the quoted urls>"]}.',
+      'The answer must be a canonical short token, not a sentence: for a yes/no question write exactly',
+      '"yes" or "no" (lower case, no punctuation, no explanation); for a code write the bare digits; for a',
+      'header, flag, method, literal or version write only its name. The citation must be one of the urls.',
       '',
       `Question/brief: ${spec}`,
       '',
@@ -1691,10 +1812,11 @@ export function createLiveResearchPort(options: { fetcher?: WebFetcher } = {}): 
         decisions,
       };
     }
+    const answer = canonicalResearchAnswer(parsed.answer);
     mkdirSync(workspaceDir, { recursive: true });
     writeFileSync(
       artifactPath,
-      `${JSON.stringify({ answer: parsed.answer.trim(), citations }, null, 2)}\n`,
+      `${JSON.stringify({ answer, citations }, null, 2)}\n`,
       'utf8',
     );
     return {
@@ -1702,7 +1824,7 @@ export function createLiveResearchPort(options: { fetcher?: WebFetcher } = {}): 
       calls: 1,
       detail: `${String(verified.length)} source(s) verified; answer written with ${String(citations.length)} citation(s)`,
       decisions,
-      artifact: { answer: parsed.answer.trim(), citations },
+      artifact: { answer, citations },
     };
   };
 }
@@ -1812,7 +1934,14 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
               return decision;
             },
           };
-    const spec = readFileSync(join(task.dir, task.manifest.spec), 'utf8');
+    const rawSpec = readFileSync(join(task.dir, task.manifest.spec), 'utf8');
+    // The public contract layer: the brief every model receives is the task's own `spec.md` plus its
+    // family's public contract when the recorded brief is the generated boilerplate. It is applied
+    // once, here, so plan, code, QA and the independent review (which reads `spec`) all see the same
+    // specification, and the run's `promptHash` names the contract version. It reaches only the
+    // adaptive path (D/G): A, B and C keep the prompt the frozen S2 comparison measured. A boilerplate
+    // brief for a family the layer does not document is a refusal before any call — never a blind run.
+    const spec = usesContractLayer(configuration) ? applyContractStrict(rawSpec, task) : rawSpec;
 
     let outcome: TaskRunRecord['outcome'] = 'succeeded';
     let nullReason: string | null = null;

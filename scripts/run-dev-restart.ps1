@@ -50,6 +50,11 @@ try {
   $env:LIVE_AGENT_MAX_REVISIONS = '2'
   $env:LIVE_REQUEST_TIMEOUT_MS = '600000'
   $env:LIVE_ROOT = Join-Path (Get-Location) 'benchmark\.out\dev-restart-pyresearch-2026-11-26'
+  # router@2 is router@1 with the untested-pass climb on, for the reason the 52-task dev run showed: 18
+  # of its 26 acceptance failures were accepted on green checks in a repository with no tests of its own
+  # (docs/evidence/semester-2026-11-25/DEV-52-CONTRACT-LAYER-DESIGN-2026-11-27.md). The recorded routes
+  # are unchanged (still DeepSeek V4.1 Flash + GLM-5.3 Flash) and the frozen router@1 is untouched.
+  $env:LIVE_ROUTER_RULES = 'benchmark/routers/router-2.json'
 
   if ($env:LIVE_MODEL -ne '1' -or
       $env:MODEL_NAME -ne 'deepseek/deepseek-v4.1-flash' -or
@@ -59,7 +64,7 @@ try {
 
   "START $(Get-Date -Format o) commit=$(git rev-parse HEAD) split=dev config=D repeats=1 environment=sandbox " +
     "pass_cap=12.56 route_cap=0.115 budget_tokens=600000 max_tokens=24576 coder=$env:MODEL_NAME " +
-    "reviewer=$env:REVIEW_MODEL_NAME sets=semester-python-bugfix,semester-research" | Set-Content $log -Encoding UTF8
+    "reviewer=$env:REVIEW_MODEL_NAME router=router@2 sets=semester-python-bugfix,semester-research" | Set-Content $log -Encoding UTF8
   $ErrorActionPreference = 'Continue'
   & node benchmark/dist/cli.js run --corpus semester --split dev `
     --sets semester-python-bugfix,semester-research --config D --executor live `

@@ -1,0 +1,11 @@
+{
+  "version": "router@2",
+  "reviewedOnRisk": ["removes-safeguard", "conflicts-rule-doc"],
+  "reviewedAmbiguity": 3,
+  "clarifyAmbiguity": 3,
+  "reviewedWithoutTests": false,
+  "escalateUntestedPass": true,
+  "checkedImpactFiles": 4,
+  "checkedLines": 1500,
+  "checkedInterfaces": 3
+}

@@ -52,4 +52,16 @@ describe('routeTasksOffline', () => {
     expect(rendered).toContain('risk: conflicts-rule-doc');
     expect(rendered.trimEnd().split('\n').at(-1)).toBe('direct 8, checked 7, reviewed 2');
   });
+
+  it('router@2 routes identically before a plan; it differs only in climbing after a pass', () => {
+    // The untested-pass climb is an *after-a-pass* escalation, not a pre-plan route, so the offline
+    // route (which has no plan and no pass) is the same as router@1's. Proving that keeps the change
+    // honest: router@2 does not smuggle in a wider pre-plan review floor.
+    const routerOne = routeTasksOffline(devTasks(), rulesFile('router-1.json'));
+    const routerTwo = routeTasksOffline(devTasks(), rulesFile('router-2.json'));
+    expect(routerTwo.map((route) => route.strategy)).toEqual(routerOne.map((route) => route.strategy));
+    // And the held-out pre-registered rules are not silently the dev run's.
+    expect(rulesFile('router-1.json').escalateUntestedPass).toBe(false);
+    expect(rulesFile('router-2.json').escalateUntestedPass).toBe(true);
+  });
 });

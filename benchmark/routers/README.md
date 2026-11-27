@@ -7,6 +7,7 @@ Rules files configuration D routes by (`LIVE_ROUTER_RULES=<file>`). A file is re
 |---|---|---|
 | `router-0-dev.json` | `router@0-dev` | development runs on the **dev split** only |
 | `router-1.json` | `router@1` | the held-out comparison: the rules D is pre-registered with |
+| `router-2.json` | `router@2` | the 52-task dev roster's runs: router@1 with the untested-pass climb on |
 
 ## router@0-dev
 
@@ -59,6 +60,27 @@ run measures; it is **not run**.
 
 The residual, stated and not removed: router@1 was written by the same assistant that wrote the held-out tasks.
 The ordering (tasks committed first, then the rules from dev evidence alone) is what the protocol can enforce.
+
+## router@2
+
+router@1 with **one** field changed: `escalateUntestedPass` `false → true`. Every threshold, floor and risk flag
+is router@1's. `packages/runtime/src/orchestration/router-v2.ts` holds the same rules and
+`benchmark/src/live-executor.test.ts` keeps them equal to router@1 apart from that field.
+
+The evidence is the 52-task dev run of 2026-11-27 (`benchmark/results/dev-restart-full-2026-11-27-42f92cf`, full
+analysis in `docs/evidence/semester-2026-11-25/DEV-52-REMEDIATION-2026-11-27.md`). On a corpus where **51 of 52**
+dev tasks have no visible tests of their own, router@1's `false` meant a green check was accepted at `direct` or
+`checked` with no independent review, and **18 of the 26 acceptance failures** were among those accepted-on-checks
+runs: a check that cannot see behaviour cannot catch a semantic error.
+
+With the climb on, a green **pass** in an untested repository goes to `reviewed` once, where a different-family
+reviewer reads the diff against the specification and may reject it. A repository **with** visible tests is
+unaffected: the climb fires only when there are none, so cheap, testable cases stay cheap. The climb is bounded
+(one escalation, `maxRevisions` still bounds the loop) and the reviewer independence rule is unchanged.
+
+router@1 is untouched and remains the held-out comparison's pre-registered rules; a run names the router it used in
+its `policyHash` and its outcome record's `routerVersion`. The dev launcher (`scripts/run-dev-restart.ps1`) points
+`LIVE_ROUTER_RULES` at `router-2.json`.
 
 ## A learned router (the `learned-router` ablation)
 

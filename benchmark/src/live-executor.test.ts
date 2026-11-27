@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { OpenAiAdapter, routeKey } from '@buildasaas/model-gateway';
-import { AGENT_PATH_PROMPT_VERSIONS, AUDIT_QUESTION_IDS, ROUTER_V1 } from '@buildasaas/runtime';
+import { AGENT_PATH_PROMPT_VERSIONS, AUDIT_QUESTION_IDS, ROUTER_V1, ROUTER_V2 } from '@buildasaas/runtime';
 import type { HttpResponse, Transport } from '@buildasaas/model-gateway';
 import type { SandboxRunRequest, SandboxRunResult, SandboxRunner } from '@buildasaas/sandbox';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -2131,6 +2131,17 @@ describe('router files', () => {
     expect(
       loadRouter({ LIVE_ROUTER_RULES: join(routers, 'router-0-dev.json') }).router?.version,
     ).toBe('router@0-dev');
+  });
+
+  it('holds router@2 as the runtime’s own rules, and it is router@1 plus the untested-pass climb', () => {
+    const routers = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'routers');
+    // `toEqual` ignores key order, so this compares the rules by value, not by how a JSON file happened
+    // to order its fields.
+    expect(loadRouter({ LIVE_ROUTER_RULES: join(routers, 'router-2.json') }).router).toEqual(ROUTER_V2);
+    // Value-for-value router@1 apart from its version and the one field the dev failures justified. A
+    // silent edit to any other threshold would make router@2 a different router than this describes.
+    expect({ ...ROUTER_V2, version: ROUTER_V1.version, escalateUntestedPass: false }).toEqual(ROUTER_V1);
+    expect(ROUTER_V1.escalateUntestedPass).toBe(false);
   });
 });
 

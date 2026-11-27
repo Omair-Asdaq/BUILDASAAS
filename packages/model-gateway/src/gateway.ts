@@ -8,7 +8,7 @@ import { InMemoryEmbeddingCache } from './embedding-cache.js';
 import type { EmbeddingCache } from './embedding-cache.js';
 import { InMemoryCostLedger, cachedFromKind } from './ledger.js';
 import type { CostLedger } from './ledger.js';
-import { DEFAULT_PRICING, boundingPrice, computeCost, upperBoundCost } from './pricing.js';
+import { DEFAULT_PRICING, boundingPrice, computeCost, upperBoundCost, upperBoundCostSplit } from './pricing.js';
 import type { ModelPrice } from './pricing.js';
 import type { BudgetCheck, ProviderCostBudget } from './budget.js';
 import type { SemanticCache } from './semantic-cache.js';
@@ -821,7 +821,20 @@ export class DefaultModelGateway implements ModelGateway {
         `no pricing for provider '${target.provider}' (model '${target.model}') — a configured cost cap cannot bound an unpriced route`,
       );
     }
-    const estimate = upperBoundCost(price, estimateTokens(request));
+    // An exact price bounds each side at its own rate (tighter, still an upper bound). A route with no
+    // price of its own is bounded by the provider's most expensive known model, whose input rate may be
+    // far above the real one, so the loose bound (every token at the higher rate) is kept there.
+    const priced = this.pricing.some(
+      (entry) => entry.provider === target.provider && entry.model === target.model,
+    );
+    const estimate = priced
+      ? upperBoundCostSplit(
+          price,
+          estimatePromptTokens(request.prompt),
+          // The same clamp `withDefaultMaxTokens` applies, so the reservation bounds the call made.
+          Math.min(request.maxTokens ?? this.defaultMaxTokens, MAX_TOKENS_PER_CALL),
+        )
+      : upperBoundCost(price, estimateTokens(request));
     caps.reserve(routeKey(target.provider, target.model), estimate);
     return estimate;
   }

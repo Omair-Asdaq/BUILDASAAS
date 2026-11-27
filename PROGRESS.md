@@ -6,11 +6,76 @@ record is `docs/`.
 
 | | |
 |---|---|
-| Last updated | 2026-11-26 |
+| Last updated | 2026-11-27 |
 | Branch | `feat/pdf-proposal-completion` |
 | Commit | see `git log` on this branch; each slice is committed separately |
 | Working tree | `context.md`/`important_details.md` are local notes |
 | Toolchain | Node 24.15, pnpm 12.6.0, Turbo 2.11.4 |
+
+## 2026-11-27 — offline remediation of the 52-task dev roster's failure modes
+
+Offline continuation of the handoff in `benchmark/.out/DEV-52-OPTIMIZATION-GOAL-2026-11-27.md`. Every
+change below ran offline: **no provider call, no paid run, no Docker benchmark campaign, no
+test-split or held-out execution, no deployment, no approval decision.** Full evidence:
+`docs/evidence/semester-2026-11-25/DEV-52-REMEDIATION-2026-11-27.md`.
+
+The baseline is the saved run at `42f92cf` (`benchmark/results/dev-restart-full-2026-11-27-42f92cf/`):
+22 succeeded / 25 failed / 5 unresolved. The failures were diagnosed to five mechanisms, each from a
+concrete measured fact, not a guess.
+
+- **A versioned public contract layer** (`benchmark/src/contracts.ts`, `semester-contract@1`). The
+  authored briefs are generated boilerplate and never state the semantics the hidden suite asserts.
+  `f01-paginate` needs a zero-based page index; the brief says "implement it: paginate". Of the 26
+  acceptance failures, **18 ran with no independent review** and the failing assertion is always such
+  an omitted value. The layer states public semantics only, keyed by the immutable `group`, delivered
+  through the specification on the adaptive path only. It lives outside the task dirs, so no task hash
+  and no checksum moved. A boilerplate family with no contract is a **refusal** before any model call.
+- **Declared interpreter compatibility** (`benchmark/src/interpreters.ts`). `py37`'s hidden suite is
+  PEP 695 and cannot be parsed on `python:3.11-slim`; one declaration drives both the during-run
+  precheck and the hidden acceptance. Proven in Docker: broken snapshot fails, reference overlay
+  passes on `buildasaas-semester-python:3.12`; 3.11 cannot load the suite.
+- **A tighter pre-call reservation** (`packages/model-gateway/src/pricing.ts`,
+  `upperBoundCostSplit`). The three Py tasks that crossed the $0.115 route cap spent only $0.066–$0.080
+  each; the reservation priced the whole estimate (prompt + ceiling) at the output rate. The split
+  bound prices each side at its own rate — still an upper bound, a third tighter. The dollar caps, the
+  failure threshold and the ledger are unchanged.
+- **A bounded shorter plan retry and a bounded transient sandbox replay** (`agent-path.ts`). A
+  truncated planner reply is retried once asking for a materially shorter plan (a second truncation is
+  incomplete, never a pass); a transient check/QA failure (timeout or host launch failure) replays the
+  exact command once with no model call, and a deterministic failure is never replayed. Trace events
+  `plan-truncated` and `transient-replay` record both.
+- **router@2** (`benchmark/routers/router-2.json`, `router-v2.ts`): router@1 with `escalateUntestedPass`
+  on, so a green pass in an untested repository climbs to an independent review once. router@1 is
+  untouched and stays the held-out comparison's rules; the dev launcher now passes router@2.
+- **Research handoff fixed and diagnosed** (`quotePresent`, `canonicalResearchAnswer`): the verbatim
+  check now tolerates HTML entities/whitespace, and a correct prose "Yes. …" serialises to `"yes"`.
+  Proven offline with injected fetchers/completers; a per-source diagnostic now names why a fetch
+  produced no source.
+
+Verification this pass:
+
+| Command | Result |
+|---|---|
+| `pnpm --filter @buildasaas/model-gateway test` | PASS — 104 |
+| `pnpm --filter @buildasaas/runtime exec vitest run` | PASS — 250 passed, 3 skipped |
+| benchmark suite, serial (excl. self-test) | PASS — 533 passed, 11 skipped (was 497; +36 new) |
+| `pnpm typecheck` | PASS — 52/52 |
+| `pnpm lint` | PASS — 0 problems |
+| `node benchmark/dist/cli.js self-test` | PASS — 64 checks |
+| `node scripts/verify-docs.mjs` | PASS |
+| `node benchmark/dist/cli.js check --corpus semester` | PASS — 52 dev / 99 test; test split `4b65121a…` |
+| `RESTART_SCOPE=full restart-preflight` | OK — 52 tasks, 0 problems; py37 → 3.12; `fits: false` |
+| Docker py37 broken / reference on 3.12 | FAIL / OK — discriminates |
+
+**The restart's monetary position is a blocker that needs the owner.** The full-scope preflight now
+reads the ledger's real spend: 52 × 2 × $0.115 = $11.96 worst case, with **$1.789747 already recorded
+over 134 runs**. Neither recorded pass cap covers it ($3.10 leaves $1.310253; $12.56 leaves $10.770253),
+so `fits: false` and the preflight refuses. The ways forward are the owner's — shrink the scope, a fresh
+pass ledger, or a larger recorded cap — and none was taken; the caps were not edited.
+
+Still blocked externally (unchanged): the live 52-task pass (owner's monetary decision and the paused
+benchmark); any test-split or held-out campaign (freeze authorisation, the corpus freeze marker, a
+recorded budget).
 
 ## 2026-11-26 — offline remediation of the two blocked gates, the stale image and the restart plan
 

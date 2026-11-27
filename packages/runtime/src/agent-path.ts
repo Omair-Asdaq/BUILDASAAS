@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { relevanceOf } from '@buildasaas/memory';
 import type { MemoryGovernor, Observation, RetrievalContext } from '@buildasaas/memory';
 import type { AuthorizeRequest, PolicyContext } from '@buildasaas/policy';
-import type { SandboxRunner } from '@buildasaas/sandbox';
+import type { SandboxRunResult, SandboxRunner } from '@buildasaas/sandbox';
 import type { ModelTier } from '@buildasaas/shared-types';
 
 import {
@@ -988,6 +988,26 @@ export function agentPathReplanPrompt(planPrompt: string, blocking: readonly str
   ].join('\n');
 }
 
+/**
+ * The planner's prompt again, after a reply was cut off at the token ceiling: the same task, asked for a
+ * **materially shorter** plan.
+ *
+ * Measured (2026-11-27, `py37`): the planner reasoned past the whole ceiling and returned
+ * `finish_reason: length`, so no plan existed. A bigger ceiling was not available (the per-route dollar cap
+ * is separate and unchanged), but a reply that spends everything on reasoning has an obvious fix — ask
+ * for a *short* plan, listing bounded steps and no reasoning. Only the plan's length is retried, and only
+ * once; a second truncation is a real failure and is reported as one, never treated as a complete plan.
+ */
+export function agentPathShorterPlanPrompt(planPrompt: string): string {
+  return [
+    planPrompt,
+    '',
+    'Your previous reply was cut off at the output ceiling before the plan was finished. Write a',
+    'MATERIALLY SHORTER plan this time: at most 5 numbered steps, one line each, no reasoning and no',
+    'restated code. The plan must still name the files to change and the behaviour to implement.',
+  ].join('\n');
+}
+
 /** The QA specialist's instruction. */
 function qaInstructions(qa: AgentPathQa): string {
   return [
@@ -1337,6 +1357,68 @@ export function checkFailureReason(result: {
 }
 
 /**
+ * Whether a sandbox result is a **transient** failure: the command did not run to a verdict, so its
+ * output is evidence about the host/infrastructure, not about the code under test. Re-running the same
+ * command against the same workspace is therefore measuring the same thing, which is what makes a
+ * bounded replay safe.
+ *
+ * Two shapes, and only these:
+ *  - `timedOut`: the ceiling killed it before it reported. Measured (2026-11-27, `f10-dedupe`,
+ *    `f14-flag-v2`, `f20-dedupe-v2`, `i15`): the QA leg recorded "the QA tests timed out" and the run
+ *    then re-issued an identical model rewrite rather than re-running the check.
+ *  - a **host launch failure**: an exit status no container can produce (a container's process exits
+ *    0–255; `docker`'s own errors are 125–127), i.e. the host never started it. This is the same test
+ *    the benchmark's `hostFailedToLaunch` uses.
+ *
+ * A process a container started and that exited non-zero is **deterministic**: the code failed, and a
+ * replay would only spend time to fail again. It is never classified transient.
+ */
+export function isTransientFailure(result: { exitCode: number; timedOut: boolean }): boolean {
+  if (result.timedOut) {
+    return true;
+  }
+  return result.exitCode < 0 || result.exitCode > 255;
+}
+
+/**
+ * How many times one sandbox command is replayed on a transient failure (the first run plus one
+ * replay). One, not more: a second consecutive transient failure is infrastructure, and more replays
+ * spend the run's time without new evidence. See `replayTransientFailures`.
+ */
+export const TRANSIENT_REPLAY_LIMIT = 1;
+
+/**
+ * Replays a sandbox command **once** when it fails transiently (`isTransientFailure`), returning the
+ * replay's result. The command and its workspace are unchanged, so the replay measures the same thing;
+ * no model call is made between the attempts, so a replay never costs a rewrite. A persistent transient
+ * failure is returned as it is and the caller reports it as an infrastructure failure — fail closed,
+ * never a pass — and a deterministic failure is never replayed at all.
+ *
+ * `onReplay` is a trace hook (the caller records the first attempt's verdict and the reason), so the
+ * record says a replay happened and why rather than hiding it behind a single result.
+ */
+export async function replayTransientFailures(
+  run: () => Promise<SandboxRunResult>,
+  onReplay?: (first: SandboxRunResult, replay: SandboxRunResult) => void,
+): Promise<SandboxRunResult> {
+  const first = await run();
+  if (!isTransientFailure(first) || TRANSIENT_REPLAY_LIMIT < 1) {
+    return first;
+  }
+  const replay = await run();
+  onReplay?.(first, replay);
+  return replay;
+}
+
+/** Where a check failed: `deterministic` code failure, or `transient` infrastructure. */
+export type CheckFailureKind = 'deterministic' | 'transient';
+
+/** Classify a failed check for the revision loop: only a transient one is worth replaying. */
+export function checkFailureKind(result: { exitCode: number; timedOut: boolean }): CheckFailureKind {
+  return isTransientFailure(result) ? 'transient' : 'deterministic';
+}
+
+/**
  * The stage specs the agent path registers, with their `retrySafe` declarations.
  *
  * Exported so a caller that must run the *same* stages — the worker's remediation loop — derives them
@@ -1599,7 +1681,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     }
     for (const check of deps.config.checks) {
       authorize('sandbox_exec', `sandbox:${check.name}`);
-      const result = await deps.runner.run({
+      const request = {
         image: check.image ?? deps.config.image,
         command: [...check.command],
         // The check is about the run's own tree, so it has to run *in* it: without the mount it sees
@@ -1610,14 +1692,40 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         ...(deps.config.egressAllowlist === undefined
           ? {}
           : { egressAllowlist: [...deps.config.egressAllowlist] }),
-      });
+      };
+      // A transient failure — a timeout or a host that never launched the container — is replayed once
+      // against the *same* workspace and command, with no model call in between: a rewrite would spend
+      // tokens to fix code that was never run. The trace records the replay so the record says it
+      // happened; a persistent one stays a failure below.
+      let replayed = false;
+      const result = await replayTransientFailures(
+        () => deps.runner.run(request),
+        (first, replay) => {
+          replayed = true;
+          trace.add({
+            stage: 'test',
+            event: 'transient-replay',
+            attempt: null,
+            strategy: null,
+            detail:
+              `${check.name} failed transiently (${first.timedOut ? 'timed out' : `exit ${String(first.exitCode)}`}); ` +
+              `replayed the same command once → ${replay.timedOut ? 'timed out again' : `exit ${String(replay.exitCode)}`}`,
+          });
+        },
+      );
       if (result.exitCode === 0) {
         checks.push({ name: check.name, status: 'passed', detail: result.stdout.trim() || 'ok' });
       } else {
         checks.push({
           name: check.name,
           status: 'failed',
-          detail: result.timedOut ? `${check.name} timed out` : checkFailureReason(result),
+          // A persistent transient failure is named as infrastructure, not as the code's fault, so a
+          // reader is not told the candidate is wrong when the harness could not run it.
+          detail: result.timedOut
+            ? `${check.name} timed out${replayed ? ' twice (a replay of the same command also timed out) — infrastructure, not the candidate' : ''}`
+            : isTransientFailure(result) && replayed
+              ? `${check.name} failed to launch on the host (exit ${String(result.exitCode)}) even on a replay — infrastructure, not the candidate`
+              : checkFailureReason(result),
         });
       }
     }
@@ -1630,11 +1738,30 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       return evidence;
     }
     authorize('sandbox_exec', 'sandbox:qa');
-    const result = await deps.runner.run({
-      image: deps.config.image,
-      command: [...qa.command],
-      ...(deps.config.workspacePath === undefined ? {} : { workspace: deps.config.workspacePath }),
-    });
+    // A QA timeout was the exact transient shape measured on 2026-11-27: the suite was killed at the
+    // ceiling, the run read it as a failed test, and the revision loop then asked the model for a
+    // rewrite instead of re-running the check. Replayed once, same file, no model call.
+    let qaReplayed = false;
+    const result = await replayTransientFailures(
+      () =>
+        deps.runner.run({
+          image: deps.config.image,
+          command: [...qa.command],
+          ...(deps.config.workspacePath === undefined ? {} : { workspace: deps.config.workspacePath }),
+        }),
+      (first, replay) => {
+        qaReplayed = true;
+        trace.add({
+          stage: 'test',
+          event: 'transient-replay',
+          attempt: null,
+          strategy: null,
+          detail:
+            `the QA tests failed transiently (${first.timedOut ? 'timed out' : `exit ${String(first.exitCode)}`}); ` +
+            `replayed the same file once → ${replay.timedOut ? 'timed out again' : `exit ${String(replay.exitCode)}`}`,
+        });
+      },
+    );
     return {
       ...evidence,
       qa:
@@ -1643,7 +1770,11 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
           : {
               name: 'qa',
               status: 'failed',
-              detail: result.timedOut ? 'the QA tests timed out' : checkFailureReason(result),
+              detail: result.timedOut
+                ? `the QA tests timed out${qaReplayed ? ' twice (a replay of the same file also timed out) — infrastructure, not the candidate' : ''}`
+                : isTransientFailure(result) && qaReplayed
+                  ? `the QA run failed to launch on the host (exit ${String(result.exitCode)}) even on a replay — infrastructure, not the candidate`
+                  : checkFailureReason(result),
             },
     };
   };
@@ -2381,19 +2512,46 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
           prompt,
         }),
       );
-      const plan = completion.text.trim();
-      if (truncatedReply(completion.finishReason)) {
-        // A reasoning model can spend the whole ceiling before it writes a word: that is an
-        // unfinished answer (fixed with a bigger ceiling), not an empty one, and is never planned from.
+      // A reply cut off at the ceiling is incomplete — a reasoning model can spend the whole budget
+      // before it writes a word — and is never planned from. It is retried **once**, with the same task
+      // and an explicit instruction to write a materially shorter plan; a second truncation is a real
+      // failure. Measured 2026-11-27 (`py37`): one truncated planner reply ended the run with no plan.
+      let final = completion;
+      let truncated = truncatedReply(completion.finishReason);
+      if (truncated) {
+        const shorter = noteCall(
+          await deps.coder.model.complete({
+            tier: deps.coder.tier,
+            temperature: 0,
+            promptVersion: typedPlan ? AGENT_PATH_PROMPT_VERSIONS.planTyped : PLAN_PROMPT_VERSION,
+            ...(typedPlan ? { responseFormat: { type: 'json_object' as const } } : {}),
+            prompt: agentPathShorterPlanPrompt(prompt),
+          }),
+        );
+        trace.add({
+          stage: 'plan',
+          event: 'plan-truncated',
+          attempt: null,
+          strategy: null,
+          detail: `the planner's reply was truncated (finish_reason: ${String(completion.finishReason)}); asked once for a materially shorter plan`,
+        });
+        final = shorter;
+        truncated = truncatedReply(shorter.finishReason);
+      }
+      const plan = final.text.trim();
+      if (truncated) {
+        // Even the shorter retry was cut off: the plan is still incomplete, not empty, and is never
+        // treated as complete.
         throw new StageOutcome(
           'failed',
-          `the planner's reply was truncated (finish_reason: ${String(completion.finishReason)}) — the plan is incomplete, not empty`,
+          `the planner's reply was truncated (finish_reason: ${String(final.finishReason)}) even after a ` +
+            'materially shorter retry — the plan is incomplete, not empty',
         );
       }
       if (plan === '') {
         throw new StageOutcome('failed', 'the planner returned an empty plan');
       }
-      const artifact = await planFrom(prompt, completion);
+      const artifact = await planFrom(prompt, final);
       if (selection !== undefined) {
         artifact.context = selection.manifest;
       }
@@ -2962,7 +3120,13 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       }
       context.span.setAttribute('agent_path.checks', evidence.checks.length);
       if (!evidence.passed) {
-        throw new StageOutcome('failed', `tests did not pass: ${evidence.detail}`);
+        // The detail names the failing checks, not only that a count failed: `evidence.detail` is a
+        // summary ("1 of 1 check(s) did not pass"), and a stage error built from it alone tells a reader
+        // that something failed without saying which check or why. The per-check details carry the
+        // difference between an infrastructure failure and a wrong candidate.
+        const failed = evidence.checks.filter((check) => check.status !== 'passed');
+        const cause = failed.map((check) => `${check.name}: ${check.detail}`).join('; ');
+        throw new StageOutcome('failed', `tests did not pass: ${evidence.detail}${cause === '' ? '' : ` — ${clipText(cause, FINDING_DETAIL_MAX_CHARS)}`}`);
       }
       return { detail: evidence.detail };
     },

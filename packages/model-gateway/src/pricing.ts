@@ -74,7 +74,42 @@ export function boundingPrice(
   );
 }
 
-/** The upper bound of a call's cost, in USD: every estimated token priced at the output rate. */
+/**
+ * The upper bound of a call's cost, in USD: every estimated token priced at the output rate.
+ *
+ * This is intentionally loose — it prices the *prompt* at the output rate too — and is used to bound a
+ * route whose model has no price of its own (`boundingPrice` returns the provider's most expensive
+ * known model, whose input rate may be far above the real one). The exact route's own bound is
+ * `upperBoundCostSplit`, which prices each side at its own rate.
+ */
 export function upperBoundCost(price: ModelPrice, estimatedTokens: number): number {
   return (estimatedTokens / 1_000_000) * Math.max(price.inputPerMillion, price.outputPerMillion);
+}
+
+/**
+ * The upper bound of a call's cost with each side priced at its own rate: the prompt at the input rate
+ * and the whole output ceiling at the output rate.
+ *
+ * This is still an upper bound — the provider can never charge more than `promptTokens × input +
+ * maxTokens × output`, since the prompt is fixed before the call and the completion cannot exceed the
+ * ceiling — but it is materially **tighter** than pricing the entire estimate at the output rate, which
+ * charges the prompt at the (usually higher) output rate as well.
+ *
+ * Measured (2026-11-27, dev run): three Python tasks whose *actual* coder-route spend was $0.066–$0.080
+ * were refused for crossing the $0.115 per-route cap, because the reservation priced the whole estimate
+ * — prompt plus output ceiling — at the $1.20/M output rate. The same reservation under this split bound
+ * is about a third lower on the same calls (measured: $0.0334 → $0.0231 on a 11.4 K-token prompt with a
+ * 16,384 ceiling). The dollar cap, the failure threshold and the ledger's accounting are unchanged; only
+ * the pre-call reservation is tighter, and the post-call reconcile still books what was actually spent.
+ *
+ * `promptTokens` must be the estimate of the prompt only, not prompt + ceiling.
+ */
+export function upperBoundCostSplit(
+  price: ModelPrice,
+  promptTokens: number,
+  maxTokens: number,
+): number {
+  const input = Math.max(0, promptTokens) * price.inputPerMillion;
+  const output = Math.max(0, maxTokens) * price.outputPerMillion;
+  return (input + output) / 1_000_000;
 }

@@ -1,9 +1,10 @@
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 
 import type { AgentPathCheck } from '@buildasaas/runtime';
 
-import { ACCEPTANCE_IMAGE, PYTHON_ACCEPTANCE_IMAGE } from './images.js';
+import { ACCEPTANCE_IMAGE } from './images.js';
+import { pythonImageForTask } from './interpreters.js';
 import { TASK_SETS, type Task, type TaskSet } from './types.js';
 
 /**
@@ -241,6 +242,17 @@ function snapshotFiles(task: Task): string[] {
 }
 
 /**
+ * The hidden suite's source, joined, so the interpreter declaration can see a PEP 695 construct. Read
+ * only to choose an interpreter; the slash-form `main.acceptance.py`.
+ */
+function hiddenPythonSource(task: Task): string {
+  return task.manifest.acceptance
+    .filter((entry) => extensionOf(entry) === '.py')
+    .map((entry) => readFileSync(join(task.dir, entry), 'utf8'))
+    .join('\n');
+}
+
+/**
  * The checks one task runs, at every stage that runs checks. A malformed or unsupported task is a
  * refusal here, before a workspace or a model call exists.
  */
@@ -261,7 +273,11 @@ export function checksFor(task: Task, options: TaskCheckOptions): AgentPathCheck
     return [
       {
         name: 'python-syntax',
-        image: options.pythonImage ?? PYTHON_ACCEPTANCE_IMAGE,
+        // The interpreter is chosen from the task's **declared** need, not a single default: a fixture
+        // whose hidden suite is PEP 695 cannot be parsed by 3.11, and running its precheck on 3.11 while
+        // scoring on 3.12 would make a passing precheck say nothing about the acceptance that follows.
+        // One declaration drives both this check and the scorer (`pythonImageForTask`).
+        image: options.pythonImage ?? pythonImageForTask(task.manifest.id, task.manifest.set, hiddenPythonSource(task)),
         command: ['python', '-c', PYTHON_COMPILE_CHECK],
       },
     ];

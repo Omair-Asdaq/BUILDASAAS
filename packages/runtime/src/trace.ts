@@ -25,7 +25,18 @@ export type TraceEvent =
   | 'exhausted'
   | 'stopped'
   | 'audit'
-  | 'artifact-not-recorded';
+  | 'artifact-not-recorded'
+  /**
+   * The planner's reply was cut off at the output ceiling and was retried once, asking for a
+   * materially shorter plan. Recorded so a truncated plan is never mistaken for a clean one.
+   */
+  | 'plan-truncated'
+  /**
+   * A sandbox command was replayed once because it failed transiently (a timeout or a host launch
+   * failure) rather than returning a verdict. The record says a replay happened and why, so a passing
+   * check after a transient failure is not mistaken for a clean first-try pass.
+   */
+  | 'transient-replay';
 
 /** One step of a run, as the path records it. Append-only; never a source of control decisions. */
 export interface TraceEntry {
