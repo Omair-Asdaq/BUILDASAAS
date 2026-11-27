@@ -49,6 +49,8 @@ Verification this slice:
 | `contract-scope` + `contracts` + `dev-launcher` tests | PASS — 43 (5 / 24 / 14) |
 | `live-executor` + `restart-preflight` tests | PASS — 109 passed, 1 skipped |
 | benchmark suite, serial (excl. self-test) | PASS — 575 passed, 11 skipped (was 567) |
+| supervisor-named benchmark suites (dev-launcher, research-handoff, dev-blocks-diagnosis, context-budget) | PASS — 32 |
+| runtime retry/router (`agent-path-retry`, `router`, `router-v2`) | PASS — 24 |
 | `pnpm typecheck` | PASS — 52/52 |
 | `pnpm lint` | first run 1 (2 real errors in the new test); after the fix 0 |
 | `run-dev-restart.ps1` lock-held / `-Scope full` / 13 / 39 | 1 / 1 / 0 / 0; ledger unchanged |

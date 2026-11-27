@@ -136,6 +136,8 @@ Run in this checkout on 2026-11-27. No Docker benchmark, no model call, no test/
 | `pnpm --filter @buildasaas/benchmark exec vitest run src/contract-scope.test.ts src/contracts.test.ts src/dev-launcher.test.ts --maxWorkers=1 --minWorkers=1` | PASS — 43 (5 / 24 / 14) | 0 |
 | `pnpm --filter @buildasaas/benchmark exec vitest run src/live-executor.test.ts src/restart-preflight.test.ts --maxWorkers=1 --minWorkers=1` | PASS — 109 passed, 1 skipped | 0 |
 | `pnpm --filter @buildasaas/benchmark exec vitest run --maxWorkers=1 --minWorkers=1 --exclude src/self-test.test.ts` | PASS — 575 passed, 11 skipped (2 Docker-gated files) | 0 |
+| `pnpm --filter @buildasaas/benchmark exec vitest run src/dev-launcher.test.ts src/research-handoff.test.ts src/dev-blocks-diagnosis.test.ts src/context-budget.test.ts` | PASS — 32 (14 / 9 / 5 / 4): the supervisor-named suites | 0 |
+| `pnpm --filter @buildasaas/runtime exec vitest run src/agent-path-retry.test.ts src/orchestration/router.test.ts src/orchestration/router-v2.test.ts` | PASS — 24 (10 / 10 / 4): retry and router preserved | 0 |
 | `pnpm typecheck` | PASS — 52/52 tasks | 0 |
 | `pnpm lint` (first run) | **FAIL** — 2 `no-unnecessary-type-assertion` errors in the new test | 1 |
 | `pnpm exec eslint benchmark/src/contract-scope.test.ts …` (after the fix) | PASS — 0 errors | 0 |
