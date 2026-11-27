@@ -130,12 +130,15 @@ Run in this checkout on 2026-11-27. No Docker benchmark, no model call, no test/
 | `pnpm typecheck` | PASS — 52/52 tasks | 0 |
 | `pnpm lint` (first run) | **FAIL** — 2 `no-unnecessary-type-assertion` errors in the new test | 1 |
 | `pnpm exec eslint benchmark/src/contract-scope.test.ts …` (after the fix) | PASS — 0 errors | 0 |
+| `node benchmark/dist/cli.js check --corpus semester` | PASS — split OK (52 dev / 99 test); checksums OK (test split `4b65121a138b01bfd92043003b27483eff85d3e8611b1e4040266f1b511a5f68`); test run REFUSED (no freeze marker) | 0 |
+| `git diff --name-only 859dc1e..HEAD -- benchmark/semester/tasks benchmark/semester/split.json benchmark/semester/checksums.json benchmark/.out` | **no output** — no frozen input, corpus record or ledger path changed | 0 |
+| ledger + `git status` after the commit | SHA256 `6DE77ABA…40E77111C`; only the two preserved capstone `build-context/` paths remain untracked | 0 |
 
-The full benchmark suite is 575 passed (was 567): +5 contract-scope and +3 launcher-guard tests. The
-lint failure was a real finding in this change and is recorded rather than hidden; the assertions were
-removed and the re-run is clean. Frozen inputs, the split, `checksums.json` and the operative ledger
-were not changed. The only untracked paths are the two pre-existing capstone `build-context/`
-directories, left untouched.
+The work is committed as `e34a664` (`fix(benchmark): gate the contract layer on split and lock the dev
+launcher`). The full benchmark suite is 575 passed (was 567): +5 contract-scope and +3 launcher-guard
+tests. The lint failure was a real finding in this change and is recorded rather than hidden; the
+assertions were removed and the re-run is clean. Frozen inputs, the split, `checksums.json` and the
+operative ledger were not changed.
 
 ## 4. What this does not claim
 

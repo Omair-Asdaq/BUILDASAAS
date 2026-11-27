@@ -50,6 +50,8 @@ Verification this slice:
 | `pnpm typecheck` | PASS — 52/52 |
 | `pnpm lint` | first run 1 (2 real errors in the new test); after the fix 0 |
 | `run-dev-restart.ps1` lock-held / `-Scope full` / 13 / 39 | 1 / 1 / 0 / 0; ledger unchanged |
+| `node benchmark/dist/cli.js check --corpus semester` | PASS — 52 dev / 99 test; test split `4b65121a…`; test run refused (no freeze marker) |
+| `git diff --name-only 859dc1e..HEAD -- <frozen corpus paths> benchmark/.out` | no output |
 
 **Still blocked externally (unchanged):** the live 52-task measurement needs the owner's authorisation
 and spend; any test-split or held-out campaign needs the freeze authorisation, marker and budget. No
