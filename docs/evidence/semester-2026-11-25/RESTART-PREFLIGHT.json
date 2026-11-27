@@ -84,6 +84,7 @@
     "contractsAppliedTo": "the adaptive path only (D/G); A, B and C keep the prompt the frozen S2 comparison measured",
     "router": "router@2",
     "routerNote": "router@2 is router@1 with escalateUntestedPass on: a green pass in an untested repository climbs to reviewed once. Pass LIVE_ROUTER_RULES=benchmark/routers/router-2.json",
+    "modeledCostCaveat": "the modeled incremental cost uses the recorded campaign per-run cost, which had fewer review calls than router@2 will make: every dev task has no visible test, so every green pass climbs and adds a reviewer call. The ceiling already counts the reviewer route (routesPerRun = 2) and is unchanged; only the average estimate is a slight underestimate.",
     "interpreters": [
       {
         "taskId": "py01-pydantic-13507-pipeline-constraints",
@@ -190,30 +191,67 @@
       12.56
     ],
     "unchanged": "the recorded monetary caps are read, never changed; a larger cap is a separate owner decision",
+    "worstCaseUsd": 4.14,
     "fit": {
       "3.1": {
+        "kind": "shared-ledger",
         "passCapUsd": 3.1,
         "worstCaseUsd": 4.14,
-        "ledgerSpentUsd": 1.7897467500000006,
-        "ledgerRuns": 134,
+        "spentUsd": 1.7897467500000006,
+        "spentRuns": 134,
         "headroomUsd": 1.31025325,
         "projectedTotalUsd": 5.929747,
         "fits": false,
-        "line": "live pass preflight: 18 task(s) × 1 config(s) × 1 repeat(s) × 2 capped route(s) × $0.115000 cap = $4.140000 worst case; already recorded $1.789747 of $3.100000 (LIVE_PASS_CAP_USD)"
-      },
-      "12.56": {
-        "passCapUsd": 12.56,
-        "worstCaseUsd": 4.14,
+        "line": "live pass preflight: 18 task(s) × 1 config(s) × 1 repeat(s) × 2 capped route(s) × $0.115000 cap = $4.140000 worst case; already recorded $1.789747 of $3.100000 (LIVE_PASS_CAP_USD)",
         "ledgerSpentUsd": 1.7897467500000006,
         "ledgerRuns": 134,
+        "freshPass": {
+          "kind": "fresh-pass",
+          "passCapUsd": 3.1,
+          "worstCaseUsd": 4.14,
+          "spentUsd": 0,
+          "spentRuns": 0,
+          "headroomUsd": 3.1,
+          "projectedTotalUsd": 4.14,
+          "fits": false,
+          "line": "live pass preflight: 18 task(s) × 1 config(s) × 1 repeat(s) × 2 capped route(s) × $0.115000 cap = $4.140000 worst case; already recorded $0.000000 of $3.100000 (LIVE_PASS_CAP_USD)"
+        }
+      },
+      "12.56": {
+        "kind": "shared-ledger",
+        "passCapUsd": 12.56,
+        "worstCaseUsd": 4.14,
+        "spentUsd": 1.7897467500000006,
+        "spentRuns": 134,
         "headroomUsd": 10.77025325,
         "projectedTotalUsd": 5.929747,
         "fits": true,
-        "line": "live pass preflight: 18 task(s) × 1 config(s) × 1 repeat(s) × 2 capped route(s) × $0.115000 cap = $4.140000 worst case; already recorded $1.789747 of $12.560000 (LIVE_PASS_CAP_USD)"
+        "line": "live pass preflight: 18 task(s) × 1 config(s) × 1 repeat(s) × 2 capped route(s) × $0.115000 cap = $4.140000 worst case; already recorded $1.789747 of $12.560000 (LIVE_PASS_CAP_USD)",
+        "ledgerSpentUsd": 1.7897467500000006,
+        "ledgerRuns": 134,
+        "freshPass": {
+          "kind": "fresh-pass",
+          "passCapUsd": 12.56,
+          "worstCaseUsd": 4.14,
+          "spentUsd": 0,
+          "spentRuns": 0,
+          "headroomUsd": 12.56,
+          "projectedTotalUsd": 4.14,
+          "fits": true,
+          "line": "live pass preflight: 18 task(s) × 1 config(s) × 1 repeat(s) × 2 capped route(s) × $0.115000 cap = $4.140000 worst case; already recorded $0.000000 of $12.560000 (LIVE_PASS_CAP_USD)"
+        }
       }
     },
     "chosenPassCapUsd": 12.56,
     "fits": true,
+    "freshPassCapUsd": 12.56,
+    "freshPassFits": true,
+    "needsFreshPass": false,
+    "ledger": {
+      "path": "benchmark/.out/live-pass.json",
+      "spentUsd": 1.7897467500000006,
+      "runs": 134
+    },
     "ifNoCapFits": null
   },
   "modeledIncrementalCostUsd": {
