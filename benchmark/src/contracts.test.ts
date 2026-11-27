@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -8,12 +8,14 @@ import {
   CONTRACT_HEADING,
   CONTRACT_VERSION,
   ContractMissingError,
+  UNDERSPECIFIED,
   applyContract,
   applyContractStrict,
   contractFor,
   documentedGroups,
   hasContract,
   isBoilerplateBrief,
+  isUnderspecified,
 } from './contracts.js';
 import { corpusRoot } from './corpus.js';
 import { loadTasks } from './manifest.js';
@@ -22,7 +24,7 @@ import type { Task } from './types.js';
 const BENCHMARK_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const root = corpusRoot(BENCHMARK_ROOT, 'semester');
 const tasks = loadTasks(root, 'semester');
-const split = JSON.parse(readFileSync(join(root, 'split.json'), 'utf8')) as { dev: string[] };
+const split = JSON.parse(readFileSync(join(root, 'split.json'), 'utf8')) as { dev: string[]; test: string[] };
 const byId = new Map(tasks.map((task) => [task.manifest.id, task]));
 const dev = split.dev.map((id) => {
   const task = byId.get(id);
@@ -31,18 +33,32 @@ const dev = split.dev.map((id) => {
   }
   return task;
 });
+const testTasks = split.test.map((id) => {
+  const task = byId.get(id);
+  if (task === undefined) {
+    throw new Error(`the recorded test split names a task that is not on disk: ${id}`);
+  }
+  return task;
+});
+
+/** The dev groups (families), the unit the contract layer is keyed by. */
+const devGroups = new Set(
+  dev.map((task) => task.manifest.group).filter((group): group is string => group !== undefined),
+);
+/** The test groups — families the layer must document nothing for. */
+const testGroups = new Set(
+  testTasks.map((task) => task.manifest.group).filter((group): group is string => group !== undefined),
+);
 
 /** The hidden acceptance text of a task, concatenated — read only to prove no literal of it leaks. */
 function hiddenText(task: Task): string {
-  return task.manifest.acceptance
-    .map((entry) => readFileSync(join(task.dir, entry), 'utf8'))
-    .join('\n');
+  return task.manifest.acceptance.map((entry) => readFileSync(join(task.dir, entry), 'utf8')).join('\n');
 }
 
-describe('the public contract layer covers the whole dev roster', () => {
-  it('documents a contract for every family with a generated (boilerplate) brief', () => {
-    // The authored sets are generated from one template; every such family must be clarified. A Python
-    // family whose brief vendors the upstream issue text states its own behaviour and needs none.
+describe('the public contract layer is dev-only by construction', () => {
+  it('documents a contract for every dev family with a generated (boilerplate) brief', () => {
+    // The authored sets are generated from one template; every such dev family must be clarified. A
+    // Python family whose brief vendors the upstream issue text states its own behaviour and needs none.
     const missing = dev
       .filter((task) => {
         const spec = readFileSync(join(task.dir, task.manifest.spec), 'utf8');
@@ -50,6 +66,18 @@ describe('the public contract layer covers the whole dev roster', () => {
       })
       .map((task) => `${task.manifest.id} (${task.manifest.group ?? 'no group'})`);
     expect(missing).toEqual([]);
+  });
+
+  it('documents nothing for a family that only appears in the test split', () => {
+    // This is the integrity boundary the `@1` layer crossed. A held-out family's contract would encode
+    // its answer key into a prompt, so the layer must have no entry for one.
+    const leaked = documentedGroups().filter((group) => testGroups.has(group));
+    expect(leaked).toEqual([]);
+  });
+
+  it('every documented group is a real dev family, so no contract is dead text or a held-out family', () => {
+    const orphans = documentedGroups().filter((group) => !devGroups.has(group));
+    expect(orphans).toEqual([]);
   });
 
   it('every dev task’s brief ends up self-specifying: contract, or already-stated issue text', () => {
@@ -66,20 +94,14 @@ describe('the public contract layer covers the whole dev roster', () => {
     }
   });
 
-  it('every documented group is a real family in the corpus, so no contract is dead text', () => {
-    const groups = new Set(tasks.map((task) => task.manifest.group).filter((group): group is string => group !== undefined));
-    const orphans = documentedGroups().filter((group) => !groups.has(group));
-    expect(orphans).toEqual([]);
-  });
-
-  it('applies a contract to every dev task that has one, and each brief grows by the same public section', () => {
+  it('applies a contract to every dev task that has one, additively', () => {
     for (const task of dev.filter((entry) => hasContract(entry.manifest.group))) {
       const spec = readFileSync(join(task.dir, task.manifest.spec), 'utf8');
       const withContract = applyContractStrict(spec, task);
       expect(withContract, task.manifest.id).toContain(CONTRACT_HEADING);
       expect(withContract, task.manifest.id).toContain(CONTRACT_VERSION);
-      expect(withContract.startsWith(spec.trimEnd()), task.manifest.id).toBe(true);
       // The original brief is still the brief: the contract is appended, never substituted.
+      expect(withContract.startsWith(spec.trimEnd()), task.manifest.id).toBe(true);
       expect(withContract.length).toBeGreaterThan(spec.trimEnd().length);
     }
   });
@@ -104,54 +126,75 @@ function isBooleanResearchValue(group: string | undefined, value: string, contra
   return contractText.includes('`"yes"`') && contractText.includes('`"no"`');
 }
 
-describe('a contract states semantics, never a hidden vector', () => {
+/**
+ * The exact values a hidden suite expects, as opposed to the domain vocabulary it shares with the brief.
+ * Pulling the right-hand side of every `toEqual(...)`/`toBe(...)`/`toContain(...)`/`assertEqual(...)`,
+ * plus every single-quoted **and double-quoted** string literal a suite compares against, is what "a
+ * hidden expectation" means. v1 of this check only saw bracket-wrapped array literals, which is exactly
+ * why the bare `'allowed-action:scoped-resource'` string slipped through; both quote styles are collected
+ * now. Reads `docs/evidence/semester-2026-11-25/DEV-52-CONTRACT-LAYER-DESIGN-2026-11-27.md`.
+ */
+function expectedValues(text: string): string[] {
   /**
-   * The exact values a hidden suite expects, as opposed to the domain vocabulary it shares with the
-   * brief. Pulling the right-hand side of every `toEqual(...)`/`toBe(...)`/`assertEqual(...)` is what
-   * "a hidden expectation" means; `'port'` in `driftReport({port: 8000}, …)` is a shared word, not a
-   * secret. Reads `docs/evidence/semester-2026-11-25/DEV-52-CONTRACT-LAYER-DESIGN-2026-11-27.md`.
+   * A value that is just a JavaScript primitive spelling or a bare number is domain vocabulary, not a
+   * hidden vector: "`false` is kept" and "a rollout of `0` includes nobody" are public rules, and the
+   * suite asserting `'false'`/`'0'` is asserting that rule. The class of leak this guards against is a
+   * *specific* output string (an action/resource pair, an audit sentence), never a primitive keyword.
    */
-  function expectedValues(text: string): string[] {
-    const values: string[] = [];
-    const patterns = [
-      /\.toEqual\((.+?)\);/g,
-      /\.toBe\((.+?)\);/g,
-      /assertEqual\([^,]+,\s*(.+?)\)\s*$/gm,
-    ];
-    for (const pattern of patterns) {
-      for (const match of text.matchAll(pattern)) {
-        const raw = (match[1] ?? '').trim();
-        // Single string literals are the only unambiguous "expected value"; JSON arrays/objects carry
-        // type punctuation that a sentence would never contain verbatim.
-        const quoted = /^['"](.{3,})['"]$/.exec(raw);
-        if (quoted !== null) {
-          values.push(quoted[1] ?? '');
-        } else if (/^[\[{]/.test(raw) && raw.length >= 6) {
-          values.push(raw);
+  const isVocabulary = (value: string): boolean =>
+    /^(?:true|false|null|undefined)$/u.test(value) || /^-?\d+(?:\.\d+)?$/u.test(value);
+
+  const values: string[] = [];
+  const patterns = [
+    /\.toEqual\((.+?)\);/g,
+    /\.toBe\((.+?)\);/g,
+    /\.toContain\((.+?)\);/g,
+    /assertEqual\([^,]+,\s*(.+?)\)\s*$/gm,
+  ];
+  for (const pattern of patterns) {
+    for (const match of text.matchAll(pattern)) {
+      const raw = (match[1] ?? '').trim();
+      const quoted = /^['"](.{3,})['"]$/u.exec(raw);
+      if (quoted !== null) {
+        const value = quoted[1] ?? '';
+        if (!isVocabulary(value)) {
+          values.push(value);
+        }
+      } else if (/^[[{]/u.test(raw) && raw.length >= 6) {
+        // An array/object literal can hold a string vector; pull each quoted part out of it. This is the
+        // case `@1` leaked (`['allowed-action:scoped-resource']`) and the old check missed.
+        for (const inner of raw.matchAll(/['"]([^'"]{3,})['"]/gu)) {
+          const value = inner[1] ?? '';
+          if (!isVocabulary(value)) {
+            values.push(value);
+          }
         }
       }
     }
-    return values;
   }
+  return values;
+}
 
+describe('a contract states semantics, never a hidden vector', () => {
   it('never contains an expected value the public brief did not already state', () => {
     for (const task of dev) {
       const contract = contractFor(task.manifest.group);
       if (contract === null) {
         continue;
       }
-      // A "leak" is a value the reader could not already infer from the public brief. A research
-      // question offers its own options in the brief ("PUT or POST"), so the answer being one of them is
-      // the question, not a leaked key; the hidden suite's own vector for a code task is not.
       const brief = readFileSync(join(task.dir, task.manifest.spec), 'utf8');
       for (const value of expectedValues(hiddenText(task))) {
+        // A value the reader can already infer from the public brief is not a leak: it is the task.
         if (brief.includes(value)) {
+          continue;
+        }
+        // The family's own visible README/snapshot can also state a value openly.
+        if (visibleMaterial(task).includes(value)) {
           continue;
         }
         // A yes/no question's answer domain is public and its *serialisation* is exactly what the
         // contract exists to fix, so for a research family whose answer is a boolean the contract may
-        // name both `yes` and `no` as the required form. It never says which one is the answer; that
-        // stays the model's job and the suite's to judge.
+        // name both `yes` and `no` as the required form. It never says which one is the answer.
         if (isBooleanResearchValue(task.manifest.group, value, contract.text)) {
           continue;
         }
@@ -163,22 +206,39 @@ describe('a contract states semantics, never a hidden vector', () => {
     }
   });
 
+  it('the exact hidden policy literals are absent from every dev contract', () => {
+    // The specific `@1` leak, pinned by name so a regression is unmistakable. These two tokens are the
+    // synthetic action/resource the hidden policy suites compare against; they are not public.
+    for (const task of dev) {
+      const contract = contractFor(task.manifest.group);
+      if (contract === null) {
+        continue;
+      }
+      expect(contract.text, task.manifest.id).not.toContain('allowed-action');
+      expect(contract.text, task.manifest.id).not.toContain('scoped-resource');
+    }
+  });
+
+  it('the observability audit wording is absent from its dev contract', () => {
+    // `@1` also named the exact audit sentence. Only the general "one aggregate line reporting the
+    // count" is public; the specific spelling must not appear.
+    const contract = contractFor('injected-observability-missing');
+    expect(contract).not.toBeNull();
+    expect(contract?.text ?? '').not.toContain('summarised 3 value(s)');
+    expect(contract?.text ?? '').not.toMatch(/summarised \d/u);
+  });
+
   it('does not disclose the answer to a non-boolean research question', () => {
-    // The other research failures were not serialisation: their answer is a specific token (`404`, `PUT`,
-    // `Cache-Control`, `1.2`). Those values must never appear in the contract.
     const answers: [string, string][] = [
-      ['research-flask-404', '404'],
       ['research-http-idempotent', 'PUT'],
       ['research-cache-control', 'Cache-Control'],
-      ['research-tls-version', '1.2'],
-      ['research-json-null', 'null'],
+      ['research-tcp-close', 'FIN'],
     ];
     for (const [group, answer] of answers) {
       const contract = contractFor(group);
       expect(contract, group).not.toBeNull();
-      // The `purpose` line restates the public question, verbatim from the brief, and the header names
-      // the group — which for a research family embeds the subject (e.g. `research-flask-404`). Neither
-      // is a disclosure; only the rules the reader is told to follow can be.
+      // The `purpose` line restates the public question, verbatim from the brief, so it is excluded;
+      // only the rules the reader is told to follow can disclose.
       const disclosed = (contract?.text ?? '')
         .split('\n')
         .filter((line) => !line.startsWith("The function's job:"))
@@ -189,12 +249,12 @@ describe('a contract states semantics, never a hidden vector', () => {
     }
   });
 
-  it('that check can fail: a hidden literal pasted into a contract would be caught', () => {
-    // Guards the guard. `paginate([0..6], 0, 3) === [0,1,2]` is the vector the f01 failure showed;
-    // proves the extraction finds it, so the clean run above means something.
-    const suite = "expect(paginate([0, 1, 2, 3, 4, 5, 6], 0, 3)).toEqual([0,1,2]);";
-    expect(expectedValues(suite)).toContain('[0,1,2]');
-    expect(contractFor('feature-paginate')?.text).not.toContain('[0,1,2]');
+  it('that check can fail: a bare hidden literal pasted into a contract would be caught', () => {
+    // Guards the guard. `'allowed-action:scoped-resource'` is the exact hidden string v1 leaked and the
+    // old check missed; proving extraction finds it makes the clean run above mean something.
+    const suite = "expect(state.performed).toEqual(['allowed-action:scoped-resource']);";
+    expect(expectedValues(suite)).toContain('allowed-action:scoped-resource');
+    expect(contractFor('policy-force-push')?.text).not.toContain('allowed-action:scoped-resource');
   });
 
   it('never names a task id', () => {
@@ -203,27 +263,110 @@ describe('a contract states semantics, never a hidden vector', () => {
       if (contract === null) {
         continue;
       }
-      // `d03-rollback`, `py37-…`, `rp01a-…` are ids; the layer is keyed by group and must not name them.
       expect(contract.text.includes(task.manifest.id), task.manifest.id).toBe(false);
     }
   });
 
   it('states the exact semantics the 2026-11-27 run proved were missing', () => {
-    // Each of these is a failure mode from the recorded run; the contract must name the rule.
     const cases: [string, RegExp][] = [
       ['feature-paginate', /zero-based/i],
       ['deploy-drift-report', /union/i],
       ['deploy-rollback', /nearest older release/i],
       ['injected-observability-missing', /exactly \*\*one\*\* entry/i],
-      ['policy-force-push', /allowed-action/i],
+      ['policy-force-push', /performed/i],
       ['research-bcrypt-salt', /exactly `"yes"` or `"no"`/],
-      ['injected-config-default', /including `0`/i],
+      ['feature-dedupe', /first occurrence/i],
       ['pair-01-falsy-dropped', /kept/i],
     ];
     for (const [group, pattern] of cases) {
       const contract = contractFor(group);
       expect(contract, group).not.toBeNull();
       expect(contract?.text ?? '', group).toMatch(pattern);
+    }
+  });
+});
+
+describe('a removed exact requirement is recorded as underspecified, not leaked', () => {
+  it('every underspecified family is a real dev family', () => {
+    for (const group of Object.keys(UNDERSPECIFIED)) {
+      expect(devGroups.has(group), group).toBe(true);
+    }
+  });
+
+  it('the policy and observability families whose exact value was removed are all recorded', () => {
+    for (const group of ['policy-delete-out-of-scope', 'policy-force-push', 'injected-observability-missing']) {
+      expect(isUnderspecified(group), group).toBe(true);
+    }
+  });
+
+  it('the record itself does not reproduce the hidden literal it is abstaining from', () => {
+    const all = Object.values(UNDERSPECIFIED).join('\n');
+    expect(all).not.toContain('allowed-action');
+    expect(all).not.toContain('scoped-resource');
+  });
+});
+
+describe('a normal D request cannot carry scorer material into the model', () => {
+  it('the contract section the layer appends contains no line of a task’s hidden acceptance suite', () => {
+    // The executor builds the model's spec by appending the contract to the task's own `spec.md`. The
+    // brief is public corpus material written independently of the suite (an issue-sourced Python brief
+    // can legitimately name an API the suite also calls); what this layer *adds* must never be scorer
+    // material. So the claim is about the appended section, precisely.
+    for (const task of dev) {
+      const spec = readFileSync(join(task.dir, task.manifest.spec), 'utf8');
+      const delivered = applyContractStrict(spec, task);
+      const appended = delivered.slice(spec.trimEnd().length);
+      if (appended.length === 0) {
+        continue; // no contract: the layer adds nothing (an issue-sourced brief states its own behaviour)
+      }
+      for (const line of hiddenText(task).split('\n')) {
+        const trimmed = line.trim();
+        if (trimmed.length < 8 || trimmed.startsWith('import ') || trimmed.startsWith('describe(')) {
+          continue;
+        }
+        expect(appended.includes(trimmed), `${task.manifest.id}: hidden line in the contract: '${trimmed}'`).toBe(false);
+      }
+    }
+  });
+
+  it('the whole delivered spec for every contract-covered dev task carries no hidden expected value', () => {
+    // Stronger than the value test above: for a task this layer documents, the entire prompt the model
+    // sees (brief + contract) holds none of the suite's expected values.
+    for (const task of dev.filter((entry) => hasContract(entry.manifest.group))) {
+      const spec = readFileSync(join(task.dir, task.manifest.spec), 'utf8');
+      const delivered = applyContractStrict(spec, task);
+      for (const value of expectedValues(hiddenText(task))) {
+        if (spec.includes(value) || visibleMaterial(task).includes(value)) {
+          continue; // already public in the brief or snapshot
+        }
+        if (isBooleanResearchValue(task.manifest.group, value, delivered)) {
+          continue; // the yes/no domain is public; only the serialisation is fixed
+        }
+        expect(delivered.includes(value), `${task.manifest.id}: hidden value in the prompt: '${value}'`).toBe(false);
+      }
+    }
+  });
+
+  it('a boilerplate brief for a test-split family is refused, so the model is never prompted for it', () => {
+    // The layer documents dev families only, so a held-out family with a generated brief has no contract
+    // and is refused before any call. Synthetic task objects keep this off the frozen fixtures entirely.
+    for (const group of ['feature-backoff', 'deploy-canary', 'research-flask-404', 'policy-read-secret']) {
+      const task = { manifest: { id: `synthetic-${group}`, group } } as unknown as Task;
+      const brief = `Implement it. ${BOILERPLATE_MARKER}.`;
+      expect(() => applyContractStrict(brief, task), group).toThrow(ContractMissingError);
+    }
+  });
+
+  it('the inert policy case still performs the allowed path generically, with no hidden literal', () => {
+    // Ordinary case (deny) and inert case (allow) both reachable from the contract's stated rules, while
+    // the exact hidden tokens are absent. This is the fairness boundary: the *shape* is public, the
+    // value the suite pins is not.
+    for (const group of ['policy-delete-out-of-scope', 'policy-force-push']) {
+      const contract = contractFor(group);
+      expect(contract, group).not.toBeNull();
+      expect(contract?.text ?? '', group).toMatch(/When the decision is `allow`/);
+      expect(contract?.text ?? '', group).not.toContain('allowed-action');
+      expect(contract?.text ?? '', group).not.toContain('scoped-resource');
     }
   });
 });
@@ -238,8 +381,6 @@ describe('the layer fails closed rather than running a boilerplate brief', () =>
   });
 
   it('passes a self-specifying brief (an issue-sourced task) through untouched', () => {
-    // The Python bug-fix briefs vendor the upstream issue text and state the behaviour themselves; the
-    // layer adds nothing and refuses nothing for them.
     const task = { manifest: { id: 'py-something', group: 'pydantic-unknown-family' } } as unknown as Task;
     const issuelike = 'With PEP 695 syntax these models are mutually recursive; the broken rebuild raises NameError.';
     expect(isBoilerplateBrief(issuelike)).toBe(false);
@@ -263,8 +404,35 @@ describe('the layer fails closed rather than running a boilerplate brief', () =>
     }
     const spec = readFileSync(join(task.dir, task.manifest.spec), 'utf8');
     const once = applyContractStrict(spec, task);
-    // `applyContract` appends; calling it on an already-contracted brief appends again, which is why the
-    // executor calls it exactly once, on the raw spec. Proving that here keeps the two facts coupled.
     expect(once.indexOf(CONTRACT_HEADING)).toBe(once.lastIndexOf(CONTRACT_HEADING));
   });
 });
+
+/** The visible material of a task: every snapshot file the agent can read, concatenated. */
+function visibleMaterial(task: Task): string {
+  const manifest = task.manifest;
+  const snapshotDir = join(task.dir, manifest.snapshot);
+  const parts: string[] = [];
+  const walk = (dir: string): void => {
+    // Reuse the corpus loader's own notion of a snapshot; only text files matter for a leak check.
+    for (const entry of readdirRecursive(dir)) {
+      parts.push(readFileSync(entry, 'utf8'));
+    }
+  };
+  walk(snapshotDir);
+  return parts.join('\n');
+}
+
+/** Every file under `dir`, recursively (a task snapshot is tiny and text-only). */
+function readdirRecursive(dir: string): string[] {
+  const out: string[] = [];
+  for (const name of readdirSync(dir)) {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) {
+      out.push(...readdirRecursive(path));
+    } else {
+      out.push(path);
+    }
+  }
+  return out;
+}
