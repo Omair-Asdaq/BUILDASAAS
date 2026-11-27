@@ -145,8 +145,10 @@ Run in this checkout on 2026-11-27. No Docker benchmark, no model call, no test/
 | `git diff --name-only 859dc1e..HEAD -- benchmark/semester/tasks benchmark/semester/split.json benchmark/semester/checksums.json benchmark/.out` | **no output** — no frozen input, corpus record or ledger path changed | 0 |
 | ledger + `git status` after the commit | SHA256 `6DE77ABA…40E77111C`; only the two preserved capstone `build-context/` paths remain untracked | 0 |
 
-The work is committed as `e34a664` (`fix(benchmark): gate the contract layer on split and lock the dev
-launcher`). The full benchmark suite is 575 passed (was 567): +5 contract-scope and +3 launcher-guard
+The work is committed in four slices: `e34a664` (`fix(benchmark): gate the contract layer on split and
+lock the dev launcher`), `85c4106` (the frozen-input/ledger proof), `51942fb`
+(`fix(dev-launcher): make the single-runner lock close-atomic`) and `39a9559` (the supervisor-named
+suites). The full benchmark suite is 575 passed (was 567): +5 contract-scope and +3 launcher-guard
 tests. The lint failure was a real finding in this change and is recorded rather than hidden; the
 assertions were removed and the re-run is clean. Frozen inputs, the split, `checksums.json` and the
 operative ledger were not changed.
