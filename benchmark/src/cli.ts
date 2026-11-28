@@ -214,7 +214,7 @@ function usage(): string {
     '  verify-live              report what a live run would do here, and prove the wiring with a fake model',
     '',
     'run flags: --split dev|test  --config A|B|C|D|E|F|G  --ablations a,b  --environment sandbox|real  --sets a,b',
-    '           --repeats <n>  --executor synthetic|replay:<file>|live  --out <dir>  --confirm-test',
+    '           --tasks a,b  --repeats <n>  --executor synthetic|replay:<file>|live  --out <dir>  --confirm-test',
     '           --adaptation-freeze <freeze.json>  --owner-authorization <freeze hash>',
     '           (both required for a semester test run, in addition to the corpus freeze marker and --confirm-test)',
     '           --confirm-live (required with --executor live, and LIVE_MODEL=1 in the environment)',
@@ -416,9 +416,35 @@ async function commandRun(root: string, at: CorpusAt, flags: Map<string, string>
     console.error(`run refused — --sets must name sets of the ${at.corpus} corpus: ${CORPUS_SETS[at.corpus].join(', ')}`);
     return 1;
   }
+  const onlyTasks = parseTaskIds(flags);
+  const splitIds = splitName === 'test' ? split.test : split.dev;
+  if (onlyTasks !== undefined) {
+    if (onlyTasks.length === 0) {
+      console.error('run refused — --tasks must name at least one task id');
+      return 1;
+    }
+    if (new Set(onlyTasks).size !== onlyTasks.length) {
+      console.error('run refused — --tasks names the same task id more than once');
+      return 1;
+    }
+    const outsideSplit = onlyTasks.filter((id) => !splitIds.includes(id));
+    if (outsideSplit.length > 0) {
+      console.error(`run refused — --tasks names id(s) not in the ${splitName} split: ${outsideSplit.join(', ')}`);
+      return 1;
+    }
+  }
   const setOf = new Map(tasks.map((task) => [task.manifest.id, task.manifest.set]));
-  const selected = (splitName === 'test' ? split.test : split.dev).filter(
-    (id) => onlySets === undefined || onlySets.includes(setOf.get(id) as TaskSet),
+  if (onlyTasks !== undefined && onlySets !== undefined) {
+    const outsideSets = onlyTasks.filter((id) => !onlySets.includes(setOf.get(id) as TaskSet));
+    if (outsideSets.length > 0) {
+      console.error(`run refused — --tasks names id(s) outside the selected set(s): ${outsideSets.join(', ')}`);
+      return 1;
+    }
+  }
+  const selected = splitIds.filter(
+    (id) =>
+      (onlySets === undefined || onlySets.includes(setOf.get(id) as TaskSet)) &&
+      (onlyTasks === undefined || onlyTasks.includes(id)),
   );
   const sets = [...new Set(tasks.filter((task) => selected.includes(task.manifest.id)).map((task) => task.manifest.set))] as TaskSet[];
 
@@ -516,6 +542,7 @@ async function commandRun(root: string, at: CorpusAt, flags: Map<string, string>
     checksums,
     now: () => new Date().toISOString(),
     ...(onlySets === undefined ? {} : { sets: onlySets }),
+    ...(onlyTasks === undefined ? {} : { taskIds: onlyTasks }),
     onRecord: (entry) => {
       appendFileSync(partialPath, `${JSON.stringify(entry)}\n`, 'utf8');
       // The ceiling is only real if what a run was *measured* to cost is on the ledger before the next
@@ -1538,6 +1565,21 @@ function parseSets(flags: Map<string, string>): readonly TaskSet[] | undefined |
     .map((part) => part.trim())
     .filter((part) => part !== '');
   return named.length > 0 && named.every((set) => TASK_SETS.includes(set as TaskSet)) ? (named as TaskSet[]) : null;
+}
+
+/**
+ * `--tasks a,b`: the exact task ids a scoped re-run selects. Absent means no id filter; an empty list
+ * is refused by the caller, so a `--tasks` typo cannot silently select nothing.
+ */
+function parseTaskIds(flags: Map<string, string>): readonly string[] | undefined {
+  const raw = flags.get('tasks');
+  if (raw === undefined) {
+    return undefined;
+  }
+  return raw
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => part !== '');
 }
 
 /**

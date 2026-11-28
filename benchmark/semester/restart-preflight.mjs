@@ -54,6 +54,9 @@ const DIST = join(ROOT, 'benchmark', 'dist');
 const RESULTS = join(ROOT, 'benchmark', 'results');
 const EVID = join(ROOT, 'docs', 'evidence', 'semester-2026-11-25');
 const OUT = process.env.RESTART_PREFLIGHT_OUT ?? join(EVID, 'RESTART-PREFLIGHT.json');
+/** The dependency-complete Python image and the coder reasoning effort the launcher will use. */
+const PYTHON_IMAGE_OVERRIDE = (process.env.LIVE_PYTHON_ACCEPTANCE_IMAGE ?? '').trim();
+const REASONING_EFFORT = (process.env.MODEL_REASONING_EFFORT ?? '').trim() || null;
 
 const problems = [];
 const check = (condition, message) => {
@@ -87,6 +90,11 @@ const REQUESTED_SETS = (process.env.RESTART_SETS ?? '')
   .split(',')
   .map((set) => set.trim())
   .filter((set) => set !== '');
+/** For a scoped re-run: the exact dev task ids to include. Empty means the whole selected scope. */
+const REQUESTED_TASKS = (process.env.RESTART_TASKS ?? '')
+  .split(',')
+  .map((id) => id.trim())
+  .filter((id) => id !== '');
 if (SCOPE === 'sets' && REQUESTED_SETS.length === 0) {
   fail('RESTART_SCOPE=sets needs RESTART_SETS=a,b naming the dev sets to include');
 }
@@ -125,6 +133,19 @@ if (SCOPE === 'full') {
   scopeIds = affectedIds;
 }
 check(scopeIds.length > 0, `the ${SCOPE} scope selected no dev task`);
+// A task-scoped re-run selects exactly the named dev ids; an id outside the split or outside the
+// requested set scope is refused rather than silently dropped.
+if (REQUESTED_TASKS.length > 0) {
+  const unknown = REQUESTED_TASKS.filter((id) => !devIds.includes(id));
+  check(unknown.length === 0, `RESTART_TASKS names id(s) not in the dev split: ${unknown.join(', ')}`);
+  const outsideScope = REQUESTED_TASKS.filter((id) => !scopeIds.includes(id));
+  check(outsideScope.length === 0, `RESTART_TASKS names id(s) outside the ${SCOPE} scope: ${outsideScope.join(', ')}`);
+  scopeIds = scopeIds.filter((id) => REQUESTED_TASKS.includes(id));
+  check(
+    scopeIds.length === REQUESTED_TASKS.length,
+    `RESTART_TASKS selected ${String(scopeIds.length)} task(s); expected ${String(REQUESTED_TASKS.length)}`,
+  );
+}
 const setsInScope = [...new Set(scopeIds.map((id) => setOf.get(id)))];
 
 // The during-run checks each set gets, from the same task-aware planner the executor uses (it picks the
@@ -138,11 +159,11 @@ const { pythonImageForTask } = await load('interpreters.js');
 const ROUTER_VERSION = 'router@2';
 const planFor = (id) => {
   const task = loadTask(join(TASKS, setOf.get(id), id), setOf.get(id));
-  // No `pythonImage` override: the plan then derives each Python task's interpreter from its own
-  // declaration, exactly as the executor does, so this preflight reports the image the run will use
-  // (py37 on 3.12 for PEP 695) rather than a single default it would not.
+  // A launcher-set LIVE_PYTHON_ACCEPTANCE_IMAGE pins the dependency-complete image for every Python
+  // task; otherwise the plan derives each task's interpreter from its declaration (py37 on 3.12).
   return checksFor(task, {
     typescript: [{ name: 'check-1', command: ['node', '/opt/acceptance/check.mjs'] }],
+    ...(PYTHON_IMAGE_OVERRIDE === '' ? {} : { pythonImage: PYTHON_IMAGE_OVERRIDE }),
     researchImage: process.env.LIVE_ACCEPTANCE_IMAGE ?? 'buildasaas-acceptance:2-f4f83541',
   });
 };
@@ -161,7 +182,7 @@ const pythonInterpreters = scopeIds
       .filter((entry) => entry.toLowerCase().endsWith('.py'))
       .map((entry) => readFileSync(join(task.dir, entry), 'utf8'))
       .join('\n');
-    return { taskId: id, image: pythonImageForTask(id, 'semester-python-bugfix', hidden) };
+    return { taskId: id, image: PYTHON_IMAGE_OVERRIDE !== '' ? PYTHON_IMAGE_OVERRIDE : pythonImageForTask(id, 'semester-python-bugfix', hidden) };
   });
 
 // The configuration the errata touched: prospective C-revised is adaptive D. One run, one arm.
@@ -253,7 +274,20 @@ const costCapped = rows.filter((row) => (row.nullReason ?? '').includes('cost ca
 // timeout (600000 ms) and the revision bound (2) are unchanged. The single most expensive call such a
 // ceiling can produce is bounded below, so a reader can see it does not, on its own, cross the route cap.
 const COMPLETION_MULTIPLIER = 1.5;
-const RECOMMENDED_MAX_TOKENS = Math.round((PREVIOUS_MAX_TOKENS * COMPLETION_MULTIPLIER) / 1024) * 1024; // 24,576
+/** The caller's explicit per-completion ceiling (`RESTART_MAX_TOKENS`), or null for the bounded default. */
+const MAX_TOKENS_OVERRIDE = (() => {
+  const raw = (process.env.RESTART_MAX_TOKENS ?? '').trim();
+  if (raw === '') {
+    return null;
+  }
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1) {
+    fail(`RESTART_MAX_TOKENS must be a positive integer (got '${raw}')`);
+  }
+  return value;
+})();
+const RECOMMENDED_MAX_TOKENS =
+  MAX_TOKENS_OVERRIDE ?? Math.round((PREVIOUS_MAX_TOKENS * COMPLETION_MULTIPLIER) / 1024) * 1024; // 24,576 default
 const RECOMMENDED_BUDGET_TOKENS = OPERATIVE_BUDGET_TOKENS; // held: the 42f92cf run's 800000
 const RECOMMENDED_REQUEST_TIMEOUT_MS = REQUEST_TIMEOUT_MS; // unchanged: it was not the constraint
 const RECOMMENDED_MAX_REVISIONS = MAX_REVISIONS; // unchanged: the errata was a check defect, not revisions
@@ -266,11 +300,18 @@ function completionCostUsd(maxTokens, promptTokens, rate) {
 }
 const worstPromptTokens = maxIn; // the largest prompt actually sent is the honest input basis
 const budgetModel = {
-  completionMultiplier: COMPLETION_MULTIPLIER,
+  completionMultiplier:
+    MAX_TOKENS_OVERRIDE === null
+      ? COMPLETION_MULTIPLIER
+      : Number((MAX_TOKENS_OVERRIDE / PREVIOUS_MAX_TOKENS).toFixed(3)),
+  maxTokensOverride: MAX_TOKENS_OVERRIDE,
   rationale:
-    'the per-run token budget is held at 800000 (what the recorded dev-restart ran under, and the value ' +
-    'the supervisor asked to keep); only the per-completion ceiling takes a bounded 1.5× step, aimed at ' +
-    'the truncation-driven failures, and no recorded monetary cap is raised',
+    MAX_TOKENS_OVERRIDE === null
+      ? 'the per-run token budget is held at 800000 (what the recorded dev-restart ran under, and the value ' +
+        'the supervisor asked to keep); only the per-completion ceiling takes a bounded 1.5× step, aimed at ' +
+        'the truncation-driven failures, and no recorded monetary cap is raised'
+      : `the caller set the per-completion ceiling to ${String(MAX_TOKENS_OVERRIDE)} for this scoped run; ` +
+        'the per-run token budget (800000), the request timeout and the monetary caps are unchanged',
   recordedBaseline: {
     perRunTokenBudget: OPERATIVE_BUDGET_TOKENS,
     perCompletionMaxTokens: PREVIOUS_MAX_TOKENS,
@@ -436,11 +477,13 @@ const modeledCostUsd = {
 // The exact commands. The live one is a separate, explicit action; this preflight runs nothing.
 const outDir = 'benchmark/results/dev-restart-pyresearch-2026-11-26';
 const setsArg = setsInScope.join(',');
+const tasksEnv = REQUESTED_TASKS.length === 0 ? '' : ` RESTART_TASKS=${REQUESTED_TASKS.join(',')}`;
+const tasksArg = REQUESTED_TASKS.length === 0 ? '' : ` --tasks ${REQUESTED_TASKS.join(',')}`;
 const preflightCommand =
-  `RESTART_SCOPE=${SCOPE} node benchmark/semester/restart-preflight.mjs`;
+  `RESTART_SCOPE=${SCOPE}${tasksEnv} node benchmark/semester/restart-preflight.mjs`;
 const liveRunCommand =
   `node benchmark/dist/cli.js run --corpus semester --split dev --config ${CONFIG_ID} --executor live ` +
-  `--environment ${environment} --confirm-live --repeats ${String(repeats)} --sets ${setsArg} --out ${outDir}`;
+  `--environment ${environment} --confirm-live --repeats ${String(repeats)} --sets ${setsArg}${tasksArg} --out ${outDir}`;
 const environmentScript = 'scripts/live-d-env.ps1';
 
 const report = {
@@ -470,8 +513,9 @@ const report = {
       'check.mjs that blocked them. Acceptance is scored separately, after the run, in the same images.',
   },
   routes: {
-    coder: { provider: ROUTES.coder.provider, model: ROUTES.coder.model, family: ROUTES.coder.family },
+    coder: { provider: ROUTES.coder.provider, model: ROUTES.coder.model, family: ROUTES.coder.family, reasoningEffort: REASONING_EFFORT },
     reviewer: { provider: ROUTES.reviewer.provider, model: ROUTES.reviewer.model, family: ROUTES.reviewer.family },
+    pythonImage: PYTHON_IMAGE_OVERRIDE || null,
     note: 'the recorded routes; the reviewer is a different family, so the review is independent for real',
   },
   // The versions the run will use, each derived from the code that ships them rather than hand-typed, so
@@ -494,8 +538,13 @@ const report = {
       'is unchanged; only the average estimate is a slight underestimate.',
     interpreters: pythonInterpreters,
     interpreterNote:
-      'each Python task runs its during-run check and its hidden suite on the same declared interpreter; ' +
-      'py37 needs 3.12 (PEP 695) and was unmeasurable on the pinned 3.11',
+      'each Python task runs its during-run check and its hidden suite on the same image; the declared' +
+      ' 3.12 task (py37) uses buildasaas-semester-python:3.12, and LIVE_PYTHON_ACCEPTANCE_IMAGE pins the' +
+      ' dependency-complete image for the rest (python:3.11-slim lacks werkzeug/pluggy)',
+    reasoningEffort: REASONING_EFFORT,
+    reasoningNote:
+      'the coder runs at MODEL_REASONING_EFFORT=low: measured py36/py37 spent the whole 24576-token' +
+      ' ceiling on reasoning with zero content, so the low effort is what makes the per-route cap usable',
     reservation:
       'the pre-call cost reservation bounds the prompt at the input rate and the output ceiling at the ' +
       'output rate; the $0.115 route cap, the failure threshold and the ledger accounting are unchanged',

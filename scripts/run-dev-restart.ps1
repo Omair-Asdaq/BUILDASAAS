@@ -33,8 +33,13 @@
   as sequential, disjoint batches (`-Scope sets`), each re-preflighted against the live ledger and
   stopped at the first refusal. The cap is unchanged and the ledger is untouched either way.
 
-  The recorded monetary caps are read, never changed. The token budget is the recommended 1.5x step:
-  LIVE_BUDGET_TOKENS=800000, LIVE_AGENT_MAX_TOKENS=24576. The 600000 ms provider timeout is unchanged.
+  The default per-route cap is the recorded $0.115. `-RouteCap` is an explicit owner-approved override
+  (the 2026-11-27 Python rerun used $0.25, then $0.30 at medium effort), recorded in the plan and the
+  START line; the $12.56 pass cap is still read from the plan and is never raised here. The coder runs at
+  the provider's default reasoning effort unless `-ReasoningEffort` is passed; the chosen effort is
+  recorded on the START line. `-Tasks a,b -Scope sets` scopes a re-run to exact dev ids, and
+  `-MaxTokens` raises that run's per-completion ceiling (default 24576); both are recorded in the plan
+  and the START line.
 
   **One launcher at a time.** Every invocation shares the operative pass ledger
   (benchmark\.out\live-pass.json) and the results tree, so two launchers - a full pass and a batch, or
@@ -54,7 +59,19 @@ param(
   [ValidateSet('affected', 'full', 'sets')]
   [string]$Scope = 'affected',
   [string]$Sets = '',
-  [string]$Out
+  [string]$Out,
+  # The default is the recorded $0.115 route cap. A larger value is an explicit owner decision, recorded
+  # in the plan and the run's START line; the $12.56 pass cap is still read from the plan and never raised.
+  [ValidateRange(0.000001, 1000)]
+  [double]$RouteCap = 0.115,
+  # The provider default unless explicitly set; the chosen effort is recorded on the START line.
+  [ValidateSet('', 'low', 'medium', 'high')]
+  [string]$ReasoningEffort = '',
+  # A scoped re-run of exact dev ids (with -Scope sets), and its per-completion ceiling. Both are
+  # recorded in the plan and the START line; the per-run token budget and monetary caps are unchanged.
+  [string]$Tasks = '',
+  [ValidateRange(1, 1000000)]
+  [int]$MaxTokens = 24576
 )
 
 $ErrorActionPreference = 'Stop'
@@ -65,6 +82,16 @@ try {
   $setList = @($Sets.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
   if ($Scope -eq 'sets' -and $setList.Count -eq 0) {
     throw "-Scope sets needs -Sets a,b naming the dev sets to run"
+  }
+  $taskList = @($Tasks.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
+  if ($Tasks -ne '' -and $taskList.Count -eq 0) {
+    throw "-Tasks must name at least one task id"
+  }
+  if ($taskList.Count -gt 0 -and $Scope -ne 'sets') {
+    throw "-Tasks is only supported with -Scope sets"
+  }
+  if ($taskList.Count -ne @($taskList | Select-Object -Unique).Count) {
+    throw "-Tasks names the same task id more than once"
   }
 
   if ($Out -eq '') {
@@ -115,6 +142,16 @@ try {
   # Preflight first, always: it writes RESTART-PREFLIGHT.json and prints the fit. A refusal here ends the
   # script before any key is loaded or any model is called. The artifact is written beside this run's
   # output, never into a historical evidence directory, so a dry run cannot overwrite recorded evidence.
+  #
+  # The dependency-complete Python image and the route cap the run will use. The Python image is the one
+  # the discrimination gate uses (python:3.11-slim lacks werkzeug/pluggy); the route cap is the recorded
+  # default unless the owner passed an explicit override. The reasoning effort is the explicit parameter
+  # (empty = provider default), so the plan and the run agree rather than inheriting a shell setting.
+  $env:LIVE_PYTHON_ACCEPTANCE_IMAGE = 'buildasaas-semester-python:3.12'
+  $env:MODEL_REASONING_EFFORT = $ReasoningEffort
+  $env:RESTART_ROUTE_CAP_USD = [string]$RouteCap
+  $env:RESTART_MAX_TOKENS = [string]$MaxTokens
+  if ($taskList.Count -gt 0) { $env:RESTART_TASKS = ($taskList -join ',') } else { Remove-Item Env:RESTART_TASKS -ErrorAction SilentlyContinue }
   $env:RESTART_SCOPE = $Scope
   if ($Scope -eq 'sets') { $env:RESTART_SETS = $setsOfScope }
   $preflightOut = "$Out/RESTART-PREFLIGHT.json"
@@ -138,6 +175,16 @@ try {
     if ($missing.Count -gt 0) { throw "preflight scope is missing requested set(s) $($missing -join ', ') - refusing" }
   } elseif ($plan.scope.tasks -ne $expectedTasks) {
     throw "preflight scope has $($plan.scope.tasks) task(s); expected $expectedTasks for '$Scope' - refusing"
+  }
+  if ($taskList.Count -gt 0) {
+    if ($plan.scope.taskIds.Count -ne $taskList.Count) {
+      throw "preflight selected $($plan.scope.taskIds.Count) task(s); expected $($taskList.Count) from -Tasks - refusing"
+    }
+    $missing = @($taskList | Where-Object { $plan.scope.taskIds -notcontains $_ })
+    if ($missing.Count -gt 0) { throw "preflight is missing requested task(s) $($missing -join ', ') - refusing" }
+    $extra = @($plan.scope.taskIds | Where-Object { $taskList -notcontains $_ })
+    if ($extra.Count -gt 0) { throw "preflight selected unrequested task(s) $($extra -join ', ') - refusing" }
+    $expectedTasks = $plan.scope.tasks
   }
 
   # The fit the run will actually get: ONLY against the real pass ledger. There is no fresh-pass
@@ -182,11 +229,12 @@ try {
   New-Item -ItemType Directory -Force -Path $Out | Out-Null
   . .\scripts\live-d-env.ps1 *> $null
 
-  # The recorded caps, read from the plan - never raised here.
+  # The recorded caps, read from the plan - never raised here. The route cap is the explicit parameter
+  # (default $0.115); the pass cap always comes from the plan.
   $env:LIVE_PASS_CAP_USD = [string]$passCap
-  $env:LIVE_BUDGET_CAP_USD = '0.115'
+  $env:LIVE_BUDGET_CAP_USD = [string]$RouteCap
   $env:LIVE_BUDGET_TOKENS = '800000'
-  $env:LIVE_AGENT_MAX_TOKENS = '24576'
+  $env:LIVE_AGENT_MAX_TOKENS = [string]$MaxTokens
   $env:LIVE_AGENT_MAX_REVISIONS = '2'
   $env:LIVE_REQUEST_TIMEOUT_MS = '600000'
   $env:LIVE_ROOT = Join-Path (Get-Location) ($Out -replace '/', '\')
@@ -196,20 +244,28 @@ try {
   # unchanged and the frozen router@1 is untouched.
   $env:LIVE_ROUTER_RULES = 'benchmark/routers/router-2.json'
   $env:LIVE_ACCEPTANCE_IMAGE = 'buildasaas-acceptance:2-f4f83541'
+  # Re-assert after the recorded env is loaded: the run must not depend on that script choosing to leave
+  # these unset. The START line below names both, so the recorded route says what actually ran.
+  $env:LIVE_PYTHON_ACCEPTANCE_IMAGE = 'buildasaas-semester-python:3.12'
+  $env:MODEL_REASONING_EFFORT = $ReasoningEffort
 
   if ($env:LIVE_MODEL -ne '1' -or
       $env:MODEL_NAME -ne 'deepseek/deepseek-v4.1-flash' -or
       $env:REVIEW_MODEL_NAME -ne 'z-ai/glm-5.3-flash') {
     throw 'Unexpected model route: the restart must run deepseek/deepseek-v4.1-flash with z-ai/glm-5.3-flash'
   }
+  $reasoningLabel = if ([string]::IsNullOrWhiteSpace($env:MODEL_REASONING_EFFORT)) { 'default' } else { $env:MODEL_REASONING_EFFORT }
+  $taskLabel = if ($taskList.Count -eq 0) { 'all' } else { $taskList -join ',' }
+  $taskArg = if ($taskList.Count -gt 0) { @('--tasks', ($taskList -join ',')) } else { @() }
 
   "START $(Get-Date -Format o) commit=$(git rev-parse HEAD) scope=$Scope split=dev config=D repeats=1 " +
-    "environment=sandbox pass_cap=$($env:LIVE_PASS_CAP_USD) route_cap=0.115 budget_tokens=800000 " +
-    "max_tokens=24576 ledger_sha256_before=$ledgerBefore coder=$env:MODEL_NAME reviewer=$env:REVIEW_MODEL_NAME " +
-    "router=router@2 sets=$setsOfScope" | Set-Content $log -Encoding UTF8
+    "environment=sandbox pass_cap=$($env:LIVE_PASS_CAP_USD) route_cap=$RouteCap budget_tokens=800000 " +
+    "max_tokens=$MaxTokens ledger_sha256_before=$ledgerBefore coder=$env:MODEL_NAME reviewer=$env:REVIEW_MODEL_NAME " +
+    "reasoning_effort=$reasoningLabel python_image=$env:LIVE_PYTHON_ACCEPTANCE_IMAGE " +
+    "router=router@2 sets=$setsOfScope tasks=$taskLabel" | Set-Content $log -Encoding UTF8
   $ErrorActionPreference = 'Continue'
   & node benchmark/dist/cli.js run --corpus semester --split dev `
-    --sets $setsOfScope --config D --executor live `
+    --sets $setsOfScope @taskArg --config D --executor live `
     --environment sandbox --confirm-live --repeats 1 --out $Out >> $log 2>&1
   $rc = $LASTEXITCODE
   "EXIT=$rc END=$(Get-Date -Format o)" | Add-Content $log

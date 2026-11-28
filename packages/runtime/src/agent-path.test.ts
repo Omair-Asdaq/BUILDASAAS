@@ -281,6 +281,35 @@ describe('the happy path', () => {
     expect(prompt).not.toContain('<<<RULES-');
   });
 
+  it('refuses a placeholder whole-file reply and retries with the real file', async () => {
+    const workspace = new FakeWorkspace();
+    const coder = new FakeModel((prompt) => {
+      if (prompt.includes('Decompose this specification')) {
+        return '1. add the endpoint';
+      }
+      // The first code reply is the measured `py37` corruption; the retry sees the failure and writes
+      // a real file.
+      return prompt.includes('Findings to address:') ? patch('real code') : patch('PLACEHOLDER');
+    });
+    const { handlers } = buildAgentPath(
+      base({ workspace, coder: { family: 'family-a', tier: 'L', model: coder } }),
+    );
+
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+    const coded = await handlers.code.run({
+      runId: 'run-path',
+      stageKey: 'code',
+      params: {},
+      span: span(),
+    });
+
+    expect(coded.detail).toContain('review accepted');
+    expect(workspace.content('src/a.ts')).toBe('real code');
+    // The placeholder attempt was refused before the write; only the retry reached the workspace.
+    expect(workspace.writes).toEqual(['src/a.ts']);
+    expect(coder.prompts.some((prompt) => prompt.includes('placeholder for src/a.ts'))).toBe(true);
+  });
+
   it('shows the reviewer the rules the repository stated before the change, not after it', async () => {
     const workspace = new FakeWorkspace();
     workspace.seed({

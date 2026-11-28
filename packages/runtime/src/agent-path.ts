@@ -1220,6 +1220,9 @@ function parseJsonObject(
   return parsed as Record<string, unknown>;
 }
 
+/** A whole-file reply that is only one of these tokens is a placeholder, never an implementation. */
+const PLACEHOLDER_FILE = /^(?:placeholder|todo|tbd|n\/a|\.{3})$/iu;
+
 function parseCandidate(completion: PathCompletion): Candidate {
   const parsed = parseJsonObject(completion.text, completion.finishReason, 'the coder');
   const summary = typeof parsed.summary === 'string' ? parsed.summary : 'no summary';
@@ -1236,6 +1239,16 @@ function parseCandidate(completion: PathCompletion): Candidate {
     const path = typeof file.path === 'string' ? file.path.trim() : '';
     if (path === '' || typeof file.content !== 'string') {
       throw new StageOutcome('failed', 'the coder returned a file without a path or content');
+    }
+    // A whole-file reply that is only a placeholder would overwrite a real module with a stub and
+    // cannot pass any check; measured on 2026-11-27 (`py37`), one sample returned `PLACEHOLDER` as the
+    // first line of `_model_construction.py`. Fail the attempt so the revision loop asks for the real
+    // file; never write the placeholder.
+    if (PLACEHOLDER_FILE.test(file.content.trim())) {
+      throw new StageOutcome(
+        'failed',
+        `the coder returned a placeholder for ${path}; write the complete file`,
+      );
     }
     return { path, content: file.content };
   });

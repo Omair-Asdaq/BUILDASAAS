@@ -88,18 +88,31 @@ describe('the dev launcher fails closed', () => {
     expect(script).toContain('-Scope sets');
   });
 
-  it('never sets the per-route cap above the recorded 0.115', () => {
-    const route = /\$env:LIVE_BUDGET_CAP_USD\s*=\s*'([0-9.]+)'/.exec(script);
-    expect(route?.[1]).toBe('0.115');
+  it('defaults the per-route cap to the recorded 0.115 and takes an explicit owner override', () => {
+    expect(script).toMatch(/\[double\]\$RouteCap\s*=\s*0\.115/u);
+    expect(script).toMatch(/\$env:LIVE_BUDGET_CAP_USD\s*=\s*\[string\]\$RouteCap/u);
+    // The preflight must cost the same cap the run uses.
+    expect(script).toMatch(/\$env:RESTART_ROUTE_CAP_USD\s*=\s*\[string\]\$RouteCap/u);
+    expect(script).toMatch(/\[ValidateRange\(0\.000001, 1000\)\]/u);
   });
 
   it('keeps the recorded 600000 ms provider timeout', () => {
     expect(script).toMatch(/\$env:LIVE_REQUEST_TIMEOUT_MS\s*=\s*'600000'/);
   });
 
-  it('keeps the 800000 token budget and a 24576 completion ceiling', () => {
-    expect(script).toMatch(/\$env:LIVE_BUDGET_TOKENS\s*=\s*'800000'/);
-    expect(script).toMatch(/\$env:LIVE_AGENT_MAX_TOKENS\s*=\s*'24576'/);
+  it('keeps the 800000 token budget and a 24576 default completion ceiling', () => {
+    expect(script).toMatch(/\$env:LIVE_BUDGET_TOKENS\s*=\s*'800000'/u);
+    expect(script).toMatch(/\[int\]\$MaxTokens\s*=\s*24576/u);
+    expect(script).toMatch(/\$env:LIVE_AGENT_MAX_TOKENS\s*=\s*\[string\]\$MaxTokens/u);
+  });
+
+  it('supports a task-scoped re-run with its own completion ceiling', () => {
+    expect(script).toMatch(/\[string\]\$Tasks\s*=\s*''/u);
+    expect(script).toMatch(/\$env:RESTART_TASKS\s*=/u);
+    expect(script).toMatch(/\$env:RESTART_MAX_TOKENS\s*=\s*\[string\]\$MaxTokens/u);
+    expect(script).toMatch(/@taskArg/u);
+    expect(script).toMatch(/--tasks/u);
+    expect(script).toMatch(/tasks=\$taskLabel/u);
   });
 
   it('runs one runner for one scope, and points at router@2', () => {
@@ -142,5 +155,16 @@ describe('the dev launcher allows one runner at a time', () => {
     expect(script).toMatch(/leftover (file|lock)/u);
     expect(script).toMatch(/remove \$lockPath/u);
     expect(script).toMatch(/live-pass\.json/u);
+  });
+
+  it('uses the dependency-complete Python image and records the chosen reasoning effort', () => {
+    expect(script).toMatch(/LIVE_PYTHON_ACCEPTANCE_IMAGE = 'buildasaas-semester-python:3\.12'/u);
+    // The coder runs at the provider default unless the owner passes an explicit effort.
+    expect(script).toMatch(/\[ValidateSet\('', 'low', 'medium', 'high'\)\]/u);
+    expect(script).toMatch(/\[string\]\$ReasoningEffort = ''/u);
+    expect(script).toMatch(/\$env:MODEL_REASONING_EFFORT = \$ReasoningEffort/u);
+    // The run's START line must name the image and the effort, so the record says what actually ran.
+    expect(script).toMatch(/reasoning_effort=\$reasoningLabel/u);
+    expect(script).toMatch(/python_image=\$env:LIVE_PYTHON_ACCEPTANCE_IMAGE/u);
   });
 });

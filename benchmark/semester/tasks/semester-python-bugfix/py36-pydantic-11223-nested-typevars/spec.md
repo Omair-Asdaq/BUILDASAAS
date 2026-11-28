@@ -10,5 +10,10 @@ forward type arguments, and the two resolve in different namespaces: in `class M
 type-variables map. The fix evaluates the origin's own annotation in the origin's namespace before
 rebuilding.
 
+Concretely, in `rebuild_model_fields` (`pydantic/_internal/_fields.py`), when `cls` has a parametrized
+generic origin, evaluate the origin field's stored annotation inside `ns_resolver.push(origin)` before
+calling `_recreate_field_info`; pass the evaluated annotation into `_recreate_field_info` so it evaluates
+it with the parametrization's namespace and applies the `typevars_map`.
+
 Repair the extracted package. The whole `pydantic/` tree is copied verbatim at each revision and runs against
 the `pydantic-core` version the pinned revision declares (`2.50.0`).

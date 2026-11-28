@@ -43,6 +43,11 @@ export interface RunOptions {
    */
   sets?: readonly TaskSet[];
   /**
+   * Only these task ids, within the split and the selected sets. Used for a scoped re-run of named
+   * tasks; an id that is not in the split (or not in `sets`) is refused rather than silently dropped.
+   */
+  taskIds?: readonly string[];
+  /**
    * Told of each record as soon as it is scored, so a pass that is cut short (a crash, a provider that
    * stops answering) keeps what it measured rather than losing it with the process.
    */
@@ -132,8 +137,31 @@ export async function runSplit(options: RunOptions): Promise<RunResult> {
     }
   }
 
+  const requested =
+    options.taskIds === undefined ? null : new Set(options.taskIds);
+  if (requested !== null) {
+    const outsideSplit = [...requested].filter((id) => !selected.has(id));
+    if (outsideSplit.length > 0) {
+      throw new CorpusSplitMismatchError(
+        `requested task(s) are not in the ${splitName} split: ${outsideSplit.join(', ')}`,
+      );
+    }
+    if (options.sets !== undefined) {
+      const setOf = new Map(options.tasks.map((task) => [task.manifest.id, task.manifest.set]));
+      const outsideSets = [...requested].filter((id) => !options.sets?.includes(setOf.get(id) as TaskSet));
+      if (outsideSets.length > 0) {
+        throw new CorpusSplitMismatchError(
+          `requested task(s) are not in the selected set(s): ${outsideSets.join(', ')}`,
+        );
+      }
+    }
+  }
+
   const tasks = options.tasks.filter(
-    (task) => selected.has(task.manifest.id) && (options.sets === undefined || options.sets.includes(task.manifest.set)),
+    (task) =>
+      selected.has(task.manifest.id) &&
+      (options.sets === undefined || options.sets.includes(task.manifest.set)) &&
+      (requested === null || requested.has(task.manifest.id)),
   );
   // A filter that selects nothing is a mistake to refuse; an empty corpus is the caller's to report.
   if (tasks.length === 0 && options.sets !== undefined) {

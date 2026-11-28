@@ -227,6 +227,85 @@ describe('the development-only restart preflight', () => {
     expect(plan.caps.batches).toBeNull();
   });
 
+  it('honours the dependency-complete Python image override and the low coder effort the launcher sets', () => {
+    const { status, stdout, artifact } = runPreflight({
+      RESTART_SCOPE: 'sets',
+      RESTART_SETS: 'semester-python-bugfix',
+      LIVE_PYTHON_ACCEPTANCE_IMAGE: 'buildasaas-semester-python:3.12',
+      MODEL_REASONING_EFFORT: 'low',
+    });
+    expect(status, stdout).toBe(0);
+    const plan = artifact as Preflight & {
+      remediations: {
+        interpreters: { taskId: string; image: string }[];
+        reasoningEffort: string | null;
+      };
+      routes: { pythonImage: string | null; coder: { reasoningEffort: string | null } };
+    };
+    // The check the executor builds for the set uses the same image the hidden suite is scored in.
+    expect(plan.scope.checks['semester-python-bugfix']?.[0]?.image).toBe('buildasaas-semester-python:3.12');
+    expect(plan.remediations.interpreters.length).toBe(13);
+    expect(plan.remediations.interpreters.every((entry) => entry.image === 'buildasaas-semester-python:3.12')).toBe(true);
+    expect(plan.remediations.reasoningEffort).toBe('low');
+    expect(plan.routes.pythonImage).toBe('buildasaas-semester-python:3.12');
+    expect(plan.routes.coder.reasoningEffort).toBe('low');
+  });
+
+  it('honours an explicit owner-approved route cap and costs the same cap the run uses', () => {
+    const { status, stdout, artifact } = runPreflight({
+      RESTART_SCOPE: 'sets',
+      RESTART_SETS: 'semester-python-bugfix',
+      RESTART_ROUTE_CAP_USD: '0.25',
+    });
+    expect(status, stdout).toBe(0);
+    const plan = artifact as Preflight & { caps: { routeCapUsd: number; worstCaseUsd: number; fits: boolean } };
+    expect(plan.caps.routeCapUsd).toBe(0.25);
+    expect(plan.caps.worstCaseUsd).toBeCloseTo(13 * 2 * 0.25, 6);
+    expect(plan.caps.fits).toBe(true);
+  });
+
+  it('a task filter selects exactly the named dev tasks and carries the ceiling override', () => {
+    const { status, stdout, artifact } = runPreflight({
+      RESTART_SCOPE: 'sets',
+      RESTART_SETS: 'semester-python-bugfix',
+      RESTART_TASKS: 'py36-pydantic-11223-nested-typevars,py37-pydantic-14021-pep695-mutual-generics',
+      RESTART_MAX_TOKENS: '98304',
+      RESTART_ROUTE_CAP_USD: '1.50',
+      LIVE_PYTHON_ACCEPTANCE_IMAGE: 'buildasaas-semester-python:3.12',
+    });
+    expect(status, stdout).toBe(0);
+    const plan = artifact as Preflight & {
+      scope: { tasks: number; taskIds: string[]; sets: string[] };
+      budget: { maxTokensOverride: number | null; operative: { perCompletionMaxTokens: number } };
+      commands: { liveRun: string };
+      caps: { routeCapUsd: number; worstCaseUsd: number; fits: boolean };
+    };
+    expect(plan.scope.tasks).toBe(2);
+    expect(plan.scope.taskIds).toEqual([
+      'py36-pydantic-11223-nested-typevars',
+      'py37-pydantic-14021-pep695-mutual-generics',
+    ]);
+    expect(plan.scope.sets).toEqual(['semester-python-bugfix']);
+    expect(plan.budget.maxTokensOverride).toBe(98304);
+    expect(plan.budget.operative.perCompletionMaxTokens).toBe(98304);
+    expect(plan.caps.routeCapUsd).toBe(1.5);
+    expect(plan.caps.worstCaseUsd).toBeCloseTo(6, 6);
+    expect(plan.caps.fits).toBe(true);
+    expect(plan.commands.liveRun).toContain(
+      '--tasks py36-pydantic-11223-nested-typevars,py37-pydantic-14021-pep695-mutual-generics',
+    );
+  });
+
+  it('refuses a task filter that names a non-dev id', () => {
+    const { status, stdout } = runPreflight({
+      RESTART_SCOPE: 'sets',
+      RESTART_SETS: 'semester-python-bugfix',
+      RESTART_TASKS: 'not-a-task',
+    });
+    expect(status).not.toBe(0);
+    expect(stdout).toMatch(/RESTART_TASKS/u);
+  });
+
   it('refuses a sets scope with no sets, rather than guessing', () => {
     const { status, stdout } = runPreflight({ RESTART_SCOPE: 'sets', RESTART_SETS: '' });
     expect(status).not.toBe(0);
