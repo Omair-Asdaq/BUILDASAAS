@@ -43,17 +43,18 @@ Full evidence: `docs/evidence/semester-2026-11-25/DEV-52-LIVE-CAMPAIGN-2026-11-2
   regressions after compiling; on the broken snapshot it reproduces the hidden 2/3 exactly. With that
   failing check, V4 Pro still failed 2/3 ($0.0433356 and $0.0624954) and V4.1 Flash was `unresolved`
   after one retry ($0.1631535; 44,577 in / 124,817 out). Neither coder applies the origin-namespace
-  repair even with the failing test in front of it.
+  repair even with the failing test in front of it. The frontier GPT-6.2 Sol route is not in this
+  account's plan (`MODEL_NOT_IN_PLAN`, no call, $0).
 - **New system fixes from the campaign:** the coder rejects placeholder-only whole-file replies and
   first-line sentinels (a measured `py37` sample wrote `PLACEHOLDER` into `_model_construction.py`) and
   retries; a provider that rejects `response_format` is retried once without it; the Python during-run
   check runs local `unittest` regressions after compiling; `--tasks`/`-Tasks` scopes a re-run with
   `-MaxTokens`; the Python acceptance image is the dependency-complete
   `buildasaas-semester-python:3.12`; generated `benchmark/results/**/runs/**` are git/ESLint-ignored.
-- **Ledger:** `$1.78974675` / 134 before → **`$5.5848104` / 247** after (the four free attempts at $0 and
-  the three paid attempts at $0.2689845); no reset or archive. The dev manifest re-recorded as
-  `d93411dd…`, the test split `4b65121a…` unchanged, and the final adaptation freeze regenerated as
-  `6b061cfa…` over the new corpus.
+- **Ledger:** `$1.78974675` / 134 before → **`$5.5848104` / 248** after (the four free attempts at $0,
+  the three paid attempts at $0.2689845, and the plan-blocked GPT attempt at $0); no reset or archive.
+  The dev manifest re-recorded as `d93411dd…`, the test split `4b65121a…` unchanged, and the final
+  adaptation freeze regenerated as `6b061cfa…` over the new corpus.
 
 | Run | Tasks | Succeeded | `taskSuccess` | Cost |
 |---|---:|---:|---:|---:|
@@ -72,9 +73,9 @@ contract @3), `735e1af` (placeholder guard, task scopes, `-MaxTokens`, ignores),
 evidence), `1262cd6` (first-line sentinel guard), plus the plain-JSON fallback commit.
 
 **Honest residual:** the objective "all 52" is **not met**. `py36` remains a model-capability gap; the
-owner accepted 51/52, the free route is exhausted, and the public reproduction plus both paid coders
-still fail 2/3 hidden tests. Publishing the exact reference patch, or confirming 51/52, is the remaining
-decision.
+owner accepted 51/52, the free route is exhausted, and the public reproduction plus both paid DeepSeek
+coders still fail 2/3 hidden tests. The frontier GPT route needs a Pro-or-above plan this account lacks.
+Publishing the exact reference patch, a plan upgrade, or confirming 51/52 is the remaining decision.
 
 ## 2026-11-27 — final verification: contract split gating and single-runner lock
 
