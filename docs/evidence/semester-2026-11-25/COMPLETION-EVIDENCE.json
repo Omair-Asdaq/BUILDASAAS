@@ -90,7 +90,7 @@
   "live": {
     "runId": "capstone-1795642776757-a0cfdbab",
     "mode": "live",
-    "phase": "awaiting-approval",
+    "phase": "completed",
     "routes": {
       "coder": {
         "provider": "openai",
@@ -145,10 +145,10 @@
       "operations": [
         "deploy web to staging"
       ],
-      "outcome": null,
-      "actor": null,
-      "rationale": null,
-      "decidedBy": "pending"
+      "outcome": "approved",
+      "actor": "owner@local",
+      "rationale": "Owner authorized item 1 in chat on 2026-11-26: redeploy the independently reviewed repair to local staging.",
+      "decidedBy": "human"
     },
     "costUsd": 0.0023178499999999998,
     "state": "docs/evidence/semester-2026-11-25/capstone-live-real-3/runs/capstone-1795642776757-a0cfdbab/state.json"
@@ -172,8 +172,8 @@
     ]
   },
   "ledger": {
-    "spentUsd": 0.0069485,
-    "runs": 3
+    "spentUsd": 5.5848104,
+    "runs": 248
   },
   "logs": {
     "fixture-py39.log": {

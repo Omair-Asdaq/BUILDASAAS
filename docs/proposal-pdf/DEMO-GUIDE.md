@@ -88,7 +88,9 @@ and no redeploy. A human decides with
 `capstone-decide --workdir <dir>/runs/<run> --actor owner@local --outcome approved --rationale "..."`.
 Live mode (`--mode live`) refuses without `LIVE_MODEL=1`, the `LIVE_*` caps and `--confirm-live`; it was
 run separately (three attempts, $0.006949) and is preserved in `docs/evidence/semester-2026-11-25/`,
-stopping at the persisted approval. The demo command above stays offline and costs nothing.
+raising the persisted approval. The owner approved the redeployment on 2026-11-26 (`owner@local`,
+`decidedBy: human`); the recorded state is the completed resume. The demo command above stays offline and
+costs nothing.
 
 ## 4b. The fixture preflight (historical, 4 min)
 
@@ -172,11 +174,14 @@ human gate in 36.7 s (one attempt) and the measured full offline loop is 32.4 s.
   52/99 (34.4%) grouped split; the normal scorer uses the same sandboxed Python path; the production
   capstone wiring (real image builder, Compose provider, DeploymentService, independent review, durable
   approval, recovery, lesson retrieval) passes on real Docker.
-- **Do not claim:** a live **redeploy or live lesson** for the capstone (the live model build and repair
-  ran and stopped at the pending human approval; the redeploy/lesson path is proven offline and by the
-  real-Docker resume test), a live benchmark campaign (never run), a real human approval of the capstone
-  (the persisted approval is pending), a held-out or semester-corpus result (never run), a production
-  deployment (local Compose staging only), or that an offline scripted decision is a human decision.
+- **Claim (live capstone):** the live model build and repair were independently accepted; the owner
+  approved `deploy web to staging` on 2026-11-26 (`owner@local`, `decidedBy: human`); the recorded resume
+  completed the redeploy, health and lesson (`state.json`: `phase: completed`, `redeployed`,
+  `healthyAfterRedeploy`, `lessonRetrieved`). The initial `latest.json` preserves the pending
+  presentation state; no decision was fabricated.
+- **Do not claim:** that the pending `latest.json` itself redeployed, a live benchmark campaign (never
+  run), a held-out or semester-corpus result (never run), a production deployment (local Compose staging
+  only), or that an offline scripted decision is a human decision.
 
 ## Troubleshooting
 

@@ -51,6 +51,12 @@ Full evidence: `docs/evidence/semester-2026-11-25/DEV-52-LIVE-CAMPAIGN-2026-11-2
   check runs local `unittest` regressions after compiling; `--tasks`/`-Tasks` scopes a re-run with
   `-MaxTokens`; the Python acceptance image is the dependency-complete
   `buildasaas-semester-python:3.12`; generated `benchmark/results/**/runs/**` are git/ESLint-ignored.
+- **Live capstone approval:** the live model build/repair were independently accepted; the initial run is
+  preserved pending in `latest.json` (the presentation state). The owner approved `deploy web to staging`
+  on 2026-11-26 (`owner@local`, `decidedBy: human`); the durable state records the completed resume
+  (`redeployed`, `healthyAfterRedeploy`, `lessonRetrieved`). `completion-evidence.mjs` now accepts either
+  the pending presentation state or that completed human-approved resume, and passes
+  (151/141/52/99, 4/4 fixtures, 40/40, 151/151).
 - **Ledger:** `$1.78974675` / 134 before → **`$5.5848104` / 248** after (the four free attempts at $0,
   the three paid attempts at $0.2689845, and the plan-blocked GPT attempt at $0); no reset or archive.
   The dev manifest re-recorded as `d93411dd…`, the test split `4b65121a…` unchanged, and the final

@@ -240,15 +240,17 @@ Two capstones exist, and they are deliberately distinct:
    `zai`) — a live capstone authored the build with a real model, had it accepted by the distinct-family
    reviewer, built and deployed the desired image, observed the port-9000 incident unhealthy from the
    running container, had the repair proposed by the real model and independently accepted, built the
-   repaired image and raised the pending `deploy web to staging` approval. The durable state records both
-   route identities (no key), three distinct image digests and both accepted independent reviews. The
-   first live attempt is preserved: the reviewer correctly rejected a build bound to `0.0.0.0`, which
-   exposed a wrong route env prefix (`CODER` instead of `MODEL_`) and the absence of a revision loop. Both
-   are fixed; build and repair now run bounded revisions with the reviewer's findings, and exhaustion is
-   `blocked`, never acceptance. Live spend: **$0.006949** over three attempts (ledger $0.006948 of
-   $2.00). **Not claimed:** a live redeploy and live lesson, because the approval is a human decision and
-   remains pending in `approvals.json`; the offline production run and the real-Docker resume test prove
-   that path. No decision was fabricated.
+   repaired image and raised the `deploy web to staging` approval. The durable state records both route
+   identities (no key), three distinct image digests and both accepted independent reviews. The first
+   live attempt is preserved: the reviewer correctly rejected a build bound to `0.0.0.0`, which exposed a
+   wrong route env prefix (`CODER` instead of `MODEL_`) and the absence of a revision loop. Both are fixed;
+   build and repair now run bounded revisions with the reviewer's findings, and exhaustion is `blocked`,
+   never acceptance. The owner approved the redeployment on 2026-11-26 (`owner@local`,
+   `decidedBy: human`); `capstone-resume` completed it, and the state records `phase: completed`,
+   `redeployed: true`, `healthyAfterRedeploy: true`, `lessonRetrieved: true`. The initial pending output
+   is preserved in `latest.json` for the presentation preflight; no decision was fabricated. Live spend:
+   **$0.006949** over three attempts (ledger $0.006948 of $2.00). The offline production run and the
+   real-Docker resume test independently prove the same path.
 
 ---
 
@@ -271,7 +273,7 @@ Commands were run in this worktree; exit codes were observed.
 | `lint --corpus semester` with pytest #6750 in the scored set | PASS (guard) — `python-issue-supplemental`; the 2020 issue is refused |
 | `check-fixture.mjs py39..py42` (pinned 3.12 image) | PASS — 4/4 pristine assertion, 4/4 clean reference |
 | `capstone-live --confirm-docker --mode offline` | PASS — production image builder/Compose/DeploymentService; deploy → benign failure → model repair (mock) → independent review → labelled approval → redeploy → lesson |
-| `capstone-live --confirm-docker --mode live --confirm-live` (real routes) | PASS — real model build and repair, both independently accepted; 3 image digests; incident observed; durable approval pending; $0.002318 this run |
+| `capstone-live --confirm-docker --mode live --confirm-live` (real routes) | PASS — real model build and repair, both independently accepted; 3 image digests; incident observed; durable approval raised, owner-approved resume completed the redeploy and lesson; $0.002318 this run |
 | `CAPSTONE_DOCKER=1 vitest run src/capstone-live.integration.test.ts` | PASS — 2/2 against real Docker (73.9 s), including pending→human-decision→resume |
 | `SANDBOX_DOCKER=1 vitest run src/agent-path-sandbox.integration.test.ts` | PASS — 3/3 against real Docker (11.95 s); a skipped acceptance case is not a pass |
 | `node benchmark/semester/completion-evidence.mjs` | PASS — re-derives 151/141/52/99, 4/4 fixtures, 40/40, 151/151 and the live state |

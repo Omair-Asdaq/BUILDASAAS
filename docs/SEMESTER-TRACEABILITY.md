@@ -90,10 +90,12 @@ in the pass report rather than claimed complete.
   deterministic scaffolds whose gates are reported, never counted as verification of an implementation.
 - **What is not proven**: the live chain's model-backed steps are the research extraction/specification and
   the agent-path build; concept/architecture/portfolio are deterministic. The PDF-protocol production
-  capstone now drives a live model build through image → deploy → incident → model repair → independent
-  review and stops at the persisted human approval; the live **redeploy and lesson** were not executed
-  because the approval is a human decision. That redeploy/recovery/lesson path is proven by the offline
-  production run and the real-Docker resume test (`benchmark/src/capstone-live.integration.test.ts`, 2/2).
+  capstone drove a live model build through image → deploy → incident → model repair → independent
+  review and raised the persisted human approval. The owner approved the redeploy on 2026-11-26
+  (`owner@local`, `decidedBy: human`); the recorded resume completed the redeploy, health and lesson
+  (`phase: completed`, `redeployed`, `healthyAfterRedeploy`, `lessonRetrieved`), with the initial pending
+  state preserved. The same path is independently proven by the offline production run and the
+  real-Docker resume test (`benchmark/src/capstone-live.integration.test.ts`, 2/2).
   The earlier 11-stage `capstone-loop` run deploys a pre-built image; it is separate evidence. Stated, not
   claimed beyond the recorded logs.
 - **Research scope approval is now pre-collection**: `scope` raises `research.plan` and a denial fails the

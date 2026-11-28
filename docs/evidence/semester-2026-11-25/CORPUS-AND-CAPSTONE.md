@@ -200,10 +200,12 @@ the fixed prompt ("listen on 127.0.0.1, never 0.0.0.0"):
 phase: awaiting-approval; spend $0.002318
 ```
 
-The durable `state.json` records both route identities (provider/model/family, **no key**), the three
-distinct image digests, both accepted independent reviews, the observed failure and the pending approval.
-The live run does **not** redeploy: the approval is a human decision. The same redeploy, recovery and
-lesson path is proven by the offline production run and the real-Docker resume test above.
+The initial live output leaves the approval pending — the presentation state, preserved in `latest.json`:
+`phase: awaiting-approval; spend $0.002318`. The owner then approved the redeployment on 2026-11-26
+(`owner@local`, `decidedBy: human`); the durable state records the completed resume:
+`phase: completed`, `deployed`/`repaired` releases, `redeployed: true`, `healthyAfterRedeploy: true`,
+`lessonRetrieved: true`. No decision was fabricated. The same redeploy, recovery and lesson path is also
+proven by the offline production run and the real-Docker resume test above.
 
 **Spend:** $0.001695 + $0.002936 + $0.002318 = **$0.006949** across the three live attempts; the live pass
 ledger reads **$0.006948 over 3 runs of $2.00**. No credential appears in any artifact (scanned).

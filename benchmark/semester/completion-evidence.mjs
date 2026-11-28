@@ -6,8 +6,9 @@
  * It checks the four py39–py42 fixtures' provenance and pristine/reference runs, the 151-task /
  * 141-entry / 52-dev / 99-test shape, group and pair cohesion, the recorded test-split checksum, the
  * fresh 40/40 and 151/151 discrimination logs, lint/check/protocol logs, and the real live capstone
- * (routes, accepted independent build and repair reviews, three distinct image digests, a pending
- * approval, and a positive spend). It reads the log files it names; it does not re-run Docker.
+ * (routes, accepted independent build and repair reviews, three distinct image digests, a durable
+ * approval — pending for the presentation or a completed human-approved resume with the redeploy and
+ * lesson — and a positive spend). It reads the log files it names; it does not re-run Docker.
  *
  * Usage: node benchmark/semester/completion-evidence.mjs
  */
@@ -203,8 +204,23 @@ if (live !== null) {
   const buildReview = reviews.find((review) => review.kind === 'build');
   const repairReview = reviews.find((review) => review.kind === 'repair');
   check(live.mode === 'live', 'live state is not mode "live"');
-  check(live.phase === 'awaiting-approval', `live phase is ${String(live.phase)}`);
-  check(live.approval?.decidedBy === 'pending', 'the live approval was not left pending');
+  // The presentation state is the initial `latest.json`: awaiting-approval with `decidedBy: 'pending'`.
+  // The real run may instead be the owner-approved resume: completed, approved by a human, redeployed,
+  // healthy afterwards and carrying the persisted lesson. Both are honest; a completion without that
+  // human approval and follow-through is not.
+  const pendingApproval = live.phase === 'awaiting-approval' && live.approval?.decidedBy === 'pending';
+  const resumed =
+    live.phase === 'completed' &&
+    live.approval?.outcome === 'approved' &&
+    live.approval?.decidedBy === 'human' &&
+    live.redeployed === true &&
+    live.healthyAfterRedeploy === true &&
+    live.lessonRetrieved === true;
+  check(
+    pendingApproval || resumed,
+    `live phase is ${String(live.phase)} and its approval is ${String(live.approval?.decidedBy ?? 'absent')}; ` +
+      'it is neither the pending presentation state nor a completed human-approved resume with redeploy and lesson',
+  );
   check(live.failureObserved === true, 'the live run did not observe the benign failure');
   check(built.every((image) => image !== null && image !== undefined), 'a live image was not built');
   check(new Set(digests).size === 3, 'the three live images do not have distinct digests');
