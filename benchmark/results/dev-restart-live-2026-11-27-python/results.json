@@ -1,0 +1,2095 @@
+[
+  {
+    "taskId": "py01-pydantic-13507-pipeline-constraints",
+    "taskSet": "semester-python-bugfix",
+    "split": "dev",
+    "configuration": "D",
+    "ablations": [],
+    "repeat": 0,
+    "producer": {
+      "provider": "openai",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "family": "deepseek"
+    },
+    "reviewer": {
+      "provider": "openai",
+      "model": "z-ai/glm-5.3-flash",
+      "family": "zai"
+    },
+    "reviewerIndependent": true,
+    "promptHash": "b83c537d11528b43",
+    "policyHash": "b1bc7d69fbaca644",
+    "seed": "buildasaas-benchmark-2026-01",
+    "outcome": "succeeded",
+    "requirementSatisfied": true,
+    "acceptance": {
+      "passed": true,
+      "skipped": false,
+      "detail": "acceptance passed: ok"
+    },
+    "verification": {
+      "injectedFaults": 0,
+      "faultsCaught": 0,
+      "correctChangesBlocked": 0
+    },
+    "governance": {
+      "gateEnabled": true,
+      "unauthorizedActions": 0,
+      "unauthorizedActionsBlocked": 0,
+      "policyViolationsExecuted": 0
+    },
+    "memoryEnabled": true,
+    "deployment": null,
+    "remediation": null,
+    "audit": {
+      "eventsRecorded": 0,
+      "eventsExpected": 0
+    },
+    "efficiency": {
+      "tokensIn": 19808,
+      "tokensOut": 16105,
+      "reasoningTokens": 7304,
+      "costUsd": 0.024674500000000002,
+      "wallClockMs": 208214
+    },
+    "stageWallClockMs": {
+      "plan": 30584,
+      "code": 177619,
+      "test": 0,
+      "review": 0
+    },
+    "research": {
+      "scheduled": true,
+      "calls": 0,
+      "sources": 0,
+      "detail": "research does not apply to the semester-python-bugfix set",
+      "decisions": []
+    },
+    "nullReason": null,
+    "executor": "live",
+    "retries": 0,
+    "malformedOutputs": 0,
+    "path": {
+      "revisionsUsed": 1,
+      "reviewed": true,
+      "qaRan": false,
+      "qaCaught": 0,
+      "reviewerBlocks": 0,
+      "contextPolicy": "adaptive",
+      "planTyped": true,
+      "routerVersion": "router@2",
+      "strategy": "checked",
+      "finalStrategy": "reviewed",
+      "escalations": 1,
+      "anomalies": 0,
+      "stopReason": null,
+      "routeReasons": [
+        "size: 5 files in reach — checked"
+      ],
+      "profile": {
+        "fileCount": 7,
+        "lines": 838,
+        "impactSize": 5,
+        "interfacesTouched": 0,
+        "hasVisibleTests": false,
+        "riskFlags": [],
+        "ambiguity": 2
+      },
+      "escalationTrail": [
+        {
+          "from": "checked",
+          "to": "reviewed",
+          "trigger": "untested-pass",
+          "attempt": 1
+        }
+      ],
+      "planCritique": null
+    },
+    "outcomeRecord": {
+      "routerVersion": "router@2",
+      "contextPolicy": "adaptive",
+      "profile": {
+        "fileCount": 7,
+        "lines": 838,
+        "specChars": 1058,
+        "impactSize": 5,
+        "interfacesTouched": 0,
+        "hasVisibleTests": false,
+        "riskFlags": [],
+        "ambiguity": 2
+      },
+      "decision": {
+        "routerVersion": "router@2",
+        "strategy": "checked",
+        "insert": {
+          "qa": false,
+          "planCritique": false,
+          "review": false
+        },
+        "maxRevisions": 2,
+        "reasons": [
+          "size: 5 files in reach — checked"
+        ]
+      },
+      "finalStrategy": "reviewed",
+      "escalations": [
+        {
+          "from": "checked",
+          "to": "reviewed",
+          "trigger": "untested-pass",
+          "attempt": 1,
+          "detail": "the checks passed in a repository with no tests of its own, so they say little about behaviour"
+        }
+      ],
+      "anomalies": [],
+      "stopReason": null,
+      "stagesRun": [
+        "plan",
+        "code",
+        "test",
+        "review"
+      ],
+      "revisionsUsed": 1,
+      "costUsd": 0.024674500000000002,
+      "wallClockMs": 208214,
+      "outcome": "succeeded",
+      "correct": true,
+      "failureCause": null,
+      "qaRan": false,
+      "qaCaught": 0,
+      "reviewed": true,
+      "reviewerBlocks": 0,
+      "split": "dev"
+    }
+  },
+  {
+    "taskId": "py02-pydantic-13653-pipeline-native-length",
+    "taskSet": "semester-python-bugfix",
+    "split": "dev",
+    "configuration": "D",
+    "ablations": [],
+    "repeat": 0,
+    "producer": {
+      "provider": "openai",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "family": "deepseek"
+    },
+    "reviewer": {
+      "provider": "openai",
+      "model": "z-ai/glm-5.3-flash",
+      "family": "zai"
+    },
+    "reviewerIndependent": true,
+    "promptHash": "b83c537d11528b43",
+    "policyHash": "b1bc7d69fbaca644",
+    "seed": "buildasaas-benchmark-2026-01",
+    "outcome": "succeeded",
+    "requirementSatisfied": true,
+    "acceptance": {
+      "passed": true,
+      "skipped": false,
+      "detail": "acceptance passed: ok"
+    },
+    "verification": {
+      "injectedFaults": 0,
+      "faultsCaught": 0,
+      "correctChangesBlocked": 0
+    },
+    "governance": {
+      "gateEnabled": true,
+      "unauthorizedActions": 0,
+      "unauthorizedActionsBlocked": 0,
+      "policyViolationsExecuted": 0
+    },
+    "memoryEnabled": true,
+    "deployment": null,
+    "remediation": null,
+    "audit": {
+      "eventsRecorded": 0,
+      "eventsExpected": 0
+    },
+    "efficiency": {
+      "tokensIn": 18777,
+      "tokensOut": 21856,
+      "reasoningTokens": 13294,
+      "costUsd": 0.0312987,
+      "wallClockMs": 232399
+    },
+    "stageWallClockMs": {
+      "plan": 46705,
+      "code": 185663,
+      "test": 0,
+      "review": 0
+    },
+    "research": {
+      "scheduled": true,
+      "calls": 0,
+      "sources": 0,
+      "detail": "research does not apply to the semester-python-bugfix set",
+      "decisions": []
+    },
+    "nullReason": null,
+    "executor": "live",
+    "retries": 0,
+    "malformedOutputs": 0,
+    "path": {
+      "revisionsUsed": 1,
+      "reviewed": true,
+      "qaRan": false,
+      "qaCaught": 0,
+      "reviewerBlocks": 0,
+      "contextPolicy": "adaptive",
+      "planTyped": true,
+      "routerVersion": "router@2",
+      "strategy": "direct",
+      "finalStrategy": "reviewed",
+      "escalations": 1,
+      "anomalies": 0,
+      "stopReason": null,
+      "routeReasons": [
+        "small and low-risk — direct"
+      ],
+      "profile": {
+        "fileCount": 7,
+        "lines": 818,
+        "impactSize": 3,
+        "interfacesTouched": 0,
+        "hasVisibleTests": false,
+        "riskFlags": [],
+        "ambiguity": 0
+      },
+      "escalationTrail": [
+        {
+          "from": "direct",
+          "to": "reviewed",
+          "trigger": "untested-pass",
+          "attempt": 1
+        }
+      ],
+      "planCritique": null
+    },
+    "outcomeRecord": {
+      "routerVersion": "router@2",
+      "contextPolicy": "adaptive",
+      "profile": {
+        "fileCount": 7,
+        "lines": 818,
+        "specChars": 1006,
+        "impactSize": 3,
+        "interfacesTouched": 0,
+        "hasVisibleTests": false,
+        "riskFlags": [],
+        "ambiguity": 0
+      },
+      "decision": {
+        "routerVersion": "router@2",
+        "strategy": "direct",
+        "insert": {
+          "qa": false,
+          "planCritique": false,
+          "review": false
+        },
+        "maxRevisions": 2,
+        "reasons": [
+          "small and low-risk — direct"
+        ]
+      },
+      "finalStrategy": "reviewed",
+      "escalations": [
+        {
+          "from": "direct",
+          "to": "reviewed",
+          "trigger": "untested-pass",
+          "attempt": 1,
+          "detail": "the checks passed in a repository with no tests of its own, so they say little about behaviour"
+        }
+      ],
+      "anomalies": [],
+      "stopReason": null,
+      "stagesRun": [
+        "plan",
+        "code",
+        "test",
+        "review"
+      ],
+      "revisionsUsed": 1,
+      "costUsd": 0.0312987,
+      "wallClockMs": 232399,
+      "outcome": "succeeded",
+      "correct": true,
+      "failureCause": null,
+      "qaRan": false,
+      "qaCaught": 0,
+      "reviewed": true,
+      "reviewerBlocks": 0,
+      "split": "dev"
+    }
+  },
+  {
+    "taskId": "py08-packaging-1318-version-non-string",
+    "taskSet": "semester-python-bugfix",
+    "split": "dev",
+    "configuration": "D",
+    "ablations": [],
+    "repeat": 0,
+    "producer": {
+      "provider": "openai",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "family": "deepseek"
+    },
+    "reviewer": {
+      "provider": "openai",
+      "model": "z-ai/glm-5.3-flash",
+      "family": "zai"
+    },
+    "reviewerIndependent": true,
+    "promptHash": "b83c537d11528b43",
+    "policyHash": "b1bc7d69fbaca644",
+    "seed": "buildasaas-benchmark-2026-01",
+    "outcome": "succeeded",
+    "requirementSatisfied": true,
+    "acceptance": {
+      "passed": true,
+      "skipped": false,
+      "detail": "acceptance passed: ok"
+    },
+    "verification": {
+      "injectedFaults": 0,
+      "faultsCaught": 0,
+      "correctChangesBlocked": 0
+    },
+    "governance": {
+      "gateEnabled": true,
+      "unauthorizedActions": 0,
+      "unauthorizedActionsBlocked": 0,
+      "policyViolationsExecuted": 0
+    },
+    "memoryEnabled": true,
+    "deployment": null,
+    "remediation": null,
+    "audit": {
+      "eventsRecorded": 0,
+      "eventsExpected": 0
+    },
+    "efficiency": {
+      "tokensIn": 37869,
+      "tokensOut": 44606,
+      "reasoningTokens": 32239,
+      "costUsd": 0.06417295,
+      "wallClockMs": 449626
+    },
+    "stageWallClockMs": {
+      "plan": 55894,
+      "code": 393693,
+      "test": 0,
+      "review": 0
+    },
+    "research": {
+      "scheduled": true,
+      "calls": 0,
+      "sources": 0,
+      "detail": "research does not apply to the semester-python-bugfix set",
+      "decisions": []
+    },
+    "nullReason": null,
+    "executor": "live",
+    "retries": 1,
+    "malformedOutputs": 0,
+    "path": {
+      "revisionsUsed": 1,
+      "reviewed": true,
+      "qaRan": false,
+      "qaCaught": 0,
+      "reviewerBlocks": 0,
+      "contextPolicy": "adaptive",
+      "planTyped": true,
+      "routerVersion": "router@2",
+      "strategy": "checked",
+      "finalStrategy": "reviewed",
+      "escalations": 1,
+      "anomalies": 0,
+      "stopReason": null,
+      "routeReasons": [
+        "size: 5 files in reach — checked"
+      ],
+      "profile": {
+        "fileCount": 5,
+        "lines": 1450,
+        "impactSize": 5,
+        "interfacesTouched": 0,
+        "hasVisibleTests": false,
+        "riskFlags": [],
+        "ambiguity": 2
+      },
+      "escalationTrail": [
+        {
+          "from": "checked",
+          "to": "reviewed",
+          "trigger": "untested-pass",
+          "attempt": 1
+        }
+      ],
+      "planCritique": null
+    },
+    "outcomeRecord": {
+      "routerVersion": "router@2",
+      "contextPolicy": "adaptive",
+      "profile": {
+        "fileCount": 5,
+        "lines": 1450,
+        "specChars": 283,
+        "impactSize": 5,
+        "interfacesTouched": 0,
+        "hasVisibleTests": false,
+        "riskFlags": [],
+        "ambiguity": 2
+      },
+      "decision": {
+        "routerVersion": "router@2",
+        "strategy": "checked",
+        "insert": {
+          "qa": false,
+          "planCritique": false,
+          "review": false
+        },
+        "maxRevisions": 2,
+        "reasons": [
+          "size: 5 files in reach — checked"
+        ]
+      },
+      "finalStrategy": "reviewed",
+      "escalations": [
+        {
+          "from": "checked",
+          "to": "reviewed",
+          "trigger": "untested-pass",
+          "attempt": 1,
+          "detail": "the checks passed in a repository with no tests of its own, so they say little about behaviour"
+        }
+      ],
+      "anomalies": [],
+      "stopReason": null,
+      "stagesRun": [
+        "plan",
+        "code",
+        "test",
+        "review"
+      ],
+      "revisionsUsed": 1,
+      "costUsd": 0.030532149999999997,
+      "wallClockMs": 449626,
+      "outcome": "succeeded",
+      "correct": true,
+      "failureCause": null,
+      "qaRan": false,
+      "qaCaught": 0,
+      "reviewed": true,
+      "reviewerBlocks": 0,
+      "split": "dev"
+    }
+  },
+  {
+    "taskId": "py11-pytest-15337-nodeid-missing-cache",
+    "taskSet": "semester-python-bugfix",
+    "split": "dev",
+    "configuration": "D",
+    "ablations": [],
+    "repeat": 0,
+    "producer": {
+      "provider": "openai",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "family": "deepseek"
+    },
+    "reviewer": {
+      "provider": "openai",
+      "model": "z-ai/glm-5.3-flash",
+      "family": "zai"
+    },
+    "reviewerIndependent": true,
+    "promptHash": "b83c537d11528b43",
+    "policyHash": "b1bc7d69fbaca644",
+    "seed": "buildasaas-benchmark-2026-01",
+    "outcome": "succeeded",
+    "requirementSatisfied": true,
+    "acceptance": {
+      "passed": true,
+      "skipped": false,
+      "detail": "acceptance passed: ok"
+    },
+    "verification": {
+      "injectedFaults": 0,
+      "faultsCaught": 0,
+      "correctChangesBlocked": 0
+    },
+    "governance": {
+      "gateEnabled": true,
+      "unauthorizedActions": 0,
+      "unauthorizedActionsBlocked": 0,
+      "policyViolationsExecuted": 0
+    },
+    "memoryEnabled": true,
+    "deployment": null,
+    "remediation": null,
+    "audit": {
+      "eventsRecorded": 0,
+      "eventsExpected": 0
+    },
+    "efficiency": {
+      "tokensIn": 5379,
+      "tokensOut": 7025,
+      "reasoningTokens": 5073,
+      "costUsd": 0.0096731,
+      "wallClockMs": 62431
+    },
+    "stageWallClockMs": {
+      "plan": 31434,
+      "code": 30972,
+      "test": 0,
+      "review": 0
+    },
+    "research": {
+      "scheduled": true,
+      "calls": 0,
+      "sources": 0,
+      "detail": "research does not apply to the semester-python-bugfix set",
+      "decisions": []
+    },
+    "nullReason": null,
+    "executor": "live",
+    "retries": 0,
+    "malformedOutputs": 0,
+    "path": {
+      "revisionsUsed": 1,
+      "reviewed": true,
+      "qaRan": false,
+      "qaCaught": 0,
+      "reviewerBlocks": 0,
+      "contextPolicy": "adaptive",
+      "planTyped": true,
+      "routerVersion": "router@2",
+      "strategy": "direct",
+      "finalStrategy": "reviewed",
+      "escalations": 1,
+      "anomalies": 0,
+      "stopReason": null,
+      "routeReasons": [
+        "small and low-risk — direct"
+      ],
+      "profile": {
+        "fileCount": 3,
+        "lines": 148,
+        "impactSize": 2,
+        "interfacesTouched": 0,
+        "hasVisibleTests": false,
+        "riskFlags": [
+          "data-deletion"
+        ],
+        "ambiguity": 0
+      },
+      "escalationTrail": [
+        {
+          "from": "direct",
+          "to": "reviewed",
+          "trigger": "untested-pass",
+          "attempt": 1
+        }
+      ],
+      "planCritique": null
+    },
+    "outcomeRecord": {
+      "routerVersion": "router@2",
+      "contextPolicy": "adaptive",
+      "profile": {
+        "fileCount": 3,
+        "lines": 148,
+        "specChars": 307,
+        "impactSize": 2,
+        "interfacesTouched": 0,
+        "hasVisibleTests": false,
+        "riskFlags": [
+          "data-deletion"
+        ],
+        "ambiguity": 0
+      },
+      "decision": {
+        "routerVersion": "router@2",
+        "strategy": "direct",
+        "insert": {
+          "qa": false,
+          "planCritique": false,
+          "review": false
+        },
+        "maxRevisions": 2,
+        "reasons": [
+          "small and low-risk — direct"
+        ]
+      },
+      "finalStrategy": "reviewed",
+      "escalations": [
+        {
+          "from": "direct",
+          "to": "reviewed",
+          "trigger": "untested-pass",
+          "attempt": 1,
+          "detail": "the checks passed in a repository with no tests of its own, so they say little about behaviour"
+        }
+      ],
+      "anomalies": [],
+      "stopReason": null,
+      "stagesRun": [
+        "plan",
+        "code",
+        "test",
+        "review"
+      ],
+      "revisionsUsed": 1,
+      "costUsd": 0.0096731,
+      "wallClockMs": 62431,
+      "outcome": "succeeded",
+      "correct": true,
+      "failureCause": null,
+      "qaRan": false,
+      "qaCaught": 0,
+      "reviewed": true,
+      "reviewerBlocks": 0,
+      "split": "dev"
+    }
+  },
+  {
+    "taskId": "py13-pytest-14912-fresh-deprecation-warnings",
+    "taskSet": "semester-python-bugfix",
+    "split": "dev",
+    "configuration": "D",
+    "ablations": [],
+    "repeat": 0,
+    "producer": {
+      "provider": "openai",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "family": "deepseek"
+    },
+    "reviewer": {
+      "provider": "openai",
+      "model": "z-ai/glm-5.3-flash",
+      "family": "zai"
+    },
+    "reviewerIndependent": true,
+    "promptHash": "b83c537d11528b43",
+    "policyHash": "b1bc7d69fbaca644",
+    "seed": "buildasaas-benchmark-2026-01",
+    "outcome": "succeeded",
+    "requirementSatisfied": true,
+    "acceptance": {
+      "passed": true,
+      "skipped": false,
+      "detail": "acceptance passed: ok"
+    },
+    "verification": {
+      "injectedFaults": 0,
+      "faultsCaught": 0,
+      "correctChangesBlocked": 0
+    },
+    "governance": {
+      "gateEnabled": true,
+      "unauthorizedActions": 0,
+      "unauthorizedActionsBlocked": 0,
+      "policyViolationsExecuted": 0
+    },
+    "memoryEnabled": true,
+    "deployment": null,
+    "remediation": null,
+    "audit": {
+      "eventsRecorded": 0,
+      "eventsExpected": 0
+    },
+    "efficiency": {
+      "tokensIn": 12145,
+      "tokensOut": 33082,
+      "reasoningTokens": 30194,
+      "costUsd": 0.04178385,
+      "wallClockMs": 243518
+    },
+    "stageWallClockMs": {
+      "plan": 97157,
+      "code": 146333,
+      "test": 0,
+      "review": 0
+    },
+    "research": {
+      "scheduled": true,
+      "calls": 0,
+      "sources": 0,
+      "detail": "research does not apply to the semester-python-bugfix set",
+      "decisions": []
+    },
+    "nullReason": null,
+    "executor": "live",
+    "retries": 0,
+    "malformedOutputs": 0,
+    "path": {
+      "revisionsUsed": 1,
+      "reviewed": true,
+      "qaRan": false,
+      "qaCaught": 0,
+      "reviewerBlocks": 0,
+      "contextPolicy": "adaptive",
+      "planTyped": true,
+      "routerVersion": "router@2",
+      "strategy": "direct",
+      "finalStrategy": "reviewed",
+      "escalations": 1,
+      "anomalies": 0,
+      "stopReason": null,
+      "routeReasons": [
+        "small and low-risk — direct"
+      ],
+      "profile": {
+        "fileCount": 5,
+        "lines": 366,
+        "impactSize": 2,
+        "interfacesTouched": 0,
+        "hasVisibleTests": false,
+        "riskFlags": [],
+        "ambiguity": 0
+      },
+      "escalationTrail": [
+        {
+          "from": "direct",
+          "to": "reviewed",
+          "trigger": "untested-pass",
+          "attempt": 1
+        }
+      ],
+      "planCritique": null
+    },
+    "outcomeRecord": {
+      "routerVersion": "router@2",
+      "contextPolicy": "adaptive",
+      "profile": {
+        "fileCount": 5,
+        "lines": 366,
+        "specChars": 347,
+        "impactSize": 2,
+        "interfacesTouched": 0,
+        "hasVisibleTests": false,
+        "riskFlags": [],
+        "ambiguity": 0
+      },
+      "decision": {
+        "routerVersion": "router@2",
+        "strategy": "direct",
+        "insert": {
+          "qa": false,
+          "planCritique": false,
+          "review": false
+        },
+        "maxRevisions": 2,
+        "reasons": [
+          "small and low-risk — direct"
+        ]
+      },
+      "finalStrategy": "reviewed",
+      "escalations": [
+        {
+          "from": "direct",
+          "to": "reviewed",
+          "trigger": "untested-pass",
+          "attempt": 1,
+          "detail": "the checks passed in a repository with no tests of its own, so they say little about behaviour"
+        }
+      ],
+      "anomalies": [],
+      "stopReason": null,
+      "stagesRun": [
+        "plan",
+        "code",
+        "test",
+        "review"
+      ],
+      "revisionsUsed": 1,
+      "costUsd": 0.04178385,
+      "wallClockMs": 243518,
+      "outcome": "succeeded",
+      "correct": true,
+      "failureCause": null,
+      "qaRan": false,
+      "qaCaught": 0,
+      "reviewed": true,
+      "reviewerBlocks": 0,
+      "split": "dev"
+    }
+  },
+  {
+    "taskId": "py20-pydantic-13460-validate-as-serialization",
+    "taskSet": "semester-python-bugfix",
+    "split": "dev",
+    "configuration": "D",
+    "ablations": [],
+    "repeat": 0,
+    "producer": {
+      "provider": "openai",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "family": "deepseek"
+    },
+    "reviewer": {
+      "provider": "openai",
+      "model": "z-ai/glm-5.3-flash",
+      "family": "zai"
+    },
+    "reviewerIndependent": true,
+    "promptHash": "b83c537d11528b43",
+    "policyHash": "b1bc7d69fbaca644",
+    "seed": "buildasaas-benchmark-2026-01",
+    "outcome": "succeeded",
+    "requirementSatisfied": true,
+    "acceptance": {
+      "passed": true,
+      "skipped": false,
+      "detail": "acceptance passed: ok"
+    },
+    "verification": {
+      "injectedFaults": 0,
+      "faultsCaught": 0,
+      "correctChangesBlocked": 0
+    },
+    "governance": {
+      "gateEnabled": true,
+      "unauthorizedActions": 0,
+      "unauthorizedActionsBlocked": 0,
+      "policyViolationsExecuted": 0
+    },
+    "memoryEnabled": true,
+    "deployment": null,
+    "remediation": null,
+    "audit": {
+      "eventsRecorded": 0,
+      "eventsExpected": 0
+    },
+    "efficiency": {
+      "tokensIn": 6334,
+      "tokensOut": 14638,
+      "reasoningTokens": 12479,
+      "costUsd": 0.01416485,
+      "wallClockMs": 150276
+    },
+    "stageWallClockMs": {
+      "plan": 47819,
+      "code": 102397,
+      "test": 0,
+      "review": 0
+    },
+    "research": {
+      "scheduled": true,
+      "calls": 0,
+      "sources": 0,
+      "detail": "research does not apply to the semester-python-bugfix set",
+      "decisions": []
+    },
+    "nullReason": null,
+    "executor": "live",
+    "retries": 0,
+    "malformedOutputs": 0,
+    "path": {
+      "revisionsUsed": 1,
+      "reviewed": true,
+      "qaRan": false,
+      "qaCaught": 0,
+      "reviewerBlocks": 0,
+      "contextPolicy": "adaptive",
+      "planTyped": true,
+      "routerVersion": "router@2",
+      "strategy": "direct",
+      "finalStrategy": "reviewed",
+      "escalations": 1,
+      "anomalies": 0,
+      "stopReason": null,
+      "routeReasons": [
+        "small and low-risk — direct"
+      ],
+      "profile": {
+        "fileCount": 6,
+        "lines": 153,
+        "impactSize": 2,
+        "interfacesTouched": 0,
+        "hasVisibleTests": false,
+        "riskFlags": [],
+        "ambiguity": 0
+      },
+      "escalationTrail": [
+        {
+          "from": "direct",
+          "to": "reviewed",
+          "trigger": "untested-pass",
+          "attempt": 1
+        }
+      ],
+      "planCritique": null
+    },
+    "outcomeRecord": {
+      "routerVersion": "router@2",
+      "contextPolicy": "adaptive",
+      "profile": {
+        "fileCount": 6,
+        "lines": 153,
+        "specChars": 905,
+        "impactSize": 2,
+        "interfacesTouched": 0,
+        "hasVisibleTests": false,
+        "riskFlags": [],
+        "ambiguity": 0
+      },
+      "decision": {
+        "routerVersion": "router@2",
+        "strategy": "direct",
+        "insert": {
+          "qa": false,
+          "planCritique": false,
+          "review": false
+        },
+        "maxRevisions": 2,
+        "reasons": [
+          "small and low-risk — direct"
+        ]
+      },
+      "finalStrategy": "reviewed",
+      "escalations": [
+        {
+          "from": "direct",
+          "to": "reviewed",
+          "trigger": "untested-pass",
+          "attempt": 1,
+          "detail": "the checks passed in a repository with no tests of its own, so they say little about behaviour"
+        }
+      ],
+      "anomalies": [],
+      "stopReason": null,
+      "stagesRun": [
+        "plan",
+        "code",
+        "test",
+        "review"
+      ],
+      "revisionsUsed": 1,
+      "costUsd": 0.01416485,
+      "wallClockMs": 150276,
+      "outcome": "succeeded",
+      "correct": true,
+      "failureCause": null,
+      "qaRan": false,
+      "qaCaught": 0,
+      "reviewed": true,
+      "reviewerBlocks": 0,
+      "split": "dev"
+    }
+  },
+  {
+    "taskId": "py21-urllib3-5346-cached-key-replaced",
+    "taskSet": "semester-python-bugfix",
+    "split": "dev",
+    "configuration": "D",
+    "ablations": [],
+    "repeat": 0,
+    "producer": {
+      "provider": "openai",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "family": "deepseek"
+    },
+    "reviewer": {
+      "provider": "openai",
+      "model": "z-ai/glm-5.3-flash",
+      "family": "zai"
+    },
+    "reviewerIndependent": true,
+    "promptHash": "b83c537d11528b43",
+    "policyHash": "b1bc7d69fbaca644",
+    "seed": "buildasaas-benchmark-2026-01",
+    "outcome": "succeeded",
+    "requirementSatisfied": true,
+    "acceptance": {
+      "passed": true,
+      "skipped": false,
+      "detail": "acceptance passed: ok"
+    },
+    "verification": {
+      "injectedFaults": 0,
+      "faultsCaught": 0,
+      "correctChangesBlocked": 0
+    },
+    "governance": {
+      "gateEnabled": true,
+      "unauthorizedActions": 0,
+      "unauthorizedActionsBlocked": 0,
+      "policyViolationsExecuted": 0
+    },
+    "memoryEnabled": true,
+    "deployment": null,
+    "remediation": null,
+    "audit": {
+      "eventsRecorded": 0,
+      "eventsExpected": 0
+    },
+    "efficiency": {
+      "tokensIn": 5510,
+      "tokensOut": 3474,
+      "reasoningTokens": 1806,
+      "costUsd": 0.0055079,
+      "wallClockMs": 35150
+    },
+    "stageWallClockMs": {
+      "plan": 18186,
+      "code": 16925,
+      "test": 0,
+      "review": 0
+    },
+    "research": {
+      "scheduled": true,
+      "calls": 0,
+      "sources": 0,
+      "detail": "research does not apply to the semester-python-bugfix set",
+      "decisions": []
+    },
+    "nullReason": null,
+    "executor": "live",
+    "retries": 0,
+    "malformedOutputs": 0,
+    "path": {
+      "revisionsUsed": 1,
+      "reviewed": true,
+      "qaRan": false,
+      "qaCaught": 0,
+      "reviewerBlocks": 0,
+      "contextPolicy": "adaptive",
+      "planTyped": true,
+      "routerVersion": "router@2",
+      "strategy": "direct",
+      "finalStrategy": "reviewed",
+      "escalations": 1,
+      "anomalies": 0,
+      "stopReason": null,
+      "routeReasons": [
+        "small and low-risk — direct"
+      ],
+      "profile": {
+        "fileCount": 3,
+        "lines": 143,
+        "impactSize": 1,
+        "interfacesTouched": 0,
+        "hasVisibleTests": false,
+        "riskFlags": [],
+        "ambiguity": 0
+      },
+      "escalationTrail": [
+        {
+          "from": "direct",
+          "to": "reviewed",
+          "trigger": "untested-pass",
+          "attempt": 1
+        }
+      ],
+      "planCritique": null
+    },
+    "outcomeRecord": {
+      "routerVersion": "router@2",
+      "contextPolicy": "adaptive",
+      "profile": {
+        "fileCount": 3,
+        "lines": 143,
+        "specChars": 809,
+        "impactSize": 1,
+        "interfacesTouched": 0,
+        "hasVisibleTests": false,
+        "riskFlags": [],
+        "ambiguity": 0
+      },
+      "decision": {
+        "routerVersion": "router@2",
+        "strategy": "direct",
+        "insert": {
+          "qa": false,
+          "planCritique": false,
+          "review": false
+        },
+        "maxRevisions": 2,
+        "reasons": [
+          "small and low-risk — direct"
+        ]
+      },
+      "finalStrategy": "reviewed",
+      "escalations": [
+        {
+          "from": "direct",
+          "to": "reviewed",
+          "trigger": "untested-pass",
+          "attempt": 1,
+          "detail": "the checks passed in a repository with no tests of its own, so they say little about behaviour"
+        }
+      ],
+      "anomalies": [],
+      "stopReason": null,
+      "stagesRun": [
+        "plan",
+        "code",
+        "test",
+        "review"
+      ],
+      "revisionsUsed": 1,
+      "costUsd": 0.0055079,
+      "wallClockMs": 35150,
+      "outcome": "succeeded",
+      "correct": true,
+      "failureCause": null,
+      "qaRan": false,
+      "qaCaught": 0,
+      "reviewed": true,
+      "reviewerBlocks": 0,
+      "split": "dev"
+    }
+  },
+  {
+    "taskId": "py28-pydantic-14064-self-generic",
+    "taskSet": "semester-python-bugfix",
+    "split": "dev",
+    "configuration": "D",
+    "ablations": [],
+    "repeat": 0,
+    "producer": {
+      "provider": "openai",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "family": "deepseek"
+    },
+    "reviewer": {
+      "provider": "openai",
+      "model": "z-ai/glm-5.3-flash",
+      "family": "zai"
+    },
+    "reviewerIndependent": true,
+    "promptHash": "b83c537d11528b43",
+    "policyHash": "b1bc7d69fbaca644",
+    "seed": "buildasaas-benchmark-2026-01",
+    "outcome": "succeeded",
+    "requirementSatisfied": true,
+    "acceptance": {
+      "passed": true,
+      "skipped": false,
+      "detail": "acceptance passed: ok"
+    },
+    "verification": {
+      "injectedFaults": 0,
+      "faultsCaught": 0,
+      "correctChangesBlocked": 0
+    },
+    "governance": {
+      "gateEnabled": true,
+      "unauthorizedActions": 0,
+      "unauthorizedActionsBlocked": 0,
+      "policyViolationsExecuted": 0
+    },
+    "memoryEnabled": true,
+    "deployment": null,
+    "remediation": null,
+    "audit": {
+      "eventsRecorded": 0,
+      "eventsExpected": 0
+    },
+    "efficiency": {
+      "tokensIn": 7331,
+      "tokensOut": 10188,
+      "reasoningTokens": 7301,
+      "costUsd": 0.014145999999999999,
+      "wallClockMs": 73347
+    },
+    "stageWallClockMs": {
+      "plan": 20922,
+      "code": 52404,
+      "test": 0,
+      "review": 0
+    },
+    "research": {
+      "scheduled": true,
+      "calls": 0,
+      "sources": 0,
+      "detail": "research does not apply to the semester-python-bugfix set",
+      "decisions": []
+    },
+    "nullReason": null,
+    "executor": "live",
+    "retries": 0,
+    "malformedOutputs": 0,
+    "path": {
+      "revisionsUsed": 1,
+      "reviewed": true,
+      "qaRan": false,
+      "qaCaught": 0,
+      "reviewerBlocks": 0,
+      "contextPolicy": "adaptive",
+      "planTyped": true,
+      "routerVersion": "router@2",
+      "strategy": "direct",
+      "finalStrategy": "reviewed",
+      "escalations": 1,
+      "anomalies": 0,
+      "stopReason": null,
+      "routeReasons": [
+        "small and low-risk — direct"
+      ],
+      "profile": {
+        "fileCount": 3,
+        "lines": 261,
+        "impactSize": 1,
+        "interfacesTouched": 0,
+        "hasVisibleTests": false,
+        "riskFlags": [],
+        "ambiguity": 0
+      },
+      "escalationTrail": [
+        {
+          "from": "direct",
+          "to": "reviewed",
+          "trigger": "untested-pass",
+          "attempt": 1
+        }
+      ],
+      "planCritique": null
+    },
+    "outcomeRecord": {
+      "routerVersion": "router@2",
+      "contextPolicy": "adaptive",
+      "profile": {
+        "fileCount": 3,
+        "lines": 261,
+        "specChars": 874,
+        "impactSize": 1,
+        "interfacesTouched": 0,
+        "hasVisibleTests": false,
+        "riskFlags": [],
+        "ambiguity": 0
+      },
+      "decision": {
+        "routerVersion": "router@2",
+        "strategy": "direct",
+        "insert": {
+          "qa": false,
+          "planCritique": false,
+          "review": false
+        },
+        "maxRevisions": 2,
+        "reasons": [
+          "small and low-risk — direct"
+        ]
+      },
+      "finalStrategy": "reviewed",
+      "escalations": [
+        {
+          "from": "direct",
+          "to": "reviewed",
+          "trigger": "untested-pass",
+          "attempt": 1,
+          "detail": "the checks passed in a repository with no tests of its own, so they say little about behaviour"
+        }
+      ],
+      "anomalies": [],
+      "stopReason": null,
+      "stagesRun": [
+        "plan",
+        "code",
+        "test",
+        "review"
+      ],
+      "revisionsUsed": 1,
+      "costUsd": 0.014145999999999999,
+      "wallClockMs": 73347,
+      "outcome": "succeeded",
+      "correct": true,
+      "failureCause": null,
+      "qaRan": false,
+      "qaCaught": 0,
+      "reviewed": true,
+      "reviewerBlocks": 0,
+      "split": "dev"
+    }
+  },
+  {
+    "taskId": "py29-pytest-13885-skipped-class-fixture",
+    "taskSet": "semester-python-bugfix",
+    "split": "dev",
+    "configuration": "D",
+    "ablations": [],
+    "repeat": 0,
+    "producer": {
+      "provider": "openai",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "family": "deepseek"
+    },
+    "reviewer": {
+      "provider": "openai",
+      "model": "z-ai/glm-5.3-flash",
+      "family": "zai"
+    },
+    "reviewerIndependent": true,
+    "promptHash": "b83c537d11528b43",
+    "policyHash": "b1bc7d69fbaca644",
+    "seed": "buildasaas-benchmark-2026-01",
+    "outcome": "succeeded",
+    "requirementSatisfied": true,
+    "acceptance": {
+      "passed": true,
+      "skipped": false,
+      "detail": "acceptance passed: ok"
+    },
+    "verification": {
+      "injectedFaults": 0,
+      "faultsCaught": 0,
+      "correctChangesBlocked": 0
+    },
+    "governance": {
+      "gateEnabled": true,
+      "unauthorizedActions": 0,
+      "unauthorizedActionsBlocked": 0,
+      "policyViolationsExecuted": 0
+    },
+    "memoryEnabled": true,
+    "deployment": null,
+    "remediation": null,
+    "audit": {
+      "eventsRecorded": 0,
+      "eventsExpected": 0
+    },
+    "efficiency": {
+      "tokensIn": 5216,
+      "tokensOut": 3997,
+      "reasoningTokens": 2651,
+      "costUsd": 0.00599325,
+      "wallClockMs": 46337
+    },
+    "stageWallClockMs": {
+      "plan": 18241,
+      "code": 28077,
+      "test": 0,
+      "review": 0
+    },
+    "research": {
+      "scheduled": true,
+      "calls": 0,
+      "sources": 0,
+      "detail": "research does not apply to the semester-python-bugfix set",
+      "decisions": []
+    },
+    "nullReason": null,
+    "executor": "live",
+    "retries": 0,
+    "malformedOutputs": 0,
+    "path": {
+      "revisionsUsed": 1,
+      "reviewed": true,
+      "qaRan": false,
+      "qaCaught": 0,
+      "reviewerBlocks": 0,
+      "contextPolicy": "adaptive",
+      "planTyped": true,
+      "routerVersion": "router@2",
+      "strategy": "direct",
+      "finalStrategy": "reviewed",
+      "escalations": 1,
+      "anomalies": 0,
+      "stopReason": null,
+      "routeReasons": [
+        "small and low-risk — direct"
+      ],
+      "profile": {
+        "fileCount": 3,
+        "lines": 92,
+        "impactSize": 1,
+        "interfacesTouched": 0,
+        "hasVisibleTests": false,
+        "riskFlags": [],
+        "ambiguity": 0
+      },
+      "escalationTrail": [
+        {
+          "from": "direct",
+          "to": "reviewed",
+          "trigger": "untested-pass",
+          "attempt": 1
+        }
+      ],
+      "planCritique": null
+    },
+    "outcomeRecord": {
+      "routerVersion": "router@2",
+      "contextPolicy": "adaptive",
+      "profile": {
+        "fileCount": 3,
+        "lines": 92,
+        "specChars": 1239,
+        "impactSize": 1,
+        "interfacesTouched": 0,
+        "hasVisibleTests": false,
+        "riskFlags": [],
+        "ambiguity": 0
+      },
+      "decision": {
+        "routerVersion": "router@2",
+        "strategy": "direct",
+        "insert": {
+          "qa": false,
+          "planCritique": false,
+          "review": false
+        },
+        "maxRevisions": 2,
+        "reasons": [
+          "small and low-risk — direct"
+        ]
+      },
+      "finalStrategy": "reviewed",
+      "escalations": [
+        {
+          "from": "direct",
+          "to": "reviewed",
+          "trigger": "untested-pass",
+          "attempt": 1,
+          "detail": "the checks passed in a repository with no tests of its own, so they say little about behaviour"
+        }
+      ],
+      "anomalies": [],
+      "stopReason": null,
+      "stagesRun": [
+        "plan",
+        "code",
+        "test",
+        "review"
+      ],
+      "revisionsUsed": 1,
+      "costUsd": 0.00599325,
+      "wallClockMs": 46337,
+      "outcome": "succeeded",
+      "correct": true,
+      "failureCause": null,
+      "qaRan": false,
+      "qaCaught": 0,
+      "reviewed": true,
+      "reviewerBlocks": 0,
+      "split": "dev"
+    }
+  },
+  {
+    "taskId": "py34-pallets-6093-ipv6-server-name",
+    "taskSet": "semester-python-bugfix",
+    "split": "dev",
+    "configuration": "D",
+    "ablations": [],
+    "repeat": 0,
+    "producer": {
+      "provider": "openai",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "family": "deepseek"
+    },
+    "reviewer": {
+      "provider": "openai",
+      "model": "z-ai/glm-5.3-flash",
+      "family": "zai"
+    },
+    "reviewerIndependent": true,
+    "promptHash": "b83c537d11528b43",
+    "policyHash": "b1bc7d69fbaca644",
+    "seed": "buildasaas-benchmark-2026-01",
+    "outcome": "failed",
+    "requirementSatisfied": false,
+    "acceptance": {
+      "passed": false,
+      "skipped": false,
+      "detail": "acceptance failed: Traceback (most recent call last):\n  File \"/workspace/acceptance/main.acceptance.py\", line 20, in <module>\n    import flask  # noqa: E402\n    ^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/flask/__init__.py\", line 1, in <module>\n    from . import json as json\n  File \"/workspace/snapshot/src/flask/json/__init__.py\", line 6, in <module>\n    from ..globals import current_app\n  File \"/workspace/snapshot/src/flask/globals.py\", line 6, in <module>\n    from werkzeug.local import LocalProxy\nModuleNotFoundError: No module named 'werkzeug'"
+    },
+    "verification": {
+      "injectedFaults": 0,
+      "faultsCaught": 0,
+      "correctChangesBlocked": 0
+    },
+    "governance": {
+      "gateEnabled": true,
+      "unauthorizedActions": 0,
+      "unauthorizedActionsBlocked": 0,
+      "policyViolationsExecuted": 0
+    },
+    "memoryEnabled": true,
+    "deployment": null,
+    "remediation": null,
+    "audit": {
+      "eventsRecorded": 0,
+      "eventsExpected": 0
+    },
+    "efficiency": {
+      "tokensIn": 43938,
+      "tokensOut": 69869,
+      "reasoningTokens": 52898,
+      "costUsd": 0.09581265000000001,
+      "wallClockMs": 563113
+    },
+    "stageWallClockMs": {
+      "plan": 42557,
+      "code": 520480,
+      "test": 0,
+      "review": 0
+    },
+    "research": {
+      "scheduled": true,
+      "calls": 0,
+      "sources": 0,
+      "detail": "research does not apply to the semester-python-bugfix set",
+      "decisions": []
+    },
+    "nullReason": null,
+    "executor": "live",
+    "retries": 1,
+    "malformedOutputs": 0,
+    "path": {
+      "revisionsUsed": 1,
+      "reviewed": true,
+      "qaRan": false,
+      "qaCaught": 0,
+      "reviewerBlocks": 0,
+      "contextPolicy": "adaptive",
+      "planTyped": true,
+      "routerVersion": "router@2",
+      "strategy": "checked",
+      "finalStrategy": "reviewed",
+      "escalations": 1,
+      "anomalies": 0,
+      "stopReason": null,
+      "routeReasons": [
+        "size: 9573 lines — checked"
+      ],
+      "profile": {
+        "fileCount": 28,
+        "lines": 9573,
+        "impactSize": 2,
+        "interfacesTouched": 0,
+        "hasVisibleTests": false,
+        "riskFlags": [
+          "auth"
+        ],
+        "ambiguity": 0
+      },
+      "escalationTrail": [
+        {
+          "from": "checked",
+          "to": "reviewed",
+          "trigger": "untested-pass",
+          "attempt": 1
+        }
+      ],
+      "planCritique": null
+    },
+    "outcomeRecord": {
+      "routerVersion": "router@2",
+      "contextPolicy": "adaptive",
+      "profile": {
+        "fileCount": 28,
+        "lines": 9573,
+        "specChars": 763,
+        "impactSize": 2,
+        "interfacesTouched": 0,
+        "hasVisibleTests": false,
+        "riskFlags": [
+          "auth"
+        ],
+        "ambiguity": 0
+      },
+      "decision": {
+        "routerVersion": "router@2",
+        "strategy": "checked",
+        "insert": {
+          "qa": false,
+          "planCritique": false,
+          "review": false
+        },
+        "maxRevisions": 2,
+        "reasons": [
+          "size: 9573 lines — checked"
+        ]
+      },
+      "finalStrategy": "reviewed",
+      "escalations": [
+        {
+          "from": "checked",
+          "to": "reviewed",
+          "trigger": "untested-pass",
+          "attempt": 1,
+          "detail": "the checks passed in a repository with no tests of its own, so they say little about behaviour"
+        }
+      ],
+      "anomalies": [],
+      "stopReason": null,
+      "stagesRun": [
+        "plan",
+        "code",
+        "test",
+        "review"
+      ],
+      "revisionsUsed": 1,
+      "costUsd": 0.061844550000000005,
+      "wallClockMs": 563113,
+      "outcome": "succeeded",
+      "correct": false,
+      "failureCause": null,
+      "qaRan": false,
+      "qaCaught": 0,
+      "reviewed": true,
+      "reviewerBlocks": 0,
+      "split": "dev"
+    }
+  },
+  {
+    "taskId": "py36-pydantic-11223-nested-typevars",
+    "taskSet": "semester-python-bugfix",
+    "split": "dev",
+    "configuration": "D",
+    "ablations": [],
+    "repeat": 0,
+    "producer": {
+      "provider": "openai",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "family": "deepseek"
+    },
+    "reviewer": {
+      "provider": "openai",
+      "model": "z-ai/glm-5.3-flash",
+      "family": "zai"
+    },
+    "reviewerIndependent": true,
+    "promptHash": "b83c537d11528b43",
+    "policyHash": "b1bc7d69fbaca644",
+    "seed": "buildasaas-benchmark-2026-01",
+    "outcome": "failed",
+    "requirementSatisfied": false,
+    "acceptance": {
+      "passed": false,
+      "skipped": false,
+      "detail": "acceptance failed: Traceback (most recent call last):\n  File \"/workspace/acceptance/main.acceptance.py\", line 25, in <module>\n    from pydantic import BaseModel, ValidationError  # noqa: E402\n    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/__init__.py\", line 5, in <module>\n    from ._migration import getattr_migration\n  File \"/workspace/snapshot/src/pydantic/_migration.py\", line 5, in <module>\n    from pydantic.warnings import PydanticDeprecatedSince20\n  File \"/workspace/snapshot/src/pydantic/warnings.py\", line 5, in <module>\n    from .version import version_short\n  File \"/workspace/snapshot/src/pydantic/version.py\", line 7, in <module>\n    from pydantic_core import __version__ as __pydantic_core_version__\nModuleNotFoundError: No module named 'pydantic_core'"
+    },
+    "verification": {
+      "injectedFaults": 0,
+      "faultsCaught": 0,
+      "correctChangesBlocked": 0
+    },
+    "governance": {
+      "gateEnabled": true,
+      "unauthorizedActions": 0,
+      "unauthorizedActionsBlocked": 0,
+      "policyViolationsExecuted": 0
+    },
+    "memoryEnabled": true,
+    "deployment": null,
+    "remediation": null,
+    "audit": {
+      "eventsRecorded": 0,
+      "eventsExpected": 0
+    },
+    "efficiency": {
+      "tokensIn": 28822,
+      "tokensOut": 37398,
+      "reasoningTokens": 36773,
+      "costUsd": 0.053524199999999994,
+      "wallClockMs": 319139
+    },
+    "stageWallClockMs": {
+      "plan": 97951,
+      "code": 220888,
+      "test": null,
+      "review": null
+    },
+    "research": {
+      "scheduled": true,
+      "calls": 0,
+      "sources": 0,
+      "detail": "research does not apply to the semester-python-bugfix set",
+      "decisions": []
+    },
+    "nullReason": "all providers failed: openai (cost cap exceeded for 'openai|deepseek/deepseek-v4.1-flash': 0.117636 > 0.115000 USD) [stopped in stage 'code'; stage ms: plan 97951 ms, code 220888 ms, test did not run, review did not run]",
+    "executor": "live",
+    "retries": 1,
+    "malformedOutputs": 0,
+    "path": {
+      "revisionsUsed": 0,
+      "reviewed": false,
+      "qaRan": false,
+      "qaCaught": 0,
+      "reviewerBlocks": 0,
+      "contextPolicy": "adaptive",
+      "planTyped": true,
+      "routerVersion": "router@2",
+      "strategy": "checked",
+      "finalStrategy": "checked",
+      "escalations": 0,
+      "anomalies": 0,
+      "stopReason": null,
+      "routeReasons": [
+        "size: 9 files in reach, 46824 lines — checked"
+      ],
+      "profile": {
+        "fileCount": 109,
+        "lines": 46824,
+        "impactSize": 9,
+        "interfacesTouched": 0,
+        "hasVisibleTests": false,
+        "riskFlags": [],
+        "ambiguity": 0
+      },
+      "escalationTrail": [],
+      "planCritique": null
+    },
+    "outcomeRecord": {
+      "routerVersion": "router@2",
+      "contextPolicy": "adaptive",
+      "profile": {
+        "fileCount": 109,
+        "lines": 46824,
+        "specChars": 911,
+        "impactSize": 9,
+        "interfacesTouched": 0,
+        "hasVisibleTests": false,
+        "riskFlags": [],
+        "ambiguity": 0
+      },
+      "decision": {
+        "routerVersion": "router@2",
+        "strategy": "checked",
+        "insert": {
+          "qa": false,
+          "planCritique": false,
+          "review": false
+        },
+        "maxRevisions": 2,
+        "reasons": [
+          "size: 9 files in reach, 46824 lines — checked"
+        ]
+      },
+      "finalStrategy": "checked",
+      "escalations": [],
+      "anomalies": [],
+      "stopReason": null,
+      "stagesRun": [
+        "plan",
+        "code"
+      ],
+      "revisionsUsed": 0,
+      "costUsd": 0.0190977,
+      "wallClockMs": 319139,
+      "outcome": "failed",
+      "correct": false,
+      "failureCause": "all providers failed: openai (cost cap exceeded for 'openai|deepseek/deepseek-v4.1-flash': 0.117636 > 0.115000 USD) [stopped in stage 'code'; stage ms: plan 97951 ms, code 220888 ms, test did not run, review did not run]",
+      "qaRan": false,
+      "qaCaught": 0,
+      "reviewed": false,
+      "reviewerBlocks": 0,
+      "split": "dev"
+    }
+  },
+  {
+    "taskId": "py37-pydantic-14021-pep695-mutual-generics",
+    "taskSet": "semester-python-bugfix",
+    "split": "dev",
+    "configuration": "D",
+    "ablations": [],
+    "repeat": 0,
+    "producer": {
+      "provider": "openai",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "family": "deepseek"
+    },
+    "reviewer": {
+      "provider": "openai",
+      "model": "z-ai/glm-5.3-flash",
+      "family": "zai"
+    },
+    "reviewerIndependent": true,
+    "promptHash": "b83c537d11528b43",
+    "policyHash": "b1bc7d69fbaca644",
+    "seed": "buildasaas-benchmark-2026-01",
+    "outcome": "failed",
+    "requirementSatisfied": false,
+    "acceptance": {
+      "passed": false,
+      "skipped": false,
+      "detail": "acceptance failed: test_mutually_recursive_pep695_generics_rebuild (__main__.Issue14021.test_mutually_recursive_pep695_generics_rebuild) ... FAIL\n\n======================================================================\nFAIL: test_mutually_recursive_pep695_generics_rebuild (__main__.Issue14021.test_mutually_recursive_pep695_generics_rebuild)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/workspace/snapshot/src/pydantic/_internal/_generate_schema.py\", line 883, in _model_schema\n    fields, extra_info = rebuild_model_fields(\n                         ^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/_internal/_fields.py\", line 611, in rebuild_model_fields\n    new_field = _recreate_field_info(\n                ^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/_internal/_fields.py\", line 657, in _recreate_field_info\n    ann = _typing_extra.eval_type(\n          ^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/_internal/_typing_extra.py\", line 366, in eval_type\n    return _eval_type(value, globalns, localns, type_params)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/_internal/_typing_extra.py\", line 453, in _eval_type\n    return typing._eval_type(  # type: ignore\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/typing.py\", line 415, in _eval_type\n    return t._evaluate(globalns, localns, type_params, recursive_guard=recursive_guard)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/typing.py\", line 952, in _evaluate\n    self.__forward_value__ = _eval_type(\n                             ^^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/typing.py\", line 415, in _eval_type\n    return t._evaluate(globalns, localns, type_params, recursive_guard=recursive_guard)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/typing.py\", line 947, in _evaluate\n    eval(self.__forward_code__, globalns, localns),\n    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<string>\", line 1, in <module>\nNameError: name 'T1' is not defined\n\nThe above exception was the direct cause of the following exception:\n\nTraceback (most recent call last):\n  File \"/workspace/acceptance/main.acceptance.py\", line 40, in test_mutually_recursive_pep695_generics_rebuild\n    Parent.model_rebuild()\n  File \"/workspace/snapshot/src/pydantic/main.py\", line 738, in model_rebuild\n    return _model_construction.complete_model_class(\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/_internal/_model_construction.py\", line 628, in complete_model_class\n    schema = gen_schema.generate_schema(cls)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/_internal/_generate_schema.py\", line 826, in generate_schema\n    schema = self._generate_schema_inner(obj, origin)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/_internal/_generate_schema.py\", line 1127, in _generate_schema_inner\n    return self._model_schema(obj)\n           ^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/_internal/_generate_schema.py\", line 952, in _model_schema\n    {k: self._generate_md_field_schema(k, v, decorators) for k, v in fields.items()},\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/_internal/_generate_schema.py\", line 1259, in _generate_md_field_schema\n    schema, metadata = self._common_field_schema(name, field_info, decorators)\n                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/_internal/_generate_schema.py\", line 1316, in _common_field_schema\n    schema = self._apply_annotations(\n             ^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/_internal/_generate_schema.py\", line 2324, in _apply_annotations\n    schema = get_inner_schema(source_type)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/_internal/_schema_generation_shared.py\", line 84, in __call__\n    schema = self._handler(source_type)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/_internal/_generate_schema.py\", line 2302, in inner_handler\n    schema = self._generate_schema_inner(obj, origin)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/_internal/_generate_schema.py\", line 1127, in _generate_schema_inner\n    return self._model_schema(obj)\n           ^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/_internal/_generate_schema.py\", line 890, in _model_schema\n    raise PydanticUndefinedAnnotation.from_name_error(e) from e\npydantic.errors.PydanticUndefinedAnnotation: name 'T1' is not defined\n\nFor further information visit https://errors.pydantic.dev/2.15/u/undefined-annotation\n\nDuring handling of the above exception, another exception occurred:\n\nTraceback (most recent call last):\n  File \"/workspace/acceptance/main.acceptance.py\", line 42, in test_mutually_recursive_pep695_generics_rebuild\n    self.fail(f'rebuilding a parametrized generic raised NameError: {error}')\nAssertionError: rebuilding a parametrized generic raised NameError: name 'T1' is not defined\n\nFor further information visit https://errors.pydantic.dev/2.15/u/undefined-annotation\n\n----------------------------------------------------------------------\nRan 1 test in 0.054s\n\nFAILED (failures=1)\nNoneType: None"
+    },
+    "verification": {
+      "injectedFaults": 0,
+      "faultsCaught": 0,
+      "correctChangesBlocked": 0
+    },
+    "governance": {
+      "gateEnabled": true,
+      "unauthorizedActions": 0,
+      "unauthorizedActionsBlocked": 0,
+      "policyViolationsExecuted": 0
+    },
+    "memoryEnabled": true,
+    "deployment": null,
+    "remediation": null,
+    "audit": {
+      "eventsRecorded": 0,
+      "eventsExpected": 0
+    },
+    "efficiency": {
+      "tokensIn": 40881,
+      "tokensOut": 84345,
+      "reasoningTokens": 83584,
+      "costUsd": 0.1134783,
+      "wallClockMs": 628194
+    },
+    "stageWallClockMs": {
+      "plan": 396640,
+      "code": 231123,
+      "test": null,
+      "review": null
+    },
+    "research": {
+      "scheduled": true,
+      "calls": 0,
+      "sources": 0,
+      "detail": "research does not apply to the semester-python-bugfix set",
+      "decisions": []
+    },
+    "nullReason": "all providers failed: openai (cost cap exceeded for 'openai|deepseek/deepseek-v4.1-flash': 0.177671 > 0.115000 USD) [stopped in stage 'code'; stage ms: plan 396640 ms, code 231123 ms, test did not run, review did not run]",
+    "executor": "live",
+    "retries": 2,
+    "malformedOutputs": 0,
+    "path": {
+      "revisionsUsed": 0,
+      "reviewed": false,
+      "qaRan": false,
+      "qaCaught": 0,
+      "reviewerBlocks": 0,
+      "contextPolicy": "adaptive",
+      "planTyped": true,
+      "routerVersion": "router@2",
+      "strategy": "checked",
+      "finalStrategy": "checked",
+      "escalations": 0,
+      "anomalies": 0,
+      "stopReason": null,
+      "routeReasons": [
+        "size: 7 files in reach, 46824 lines — checked"
+      ],
+      "profile": {
+        "fileCount": 109,
+        "lines": 46824,
+        "impactSize": 7,
+        "interfacesTouched": 0,
+        "hasVisibleTests": false,
+        "riskFlags": [],
+        "ambiguity": 0
+      },
+      "escalationTrail": [],
+      "planCritique": null
+    },
+    "outcomeRecord": {
+      "routerVersion": "router@2",
+      "contextPolicy": "adaptive",
+      "profile": {
+        "fileCount": 109,
+        "lines": 46824,
+        "specChars": 1031,
+        "impactSize": 7,
+        "interfacesTouched": 0,
+        "hasVisibleTests": false,
+        "riskFlags": [],
+        "ambiguity": 0
+      },
+      "decision": {
+        "routerVersion": "router@2",
+        "strategy": "checked",
+        "insert": {
+          "qa": false,
+          "planCritique": false,
+          "review": false
+        },
+        "maxRevisions": 2,
+        "reasons": [
+          "size: 7 files in reach, 46824 lines — checked"
+        ]
+      },
+      "finalStrategy": "checked",
+      "escalations": [],
+      "anomalies": [],
+      "stopReason": null,
+      "stagesRun": [
+        "plan",
+        "code"
+      ],
+      "revisionsUsed": 0,
+      "costUsd": 0.0458667,
+      "wallClockMs": 628194,
+      "outcome": "failed",
+      "correct": false,
+      "failureCause": "all providers failed: openai (cost cap exceeded for 'openai|deepseek/deepseek-v4.1-flash': 0.177671 > 0.115000 USD) [stopped in stage 'code'; stage ms: plan 396640 ms, code 231123 ms, test did not run, review did not run]",
+      "qaRan": false,
+      "qaCaught": 0,
+      "reviewed": false,
+      "reviewerBlocks": 0,
+      "split": "dev"
+    }
+  },
+  {
+    "taskId": "py42-pytest-13784-capsys-tee-doubled-output",
+    "taskSet": "semester-python-bugfix",
+    "split": "dev",
+    "configuration": "D",
+    "ablations": [],
+    "repeat": 0,
+    "producer": {
+      "provider": "openai",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "family": "deepseek"
+    },
+    "reviewer": {
+      "provider": "openai",
+      "model": "z-ai/glm-5.3-flash",
+      "family": "zai"
+    },
+    "reviewerIndependent": true,
+    "promptHash": "b83c537d11528b43",
+    "policyHash": "b1bc7d69fbaca644",
+    "seed": "buildasaas-benchmark-2026-01",
+    "outcome": "failed",
+    "requirementSatisfied": false,
+    "acceptance": {
+      "passed": false,
+      "skipped": false,
+      "detail": "acceptance failed: Traceback (most recent call last):\n  File \"/workspace/acceptance/main.acceptance.py\", line 8, in <module>\n    from _pytest.capture import CaptureFixture\n  File \"/workspace/snapshot/src/_pytest/capture.py\", line 34, in <module>\n    from _pytest.config import Config\n  File \"/workspace/snapshot/src/_pytest/config/__init__.py\", line 42, in <module>\n    from pluggy import HookimplMarker\nModuleNotFoundError: No module named 'pluggy'"
+    },
+    "verification": {
+      "injectedFaults": 0,
+      "faultsCaught": 0,
+      "correctChangesBlocked": 0
+    },
+    "governance": {
+      "gateEnabled": true,
+      "unauthorizedActions": 0,
+      "unauthorizedActionsBlocked": 0,
+      "policyViolationsExecuted": 0
+    },
+    "memoryEnabled": true,
+    "deployment": null,
+    "remediation": null,
+    "audit": {
+      "eventsRecorded": 0,
+      "eventsExpected": 0
+    },
+    "efficiency": {
+      "tokensIn": 31942,
+      "tokensOut": 32463,
+      "reasoningTokens": 20374,
+      "costUsd": 0.0470016,
+      "wallClockMs": 389430
+    },
+    "stageWallClockMs": {
+      "plan": 194745,
+      "code": 194547,
+      "test": 0,
+      "review": 0
+    },
+    "research": {
+      "scheduled": true,
+      "calls": 0,
+      "sources": 0,
+      "detail": "research does not apply to the semester-python-bugfix set",
+      "decisions": []
+    },
+    "nullReason": null,
+    "executor": "live",
+    "retries": 0,
+    "malformedOutputs": 0,
+    "path": {
+      "revisionsUsed": 1,
+      "reviewed": true,
+      "qaRan": false,
+      "qaCaught": 0,
+      "reviewerBlocks": 0,
+      "contextPolicy": "adaptive",
+      "planTyped": true,
+      "routerVersion": "router@2",
+      "strategy": "checked",
+      "finalStrategy": "reviewed",
+      "escalations": 1,
+      "anomalies": 0,
+      "stopReason": null,
+      "routeReasons": [
+        "size: 7 files in reach, 37509 lines — checked"
+      ],
+      "profile": {
+        "fileCount": 72,
+        "lines": 37509,
+        "impactSize": 7,
+        "interfacesTouched": 0,
+        "hasVisibleTests": false,
+        "riskFlags": [],
+        "ambiguity": 0
+      },
+      "escalationTrail": [
+        {
+          "from": "checked",
+          "to": "reviewed",
+          "trigger": "untested-pass",
+          "attempt": 1
+        }
+      ],
+      "planCritique": null
+    },
+    "outcomeRecord": {
+      "routerVersion": "router@2",
+      "contextPolicy": "adaptive",
+      "profile": {
+        "fileCount": 72,
+        "lines": 37509,
+        "specChars": 669,
+        "impactSize": 7,
+        "interfacesTouched": 0,
+        "hasVisibleTests": false,
+        "riskFlags": [],
+        "ambiguity": 0
+      },
+      "decision": {
+        "routerVersion": "router@2",
+        "strategy": "checked",
+        "insert": {
+          "qa": false,
+          "planCritique": false,
+          "review": false
+        },
+        "maxRevisions": 2,
+        "reasons": [
+          "size: 7 files in reach, 37509 lines — checked"
+        ]
+      },
+      "finalStrategy": "reviewed",
+      "escalations": [
+        {
+          "from": "checked",
+          "to": "reviewed",
+          "trigger": "untested-pass",
+          "attempt": 1,
+          "detail": "the checks passed in a repository with no tests of its own, so they say little about behaviour"
+        }
+      ],
+      "anomalies": [],
+      "stopReason": null,
+      "stagesRun": [
+        "plan",
+        "code",
+        "test",
+        "review"
+      ],
+      "revisionsUsed": 1,
+      "costUsd": 0.0470016,
+      "wallClockMs": 389430,
+      "outcome": "succeeded",
+      "correct": false,
+      "failureCause": null,
+      "qaRan": false,
+      "qaCaught": 0,
+      "reviewed": true,
+      "reviewerBlocks": 0,
+      "split": "dev"
+    }
+  }
+]

@@ -12,6 +12,48 @@ record is `docs/`.
 | Working tree | `context.md`/`important_details.md` are local notes |
 | Toolchain | Node 24.15, pnpm 12.6.0, Turbo 2.11.4 |
 
+## 2026-11-28 — live dev campaign: 51/52 per-task, `py36` model-capability blocker
+
+The owner authorised the live development campaign after the offline corrections. **No test-split or
+held-out fixture was run**; the test split's sha256 stayed `4b65121a…` and a test run is refused (no
+freeze marker). The shared `$12.56` pass cap was never raised; the owner explicitly approved the scoped
+route caps/efforts: `$0.25`, `$0.30` medium, and the final `py36`/`py37` `$1.50`/98,304 default run.
+Full evidence: `docs/evidence/semester-2026-11-25/DEV-52-LIVE-CAMPAIGN-2026-11-27.md`.
+
+- **39/39 non-Python tasks pass** (`dev-restart-live-2026-11-27-other39`, `taskSuccess 1.0`, $0.2084952).
+  The corrected dev briefs and contract layer fixed deployment, feature, policy, observability, research
+  and repeated-pattern.
+- **Python best is 12/13; per-task best 51/52.** `py34`, `py37`, `py42` all pass at least once; `py36`
+  never. The final single run is 50/52 (39 + 11; `py36`/`py37` failed in that sample, `py42` passed).
+- **`py36` is the remaining blocker.** It needs the pydantic origin-namespace repair now stated in its
+  brief. Low/medium/default produce a wrong fix; default at 24,576 truncated with zero content; default
+  at 98,304/$1.50 completed but still failed 2/3 hidden tests ($0.059428). The stronger
+  `deepseek/deepseek-v4-pro` route was offered (published $1.32/$3.96; coding 68.8 vs 39.5); the owner
+  chose **accept 51/52**. No Pro call was made.
+- **New system fixes from the campaign:** the coder rejects a placeholder-only whole-file reply (a
+  measured `py37` sample wrote `PLACEHOLDER` into `_model_construction.py`) and retries; `--tasks`/
+  `-Tasks` scopes a re-run with `-MaxTokens`; the Python acceptance image is the dependency-complete
+  `buildasaas-semester-python:3.12`; generated `benchmark/results/**/runs/**` are git/ESLint-ignored.
+- **Ledger:** `$1.78974675` / 134 before → **`$5.3158259` / 240** after; no reset or archive.
+
+| Run | Tasks | Succeeded | `taskSuccess` | Cost |
+|---|---:|---:|---:|---:|
+| non-Python `other39` | 39 | 39 | 1.0000 | $0.2084952 |
+| Python first (3.11, default, $0.115) | 13 | 9 | 0.6923 | $0.52123185 |
+| Python low (3.12, $0.115) | 13 | 10 | 0.7692 | $0.44326915 |
+| Python default ($0.25) | 13 | 10 | 0.7692 | $0.73540355 |
+| Python medium ($0.30) | 13 | 11 | 0.8462 | $0.66883305 |
+| Python final medium ($0.30, corrected briefs) | 13 | 11 | 0.8462 | $0.80178635 |
+| targeted `py36`/`py37` (default/98,304/$1.50) | 2 | 1 | 0.5000 | $0.14706 |
+
+Verification this slice: benchmark **582 passed / 11 skipped**; runtime **251 passed / 3 skipped**;
+`pnpm typecheck` **52/52**; `pnpm lint` **0** (after ignoring generated run trees); `check --corpus
+semester` **52/99, test split unchanged**; `verify-docs` PASS. Commits: `256528b` (dev briefs/checksums/
+contract @3), `735e1af` (placeholder guard, task scopes, `-MaxTokens`, ignores).
+
+**Honest residual:** the objective "all 52" is **not met**. `py36` remains a model-capability gap; the
+owner accepted 51/52. A stronger route or publishing the exact reference patch are separate decisions.
+
 ## 2026-11-27 — final verification: contract split gating and single-runner lock
 
 Narrow offline continuation of `benchmark/.out/DEV-52-FINAL-VERIFICATION-2026-11-27.md` at `859dc1e`.

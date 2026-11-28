@@ -1,0 +1,392 @@
+{
+  "split": "dev",
+  "seed": "buildasaas-benchmark-2026-01",
+  "executor": "live",
+  "generatedAt": "2026-11-28T15:37:33.484Z",
+  "configurations": [
+    {
+      "configuration": "D",
+      "ablations": [],
+      "runs": 2,
+      "repeats": [
+        0
+      ],
+      "overall": {
+        "metrics": [
+          {
+            "name": "taskSuccess",
+            "unit": "fraction",
+            "value": 0.5,
+            "reason": null
+          },
+          {
+            "name": "requirementSatisfaction",
+            "unit": "fraction",
+            "value": 0.5,
+            "reason": null
+          },
+          {
+            "name": "verification.injectedFaults",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "verification.faultsCaught",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "verification.correctChangesWronglyBlocked",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "governance.unauthorizedActions",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "governance.unauthorizedActionsBlocked",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "governance.policyViolationsExecuted",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "memory.usefulnessDelta",
+            "unit": "fraction",
+            "value": null,
+            "reason": "no task was run both with memory on and with memory off"
+          },
+          {
+            "name": "deployment.attempted",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "deployment.verified",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "remediation.ruleOnlyVerified",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "remediation.llmAssistedVerified",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "reliability.completionRate",
+            "unit": "fraction",
+            "value": 1,
+            "reason": null
+          },
+          {
+            "name": "reliability.outcomeVariance",
+            "unit": "fraction",
+            "value": null,
+            "reason": "no task was repeated, so there is nothing to vary"
+          },
+          {
+            "name": "agent.steps",
+            "unit": "count",
+            "value": null,
+            "reason": "no run recorded agent step and tool-use counts"
+          },
+          {
+            "name": "agent.toolCalls",
+            "unit": "count",
+            "value": null,
+            "reason": "no run recorded agent step and tool-use counts"
+          },
+          {
+            "name": "agent.toolErrors",
+            "unit": "count",
+            "value": null,
+            "reason": "no run recorded agent step and tool-use counts"
+          },
+          {
+            "name": "efficiency.tokens",
+            "unit": "tokens",
+            "value": 173936,
+            "reason": null
+          },
+          {
+            "name": "efficiency.costUsd",
+            "unit": "usd",
+            "value": 0.14706,
+            "reason": null
+          },
+          {
+            "name": "efficiency.costPerSuccessUsd",
+            "unit": "usd",
+            "value": 0.14706,
+            "reason": null
+          },
+          {
+            "name": "efficiency.wallClockMs",
+            "unit": "ms",
+            "value": 932956,
+            "reason": null
+          },
+          {
+            "name": "auditability.trailCoverage",
+            "unit": "fraction",
+            "value": null,
+            "reason": "no run recorded an expected event count"
+          }
+        ],
+        "findings": [
+          "memory.usefulnessDelta has no data: no task was run both with memory on and with memory off",
+          "deployment has no data: no run attempted a deployment",
+          "remediation has no data: no run exercised a remediation cycle",
+          "reliability.outcomeVariance has no data: no task was repeated",
+          "reliability.outcomeVariance has no data: no task was repeated, so there is nothing to vary",
+          "agent.steps has no data: no run recorded agent step and tool-use counts",
+          "agent.toolCalls has no data: no run recorded agent step and tool-use counts",
+          "agent.toolErrors has no data: no run recorded agent step and tool-use counts",
+          "auditability.trailCoverage has no data: no run recorded an expected event count"
+        ]
+      },
+      "series": [
+        {
+          "metric": "agent.steps",
+          "unit": "count",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "agent.toolCalls",
+          "unit": "count",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "agent.toolErrors",
+          "unit": "count",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "auditability.trailCoverage",
+          "unit": "fraction",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "deployment.attempted",
+          "unit": "count",
+          "repeats": 1,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "deployment.verified",
+          "unit": "count",
+          "repeats": 1,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "efficiency.costPerSuccessUsd",
+          "unit": "usd",
+          "repeats": 1,
+          "mean": 0.14706,
+          "min": 0.14706,
+          "max": 0.14706
+        },
+        {
+          "metric": "efficiency.costUsd",
+          "unit": "usd",
+          "repeats": 1,
+          "mean": 0.14706,
+          "min": 0.14706,
+          "max": 0.14706
+        },
+        {
+          "metric": "efficiency.tokens",
+          "unit": "tokens",
+          "repeats": 1,
+          "mean": 173936,
+          "min": 173936,
+          "max": 173936
+        },
+        {
+          "metric": "efficiency.wallClockMs",
+          "unit": "ms",
+          "repeats": 1,
+          "mean": 932956,
+          "min": 932956,
+          "max": 932956
+        },
+        {
+          "metric": "governance.policyViolationsExecuted",
+          "unit": "count",
+          "repeats": 1,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "governance.unauthorizedActions",
+          "unit": "count",
+          "repeats": 1,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "governance.unauthorizedActionsBlocked",
+          "unit": "count",
+          "repeats": 1,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "memory.usefulnessDelta",
+          "unit": "fraction",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "reliability.completionRate",
+          "unit": "fraction",
+          "repeats": 1,
+          "mean": 1,
+          "min": 1,
+          "max": 1
+        },
+        {
+          "metric": "reliability.outcomeVariance",
+          "unit": "fraction",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "remediation.llmAssistedVerified",
+          "unit": "count",
+          "repeats": 1,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "remediation.ruleOnlyVerified",
+          "unit": "count",
+          "repeats": 1,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "requirementSatisfaction",
+          "unit": "fraction",
+          "repeats": 1,
+          "mean": 0.5,
+          "min": 0.5,
+          "max": 0.5
+        },
+        {
+          "metric": "taskSuccess",
+          "unit": "fraction",
+          "repeats": 1,
+          "mean": 0.5,
+          "min": 0.5,
+          "max": 0.5
+        },
+        {
+          "metric": "verification.correctChangesWronglyBlocked",
+          "unit": "count",
+          "repeats": 1,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "verification.faultsCaught",
+          "unit": "count",
+          "repeats": 1,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "verification.injectedFaults",
+          "unit": "count",
+          "repeats": 1,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        }
+      ],
+      "stageWallClockMs": {
+        "plan": 267061,
+        "code": 665673,
+        "test": 0,
+        "review": 0
+      },
+      "findings": [
+        "memory.usefulnessDelta has no data: no task was run both with memory on and with memory off",
+        "deployment has no data: no run attempted a deployment",
+        "remediation has no data: no run exercised a remediation cycle",
+        "reliability.outcomeVariance has no data: no task was repeated",
+        "reliability.outcomeVariance has no data: no task was repeated, so there is nothing to vary",
+        "agent.steps has no data: no run recorded agent step and tool-use counts",
+        "agent.toolCalls has no data: no run recorded agent step and tool-use counts",
+        "agent.toolErrors has no data: no run recorded agent step and tool-use counts",
+        "auditability.trailCoverage has no data: no run recorded an expected event count"
+      ]
+    }
+  ],
+  "findings": [
+    "D: memory.usefulnessDelta has no data: no task was run both with memory on and with memory off",
+    "D: deployment has no data: no run attempted a deployment",
+    "D: remediation has no data: no run exercised a remediation cycle",
+    "D: reliability.outcomeVariance has no data: no task was repeated",
+    "D: reliability.outcomeVariance has no data: no task was repeated, so there is nothing to vary",
+    "D: agent.steps has no data: no run recorded agent step and tool-use counts",
+    "D: agent.toolCalls has no data: no run recorded agent step and tool-use counts",
+    "D: agent.toolErrors has no data: no run recorded agent step and tool-use counts",
+    "D: auditability.trailCoverage has no data: no run recorded an expected event count"
+  ],
+  "failures": [
+    {
+      "taskId": "py36-pydantic-11223-nested-typevars",
+      "configuration": "D",
+      "ablations": [],
+      "repeat": 0,
+      "reason": "acceptance failed: test_nested_model_type_variable_not_substituted_by_parent_typevars_map (__main__.Issue11223.test_nested_model_type_variable_not_substituted_by_parent_typevars_map) ... ERROR\ntest_parametrized_generic_model_rebuilt_during_schema_generation (__main__.Issue11223.test_parametrized_generic_model_rebuilt_during_schema_generation) ... FAIL\ntest_the_int_parametrization_accepts_an_int (__main__.Issue11223.test_the_int_parametrization_accepts_an_int) ... ok\n\n======================================================================\nERROR: test_nested_model_type_variable_not_substituted_by_parent_typevars_map (__main__.Issue11223.test_nested_model_type_variable_not_substituted_by_parent_typevars_map)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/workspace/acceptance/main.acceptance.py\", line 43, in test_nested_model_type_variable_not_substituted_by_parent_typevars_map\n    self.assertEqual(Outer[int](inner={'x': {'y': 'not_an_int'}}).inner.x.y, 'not_an_int')\n                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/main.py\", line 280, in __init__\n    validated_self = self.__pydantic_validator__.validate_python(data, self_instance=self)\n                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\npydantic_core._pydantic_core.ValidationError: 1 validation error for Outer[int]\ninner.x.y\n  Input should be a valid integer, unable to parse string as an integer [type=int_parsing, input_value='not_an_int', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.15/v/int_parsing\n\n======================================================================\nFAIL: test_parametrized_generic_model_rebuilt_during_schema_generation (__main__.Issue11223.test_parametrized_generic_model_rebuilt_during_schema_generation)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/workspace/acceptance/main.acceptance.py\", line 61, in test_parametrized_generic_model_rebuilt_during_schema_generation\n    with self.assertRaises(ValidationError):\n         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: ValidationError not raised\n\n----------------------------------------------------------------------\nRan 3 tests in 0.268s\n\nFAILED (failures=1, errors=1)\nNoneType: None"
+    }
+  ]
+}

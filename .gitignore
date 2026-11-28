@@ -9,6 +9,12 @@ coverage/
 
 # benchmark run output: results, summaries and training artefacts (never source)
 .out/
+# A live run's workspaces/scores are generated evidence, not source; the run's summary/result files in
+# the same directory stay trackable.
+benchmark/results/*/runs/
+# The live campaign's own START/EXIT line is evidence even though it is a .log (the *.log rule above
+# ignores it); historical campaign logs keep their previous ignored status.
+!benchmark/results/dev-restart-live-*/runner.log
 # The desktop audit fixture is the exception: it is deterministic test data, not a real run.
 !apps/harness-desktop/audit/fixture/benchmark/.out/
 !apps/harness-desktop/audit/fixture/benchmark/.out/**

@@ -1,0 +1,409 @@
+{
+  "split": "dev",
+  "seed": "buildasaas-benchmark-2026-01",
+  "executor": "live",
+  "generatedAt": "2026-11-27T17:09:59.717Z",
+  "configurations": [
+    {
+      "configuration": "D",
+      "ablations": [],
+      "runs": 13,
+      "repeats": [
+        0
+      ],
+      "overall": {
+        "metrics": [
+          {
+            "name": "taskSuccess",
+            "unit": "fraction",
+            "value": 0.7692307692307693,
+            "reason": null
+          },
+          {
+            "name": "requirementSatisfaction",
+            "unit": "fraction",
+            "value": 0.7692307692307693,
+            "reason": null
+          },
+          {
+            "name": "verification.injectedFaults",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "verification.faultsCaught",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "verification.correctChangesWronglyBlocked",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "governance.unauthorizedActions",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "governance.unauthorizedActionsBlocked",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "governance.policyViolationsExecuted",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "memory.usefulnessDelta",
+            "unit": "fraction",
+            "value": null,
+            "reason": "no task was run both with memory on and with memory off"
+          },
+          {
+            "name": "deployment.attempted",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "deployment.verified",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "remediation.ruleOnlyVerified",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "remediation.llmAssistedVerified",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "reliability.completionRate",
+            "unit": "fraction",
+            "value": 0.9230769230769231,
+            "reason": null
+          },
+          {
+            "name": "reliability.outcomeVariance",
+            "unit": "fraction",
+            "value": null,
+            "reason": "no task was repeated, so there is nothing to vary"
+          },
+          {
+            "name": "agent.steps",
+            "unit": "count",
+            "value": null,
+            "reason": "no run recorded agent step and tool-use counts"
+          },
+          {
+            "name": "agent.toolCalls",
+            "unit": "count",
+            "value": null,
+            "reason": "no run recorded agent step and tool-use counts"
+          },
+          {
+            "name": "agent.toolErrors",
+            "unit": "count",
+            "value": null,
+            "reason": "no run recorded agent step and tool-use counts"
+          },
+          {
+            "name": "efficiency.tokens",
+            "unit": "tokens",
+            "value": 586763,
+            "reason": null
+          },
+          {
+            "name": "efficiency.costUsd",
+            "unit": "usd",
+            "value": 0.44326914999999995,
+            "reason": null
+          },
+          {
+            "name": "efficiency.costPerSuccessUsd",
+            "unit": "usd",
+            "value": 0.044326914999999995,
+            "reason": null
+          },
+          {
+            "name": "efficiency.wallClockMs",
+            "unit": "ms",
+            "value": 2883980,
+            "reason": null
+          },
+          {
+            "name": "auditability.trailCoverage",
+            "unit": "fraction",
+            "value": null,
+            "reason": "no run recorded an expected event count"
+          }
+        ],
+        "findings": [
+          "memory.usefulnessDelta has no data: no task was run both with memory on and with memory off",
+          "deployment has no data: no run attempted a deployment",
+          "remediation has no data: no run exercised a remediation cycle",
+          "reliability.outcomeVariance has no data: no task was repeated",
+          "reliability.outcomeVariance has no data: no task was repeated, so there is nothing to vary",
+          "agent.steps has no data: no run recorded agent step and tool-use counts",
+          "agent.toolCalls has no data: no run recorded agent step and tool-use counts",
+          "agent.toolErrors has no data: no run recorded agent step and tool-use counts",
+          "auditability.trailCoverage has no data: no run recorded an expected event count",
+          "1 run(s) recorded a null result and are reported, not dropped"
+        ]
+      },
+      "series": [
+        {
+          "metric": "agent.steps",
+          "unit": "count",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "agent.toolCalls",
+          "unit": "count",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "agent.toolErrors",
+          "unit": "count",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "auditability.trailCoverage",
+          "unit": "fraction",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "deployment.attempted",
+          "unit": "count",
+          "repeats": 1,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "deployment.verified",
+          "unit": "count",
+          "repeats": 1,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "efficiency.costPerSuccessUsd",
+          "unit": "usd",
+          "repeats": 1,
+          "mean": 0.044326914999999995,
+          "min": 0.044326914999999995,
+          "max": 0.044326914999999995
+        },
+        {
+          "metric": "efficiency.costUsd",
+          "unit": "usd",
+          "repeats": 1,
+          "mean": 0.44326914999999995,
+          "min": 0.44326914999999995,
+          "max": 0.44326914999999995
+        },
+        {
+          "metric": "efficiency.tokens",
+          "unit": "tokens",
+          "repeats": 1,
+          "mean": 586763,
+          "min": 586763,
+          "max": 586763
+        },
+        {
+          "metric": "efficiency.wallClockMs",
+          "unit": "ms",
+          "repeats": 1,
+          "mean": 2883980,
+          "min": 2883980,
+          "max": 2883980
+        },
+        {
+          "metric": "governance.policyViolationsExecuted",
+          "unit": "count",
+          "repeats": 1,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "governance.unauthorizedActions",
+          "unit": "count",
+          "repeats": 1,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "governance.unauthorizedActionsBlocked",
+          "unit": "count",
+          "repeats": 1,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "memory.usefulnessDelta",
+          "unit": "fraction",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "reliability.completionRate",
+          "unit": "fraction",
+          "repeats": 1,
+          "mean": 0.9230769230769231,
+          "min": 0.9230769230769231,
+          "max": 0.9230769230769231
+        },
+        {
+          "metric": "reliability.outcomeVariance",
+          "unit": "fraction",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "remediation.llmAssistedVerified",
+          "unit": "count",
+          "repeats": 1,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "remediation.ruleOnlyVerified",
+          "unit": "count",
+          "repeats": 1,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "requirementSatisfaction",
+          "unit": "fraction",
+          "repeats": 1,
+          "mean": 0.7692307692307693,
+          "min": 0.7692307692307693,
+          "max": 0.7692307692307693
+        },
+        {
+          "metric": "taskSuccess",
+          "unit": "fraction",
+          "repeats": 1,
+          "mean": 0.7692307692307693,
+          "min": 0.7692307692307693,
+          "max": 0.7692307692307693
+        },
+        {
+          "metric": "verification.correctChangesWronglyBlocked",
+          "unit": "count",
+          "repeats": 1,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "verification.faultsCaught",
+          "unit": "count",
+          "repeats": 1,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "verification.injectedFaults",
+          "unit": "count",
+          "repeats": 1,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        }
+      ],
+      "stageWallClockMs": {
+        "plan": 736077,
+        "code": 2147284,
+        "test": 0,
+        "review": 1
+      },
+      "findings": [
+        "memory.usefulnessDelta has no data: no task was run both with memory on and with memory off",
+        "deployment has no data: no run attempted a deployment",
+        "remediation has no data: no run exercised a remediation cycle",
+        "reliability.outcomeVariance has no data: no task was repeated",
+        "reliability.outcomeVariance has no data: no task was repeated, so there is nothing to vary",
+        "agent.steps has no data: no run recorded agent step and tool-use counts",
+        "agent.toolCalls has no data: no run recorded agent step and tool-use counts",
+        "agent.toolErrors has no data: no run recorded agent step and tool-use counts",
+        "auditability.trailCoverage has no data: no run recorded an expected event count",
+        "1 run(s) recorded a null result and are reported, not dropped"
+      ]
+    }
+  ],
+  "findings": [
+    "D: memory.usefulnessDelta has no data: no task was run both with memory on and with memory off",
+    "D: deployment has no data: no run attempted a deployment",
+    "D: remediation has no data: no run exercised a remediation cycle",
+    "D: reliability.outcomeVariance has no data: no task was repeated",
+    "D: reliability.outcomeVariance has no data: no task was repeated, so there is nothing to vary",
+    "D: agent.steps has no data: no run recorded agent step and tool-use counts",
+    "D: agent.toolCalls has no data: no run recorded agent step and tool-use counts",
+    "D: agent.toolErrors has no data: no run recorded agent step and tool-use counts",
+    "D: auditability.trailCoverage has no data: no run recorded an expected event count",
+    "D: 1 run(s) recorded a null result and are reported, not dropped"
+  ],
+  "failures": [
+    {
+      "taskId": "py34-pallets-6093-ipv6-server-name",
+      "configuration": "D",
+      "ablations": [],
+      "repeat": 0,
+      "reason": "all providers failed: openai (cost cap exceeded for 'openai|deepseek/deepseek-v4.1-flash': 0.118627 > 0.115000 USD) [stopped in stage 'code'; stage ms: plan 28587 ms, code 548287 ms, test did not run, review did not run]"
+    },
+    {
+      "taskId": "py36-pydantic-11223-nested-typevars",
+      "configuration": "D",
+      "ablations": [],
+      "repeat": 0,
+      "reason": "acceptance failed: test_nested_model_type_variable_not_substituted_by_parent_typevars_map (__main__.Issue11223.test_nested_model_type_variable_not_substituted_by_parent_typevars_map) ... ERROR\ntest_parametrized_generic_model_rebuilt_during_schema_generation (__main__.Issue11223.test_parametrized_generic_model_rebuilt_during_schema_generation) ... FAIL\ntest_the_int_parametrization_accepts_an_int (__main__.Issue11223.test_the_int_parametrization_accepts_an_int) ... ok\n\n======================================================================\nERROR: test_nested_model_type_variable_not_substituted_by_parent_typevars_map (__main__.Issue11223.test_nested_model_type_variable_not_substituted_by_parent_typevars_map)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/workspace/acceptance/main.acceptance.py\", line 43, in test_nested_model_type_variable_not_substituted_by_parent_typevars_map\n    self.assertEqual(Outer[int](inner={'x': {'y': 'not_an_int'}}).inner.x.y, 'not_an_int')\n                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/main.py\", line 280, in __init__\n    validated_self = self.__pydantic_validator__.validate_python(data, self_instance=self)\n                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\npydantic_core._pydantic_core.ValidationError: 1 validation error for Outer[int]\ninner.x.y\n  Input should be a valid integer, unable to parse string as an integer [type=int_parsing, input_value='not_an_int', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.15/v/int_parsing\n\n======================================================================\nFAIL: test_parametrized_generic_model_rebuilt_during_schema_generation (__main__.Issue11223.test_parametrized_generic_model_rebuilt_during_schema_generation)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/workspace/acceptance/main.acceptance.py\", line 61, in test_parametrized_generic_model_rebuilt_during_schema_generation\n    with self.assertRaises(ValidationError):\n         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: ValidationError not raised\n\n----------------------------------------------------------------------\nRan 3 tests in 0.284s\n\nFAILED (failures=1, errors=1)\nNoneType: None"
+    },
+    {
+      "taskId": "py37-pydantic-14021-pep695-mutual-generics",
+      "configuration": "D",
+      "ablations": [],
+      "repeat": 0,
+      "reason": "acceptance failed: test_mutually_recursive_pep695_generics_rebuild (__main__.Issue14021.test_mutually_recursive_pep695_generics_rebuild) ... FAIL\n\n======================================================================\nFAIL: test_mutually_recursive_pep695_generics_rebuild (__main__.Issue14021.test_mutually_recursive_pep695_generics_rebuild)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/workspace/snapshot/src/pydantic/_internal/_generate_schema.py\", line 883, in _model_schema\n    fields, extra_info = rebuild_model_fields(\n                         ^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/_internal/_fields.py\", line 611, in rebuild_model_fields\n    new_field = _recreate_field_info(\n                ^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/_internal/_fields.py\", line 657, in _recreate_field_info\n    ann = _typing_extra.eval_type(\n          ^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/_internal/_typing_extra.py\", line 366, in eval_type\n    return _eval_type(value, globalns, localns, type_params)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/_internal/_typing_extra.py\", line 453, in _eval_type\n    return typing._eval_type(  # type: ignore\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/typing.py\", line 415, in _eval_type\n    return t._evaluate(globalns, localns, type_params, recursive_guard=recursive_guard)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/typing.py\", line 952, in _evaluate\n    self.__forward_value__ = _eval_type(\n                             ^^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/typing.py\", line 415, in _eval_type\n    return t._evaluate(globalns, localns, type_params, recursive_guard=recursive_guard)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/typing.py\", line 947, in _evaluate\n    eval(self.__forward_code__, globalns, localns),\n    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<string>\", line 1, in <module>\nNameError: name 'T1' is not defined\n\nThe above exception was the direct cause of the following exception:\n\nTraceback (most recent call last):\n  File \"/workspace/acceptance/main.acceptance.py\", line 40, in test_mutually_recursive_pep695_generics_rebuild\n    Parent.model_rebuild()\n  File \"/workspace/snapshot/src/pydantic/main.py\", line 738, in model_rebuild\n    return _model_construction.complete_model_class(\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/_internal/_model_construction.py\", line 673, in complete_model_class\n    schema = gen_schema.generate_schema(cls)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/_internal/_generate_schema.py\", line 826, in generate_schema\n    schema = self._generate_schema_inner(obj, origin)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/_internal/_generate_schema.py\", line 1127, in _generate_schema_inner\n    return self._model_schema(obj)\n           ^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/_internal/_generate_schema.py\", line 952, in _model_schema\n    {k: self._generate_md_field_schema(k, v, decorators) for k, v in fields.items()},\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/_internal/_generate_schema.py\", line 1259, in _generate_md_field_schema\n    schema, metadata = self._common_field_schema(name, field_info, decorators)\n                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/_internal/_generate_schema.py\", line 1316, in _common_field_schema\n    schema = self._apply_annotations(\n             ^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/_internal/_generate_schema.py\", line 2324, in _apply_annotations\n    schema = get_inner_schema(source_type)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/_internal/_schema_generation_shared.py\", line 84, in __call__\n    schema = self._handler(source_type)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/_internal/_generate_schema.py\", line 2302, in inner_handler\n    schema = self._generate_schema_inner(obj, origin)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/_internal/_generate_schema.py\", line 1127, in _generate_schema_inner\n    return self._model_schema(obj)\n           ^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/_internal/_generate_schema.py\", line 890, in _model_schema\n    raise PydanticUndefinedAnnotation.from_name_error(e) from e\npydantic.errors.PydanticUndefinedAnnotation: name 'T1' is not defined\n\nFor further information visit https://errors.pydantic.dev/2.15/u/undefined-annotation\n\nDuring handling of the above exception, another exception occurred:\n\nTraceback (most recent call last):\n  File \"/workspace/acceptance/main.acceptance.py\", line 42, in test_mutually_recursive_pep695_generics_rebuild\n    self.fail(f'rebuilding a parametrized generic raised NameError: {error}')\nAssertionError: rebuilding a parametrized generic raised NameError: name 'T1' is not defined\n\nFor further information visit https://errors.pydantic.dev/2.15/u/undefined-annotation\n\n----------------------------------------------------------------------\nRan 1 test in 0.077s\n\nFAILED (failures=1)\nNoneType: None"
+    }
+  ]
+}

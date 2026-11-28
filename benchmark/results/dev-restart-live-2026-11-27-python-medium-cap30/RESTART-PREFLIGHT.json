@@ -1,0 +1,279 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "problems": [],
+  "kind": "development-only restart preflight",
+  "readyToRun": false,
+  "readyToRunReason": "this is a preflight: it runs no model and spends nothing. A live restart is a separate, explicitly authorised action (see commands.liveRun), and the benchmark stays paused until the supervisor makes it",
+  "scope": {
+    "id": "sets",
+    "corpus": "semester",
+    "split": "dev",
+    "arm": "C-revised (adaptive D)",
+    "configurationId": "D",
+    "sets": [
+      "semester-python-bugfix"
+    ],
+    "tasks": 13,
+    "repeats": 1,
+    "routesPerRun": 2,
+    "taskRuns": 13,
+    "taskIds": [
+      "py01-pydantic-13507-pipeline-constraints",
+      "py02-pydantic-13653-pipeline-native-length",
+      "py08-packaging-1318-version-non-string",
+      "py11-pytest-15337-nodeid-missing-cache",
+      "py13-pytest-14912-fresh-deprecation-warnings",
+      "py20-pydantic-13460-validate-as-serialization",
+      "py21-urllib3-5346-cached-key-replaced",
+      "py28-pydantic-14064-self-generic",
+      "py29-pytest-13885-skipped-class-fixture",
+      "py34-pallets-6093-ipv6-server-name",
+      "py36-pydantic-11223-nested-typevars",
+      "py37-pydantic-14021-pep695-mutual-generics",
+      "py42-pytest-13784-capsys-tee-doubled-output"
+    ],
+    "checks": {
+      "semester-python-bugfix": [
+        {
+          "name": "python-syntax",
+          "image": "buildasaas-semester-python:3.12",
+          "command": [
+            "python",
+            "-c",
+            "import pathlib, sys\n\nfiles = [p for p in pathlib.Path('.').rglob('*.py') if '__pycache__' not in p.parts and p.is_file()]\nif not files:\n    print('python-check: no Python source found in the workspace; refusing to report a pass', file=sys.stderr)\n    sys.exit(2)\n\nerrors = []\nfor p in files:\n    try:\n        compile(p.read_bytes(), str(p), 'exec')\n    except (SyntaxError, ValueError) as e:\n        line = getattr(e, 'lineno', None)\n        message = getattr(e, 'msg', None) or str(e)\n        errors.append(f'{p}:{line if line is not None else \"?\"}: {message}')\n\nif errors:\n    print('python-check: ' + '; '.join(errors), file=sys.stderr)\n    sys.exit(1)\n\nprint(f'python-check: {len(files)} file(s) compile')"
+          ]
+        }
+      ]
+    },
+    "checksNote": "the task-aware plan the executor builds per set; the Python and research sets never run the TypeScript check.mjs that blocked them. Acceptance is scored separately, after the run, in the same images."
+  },
+  "routes": {
+    "coder": {
+      "provider": "openai",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "family": "deepseek",
+      "reasoningEffort": "medium"
+    },
+    "reviewer": {
+      "provider": "openai",
+      "model": "z-ai/glm-5.3-flash",
+      "family": "zai"
+    },
+    "pythonImage": "buildasaas-semester-python:3.12",
+    "note": "the recorded routes; the reviewer is a different family, so the review is independent for real"
+  },
+  "remediations": {
+    "contracts": "semester-contract@3",
+    "contractsAppliedTo": "the semester dev split on the adaptive path only (D/G); A, B, C and any test/held-out split keep the baseline specification and prompt, and the contract version enters promptHash only inside that scope (one predicate decides both)",
+    "router": "router@2",
+    "routerNote": "router@2 is router@1 with escalateUntestedPass on: a green pass in an untested repository climbs to reviewed once. Pass LIVE_ROUTER_RULES=benchmark/routers/router-2.json",
+    "modeledCostCaveat": "the modeled incremental cost uses the recorded campaign per-run cost, which had fewer review calls than router@2 will make: every dev task has no visible test, so every green pass climbs and adds a reviewer call. The ceiling already counts the reviewer route (routesPerRun = 2) and is unchanged; only the average estimate is a slight underestimate.",
+    "interpreters": [
+      {
+        "taskId": "py01-pydantic-13507-pipeline-constraints",
+        "image": "buildasaas-semester-python:3.12"
+      },
+      {
+        "taskId": "py02-pydantic-13653-pipeline-native-length",
+        "image": "buildasaas-semester-python:3.12"
+      },
+      {
+        "taskId": "py08-packaging-1318-version-non-string",
+        "image": "buildasaas-semester-python:3.12"
+      },
+      {
+        "taskId": "py11-pytest-15337-nodeid-missing-cache",
+        "image": "buildasaas-semester-python:3.12"
+      },
+      {
+        "taskId": "py13-pytest-14912-fresh-deprecation-warnings",
+        "image": "buildasaas-semester-python:3.12"
+      },
+      {
+        "taskId": "py20-pydantic-13460-validate-as-serialization",
+        "image": "buildasaas-semester-python:3.12"
+      },
+      {
+        "taskId": "py21-urllib3-5346-cached-key-replaced",
+        "image": "buildasaas-semester-python:3.12"
+      },
+      {
+        "taskId": "py28-pydantic-14064-self-generic",
+        "image": "buildasaas-semester-python:3.12"
+      },
+      {
+        "taskId": "py29-pytest-13885-skipped-class-fixture",
+        "image": "buildasaas-semester-python:3.12"
+      },
+      {
+        "taskId": "py34-pallets-6093-ipv6-server-name",
+        "image": "buildasaas-semester-python:3.12"
+      },
+      {
+        "taskId": "py36-pydantic-11223-nested-typevars",
+        "image": "buildasaas-semester-python:3.12"
+      },
+      {
+        "taskId": "py37-pydantic-14021-pep695-mutual-generics",
+        "image": "buildasaas-semester-python:3.12"
+      },
+      {
+        "taskId": "py42-pytest-13784-capsys-tee-doubled-output",
+        "image": "buildasaas-semester-python:3.12"
+      }
+    ],
+    "interpreterNote": "each Python task runs its during-run check and its hidden suite on the same image; the declared 3.12 task (py37) uses buildasaas-semester-python:3.12, and LIVE_PYTHON_ACCEPTANCE_IMAGE pins the dependency-complete image for the rest (python:3.11-slim lacks werkzeug/pluggy)",
+    "reasoningEffort": "medium",
+    "reasoningNote": "the coder runs at MODEL_REASONING_EFFORT=low: measured py36/py37 spent the whole 24576-token ceiling on reasoning with zero content, so the low effort is what makes the per-route cap usable",
+    "reservation": "the pre-call cost reservation bounds the prompt at the input rate and the output ceiling at the output rate; the $0.115 route cap, the failure threshold and the ledger accounting are unchanged"
+  },
+  "budget": {
+    "completionMultiplier": 1.5,
+    "rationale": "the per-run token budget is held at 800000 (what the recorded dev-restart ran under, and the value the supervisor asked to keep); only the per-completion ceiling takes a bounded 1.5× step, aimed at the truncation-driven failures, and no recorded monetary cap is raised",
+    "recordedBaseline": {
+      "perRunTokenBudget": 800000,
+      "perCompletionMaxTokens": 16384,
+      "requestTimeoutMs": 600000,
+      "maxRevisions": 2
+    },
+    "operative": {
+      "perRunTokenBudget": 800000,
+      "perCompletionMaxTokens": 24576,
+      "requestTimeoutMs": 600000,
+      "maxRevisions": 2,
+      "heldFromRecordedRun": "perRunTokenBudget, requestTimeoutMs and maxRevisions are the recorded values"
+    },
+    "worstMeasuredUsage": {
+      "taskId": "py01-pydantic-13507-pipeline-constraints",
+      "campaign": "dev-campaign-deepseek-restart-2026-11-26",
+      "totalTokens": 98062,
+      "tokensIn": 35393,
+      "tokensOut": 62669,
+      "reasoningTokens": 54260,
+      "costUsd": 0.0858207,
+      "maxTokensIn": 41199,
+      "maxTokensOut": 74360,
+      "maxReasoningTokens": 55530,
+      "averageTotalTokens": 18316,
+      "headroomMultiplier": 8.16
+    },
+    "singleCallCostUsd": {
+      "recordedMaxTokens": 0.0320205,
+      "operativeMaxTokens": 0.0418509,
+      "routeCapUsd": 0.3,
+      "note": "one completion that spends its whole output ceiling, against the worst prompt actually sent; a run makes several calls, so this is not the per-run bound — the per-route cap is"
+    },
+    "evidence": {
+      "runsAnalysed": 79,
+      "truncatedAtCeiling": 1,
+      "costCapExceeded": 2,
+      "note": "the two failures the budget step is aimed at: replies cut off at the per-completion ceiling, and runs that crossed the per-route dollar cap. The first is a token question; the second is a monetary one this plan does not change and which a larger route cap would be needed to fix — a separate owner decision"
+    }
+  },
+  "caps": {
+    "routeCapUsd": 0.3,
+    "recordedPassCapsUsd": [
+      3.1,
+      12.56
+    ],
+    "unchanged": "the recorded monetary caps are read, never changed; a larger cap is a separate owner decision",
+    "noReset": "the pass ledger is read, never reset or archived: archiving a copy is not permission to zero it. A scope that does not fit the real ledger is not run as one invocation; it is modeled as sequential disjoint batches, each re-preflighted against the live ledger and refused where it stops fitting",
+    "worstCaseUsd": 7.8,
+    "fit": {
+      "3.1": {
+        "passCapUsd": 3.1,
+        "tasks": 13,
+        "worstCaseUsd": 7.8,
+        "spentUsd": 3.6981465,
+        "spentRuns": 212,
+        "headroomUsd": -0.5981465,
+        "projectedTotalUsd": 11.498147,
+        "fits": false,
+        "line": "live pass preflight: 13 task(s) × 1 config(s) × 1 repeat(s) × 2 capped route(s) × $0.300000 cap = $7.800000 worst case; already recorded $3.698147 of $3.100000 (LIVE_PASS_CAP_USD)"
+      },
+      "12.56": {
+        "passCapUsd": 12.56,
+        "tasks": 13,
+        "worstCaseUsd": 7.8,
+        "spentUsd": 3.6981465,
+        "spentRuns": 212,
+        "headroomUsd": 8.8618535,
+        "projectedTotalUsd": 11.498147,
+        "fits": true,
+        "line": "live pass preflight: 13 task(s) × 1 config(s) × 1 repeat(s) × 2 capped route(s) × $0.300000 cap = $7.800000 worst case; already recorded $3.698147 of $12.560000 (LIVE_PASS_CAP_USD)"
+      }
+    },
+    "chosenPassCapUsd": 12.56,
+    "fits": true,
+    "ledger": {
+      "path": "benchmark/.out/live-pass.json",
+      "spentUsd": 3.6981465,
+      "runs": 212
+    },
+    "ifNoCapFits": null,
+    "batches": null
+  },
+  "modeledIncrementalCostUsd": {
+    "fromMeasuredAverage": 0.149302,
+    "fromWorstObservedRun": 1.115669,
+    "ceilingUsd": 7.8,
+    "basis": "measured per-run cost of the recorded dev campaign (`benchmark/results/dev-campaign-*`), extrapolated to this scope; the ceiling is the enforced `tasks × routes × route cap` worst case, not a prediction"
+  },
+  "commands": {
+    "preflight": "RESTART_SCOPE=sets node benchmark/semester/restart-preflight.mjs",
+    "setEnvironment": ". .\\scripts/live-d-env.ps1   # loads the recorded routes into THIS process, never printed",
+    "liveRun": "node benchmark/dist/cli.js run --corpus semester --split dev --config D --executor live --environment sandbox --confirm-live --repeats 1 --sets semester-python-bugfix --out benchmark/results/dev-restart-pyresearch-2026-11-26",
+    "liveRunNeeds": "LIVE_MODEL=1, a route for both roles, LIVE_BUDGET_TOKENS, LIVE_BUDGET_CAP_USD, LIVE_PASS_CAP_USD and --confirm-live; any missing one is a refusal, not a default",
+    "whereOutputLands": "benchmark/results/dev-restart-pyresearch-2026-11-26"
+  },
+  "evidenceManifest": {
+    "traces": "benchmark/results/dev-restart-pyresearch-2026-11-26/results.partial.jsonl (one JSON object per run, written as it lands)",
+    "summary": "benchmark/results/dev-restart-pyresearch-2026-11-26/summary.json",
+    "actualExit": "benchmark/results/dev-restart-pyresearch-2026-11-26/runner.log (START/EXIT lines the runner writes itself)",
+    "reproducible": "a runner script is written beside the plan; it defaults to refusing unless the live env is set"
+  },
+  "guardrails": [
+    "dev split only: a test or held-out id is refused by its trusted identity before any trace is read",
+    "no held-out run, no test-split run, no approval and no deployment is created by this plan",
+    "a key is read from ~/.commandcode/auth.json into the process environment only, never printed or written to a tracked file",
+    "the recorded monetary caps are not changed; a larger cap needs a separate owner decision",
+    "the pass ledger is never reset or archived: it is read and its spend is reported, and a scope that does not fit it is batched, not reset",
+    "the benchmark stays paused: this preflight runs nothing"
+  ],
+  "provenance": {
+    "split": {
+      "path": "benchmark/semester/split.json",
+      "sha256": "07c365b764522ee05791eb84d39334f0337c33cf059eab1a8ee1e0721c28f25b"
+    },
+    "campaignRows": [
+      {
+        "path": "benchmark/results/dev-campaign-2026-11-26/results.partial.jsonl",
+        "sha256": "1ec13625313ee45502860ee124c793711f2037c553a9d421dbf4a164deafd61e"
+      },
+      {
+        "path": "benchmark/results/dev-campaign-deepseek-restart-2026-11-26/results.partial.jsonl",
+        "sha256": "3f79c0caf99efde9329a44fc4bbd5c069a6f95a3cd1e0bb25da51fa76dc714c8"
+      },
+      {
+        "path": "benchmark/results/dev-campaign-deepseek-resume-2026-11-26/results.partial.jsonl",
+        "sha256": "1e1c72a67ded3e254f94a5f5c493aa1075fcdabeb46d3aebc811d01cf79d89e4"
+      },
+      {
+        "path": "benchmark/results/dev-campaign-free-2026-11-26/results.partial.jsonl",
+        "sha256": "6ef02b6c46ad6fde728a3ecd3d40b45bd5a0fb3ee62dde47e82cb72b7f988bb1"
+      },
+      {
+        "path": "benchmark/results/dev-campaign-free-stream-2026-11-26/results.partial.jsonl",
+        "sha256": "aec958151f328c531688301a29b517ae85c7591fb7704b1909f6fbaf120aefdd"
+      }
+    ],
+    "ledger": {
+      "path": "benchmark/.out/live-pass.json",
+      "sha256": "aa62e9e4e5bae913e28a1dc3274093439729a76a3c888328942f859e5c952981",
+      "spentUsd": 3.6981465,
+      "runs": 212,
+      "note": "read only; this preflight rewrites no ledger and archives no copy of one"
+    }
+  }
+}
