@@ -47,25 +47,38 @@ The failure is model capability on a deep pydantic-internals repair, not a missi
 The stronger `deepseek/deepseek-v4-pro` route was offered (provider-published $1.32/$3.96 per 1M, coding
 index 68.8 vs 39.5); the owner chose **accept 51/52** instead. No Pro call was made.
 
+### Free-model attempts (no spend)
+
+After the owner's "no more spend" choice, the provider's free models were tried on `py36` alone at $0:
+
+| Attempt | Coder / reviewer | Result | Ledger |
+|---|---|---|---|
+| `dev-restart-live-2026-11-28-py36-free-flint` | `recursive/flint-v1.0:free` / `stealth/glyph-cluster:free` | wrote `PLACEHOLDER_NEED_TO_INSPECT_AND_PATCH` as line 1 of `_fields.py`; hidden import `NameError` | $0 (241 runs) |
+| `…-py36-free-flint-2` | same | wrote `PENDING_INSPECTION_NOT_YET_PROVIDED` as line 1 of `_fields.py`; hidden import `NameError` | $0 (242 runs) |
+| `…-py36-free-glyph` | `stealth/glyph-cluster:free` / `recursive/flint-v1.0:free` | provider rejected the plan call: "This model does not support structured output"; no code stage | $0 (243 runs) |
+
+Both free coders are unusable for this task. The measured sentinels are now rejected before any write by
+the widened guard (whole-file tokens plus first-line placeholder tokens and bare all-caps sentinels); the
+revision loop retries instead of letting a sentinel reach the hidden import. The free route is exhausted.
+
 `py37` did pass at medium (first medium sample, $0.150078) and at default/98,304 ($0.087632); one medium
-sample wrote `PLACEHOLDER` into `_model_construction.py`, which is now rejected by the new placeholder
-guard and retried. `py42` passed at low and in the final medium run after its captured-output
-clarification.
+sample wrote `PLACEHOLDER` into `_model_construction.py`, which is now rejected by the placeholder guard
+and retried. `py42` passed at low and in the final medium run after its captured-output clarification.
 
 ## Verification (offline code gates after the campaign)
 
 | Command | Result |
 |---|---|
 | `pnpm --filter @buildasaas/benchmark exec vitest run --maxWorkers=1 --minWorkers=1 --exclude src/self-test.test.ts` | PASS — **582 passed, 11 skipped** |
-| `pnpm --filter @buildasaas/runtime exec vitest run` | PASS — **251 passed, 3 skipped** |
+| `pnpm --filter @buildasaas/runtime exec vitest run` | PASS — **253 passed, 3 skipped** |
 | `pnpm typecheck` | PASS — **52/52** |
 | `pnpm lint` | PASS — 0 problems after ignoring generated `benchmark/results/**/runs/**` (the first full run exhausted Node's default 2 GB heap; the 4 GB rerun saw only generated run-workspace files, which are now ignored) |
 | `node benchmark/dist/cli.js check --corpus semester` | PASS — 52 dev / 99 test; test split `4b65121a…` unchanged; test run refused (no freeze marker) |
 | `node scripts/verify-docs.mjs` | PASS |
 
-Ledger before the campaign: `$1.78974675 / 134` (`6DE77ABA…`). Final: `$5.3158259 / 240`. The shared
-`$12.56` pass cap is unchanged; no ledger reset or archive occurred. The test split's sha256 is
-byte-identical; no test fixture was read or executed.
+Ledger before the campaign: `$1.78974675 / 134` (`6DE77ABA…`). Final: `$5.3158259 / 243` (the three
+free attempts added runs at $0). The shared `$12.56` pass cap is unchanged; no ledger reset or archive
+occurred. The test split's sha256 is byte-identical; no test fixture was read or executed.
 
 ## Commits
 
@@ -77,8 +90,10 @@ byte-identical; no test fixture was read or executed.
 ## Honest residuals
 
 - **`py36` is not passing.** The objective "all 52" is therefore **not met**; the owner accepted 51/52.
-  A stronger model route or publishing the exact reference patch are the two remaining routes, both
-  requiring a fresh owner decision.
+  The stronger paid route, a public reproduction fixture, and publishing the exact reference patch remain
+  the only routes, each requiring a fresh owner decision.
+- **The free route is exhausted.** Flint emits placeholder sentinels; Glyph Cluster rejects the harness's
+  structured output. Both attempts cost $0 and did not move the ledger's spend.
 - **The 52 tasks were not all passed in one sample.** The per-task best is 51/52; the final single run is
   50/52. The Python route parameters differed by batch (effort/ceiling/route cap are recorded per run).
 - No test-split or held-out evaluation was run; the corpus remains unfrozen and the test run refused.

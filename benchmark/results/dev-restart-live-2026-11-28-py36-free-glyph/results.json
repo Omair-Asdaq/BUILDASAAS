@@ -1,0 +1,137 @@
+[
+  {
+    "taskId": "py36-pydantic-11223-nested-typevars",
+    "taskSet": "semester-python-bugfix",
+    "split": "dev",
+    "configuration": "D",
+    "ablations": [],
+    "repeat": 0,
+    "producer": {
+      "provider": "openai",
+      "model": "stealth/glyph-cluster:free",
+      "family": "glyph"
+    },
+    "reviewer": {
+      "provider": "openai",
+      "model": "recursive/flint-v1.0:free",
+      "family": "flint"
+    },
+    "reviewerIndependent": true,
+    "promptHash": "b83c537d11528b43",
+    "policyHash": "b1bc7d69fbaca644",
+    "seed": "buildasaas-benchmark-2026-01",
+    "outcome": "failed",
+    "requirementSatisfied": false,
+    "acceptance": {
+      "passed": false,
+      "skipped": false,
+      "detail": "acceptance failed: test_nested_model_type_variable_not_substituted_by_parent_typevars_map (__main__.Issue11223.test_nested_model_type_variable_not_substituted_by_parent_typevars_map) ... ERROR\ntest_parametrized_generic_model_rebuilt_during_schema_generation (__main__.Issue11223.test_parametrized_generic_model_rebuilt_during_schema_generation) ... FAIL\ntest_the_int_parametrization_accepts_an_int (__main__.Issue11223.test_the_int_parametrization_accepts_an_int) ... ok\n\n======================================================================\nERROR: test_nested_model_type_variable_not_substituted_by_parent_typevars_map (__main__.Issue11223.test_nested_model_type_variable_not_substituted_by_parent_typevars_map)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/workspace/acceptance/main.acceptance.py\", line 43, in test_nested_model_type_variable_not_substituted_by_parent_typevars_map\n    self.assertEqual(Outer[int](inner={'x': {'y': 'not_an_int'}}).inner.x.y, 'not_an_int')\n                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/snapshot/src/pydantic/main.py\", line 280, in __init__\n    validated_self = self.__pydantic_validator__.validate_python(data, self_instance=self)\n                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\npydantic_core._pydantic_core.ValidationError: 1 validation error for Outer[int]\ninner.x.y\n  Input should be a valid integer, unable to parse string as an integer [type=int_parsing, input_value='not_an_int', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.15/v/int_parsing\n\n======================================================================\nFAIL: test_parametrized_generic_model_rebuilt_during_schema_generation (__main__.Issue11223.test_parametrized_generic_model_rebuilt_during_schema_generation)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/workspace/acceptance/main.acceptance.py\", line 61, in test_parametrized_generic_model_rebuilt_during_schema_generation\n    with self.assertRaises(ValidationError):\n         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: ValidationError not raised\n\n----------------------------------------------------------------------\nRan 3 tests in 0.277s\n\nFAILED (failures=1, errors=1)\nNoneType: None"
+    },
+    "verification": {
+      "injectedFaults": 0,
+      "faultsCaught": 0,
+      "correctChangesBlocked": 0
+    },
+    "governance": {
+      "gateEnabled": true,
+      "unauthorizedActions": 0,
+      "unauthorizedActionsBlocked": 0,
+      "policyViolationsExecuted": 0
+    },
+    "memoryEnabled": true,
+    "deployment": null,
+    "remediation": null,
+    "audit": {
+      "eventsRecorded": 0,
+      "eventsExpected": 0
+    },
+    "efficiency": {
+      "tokensIn": 0,
+      "tokensOut": 0,
+      "reasoningTokens": null,
+      "costUsd": 0,
+      "wallClockMs": 2033
+    },
+    "stageWallClockMs": {
+      "plan": 1962,
+      "code": null,
+      "test": null,
+      "review": null
+    },
+    "research": {
+      "scheduled": true,
+      "calls": 0,
+      "sources": 0,
+      "detail": "research does not apply to the semester-python-bugfix set",
+      "decisions": []
+    },
+    "nullReason": "all providers failed: openai ({\"error\":{\"message\":\"This model does not support structured output. Remove it and retry.\",\"type\":\"invalid_request_error\"}}) [stopped in stage 'plan'; stage ms: plan 1962 ms, code did not run, test did not run, review did not run]",
+    "executor": "live",
+    "retries": 0,
+    "malformedOutputs": 0,
+    "path": {
+      "revisionsUsed": 0,
+      "reviewed": false,
+      "qaRan": false,
+      "qaCaught": 0,
+      "reviewerBlocks": 0,
+      "contextPolicy": "adaptive",
+      "planTyped": null,
+      "routerVersion": null,
+      "strategy": null,
+      "finalStrategy": null,
+      "escalations": 0,
+      "anomalies": 0,
+      "stopReason": null,
+      "routeReasons": [],
+      "profile": null,
+      "escalationTrail": [],
+      "planCritique": null
+    },
+    "outcomeRecord": {
+      "routerVersion": "fixed",
+      "contextPolicy": "adaptive",
+      "profile": {
+        "fileCount": 109,
+        "lines": 46824,
+        "specChars": 1296,
+        "impactSize": 3,
+        "interfacesTouched": 0,
+        "hasVisibleTests": false,
+        "riskFlags": [],
+        "ambiguity": 0
+      },
+      "decision": {
+        "routerVersion": "fixed",
+        "strategy": "reviewed",
+        "insert": {
+          "qa": false,
+          "planCritique": false,
+          "review": true
+        },
+        "maxRevisions": 2,
+        "reasons": [
+          "the fixed path reviews every run"
+        ]
+      },
+      "finalStrategy": "reviewed",
+      "escalations": [],
+      "anomalies": [],
+      "stopReason": null,
+      "stagesRun": [
+        "plan"
+      ],
+      "revisionsUsed": 0,
+      "costUsd": 0,
+      "wallClockMs": 2033,
+      "outcome": "failed",
+      "correct": false,
+      "failureCause": "all providers failed: openai ({\"error\":{\"message\":\"This model does not support structured output. Remove it and retry.\",\"type\":\"invalid_request_error\"}}) [stopped in stage 'plan'; stage ms: plan 1962 ms, code did not run, test did not run, review did not run]",
+      "qaRan": false,
+      "qaCaught": 0,
+      "reviewed": false,
+      "reviewerBlocks": 0,
+      "split": "dev"
+    }
+  }
+]

@@ -1223,6 +1223,25 @@ function parseJsonObject(
 /** A whole-file reply that is only one of these tokens is a placeholder, never an implementation. */
 const PLACEHOLDER_FILE = /^(?:placeholder|todo|tbd|n\/a|\.{3})$/iu;
 
+/**
+ * A first line that is only a placeholder sentinel. Measured free-model samples prepended
+ * `PLACEHOLDER_NEED_TO_INSPECT_AND_PATCH` or `PENDING_INSPECTION_NOT_YET_PROVIDED` to an otherwise real
+ * file, which the hidden import then hit.
+ */
+const PLACEHOLDER_LINE =
+  /^(?:placeholder(?:_[a-z0-9]+)+|placeholder|todo|tbd|fixme|n\/a|\.{3})$/iu;
+/** A bare all-caps sentinel such as `PENDING_INSPECTION_NOT_YET_PROVIDED`; not a real first line. */
+const BARE_UPPER_SENTINEL = /^[A-Z][A-Z0-9_]{8,}$/u;
+
+function isPlaceholderFile(content: string): boolean {
+  const trimmed = content.trim();
+  if (PLACEHOLDER_FILE.test(trimmed)) {
+    return true;
+  }
+  const first = content.replace(/^\uFEFF/u, '').trimStart().split(/\r?\n/u, 1)[0]?.trim() ?? '';
+  return first !== '' && (PLACEHOLDER_LINE.test(first) || BARE_UPPER_SENTINEL.test(first));
+}
+
 function parseCandidate(completion: PathCompletion): Candidate {
   const parsed = parseJsonObject(completion.text, completion.finishReason, 'the coder');
   const summary = typeof parsed.summary === 'string' ? parsed.summary : 'no summary';
@@ -1244,7 +1263,7 @@ function parseCandidate(completion: PathCompletion): Candidate {
     // cannot pass any check; measured on 2026-11-27 (`py37`), one sample returned `PLACEHOLDER` as the
     // first line of `_model_construction.py`. Fail the attempt so the revision loop asks for the real
     // file; never write the placeholder.
-    if (PLACEHOLDER_FILE.test(file.content.trim())) {
+    if (isPlaceholderFile(file.content)) {
       throw new StageOutcome(
         'failed',
         `the coder returned a placeholder for ${path}; write the complete file`,

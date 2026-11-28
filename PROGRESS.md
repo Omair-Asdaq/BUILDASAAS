@@ -30,11 +30,18 @@ Full evidence: `docs/evidence/semester-2026-11-25/DEV-52-LIVE-CAMPAIGN-2026-11-2
   at 98,304/$1.50 completed but still failed 2/3 hidden tests ($0.059428). The stronger
   `deepseek/deepseek-v4-pro` route was offered (published $1.32/$3.96; coding 68.8 vs 39.5); the owner
   chose **accept 51/52**. No Pro call was made.
-- **New system fixes from the campaign:** the coder rejects a placeholder-only whole-file reply (a
-  measured `py37` sample wrote `PLACEHOLDER` into `_model_construction.py`) and retries; `--tasks`/
-  `-Tasks` scopes a re-run with `-MaxTokens`; the Python acceptance image is the dependency-complete
-  `buildasaas-semester-python:3.12`; generated `benchmark/results/**/runs/**` are git/ESLint-ignored.
-- **Ledger:** `$1.78974675` / 134 before → **`$5.3158259` / 240** after; no reset or archive.
+- **Free-model attempts (no spend) are exhausted.** Flint wrote `PLACEHOLDER_NEED_TO_INSPECT_AND_PATCH`
+  and then `PENDING_INSPECTION_NOT_YET_PROVIDED` as line 1 of `_fields.py`; the hidden import failed.
+  Glyph Cluster rejected the plan call ("does not support structured output"). All three runs cost $0
+  (ledger runs 241–243, spend unchanged). The placeholder guard now rejects whole-file tokens, first-line
+  placeholder tokens, and bare all-caps sentinels before the write, with tests.
+- **New system fixes from the campaign:** the coder rejects placeholder-only whole-file replies and
+  first-line sentinels (a measured `py37` sample wrote `PLACEHOLDER` into `_model_construction.py`) and
+  retries; `--tasks`/`-Tasks` scopes a re-run with `-MaxTokens`; the Python acceptance image is the
+  dependency-complete `buildasaas-semester-python:3.12`; generated `benchmark/results/**/runs/**` are
+  git/ESLint-ignored.
+- **Ledger:** `$1.78974675` / 134 before → **`$5.3158259` / 243** after (the last three free runs added
+  runs at $0); no reset or archive.
 
 | Run | Tasks | Succeeded | `taskSuccess` | Cost |
 |---|---:|---:|---:|---:|
@@ -46,13 +53,15 @@ Full evidence: `docs/evidence/semester-2026-11-25/DEV-52-LIVE-CAMPAIGN-2026-11-2
 | Python final medium ($0.30, corrected briefs) | 13 | 11 | 0.8462 | $0.80178635 |
 | targeted `py36`/`py37` (default/98,304/$1.50) | 2 | 1 | 0.5000 | $0.14706 |
 
-Verification this slice: benchmark **582 passed / 11 skipped**; runtime **251 passed / 3 skipped**;
+Verification this slice: benchmark **582 passed / 11 skipped**; runtime **253 passed / 3 skipped**;
 `pnpm typecheck` **52/52**; `pnpm lint` **0** (after ignoring generated run trees); `check --corpus
 semester` **52/99, test split unchanged**; `verify-docs` PASS. Commits: `256528b` (dev briefs/checksums/
-contract @3), `735e1af` (placeholder guard, task scopes, `-MaxTokens`, ignores).
+contract @3), `735e1af` (placeholder guard, task scopes, `-MaxTokens`, ignores), `2c3209e` (live-campaign
+evidence), plus the free-attempt guard/evidence commit.
 
 **Honest residual:** the objective "all 52" is **not met**. `py36` remains a model-capability gap; the
-owner accepted 51/52. A stronger route or publishing the exact reference patch are separate decisions.
+owner accepted 51/52 and the free-model route is exhausted. A stronger paid route, a public reproduction
+fixture, or publishing the exact reference patch are separate decisions.
 
 ## 2026-11-27 — final verification: contract split gating and single-runner lock
 
