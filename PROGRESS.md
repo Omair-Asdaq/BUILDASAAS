@@ -72,10 +72,11 @@ semester` **52/99, test split unchanged**; `verify-docs` PASS. Commits: `256528b
 contract @3), `735e1af` (placeholder guard, task scopes, `-MaxTokens`, ignores), `2c3209e` (live-campaign
 evidence), `1262cd6` (first-line sentinel guard), plus the plain-JSON fallback commit.
 
-**Honest residual:** the objective "all 52" is **not met**. `py36` remains a model-capability gap; the
-owner accepted 51/52, the free route is exhausted, and the public reproduction plus both paid DeepSeek
-coders still fail 2/3 hidden tests. The frontier GPT route needs a Pro-or-above plan this account lacks.
-Publishing the exact reference patch, a plan upgrade, or confirming 51/52 is the remaining decision.
+**Final state:** **51/52 is final by the owner's decision (2026-11-28).** `py36` remains a documented
+model-capability gap; no exact reference patch was published and no plan upgrade was made. The public
+reproduction and paid DeepSeek attempts are recorded in the evidence doc. Work now moves to the
+remaining project blockers and roadmap items; the held-out/test corpus is not run without its own
+freeze marker, owner hash and recorded budget.
 
 ## 2026-11-27 — final verification: contract split gating and single-runner lock
 

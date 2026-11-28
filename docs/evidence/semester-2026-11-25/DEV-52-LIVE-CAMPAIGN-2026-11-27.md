@@ -114,10 +114,10 @@ was regenerated over the new dev manifest: `6b061cfa…` (checksums `d93411dd…
 
 ## Honest residuals
 
-- **`py36` is not passing.** The objective "all 52" is therefore **not met**; the owner accepted 51/52.
-  The public reproduction and both paid DeepSeek coders still fail 2/3 hidden tests; the frontier GPT
-  route needs a Pro-or-above plan this account does not have. Publishing the exact reference patch, a
-  plan upgrade, or accepting 51/52 is the remaining decision.
+- **`py36` is final at 51/52 by the owner's decision (2026-11-28).** The public reproduction and both
+  paid DeepSeek coders still fail 2/3 hidden tests; the frontier GPT route needs a Pro-or-above plan this
+  account does not have. No exact reference patch was published and no plan upgrade was made.
+  The benchmark's held-out/test corpus was not run.
 - **The free route is exhausted.** Flint emits placeholder sentinels; Glyph Cluster rejects the harness's
   structured output, and with the plain-JSON fallback its code call failed after 890 s with the upstream
   provider unavailable. All four attempts cost $0 and did not move the ledger's spend.
