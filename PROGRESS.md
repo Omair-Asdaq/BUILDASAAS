@@ -37,13 +37,23 @@ Full evidence: `docs/evidence/semester-2026-11-25/DEV-52-LIVE-CAMPAIGN-2026-11-2
   unavailable. All four runs cost $0 (ledger runs 241–244, spend unchanged). The placeholder guard now
   rejects whole-file tokens, first-line placeholder tokens, and bare all-caps sentinels before the write,
   with tests.
+- **Public reproduction and paid attempts (the last model-side paths).** The Python check only compiled,
+  so a wrong `py36` fix passed locally. The upstream issue-11223 regression is now
+  `py36/snapshot/tests/test_issue_11223.py`, and `PYTHON_COMPILE_CHECK` runs discovered `unittest`
+  regressions after compiling; on the broken snapshot it reproduces the hidden 2/3 exactly. With that
+  failing check, V4 Pro still failed 2/3 ($0.0433356 and $0.0624954) and V4.1 Flash was `unresolved`
+  after one retry ($0.1631535; 44,577 in / 124,817 out). Neither coder applies the origin-namespace
+  repair even with the failing test in front of it.
 - **New system fixes from the campaign:** the coder rejects placeholder-only whole-file replies and
   first-line sentinels (a measured `py37` sample wrote `PLACEHOLDER` into `_model_construction.py`) and
-  retries; a provider that rejects `response_format` is retried once without it; `--tasks`/`-Tasks`
-  scopes a re-run with `-MaxTokens`; the Python acceptance image is the dependency-complete
+  retries; a provider that rejects `response_format` is retried once without it; the Python during-run
+  check runs local `unittest` regressions after compiling; `--tasks`/`-Tasks` scopes a re-run with
+  `-MaxTokens`; the Python acceptance image is the dependency-complete
   `buildasaas-semester-python:3.12`; generated `benchmark/results/**/runs/**` are git/ESLint-ignored.
-- **Ledger:** `$1.78974675` / 134 before → **`$5.3158259` / 244** after (the last four free runs added
-  runs at $0); no reset or archive.
+- **Ledger:** `$1.78974675` / 134 before → **`$5.5848104` / 247** after (the four free attempts at $0 and
+  the three paid attempts at $0.2689845); no reset or archive. The dev manifest re-recorded as
+  `d93411dd…`, the test split `4b65121a…` unchanged, and the final adaptation freeze regenerated as
+  `6b061cfa…` over the new corpus.
 
 | Run | Tasks | Succeeded | `taskSuccess` | Cost |
 |---|---:|---:|---:|---:|
@@ -62,8 +72,9 @@ contract @3), `735e1af` (placeholder guard, task scopes, `-MaxTokens`, ignores),
 evidence), `1262cd6` (first-line sentinel guard), plus the plain-JSON fallback commit.
 
 **Honest residual:** the objective "all 52" is **not met**. `py36` remains a model-capability gap; the
-owner accepted 51/52 and the free-model route is exhausted. A stronger paid route, a public reproduction
-fixture, or publishing the exact reference patch are separate decisions.
+owner accepted 51/52, the free route is exhausted, and the public reproduction plus both paid coders
+still fail 2/3 hidden tests. Publishing the exact reference patch, or confirming 51/52, is the remaining
+decision.
 
 ## 2026-11-27 — final verification: contract split gating and single-runner lock
 

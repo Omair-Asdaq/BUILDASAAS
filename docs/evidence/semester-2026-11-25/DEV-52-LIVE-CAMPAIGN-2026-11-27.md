@@ -68,6 +68,23 @@ code call never returned. The free route is exhausted.
 sample wrote `PLACEHOLDER` into `_model_construction.py`, which is now rejected by the placeholder guard
 and retried. `py42` passed at low and in the final medium run after its captured-output clarification.
 
+### Public reproduction and paid attempts
+
+The Python during-run check only compiled the sources, so a candidate that compiled but did not fix
+`py36` passed the local check. The upstream issue-11223 regression is now a public file,
+`py36/snapshot/tests/test_issue_11223.py`, and `PYTHON_COMPILE_CHECK` runs discovered `unittest`
+regressions after it compiles. On the broken snapshot the public suite reproduces the hidden 2/3 result
+exactly (same two failures, same third pass).
+
+| Attempt | Coder / reviewer | Result | Cost / ledger |
+|---|---|---|---|
+| `…-py36-pro` | `deepseek/deepseek-v4-pro` / GLM-5.3 Flash | hidden 2/3; 11,539 in / 7,097 out | $0.0433356 / 245 |
+| `…-py36-pro-public` | same | public check ran; hidden still 2/3; 11,564 in / 11,927 out | $0.0624954 / 246 |
+| `…-py36-flash-public` | `deepseek/deepseek-v4.1-flash` / GLM-5.3 Flash | unresolved after one retry; 44,577 in / 124,817 out; hidden 2/3 | $0.1631535 / 247 |
+
+The public reproduction is therefore a real harness improvement, but neither paid coder can apply the
+origin-namespace repair even with the failing test in front of it. The per-task best remains **51/52**.
+
 ## Verification (offline code gates after the campaign)
 
 | Command | Result |
@@ -76,12 +93,14 @@ and retried. `py42` passed at low and in the final medium run after its captured
 | `pnpm --filter @buildasaas/runtime exec vitest run` | PASS — **253 passed, 3 skipped** |
 | `pnpm typecheck` | PASS — **52/52** |
 | `pnpm lint` | PASS — 0 problems after ignoring generated `benchmark/results/**/runs/**` (the first full run exhausted Node's default 2 GB heap; the 4 GB rerun saw only generated run-workspace files, which are now ignored) |
-| `node benchmark/dist/cli.js check --corpus semester` | PASS — 52 dev / 99 test; test split `4b65121a…` unchanged; test run refused (no freeze marker) |
+| `node benchmark/dist/cli.js check --corpus semester` | PASS — 52 dev / 99 test; test split `4b65121a…` unchanged; manifest `d93411dd…`; test run refused (no freeze marker) |
 | `node scripts/verify-docs.mjs` | PASS |
 
-Ledger before the campaign: `$1.78974675 / 134` (`6DE77ABA…`). Final: `$5.3158259 / 244` (the four
-free attempts added runs at $0). The shared `$12.56` pass cap is unchanged; no ledger reset or archive
-occurred. The test split's sha256 is byte-identical; no test fixture was read or executed.
+Ledger before the campaign: `$1.78974675 / 134` (`6DE77ABA…`). Final: `$5.5848104 / 247` (the four
+free attempts added runs at $0; the three paid attempts added $0.2689845). The shared `$12.56` pass cap
+is unchanged; no ledger reset or archive occurred. The test split's sha256 is byte-identical; no test
+fixture was read or executed. The final adaptation freeze was regenerated over the new dev manifest:
+`6b061cfa…` (checksums `d93411dd…`, split `15a28f…`).
 
 ## Commits
 
@@ -93,8 +112,8 @@ occurred. The test split's sha256 is byte-identical; no test fixture was read or
 ## Honest residuals
 
 - **`py36` is not passing.** The objective "all 52" is therefore **not met**; the owner accepted 51/52.
-  The stronger paid route, a public reproduction fixture, and publishing the exact reference patch remain
-  the only routes, each requiring a fresh owner decision.
+  The public reproduction and both paid coders still fail 2/3 hidden tests. Publishing the exact
+  reference patch, or accepting 51/52, is the remaining decision; a stronger route was already tried.
 - **The free route is exhausted.** Flint emits placeholder sentinels; Glyph Cluster rejects the harness's
   structured output, and with the plain-JSON fallback its code call failed after 890 s with the upstream
   provider unavailable. All four attempts cost $0 and did not move the ledger's spend.

@@ -73,7 +73,15 @@ if errors:
     print('python-check: ' + '; '.join(errors), file=sys.stderr)
     sys.exit(1)
 
-print(f'python-check: {len(files)} file(s) compile')`;
+print(f'python-check: {len(files)} file(s) compile')
+
+import unittest
+
+suite = unittest.TestLoader().discover('.', pattern='test_*.py')
+if suite.countTestCases() > 0:
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    if not result.wasSuccessful():
+        sys.exit(1)`;
 
 /**
  * Check the research answer's shape and its citation evidence, offline.

@@ -141,7 +141,7 @@
     "py28-pydantic-14064-self-generic": "e3bec5c7748ceef57007c0b73f36e002b0bea05cc4374a24913235b4628bcaec",
     "py29-pytest-13885-skipped-class-fixture": "841e1a2d69531cd5a86dd6e3677301005c7bfeba76cc6b61e79b820343071ad3",
     "py34-pallets-6093-ipv6-server-name": "55248e893715462de31fcbc6a82908ee74b38926f15a1a5622b8dec66e771a7d",
-    "py36-pydantic-11223-nested-typevars": "c63619ea63af2a8e8664195ab6e2d4ce6ed823151936c68513ccf2262e11e313",
+    "py36-pydantic-11223-nested-typevars": "3d999e704bf4139c2e4e743d2b93bbc1f57cd134385654469504b08b7cf3fe96",
     "py37-pydantic-14021-pep695-mutual-generics": "a40ef3d3f8a6c71274c6a8383e5111bd50f88925f4097ab73506f971ac29285f",
     "py42-pytest-13784-capsys-tee-doubled-output": "dcddf55b1c3abf7d41e33b2a9499871e0f3e31c7ec30a8e316e5b76793d71277",
     "r05-http-idempotent": "92a98e6e4efad8a5c9aa9982f0663c592e404e5ffa2b713d6e4b491a2de235ce",
