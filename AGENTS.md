@@ -26,6 +26,7 @@ pnpm test
 pnpm verify            # build + typecheck + lint + offline tests + the docs gate
 pnpm app               # BUILDASAAS desktop control plane (Electron + Vite)
 pnpm app:audit         # Playwright Electron + axe + screenshots for the app
+pnpm stack             # headless API + worker + Postgres/Redis (--dry-run prints the plan)
 ```
 
 ## Verification: evidence, not confidence
@@ -42,7 +43,7 @@ pass. The full procedure is in `docs/VERIFYING.md`.
 | 5 | CI (`.github/workflows/ci.yml`) | the same on a clean machine |
 
 `pnpm verify:db`, `pnpm verify:docs`, `pnpm verify:benchmark` and `pnpm verify:live` exist because a
-check must be able to fail. The benchmark self-test reports 62 checks; `docs/VERIFYING.md` and
+check must be able to fail. The benchmark self-test reports 64 checks; `docs/VERIFYING.md` and
 `docs/ROADMAP.md` state that number.
 
 ## Hard constraints

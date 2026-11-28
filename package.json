@@ -28,7 +28,8 @@
     "app": "pnpm --filter @buildasaas/harness-desktop dev",
     "app:build": "pnpm --filter @buildasaas/harness-desktop build",
     "app:package": "pnpm --filter @buildasaas/harness-desktop package",
-    "app:audit": "pnpm --filter @buildasaas/harness-desktop run audit"
+    "app:audit": "pnpm --filter @buildasaas/harness-desktop run audit",
+    "stack": "node scripts/run-stack.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

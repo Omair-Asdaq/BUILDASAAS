@@ -32,14 +32,23 @@ delivery; the per-stage text below remains the design of record.
 | Effect idempotency | Claim-based stage-effect ledger (migration `0011`); at-most-once, with an incomplete claim refused and reported rather than re-applied | `docs/SYSTEM-RISKS.md` R6/R7 |
 | Retries, breaker, alerts | Configurable attempts/backoff, a Redis-backed consecutive-failure breaker that pauses the worker and reports once, and the `AlertSink` that gives the alert rules their first reader | `docs/SYSTEM-RISKS.md` R1, R39/R40 |
 | Injection control | Policy refuses a live-system action from untrusted lineage (before the breakers); artifacts carry provenance; privileged mesh handoffs are blocked by red-team findings | `docs/SECURITY-REVIEW.md` A3, `docs/AGENTIC-MESH.md` §5 |
+| Agentic mesh in the worker | `AGENT_MESH=1` registers the orchestrator; a stage with `capability` dispatches to the matching specialist and is independently reviewed | `apps/worker/src/mesh-path.ts`, `docs/AGENTIC-MESH.md` |
+| Human approvals beyond deployment | `StageApprovalHandoff` raises, waits and resumes a `require_approval` stage; the rollback port owns its deployment-service operation | `packages/runtime/src/executor.ts`, `packages/operations/src/remediation.ts` |
+| Phase persistence | `PHASE_PATH=1` registers `phases`/`phases-persist`; the relational projection and per-phase artifacts are written in one transaction | `packages/pipeline/src/persist.ts`, `docs/DATA-MODEL.md` |
+| Deploy a built workspace | `IMAGE_BUILD_*` packages a reviewed run into an image; a deploy stage with `fromRun` deploys exactly that image | `packages/deployment`, `docs/DEPLOYMENT.md` |
+| Semantic retrieval | `SEMANTIC_RETRIEVAL=local-model` (or `gateway`) embeds through the configured route and stores vectors; unset is lexical | `apps/worker/src/retrieval-embedder.ts`, `docs/MEMORY.md` |
+| Headless stack | `pnpm stack` starts Postgres, Redis, the API and the worker; `--dry-run` prints the plan | `scripts/run-stack.mjs`, `docs/VERIFYING.md` |
 
-Not yet delivered: an async embedding provider, SSE streaming, Redis-backed caches and the
-evidence-write amplification fix (none of them is itemised in `docs/ARCHITECTURE-IMPROVEMENTS.md`, which
-is a proposal, not a backlog); a *running* service —
-nothing yet boots a producer and a worker together, so the path is executable but not deployed; and the
-open risks in `docs/SYSTEM-RISKS.md` (R3's loop half, R23's approval threshold, R48's roster
-justification). The injection-defense layer is delivered for privileged actions; screening at the fetch
-boundary is not.
+Declared placeholders (labelled in code, not model-backed implementations): `packages/concepts/src/axes.ts`
+(the 13-axis scores), `packages/agent-runtime/src/orchestrator.ts`'s `splitPlan` (a deterministic plan
+splitter) and `apps/orchestrator/src/index.ts`'s `echoWorker`.
+
+Not yet delivered: an async embedding provider (the Command Code provider has no embeddings route; the
+local 384-d model is the supported semantic route), Redis-backed caches (the in-process caches are the
+supported route), and the evidence-write amplification fix (a proposal, not a backlog item); the open
+risks in `docs/SYSTEM-RISKS.md` (R3's loop half, R23's approval threshold, R48's roster justification).
+The injection-defense layer is delivered for privileged actions; screening at the fetch boundary is not.
+The API's live event stream polls the event log; provider SSE is implemented in `packages/model-gateway`.
 
 ---
 

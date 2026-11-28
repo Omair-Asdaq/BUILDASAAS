@@ -27,6 +27,7 @@ authority over irreversible, sensitive, and budgeted actions.
 | [docs/CACHING.md](docs/CACHING.md) | Completion, semantic, embedding and retrieval caches: keys, gates, bounds, the replay-boundary rule, and the hit-rate KPI/alert |
 | [docs/API.md](docs/API.md) | The control-plane HTTP API (`apps/api`): auth, every route, the live event stream, and what each answer means |
 | [docs/VERIFYING.md](docs/VERIFYING.md) | Verification tiers, the bounded service-boot procedure, and `pnpm verify:db` (a skip is not a pass) |
+| [docs/REVIEW-RESOLUTION-2026-11-28.md](docs/REVIEW-RESOLUTION-2026-11-28.md) | The DEEP_REVIEW findings against the current tree: fixed items with their tests, and the remaining external work |
 | [docs/EVALUATION-BENCHMARK.md](docs/EVALUATION-BENCHMARK.md) | The benchmark harness: task manifests, the dev/test split and its freeze, configurations and ablations, the metrics, the runner and the dev-only training pipeline |
 | [docs/SEMESTER-TRACEABILITY.md](docs/SEMESTER-TRACEABILITY.md) | Proposal-to-code traceability for the 11-stage loop: real production caller, files, tests and an honest outcome per stage and requirement |
 | [docs/C-REVISED-PROTOCOL.md](docs/C-REVISED-PROTOCOL.md) | The prospective pre-registration of protocol `semester-2026-v2`: adaptive D is **C (revised)**, historical C/D labels retained, historical artifact hashes pinned untouched |
@@ -70,6 +71,10 @@ authority over irreversible, sensitive, and budgeted actions.
   backbone `Requirement → Component → TestCase → Deployment → Metric → Outcome`.
 - **Governance:** every side-effecting action is authorized; irreversible/sensitive ones
   require human approval.
+- **Declared placeholders:** `packages/concepts/src/axes.ts` (13-axis scores from TAM and string length),
+  `packages/agent-runtime/src/orchestrator.ts`'s `splitPlan` (a deterministic plan splitter, not a model
+  planner) and `apps/orchestrator/src/index.ts`'s `echoWorker` are labelled stand-ins in code, not
+  model-backed implementations.
 
 ## Getting started
 
@@ -85,7 +90,16 @@ pnpm test
 pnpm verify
 # the local desktop control plane:
 pnpm app
+# headless API + worker + Postgres/Redis:
+pnpm stack
 ```
+
+`pnpm stack` starts Postgres and Redis, then the API and the worker, and prints the API URL and token.
+With no subsystem configured it runs the deterministic phase pipeline (`PHASE_PATH=1`), so no model key
+is required; set `AGENT_PATH_ROOT`, `AGENT_MESH=1`, `RESEARCH_PATH=1`, `IMAGE_BUILD_ROOT` or
+`DEPLOYMENT_PROVIDER` for another path. `pnpm stack --dry-run` prints the plan and resolved environment;
+`--down` removes the containers when the stack stops. A `.env` is read first (see `.env.example`), and the
+desktop app remains the single-project option.
 
 ## BUILDASAAS desktop control plane
 

@@ -78,6 +78,35 @@ reproduction and paid DeepSeek attempts are recorded in the evidence doc. Work n
 remaining project blockers and roadmap items; the held-out/test corpus is not run without its own
 freeze marker, owner hash and recorded budget.
 
+## 2026-11-28 — review resolution, headless stack, and tier 3
+
+The owner confirmed 51/52 final and asked for the remaining workstreams. An audit of `DEEP_REVIEW.md`
+against the current tree shows B1 (mesh), B2/H3 (executor approvals), B3/H1 (rollback approval), B4/H2
+(honest gates), B5 (phase persistence), S4 (image build), S5 (semantic retrieval), S6 (labels), S7
+(counts) and N1/N2/N3 already fixed; their focused tests pass: runtime executor 17, operations 26, worker
+mesh/agent-path 59, pipeline 14 (+2 DB-gated), api 19.
+
+- **S1** — `pnpm stack` (`scripts/run-stack.mjs`) starts Postgres/Redis, the API and the worker; it waits
+  for the services, builds if needed, prints the API URL/token and stops the processes on Ctrl+C
+  (`--dry-run` prints the plan; `--down` removes the containers). The default worker path is the
+  deterministic phase pipeline, so no model key is needed. Smoke: API on 8787, worker with 2 phase
+  handlers, both services healthy, containers then removed.
+- **S6** — `README.md` and `docs/ROADMAP.md` label the concept axes, `splitPlan` and `echoWorker` as
+  stand-ins; the delivered table names the mesh, approval paths, phase persistence, image build,
+  semantic retrieval and the stack.
+- **S7** — the self-test is 64 in the CLI and in `docs/VERIFYING.md`, `docs/ROADMAP.md` and `AGENTS.md`.
+- **Tier 3** — `pnpm verify:db` against the compose Postgres/Redis ran **27 gated suites across 7
+  packages** and passed; the B5 `persist` (2), B3 `remediation` (3), agent-path (3), mesh (2) and
+  phase-path (1) suites all RAN. Seven Docker/embedding suites are declared GATED OFF and not counted as
+  passes. Containers removed.
+- **Held-out/test corpus** — prepared, **not run**:
+  `docs/evidence/semester-2026-11-25/HELD-OUT-PREFLIGHT-2026-11-28.md` records that the freeze marker is
+  absent, the owner hash/repeats-3 gates, and the budgets (D test **$68.31**, H **$22.08**, seven-arm
+  campaign **$1,633.50**) against the unchanged $12.56 pass cap. Nothing was frozen or raised.
+- **Still external** — S2's D-on-held-out research claim (not run), installer signing (no certificate),
+  provider-hosted embeddings (no route), NVDA/VoiceOver, the host 10-minute cap, and the held-out budget.
+- **Detailed record:** `docs/REVIEW-RESOLUTION-2026-11-28.md`.
+
 ## 2026-11-27 — final verification: contract split gating and single-runner lock
 
 Narrow offline continuation of `benchmark/.out/DEV-52-FINAL-VERIFICATION-2026-11-27.md` at `859dc1e`.

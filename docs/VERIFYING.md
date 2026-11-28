@@ -23,10 +23,19 @@ rather than by memory:
 
 Cheapest first. Stop at the tier the change needs — but never claim tier 3 from a tier-2 run.
 
+## The headless stack (`pnpm stack`)
+
+`pnpm stack` starts Postgres, Redis, the API and the worker in one process tree; `--dry-run` prints the
+resolved environment and the commands without starting anything. With no subsystem configured it runs
+the deterministic phase pipeline (`PHASE_PATH=1`, no model key). It is a manual/smoke entry point, **not**
+a substitute for tier 3: a tier-3 claim still needs `pnpm verify:db` against the same services, and the
+DB- and Redis-gated suites must actually run. The stack leaves the containers running on Ctrl+C unless
+`--down` is passed; `docker compose down` is the manual equivalent.
+
 ## The docs gate (`pnpm verify:docs`)
 
-Documentation is an unverified assertion unless something checks it, and before this gate 23 markdown
-files were checked by nothing — 18 today (`docs/*.md` plus `README.md`). This gate checks only the
+Documentation is an unverified assertion unless something checks it, and before this gate the docs were
+checked by nothing. Today it checks `docs/*.md` plus `README.md`; the gate checks only the
 claims the **code owns** — paths, links, `pnpm` script
 names, migration ids and the README indexes — and deliberately does not check rationale or intent,
 because a gate that argues with prose gets disabled.

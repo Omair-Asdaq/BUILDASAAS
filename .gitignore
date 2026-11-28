@@ -30,6 +30,11 @@ apps/harness-desktop/playwright-report/
 context.md
 important_details.md
 
+# headless stack logs and phase artifacts (`pnpm stack`)
+.buildasaas/
+# verify:db discovery reports
+.verify-db-*.json
+
 # local logs and model caches are not source
 audit-run.txt
 dres.txt
