@@ -56,10 +56,13 @@ After the owner's "no more spend" choice, the provider's free models were tried 
 | `dev-restart-live-2026-11-28-py36-free-flint` | `recursive/flint-v1.0:free` / `stealth/glyph-cluster:free` | wrote `PLACEHOLDER_NEED_TO_INSPECT_AND_PATCH` as line 1 of `_fields.py`; hidden import `NameError` | $0 (241 runs) |
 | `…-py36-free-flint-2` | same | wrote `PENDING_INSPECTION_NOT_YET_PROVIDED` as line 1 of `_fields.py`; hidden import `NameError` | $0 (242 runs) |
 | `…-py36-free-glyph` | `stealth/glyph-cluster:free` / `recursive/flint-v1.0:free` | provider rejected the plan call: "This model does not support structured output"; no code stage | $0 (243 runs) |
+| `…-py36-free-glyph-2` | same | the new plain-JSON fallback let the plan succeed (51 s), then the code call failed after 890 s: "Upstream model provider is temporarily unavailable"; no code | $0 (244 runs) |
 
 Both free coders are unusable for this task. The measured sentinels are now rejected before any write by
 the widened guard (whole-file tokens plus first-line placeholder tokens and bare all-caps sentinels); the
-revision loop retries instead of letting a sentinel reach the hidden import. The free route is exhausted.
+revision loop retries instead of letting a sentinel reach the hidden import. The structured-output
+fallback (retry once without `response_format` when a provider rejects it) let Glyph's plan run, but its
+code call never returned. The free route is exhausted.
 
 `py37` did pass at medium (first medium sample, $0.150078) and at default/98,304 ($0.087632); one medium
 sample wrote `PLACEHOLDER` into `_model_construction.py`, which is now rejected by the placeholder guard
@@ -69,14 +72,14 @@ and retried. `py42` passed at low and in the final medium run after its captured
 
 | Command | Result |
 |---|---|
-| `pnpm --filter @buildasaas/benchmark exec vitest run --maxWorkers=1 --minWorkers=1 --exclude src/self-test.test.ts` | PASS — **582 passed, 11 skipped** |
+| `pnpm --filter @buildasaas/benchmark exec vitest run --maxWorkers=1 --minWorkers=1 --exclude src/self-test.test.ts` | PASS — **583 passed, 11 skipped** |
 | `pnpm --filter @buildasaas/runtime exec vitest run` | PASS — **253 passed, 3 skipped** |
 | `pnpm typecheck` | PASS — **52/52** |
 | `pnpm lint` | PASS — 0 problems after ignoring generated `benchmark/results/**/runs/**` (the first full run exhausted Node's default 2 GB heap; the 4 GB rerun saw only generated run-workspace files, which are now ignored) |
 | `node benchmark/dist/cli.js check --corpus semester` | PASS — 52 dev / 99 test; test split `4b65121a…` unchanged; test run refused (no freeze marker) |
 | `node scripts/verify-docs.mjs` | PASS |
 
-Ledger before the campaign: `$1.78974675 / 134` (`6DE77ABA…`). Final: `$5.3158259 / 243` (the three
+Ledger before the campaign: `$1.78974675 / 134` (`6DE77ABA…`). Final: `$5.3158259 / 244` (the four
 free attempts added runs at $0). The shared `$12.56` pass cap is unchanged; no ledger reset or archive
 occurred. The test split's sha256 is byte-identical; no test fixture was read or executed.
 
@@ -93,7 +96,8 @@ occurred. The test split's sha256 is byte-identical; no test fixture was read or
   The stronger paid route, a public reproduction fixture, and publishing the exact reference patch remain
   the only routes, each requiring a fresh owner decision.
 - **The free route is exhausted.** Flint emits placeholder sentinels; Glyph Cluster rejects the harness's
-  structured output. Both attempts cost $0 and did not move the ledger's spend.
+  structured output, and with the plain-JSON fallback its code call failed after 890 s with the upstream
+  provider unavailable. All four attempts cost $0 and did not move the ledger's spend.
 - **The 52 tasks were not all passed in one sample.** The per-task best is 51/52; the final single run is
   50/52. The Python route parameters differed by batch (effort/ceiling/route cap are recorded per run).
 - No test-split or held-out evaluation was run; the corpus remains unfrozen and the test run refused.

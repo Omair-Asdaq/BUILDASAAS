@@ -742,7 +742,7 @@ export function reasoningEfficiency(
  * The whole gateway is wrapped, not only `complete`, so the coder in the reduced path (A/B) and the same
  * gateway in the agent path (C) both get the retry: they are one object.
  */
-class TruncationRetry implements ModelGateway {
+export class TruncationRetry implements ModelGateway {
   constructor(
     private readonly inner: ModelGateway,
     private readonly counters: CallCounters,
@@ -750,7 +750,21 @@ class TruncationRetry implements ModelGateway {
   ) {}
 
   async complete(request: CompletionRequest): Promise<CompletionResult> {
-    const first = await this.inner.complete(request);
+    let first: CompletionResult;
+    try {
+      first = await this.inner.complete(request);
+    } catch (error) {
+      // Some providers (measured: a free stealth model) reject `response_format` outright. The prompts
+      // already ask for JSON, so retry once without it rather than losing the route entirely.
+      const message = error instanceof Error ? error.message : String(error);
+      if (request.responseFormat === undefined || !/structured output|response_format/iu.test(message)) {
+        throw error;
+      }
+      this.counters.retries += 1;
+      // `exactOptionalPropertyTypes` forbids `responseFormat: undefined`; omit the key instead.
+      const { responseFormat: _omitted, ...plain } = request;
+      return this.inner.complete(plain);
+    }
     if (!truncatedReply(first.finishReason)) {
       return first;
     }

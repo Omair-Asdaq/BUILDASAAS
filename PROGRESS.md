@@ -32,15 +32,17 @@ Full evidence: `docs/evidence/semester-2026-11-25/DEV-52-LIVE-CAMPAIGN-2026-11-2
   chose **accept 51/52**. No Pro call was made.
 - **Free-model attempts (no spend) are exhausted.** Flint wrote `PLACEHOLDER_NEED_TO_INSPECT_AND_PATCH`
   and then `PENDING_INSPECTION_NOT_YET_PROVIDED` as line 1 of `_fields.py`; the hidden import failed.
-  Glyph Cluster rejected the plan call ("does not support structured output"). All three runs cost $0
-  (ledger runs 241–243, spend unchanged). The placeholder guard now rejects whole-file tokens, first-line
-  placeholder tokens, and bare all-caps sentinels before the write, with tests.
+  Glyph Cluster rejected the plan call ("does not support structured output"). A plain-JSON fallback then
+  let Glyph's plan run (51 s), but its code call failed after 890 s with the upstream provider
+  unavailable. All four runs cost $0 (ledger runs 241–244, spend unchanged). The placeholder guard now
+  rejects whole-file tokens, first-line placeholder tokens, and bare all-caps sentinels before the write,
+  with tests.
 - **New system fixes from the campaign:** the coder rejects placeholder-only whole-file replies and
   first-line sentinels (a measured `py37` sample wrote `PLACEHOLDER` into `_model_construction.py`) and
-  retries; `--tasks`/`-Tasks` scopes a re-run with `-MaxTokens`; the Python acceptance image is the
-  dependency-complete `buildasaas-semester-python:3.12`; generated `benchmark/results/**/runs/**` are
-  git/ESLint-ignored.
-- **Ledger:** `$1.78974675` / 134 before → **`$5.3158259` / 243** after (the last three free runs added
+  retries; a provider that rejects `response_format` is retried once without it; `--tasks`/`-Tasks`
+  scopes a re-run with `-MaxTokens`; the Python acceptance image is the dependency-complete
+  `buildasaas-semester-python:3.12`; generated `benchmark/results/**/runs/**` are git/ESLint-ignored.
+- **Ledger:** `$1.78974675` / 134 before → **`$5.3158259` / 244** after (the last four free runs added
   runs at $0); no reset or archive.
 
 | Run | Tasks | Succeeded | `taskSuccess` | Cost |
@@ -53,11 +55,11 @@ Full evidence: `docs/evidence/semester-2026-11-25/DEV-52-LIVE-CAMPAIGN-2026-11-2
 | Python final medium ($0.30, corrected briefs) | 13 | 11 | 0.8462 | $0.80178635 |
 | targeted `py36`/`py37` (default/98,304/$1.50) | 2 | 1 | 0.5000 | $0.14706 |
 
-Verification this slice: benchmark **582 passed / 11 skipped**; runtime **253 passed / 3 skipped**;
+Verification this slice: benchmark **583 passed / 11 skipped**; runtime **253 passed / 3 skipped**;
 `pnpm typecheck` **52/52**; `pnpm lint` **0** (after ignoring generated run trees); `check --corpus
 semester` **52/99, test split unchanged**; `verify-docs` PASS. Commits: `256528b` (dev briefs/checksums/
 contract @3), `735e1af` (placeholder guard, task scopes, `-MaxTokens`, ignores), `2c3209e` (live-campaign
-evidence), plus the free-attempt guard/evidence commit.
+evidence), `1262cd6` (first-line sentinel guard), plus the plain-JSON fallback commit.
 
 **Honest residual:** the objective "all 52" is **not met**. `py36` remains a model-capability gap; the
 owner accepted 51/52 and the free-model route is exhausted. A stronger paid route, a public reproduction

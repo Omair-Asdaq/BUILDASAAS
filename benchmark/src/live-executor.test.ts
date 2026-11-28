@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { OpenAiAdapter, routeKey } from '@buildasaas/model-gateway';
 import { AGENT_PATH_PROMPT_VERSIONS, AUDIT_QUESTION_IDS, ROUTER_V1, ROUTER_V2 } from '@buildasaas/runtime';
-import type { HttpResponse, Transport } from '@buildasaas/model-gateway';
+import type { HttpResponse, Transport, CompletionRequest, ModelGateway } from '@buildasaas/model-gateway';
 import type { SandboxRunRequest, SandboxRunResult, SandboxRunner } from '@buildasaas/sandbox';
 import { afterAll, describe, expect, it } from 'vitest';
 
@@ -38,6 +38,7 @@ import {
   scoreDirFor,
   stagesFor,
   recordingTransport,
+  TruncationRetry,
   workspaceFor,
 } from './live-executor.js';
 import type { TranscriptEntry } from './live-executor.js';
@@ -994,6 +995,53 @@ describe('A, B and C all run against the fake model', () => {
 });
 
 describe('retries and malformed output are measured at the transport', () => {
+  it('retries a structured-output rejection without response_format', async () => {
+    const counters: CallCounters = { calls: 0, retries: 0, malformedOutputs: 0 };
+    const requests: CompletionRequest[] = [];
+    const inner: ModelGateway = {
+      complete: (request) => {
+        requests.push(request);
+        if (request.responseFormat !== undefined) {
+          return Promise.reject(
+            new Error(
+              'all providers failed: openai ({"error":{"message":"This model does not support structured output. Remove it and retry."}})',
+            ),
+          );
+        }
+        return Promise.resolve({
+          text: '{"ok":true}',
+          provider: 'openai',
+          model: 'fake-1',
+          tokensIn: 1,
+          tokensOut: 1,
+          reasoningTokens: null,
+          cached: false,
+          cacheKind: 'none',
+          similarity: null,
+          costUsd: 0,
+          latencyMs: 1,
+          finishReason: 'stop',
+        });
+      },
+      embed: () => Promise.resolve([]),
+      stream: async function* (): AsyncGenerator<string> {},
+      cacheStats: () => ({ hits: 0, misses: 0, rate: 0, savedUsd: 0, savedTokens: 0 }),
+      embeddingCacheStats: () => ({ hits: 0, misses: 0, rate: 0, savedTokens: 0 }),
+    };
+    const retry = new TruncationRetry(inner, counters, 24576);
+    const result = await retry.complete({
+      tier: 'L',
+      prompt: 'return JSON',
+      responseFormat: { type: 'json_object' },
+    });
+
+    expect(result.text).toBe('{"ok":true}');
+    expect(requests).toHaveLength(2);
+    expect(requests[0]?.responseFormat).toEqual({ type: 'json_object' });
+    expect(requests[1]?.responseFormat).toBeUndefined();
+    expect(counters.retries).toBe(1);
+  });
+
   it('counts a retried 429 and the malformed body that ended a run', async () => {
     const counters: CallCounters = { calls: 0, retries: 0, malformedOutputs: 0 };
     let calls = 0;
