@@ -84,6 +84,23 @@ reproduction and paid DeepSeek attempts are recorded in the evidence doc. Work n
 remaining project blockers and roadmap items; the held-out/test corpus is not run without its own
 freeze marker, owner hash and recorded budget.
 
+## 2026-11-28 — frozen 99-task test split (configuration D, 3 repeats)
+
+The owner's `/goal run the benchmark` authorised the frozen held-out measurement. I wrote the
+deliberate `benchmark/semester/FREEZE.json` over the recorded checksum manifest (`d93411dd…`; test split
+`4b65121a…`), used the final adaptation freeze `6b061cfa…` as the owner authorization, and ran the 99 test
+tasks with configuration D, three repeats, the live routes, router@2 and the 3.12 Python image. The pass
+cap was the exact worst case `$73.90` (99 × 3 × 2 × $0.115 = $68.31 plus the $5.5848 ledger).
+
+- **297 runs; `taskSuccess 0.5892255892` (175/297)**; `requirementSatisfaction` the same.
+- Completion rate **0.9697**; outcome variance **0.02694**; 9 null results (reported, not dropped).
+- Cost **$3.9466375**; cost per success **$0.02255**; 4,909,583 tokens; **7 h 16 m** wall clock.
+- Ledger **$9.5314479 / 545 runs**; the `$73.90` cap was not approached.
+- Results: `benchmark/results/semester-test-2026-11-28/`; evidence:
+  `docs/evidence/semester-2026-11-25/TEST-SPLIT-2026-11-28.md`; freeze: `benchmark/semester/FREEZE.json`.
+- The **held-out corpus H (32)** and the seven-arm campaign were **not** run; H needs its own freeze and
+  budget. The dev roster remains final at 51/52.
+
 ## 2026-11-28 — review resolution, headless stack, and tier 3
 
 The owner confirmed 51/52 final and asked for the remaining workstreams. An audit of `DEEP_REVIEW.md`
