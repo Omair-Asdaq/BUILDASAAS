@@ -1,0 +1,50 @@
+ALL COMMANDS — repository, harness, desktop, stack
+==================================================
+
+Run with pnpm from the repository root unless stated.
+
+INSTALL / BUILD / VERIFY
+  pnpm install
+  pnpm build
+  pnpm typecheck
+  pnpm lint
+  pnpm test
+  pnpm verify                  # build + typecheck + lint + offline tests + docs gate
+  pnpm verify:benchmark        # benchmark self-test
+  pnpm verify:cost             # seven-arm cost gate
+  pnpm verify:campaign         # campaign preflight / dev campaign / approval packet
+  pnpm verify:docs             # docs paths, links, scripts, migrations
+  pnpm verify:db               # DB/Redis gated suites (Docker)
+  pnpm test:pkg <pkg>          # package tests with fresh workspace deps
+  pnpm --filter <pkg> test
+
+DESKTOP / STACK
+  pnpm app
+  pnpm app:audit
+  pnpm stack
+  pnpm stack --dry-run
+  pnpm stack --down
+
+BENCHMARK CLI
+  node benchmark/dist/cli.js protocol
+  node benchmark/dist/cli.js self-test
+  node benchmark/dist/cli.js verify-live
+  node benchmark/dist/cli.js record --corpus semester
+  node benchmark/dist/cli.js freeze --corpus semester
+  node benchmark/dist/cli.js run --help
+  node benchmark/dist/cli.js compare --left <a.json> --right <b.json>
+  node benchmark/dist/cli.js outcomes --in <results.json>
+  node benchmark/dist/cli.js capstone --config C --confirm-live
+  node benchmark/dist/cli.js adapt ...
+  node benchmark/dist/cli.js learn ...
+
+Live run prerequisites (do not change them for a recorded comparison):
+  LIVE_MODEL=1
+  --confirm-live
+  --confirm-test (test split)
+  --adaptation-freeze benchmark/.out/adapt-final-151/freeze.json
+  --owner-authorization <freeze hash>
+  --repeats 3 (test split)
+
+The exact live environment is in ENVIRONMENT.txt, and the recorded run commands
+are in BENCHMARK_RUNS.txt.

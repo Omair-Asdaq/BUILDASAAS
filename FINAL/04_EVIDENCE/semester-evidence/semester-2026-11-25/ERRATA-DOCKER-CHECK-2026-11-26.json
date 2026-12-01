@@ -1,0 +1,84 @@
+{
+  "ok": true,
+  "failed": 0,
+  "runs": 7,
+  "results": [
+    {
+      "taskId": "py08-packaging-1318-version-non-string",
+      "set": "semester-python-bugfix",
+      "check": "python-syntax",
+      "image": "python:3.11-slim",
+      "command": "python -c import pathlib, sys\n\nfiles = [p for p in pathlib.Path('.').rglob('*.py') if '__pycache__' not in p.parts and p.is_file()]\nif not files:\n    print('python-check: no Python source found in the workspace; refusing to report a pass', file=sys.stderr)\n    sys.exit(2)\n\nerrors = []\nfor p in files:\n    try:\n        compile(p.read_bytes(), str(p), 'exec')\n    except (SyntaxError, ValueError) as e:\n        line = getattr(e, 'lineno', None)\n        message = getattr(e, 'msg', None) or str(e)\n        errors.append(f'{p}:{line if line is not None else \"?\"}: {message}')\n\nif errors:\n    print('python-check: ' + '; '.join(errors), file=sys.stderr)\n    sys.exit(1)\n\nprint(f'python-check: {len(files)} file(s) compile')",
+      "exit": 0,
+      "ms": 3341,
+      "output": "python-check: 1 file(s) compile",
+      "recordedBaseline": "unresolved / acceptance passed / endToEnd unverified"
+    },
+    {
+      "taskId": "py11-pytest-15337-nodeid-missing-cache",
+      "set": "semester-python-bugfix",
+      "check": "python-syntax",
+      "image": "python:3.11-slim",
+      "command": "python -c import pathlib, sys\n\nfiles = [p for p in pathlib.Path('.').rglob('*.py') if '__pycache__' not in p.parts and p.is_file()]\nif not files:\n    print('python-check: no Python source found in the workspace; refusing to report a pass', file=sys.stderr)\n    sys.exit(2)\n\nerrors = []\nfor p in files:\n    try:\n        compile(p.read_bytes(), str(p), 'exec')\n    except (SyntaxError, ValueError) as e:\n        line = getattr(e, 'lineno', None)\n        message = getattr(e, 'msg', None) or str(e)\n        errors.append(f'{p}:{line if line is not None else \"?\"}: {message}')\n\nif errors:\n    print('python-check: ' + '; '.join(errors), file=sys.stderr)\n    sys.exit(1)\n\nprint(f'python-check: {len(files)} file(s) compile')",
+      "exit": 0,
+      "ms": 997,
+      "output": "python-check: 1 file(s) compile",
+      "recordedBaseline": "unresolved / acceptance passed / endToEnd unverified"
+    },
+    {
+      "taskId": "py13-pytest-14912-fresh-deprecation-warnings",
+      "set": "semester-python-bugfix",
+      "check": "python-syntax",
+      "image": "python:3.11-slim",
+      "command": "python -c import pathlib, sys\n\nfiles = [p for p in pathlib.Path('.').rglob('*.py') if '__pycache__' not in p.parts and p.is_file()]\nif not files:\n    print('python-check: no Python source found in the workspace; refusing to report a pass', file=sys.stderr)\n    sys.exit(2)\n\nerrors = []\nfor p in files:\n    try:\n        compile(p.read_bytes(), str(p), 'exec')\n    except (SyntaxError, ValueError) as e:\n        line = getattr(e, 'lineno', None)\n        message = getattr(e, 'msg', None) or str(e)\n        errors.append(f'{p}:{line if line is not None else \"?\"}: {message}')\n\nif errors:\n    print('python-check: ' + '; '.join(errors), file=sys.stderr)\n    sys.exit(1)\n\nprint(f'python-check: {len(files)} file(s) compile')",
+      "exit": 0,
+      "ms": 675,
+      "output": "python-check: 3 file(s) compile",
+      "recordedBaseline": "unresolved / acceptance passed / endToEnd unverified"
+    },
+    {
+      "taskId": "py20-pydantic-13460-validate-as-serialization",
+      "set": "semester-python-bugfix",
+      "check": "python-syntax",
+      "image": "python:3.11-slim",
+      "command": "python -c import pathlib, sys\n\nfiles = [p for p in pathlib.Path('.').rglob('*.py') if '__pycache__' not in p.parts and p.is_file()]\nif not files:\n    print('python-check: no Python source found in the workspace; refusing to report a pass', file=sys.stderr)\n    sys.exit(2)\n\nerrors = []\nfor p in files:\n    try:\n        compile(p.read_bytes(), str(p), 'exec')\n    except (SyntaxError, ValueError) as e:\n        line = getattr(e, 'lineno', None)\n        message = getattr(e, 'msg', None) or str(e)\n        errors.append(f'{p}:{line if line is not None else \"?\"}: {message}')\n\nif errors:\n    print('python-check: ' + '; '.join(errors), file=sys.stderr)\n    sys.exit(1)\n\nprint(f'python-check: {len(files)} file(s) compile')",
+      "exit": 0,
+      "ms": 646,
+      "output": "python-check: 4 file(s) compile",
+      "recordedBaseline": "unresolved / acceptance passed / endToEnd unverified"
+    },
+    {
+      "taskId": "py21-urllib3-5346-cached-key-replaced",
+      "set": "semester-python-bugfix",
+      "check": "python-syntax",
+      "image": "python:3.11-slim",
+      "command": "python -c import pathlib, sys\n\nfiles = [p for p in pathlib.Path('.').rglob('*.py') if '__pycache__' not in p.parts and p.is_file()]\nif not files:\n    print('python-check: no Python source found in the workspace; refusing to report a pass', file=sys.stderr)\n    sys.exit(2)\n\nerrors = []\nfor p in files:\n    try:\n        compile(p.read_bytes(), str(p), 'exec')\n    except (SyntaxError, ValueError) as e:\n        line = getattr(e, 'lineno', None)\n        message = getattr(e, 'msg', None) or str(e)\n        errors.append(f'{p}:{line if line is not None else \"?\"}: {message}')\n\nif errors:\n    print('python-check: ' + '; '.join(errors), file=sys.stderr)\n    sys.exit(1)\n\nprint(f'python-check: {len(files)} file(s) compile')",
+      "exit": 0,
+      "ms": 676,
+      "output": "python-check: 1 file(s) compile",
+      "recordedBaseline": "unresolved / acceptance passed / endToEnd unverified"
+    },
+    {
+      "taskId": "r07-tcp-close",
+      "set": "semester-research",
+      "check": "research-answer",
+      "image": "buildasaas-acceptance:2-f4f83541",
+      "command": "node --input-type=commonjs -e …",
+      "exit": 0,
+      "ms": 782,
+      "output": "research: answer \"FIN\" with 1 permitted citation(s)",
+      "recordedBaseline": "unresolved / acceptance passed / endToEnd unverified"
+    },
+    {
+      "taskId": "r13-cache-control",
+      "set": "semester-research",
+      "check": "research-answer",
+      "image": "buildasaas-acceptance:2-f4f83541",
+      "command": "node --input-type=commonjs -e …",
+      "exit": 0,
+      "ms": 678,
+      "output": "research: answer \"Cache-Control\" with 1 permitted citation(s)",
+      "recordedBaseline": "unresolved / acceptance passed / endToEnd unverified"
+    }
+  ]
+}

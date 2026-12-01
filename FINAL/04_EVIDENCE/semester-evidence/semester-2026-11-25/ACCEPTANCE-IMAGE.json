@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "problems": [],
+  "image": {
+    "ref": "buildasaas-acceptance:2-f4f83541",
+    "id": "sha256:62631f4bb8325fc0a0ab402bbf4b8b8ec32db8be5aa73de30af824bfc38bf0f6",
+    "repoDigest": "buildasaas-acceptance@sha256:62631f4bb8325fc0a0ab402bbf4b8b8ec32db8be5aa73de30af824bfc38bf0f6"
+  },
+  "source": {
+    "dir": "benchmark/acceptance",
+    "files": {
+      "Dockerfile": "c9399d657e1a75e978bc6319b7a365cd1a20b98ebc2552b8df3f01995204940e",
+      "check.mjs": "f4f835414d8faec7450bc5b424abada2fbd6101c2b6ed4d74922a2781d79bebc",
+      "package-lock.json": "dc62c596b318304e074b8cd91cd41b47f75ed973c8f6e0e35f0787dcd380c829",
+      "package.json": "326a72205f3ead196cf40507be20c9ace7c1ec8cee2f0f222c86276d15159d9e",
+      "run.mjs": "38a4b273bab96198a1b0ad8ca89c2576c4ab1bb5cfd0fa0194251c6f4e15c8e3",
+      "suite.config.mjs": "0330f91299f6d6da212b77a04e2858fa0f85422f645e20b13ed40d36c899b4db",
+      "suite.mjs": "1260510114be9679b2c1f0424d1570b898cb7d497500158daec6bd8ad181b44d",
+      "vitest.config.mjs": "ee31ca5db2643e878429bff3ed1834c30ed12ee2d29b77dbfac4e7127d35a813"
+    },
+    "sourceHash": "bb43e20f3577cbc8debfa5116b579e6c3e95ce96ba11195b4161d05f97341a57"
+  },
+  "imageContent": {
+    "check.mjs": "f4f835414d8faec7450bc5b424abada2fbd6101c2b6ed4d74922a2781d79bebc",
+    "suite.mjs": "1260510114be9679b2c1f0424d1570b898cb7d497500158daec6bd8ad181b44d",
+    "run.mjs": "38a4b273bab96198a1b0ad8ca89c2576c4ab1bb5cfd0fa0194251c6f4e15c8e3"
+  },
+  "matchesCommittedSource": {
+    "check.mjs": true,
+    "suite.mjs": true,
+    "run.mjs": true
+  },
+  "behaviour": {
+    "valid": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "invalid": {
+      "exit": 2,
+      "stdout": "sample.ts(1,54): error TS2322: Type 'string' is not assignable to type 'number'.",
+      "stderr": ""
+    },
+    "empty": {
+      "exit": 2,
+      "stdout": "",
+      "stderr": "check: no TypeScript file found in the workspace; refusing to report a pass"
+    }
+  },
+  "expectations": {
+    "valid": "exit 0 (ordinary TypeScript compiles)",
+    "invalid": "exit 2 with the compiler’s TS2322 diagnostic (a real type error is a code failure)",
+    "empty": "exit 2, refusing to report a pass for a workspace with no TypeScript"
+  },
+  "variables": {
+    "LIVE_AGENT_IMAGE": "the image every during-run check runs in (this image by default)",
+    "LIVE_ACCEPTANCE_IMAGE": "the image the hidden TypeScript acceptance suite runs in",
+    "LIVE_PYTHON_ACCEPTANCE_IMAGE": "the image a hidden Python (.py) suite runs in; defaults to python:3.11-slim",
+    "LIVE_AGENT_CHECKS": "JSON argv arrays; TypeScript sets use [[\"node\",\"/opt/acceptance/check.mjs\"],[\"node\",\"/opt/acceptance/suite.mjs\"]]",
+    "LIVE_ACCEPTANCE_COMMAND": "JSON argv run against the hidden acceptance files; [\"node\",\"/opt/acceptance/run.mjs\"]"
+  },
+  "notes": [
+    "The historical buildasaas-acceptance:2 tag is preserved untouched; this tag is a distinct, immutable identity.",
+    "The digest (repoDigest) is the immutable pin; a tag can be moved, a digest cannot.",
+    "Docker runs are offline (--network none), read-only, with /tmp a tmpfs — the same boundary the sandbox uses."
+  ]
+}

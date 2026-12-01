@@ -1,0 +1,31 @@
+VERIFY — tiers and what each proves
+====================================
+
+Tier 0/1  package
+  pnpm test:pkg <pkg>
+  or  pnpm --filter <pkg> typecheck && pnpm --filter <pkg> test
+  Proves the package compiles and its tests pass with fresh workspace deps.
+
+Tier 2  offline
+  pnpm verify
+  Proves build, typecheck, lint, all offline tests and the docs gate.
+
+Tier 3  services
+  docker compose up -d
+  DATABASE_URL=... REDIS_URL=... pnpm verify
+  pnpm verify:db
+  Proves the DB/Redis gated suites actually ran.
+
+Tier 4  live provider (spends money, opt-in)
+  LIVE_MODEL=1 pnpm --filter @buildasaas/model-gateway test
+
+Tier 5  CI
+  .github/workflows/ci.yml on a clean machine.
+
+Harness-specific:
+  pnpm verify:benchmark   benchmark self-test
+  pnpm verify:cost        seven-arm cost gate
+  pnpm verify:campaign    campaign preflight / dev campaign / approval packet
+  pnpm verify:docs        docs paths, links, scripts and migration ids
+
+Never weaken a test, gate, lint rule or policy to make a change pass.

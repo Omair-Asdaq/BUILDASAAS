@@ -1,0 +1,224 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "problems": [],
+  "corpus": {
+    "tasks": 151,
+    "entries": 141,
+    "dev": 52,
+    "test": 99,
+    "devFraction": 0.3444,
+    "groups": 89,
+    "groupsSplit": 0,
+    "pairs": 10,
+    "pairsSplit": 0,
+    "testSplitChecksum": "4b65121a138b01bfd92043003b27483eff85d3e8611b1e4040266f1b511a5f68",
+    "checksumManifestHash": "7baeae0759ef7af5c6008642ce031b418d936be743583a6fab969881cd1ad67c"
+  },
+  "fixtures": [
+    {
+      "taskId": "py39-pytest-14161-monkeypatch-undo-stale-entry",
+      "issue": 14161,
+      "repository": "pytest-dev/pytest",
+      "brokenRevision": "fd90f701b3356998fc0562a1fae3c52afcf8e0dc",
+      "fixedRevision": "47ed628df2b39ff114c069e70a5cc4ccbdc89b97",
+      "licence": "MIT",
+      "log": "fixture-py39.log",
+      "logSha256": "ea8c2155da69dd27c2277baef0b442494ee2a2af352a90ad09878a016f33b9d5",
+      "pristineAssertionFailure": true,
+      "referenceCleanPass": true
+    },
+    {
+      "taskId": "py40-pytest-14036-exceptiongroup-tracebackhide",
+      "issue": 14036,
+      "repository": "pytest-dev/pytest",
+      "brokenRevision": "d7f61905d625e8e621d8c0157d0a4f23f0b78290",
+      "fixedRevision": "75e6815c55ac66dacf033ababa40c2a91b82e99c",
+      "licence": "MIT",
+      "log": "fixture-py40.log",
+      "logSha256": "40a86376bbddf4bd0bb2a99a55503191ad1037ff71c6162f8d1fa11456fe6e82",
+      "pristineAssertionFailure": true,
+      "referenceCleanPass": true
+    },
+    {
+      "taskId": "py41-pytest-14214-raises-match-verbose-diff",
+      "issue": 14214,
+      "repository": "pytest-dev/pytest",
+      "brokenRevision": "28d9c65a61e7bdfef7bf726625215f27a624b94b",
+      "fixedRevision": "543b11f2534bb0edc85b86767ed239da9c5bd140",
+      "licence": "MIT",
+      "log": "fixture-py41.log",
+      "logSha256": "ec9c7aff098e5492394e02b74c59a78041b08cf9507f4e6771d3701388e4bb8e",
+      "pristineAssertionFailure": true,
+      "referenceCleanPass": true
+    },
+    {
+      "taskId": "py42-pytest-13784-capsys-tee-doubled-output",
+      "issue": 13784,
+      "repository": "pytest-dev/pytest",
+      "brokenRevision": "58d454a6aedce3f57613e40556f474396123e0f2",
+      "fixedRevision": "46ea2a3cfc50ae42310c278387be49d165d71581",
+      "licence": "MIT",
+      "log": "fixture-py42.log",
+      "logSha256": "73ea138529d9b9c8c3d80b07ef85dd6f24b6c93395834c2baa308a39f35b4d0f",
+      "pristineAssertionFailure": true,
+      "referenceCleanPass": true
+    }
+  ],
+  "gates": {
+    "python": {
+      "log": "python-set-40-fresh.log",
+      "logSha256": "0e3ff6a028b6d97894f9e27855009161c9c9f80e56eb14963ef7265f5c043467",
+      "suites": 40,
+      "discriminating": 40,
+      "nonDiscriminating": 0,
+      "unmeasurable": 0,
+      "referencesFailing": 0,
+      "exitZero": true
+    },
+    "full": {
+      "log": "discriminate-151-fresh.log",
+      "logSha256": "204866de2f67a05948afd55a9a7840c28664bd51f0805ae9ac828b9381746ee8",
+      "suites": 151,
+      "discriminating": 151,
+      "nonDiscriminating": 0,
+      "unmeasurable": 0,
+      "referencesFailing": 0,
+      "exitZero": true
+    }
+  },
+  "live": {
+    "runId": "capstone-1795642776757-a0cfdbab",
+    "mode": "live",
+    "phase": "completed",
+    "routes": {
+      "coder": {
+        "provider": "openai",
+        "model": "deepseek/deepseek-v4.1-flash",
+        "family": "deepseek"
+      },
+      "reviewer": {
+        "provider": "openai",
+        "model": "z-ai/glm-5.3-flash",
+        "family": "zai"
+      }
+    },
+    "failureObserved": true,
+    "images": {
+      "desired": "25d1fc8724a52f26b282df09bf53faec8c9e3a2ec7bafc15c6da20a76d88d30d",
+      "broken": "85e55a2537ad6f4bcda52c395c968f843c5fbf874c88f02810c253495e2f39ca",
+      "repaired": "23aa188555c95d0f07a2edb3df77a1ea749e3baca289980a1116dd7219845f3f"
+    },
+    "reviews": {
+      "build": {
+        "kind": "build",
+        "independent": true,
+        "accepted": true,
+        "family": "zai",
+        "findings": [
+          "Matches the brief: GET /health returns 'ok' with 200; all other paths and methods return the configured message with 200.",
+          "Binds to 127.0.0.1 only (HOST constant), never 0.0.0.0, satisfying the loopback-only requirement.",
+          "No third-party packages: imports only node:http and node:fs; no outbound network calls and no child-process/spawning APIs anywhere in the code.",
+          "Configuration is consistent: server listens on Number(config.port) (8080 in config.json), and port is validated as an integer in 1–65535 with a clean exit on invalid config.",
+          "Config resolution via new URL('./config.json', import.meta.url) makes loading independent of the working directory, as intended.",
+          "Responses set explicit Content-Type, Content-Length, and Cache-Control: no-store; no request body is read, and no user input is reflected into responses, so no injection surface.",
+          "Minor (non-blocking): the '#' split on req.url is dead code since Node does not include fragments in req.url; harmless.",
+          "Minor (non-blocking): SIGINT/SIGTERM handler waits on server.close(), so an open keep-alive connection could delay shutdown; acceptable for a single-tenant loopback service.",
+          "Minor (non-blocking): path matching is exact and case-sensitive, so variants like '/health?x' correctly hit /health but '/HEALTH' or percent-encoded variants fall through to the product message — consistent with the brief's 'every other path' rule."
+        ]
+      },
+      "repair": {
+        "kind": "repair",
+        "independent": true,
+        "accepted": true,
+        "family": "zai",
+        "findings": [
+          "Proposed configuration matches the desired brief exactly: port 8080 and the correct tenant-authenticated message.",
+          "In-container state (port 9000) diverged from the brief; the repair correctly realigns it to 8080.",
+          "No network calls or process-spawning code is introduced; the change is configuration-only.",
+          "Published port 32780 is a host-side ephemeral mapping and remains consistent with the container listening on 8080; no change to the published mapping is required."
+        ]
+      }
+    },
+    "approval": {
+      "id": "db36e656-6845-47e3-b11a-d45e7b64bc43",
+      "operations": [
+        "deploy web to staging"
+      ],
+      "outcome": "approved",
+      "actor": "owner@local",
+      "rationale": "Owner authorized item 1 in chat on 2026-11-26: redeploy the independently reviewed repair to local staging.",
+      "decidedBy": "human"
+    },
+    "costUsd": 0.0023178499999999998,
+    "state": "docs/evidence/semester-2026-11-25/capstone-live-real-3/runs/capstone-1795642776757-a0cfdbab/state.json"
+  },
+  "liveReviewGate": {
+    "phase": "blocked",
+    "reviews": [
+      {
+        "kind": "build",
+        "independent": true,
+        "accepted": false,
+        "family": "zai",
+        "findings": [
+          "Brief specifies the service must listen on 127.0.0.1 only, but server.listen is bound to '0.0.0.0', exposing the API on all network interfaces — this is a direct mismatch with the isolation requirement and should be changed to '127.0.0.1' (and the startup log updated accordingly).",
+          "Brief compliance otherwise: GET /health returns 'ok' with 200; all other paths return the configured product message with 200; port and message are read from config.json as required.",
+          "No network or process-spawning code present: only node:http and node:fs are imported; no outbound requests, no child_process, no third-party packages.",
+          "Configuration is consistent with the published port: config.json sets port 8080, which passes the integer/range validation, and the message field is present and non-empty.",
+          "Minor (non-blocking): splitting on '#' is harmless since HTTP clients do not send fragments; config load failure and invalid port both exit cleanly with a diagnostic; SIGINT/SIGTERM handlers close the server gracefully."
+        ]
+      }
+    ]
+  },
+  "ledger": {
+    "spentUsd": 5.5848104,
+    "runs": 248
+  },
+  "logs": {
+    "fixture-py39.log": {
+      "bytes": 158,
+      "sha256": "ea8c2155da69dd27c2277baef0b442494ee2a2af352a90ad09878a016f33b9d5"
+    },
+    "fixture-py40.log": {
+      "bytes": 158,
+      "sha256": "40a86376bbddf4bd0bb2a99a55503191ad1037ff71c6162f8d1fa11456fe6e82"
+    },
+    "fixture-py41.log": {
+      "bytes": 155,
+      "sha256": "ec9c7aff098e5492394e02b74c59a78041b08cf9507f4e6771d3701388e4bb8e"
+    },
+    "fixture-py42.log": {
+      "bytes": 155,
+      "sha256": "73ea138529d9b9c8c3d80b07ef85dd6f24b6c93395834c2baa308a39f35b4d0f"
+    },
+    "python-set-40-fresh.log": {
+      "bytes": 14113,
+      "sha256": "0e3ff6a028b6d97894f9e27855009161c9c9f80e56eb14963ef7265f5c043467"
+    },
+    "discriminate-151-fresh.log": {
+      "bytes": 73684,
+      "sha256": "204866de2f67a05948afd55a9a7840c28664bd51f0805ae9ac828b9381746ee8"
+    },
+    "lint-151-fresh.log": {
+      "bytes": 796,
+      "sha256": "49dbbd69b0b9c6c2edc980783736c627f971511ef4778a7979992b5c10b4bbf7"
+    },
+    "check-151-fresh.log": {
+      "bytes": 361,
+      "sha256": "08cd74ed4bfe53ddb4e997bc1d244d591fefc233d491fa4e548cce22ffbc54c8"
+    },
+    "protocol-historical.log": {
+      "bytes": 548,
+      "sha256": "b9a4fda595a40ba4dbad5c1a68c61fcd6b02c34ea650361dfd3322155deab586"
+    },
+    "capstone-live-real-3.log": {
+      "bytes": 6255,
+      "sha256": "5c8f908653408d8e192f38ea05499ca091dff40b4fcd28ec258344a119acab51"
+    },
+    "capstone-live-real.log": {
+      "bytes": 2608,
+      "sha256": "c654d764524016ceb0e4c74feb6416b938e60ce3b581530f062dc8a432eeb612"
+    }
+  }
+}

@@ -1,0 +1,24 @@
+QUICKSTART — offline verification (no model, no spend)
+======================================================
+
+Requirements
+  Node >= 20, pnpm >= 9, Docker Desktop for the DB/Redis tier.
+
+From the repository root (the folder containing package.json):
+
+  pnpm install
+  pnpm build
+  pnpm verify
+
+A successful offline pass prints the build, typecheck, lint, unit/integration
+tests and the docs gate. The exact tier commands are in VERIFY.txt.
+
+Desktop / local stack:
+
+  pnpm app            # BUILDASAAS Electron control plane
+  pnpm app:audit      # Playwright Electron + axe + screenshots
+  pnpm stack          # headless API + worker + Postgres/Redis
+  pnpm stack --dry-run
+  pnpm stack --down
+
+Nothing here spends money and nothing here calls a model.

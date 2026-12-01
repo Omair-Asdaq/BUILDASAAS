@@ -1,0 +1,49 @@
+REPRODUCE — from the frozen corpus to the recorded result
+=========================================================
+
+Recorded identity
+  test split checksum  4b65121a138b01bfd92043003b27483eff85d3e8611b1e4040266f1b511a5f68
+  test manifest        d93411dd...
+  adaptation freeze    6b061cfa2cb2c9a6bd9345026d69b9a74cc36c78e76edc5fc5fc1d3040b133ea
+  test split           99 tasks, 3 repeats
+  corpus               141 entries / 151 executable tasks
+  dev / test           52 / 99 (34.4% dev)
+
+The frozen artifacts are in 04_EVIDENCE:
+  FREEZE.json, checksums.json, split.json, adaptation-freeze.json
+
+1. Check the environment and the frozen corpus
+     node benchmark/dist/cli.js record --corpus semester
+     node benchmark/dist/cli.js self-test
+     pnpm verify
+
+2. Confirm the freeze is still the one the owner authorised
+     # the run refuses a test-split invocation without the freeze, the owner hash,
+     # --confirm-test and three repeats; do not bypass that refusal.
+
+3. Run the arms (see BENCHMARK_RUNS.txt). The recorded commands are:
+     C-revised/D  -> semester-test-2026-11-28
+     A            -> semester-test-A-2026-11-30
+     B            -> semester-test-B-2026-11-30-full
+     no-memory    -> semester-test-ablation-no-memory-2026-11-29
+     no-governance-> semester-test-ablation-no-governance-2026-11-29
+     no-research  -> semester-test-ablation-no-research-2026-11-29
+     no-independent -> semester-test-ablation-no-independent-reviewer-2026-11-30c
+
+4. Compare paired per task
+     node benchmark/dist/cli.js compare --left <F results.json> --right <D results.json>
+     node benchmark/dist/cli.js compare --left <A results.json> --right <D results.json>
+
+5. Inspect route outcomes
+     node benchmark/dist/cli.js outcomes --in <results.json>
+
+6. Report
+     The run writes summary.json and results.json in the --out directory.
+     The summary's findings list every null result; do not turn a null into zero.
+
+Caveats
+  - The test split was used once as the final campaign; do not tune against it.
+  - The no-independent arm is valid (reviews run) but records 0 successes:
+    223 no-progress, the rest revision-bound, cost-cap or empty replies.
+  - The two-rater requirement is a human task; the sheet is in 02_PROPOSAL.
+  - The benchmark is modest; conclusions are directional.

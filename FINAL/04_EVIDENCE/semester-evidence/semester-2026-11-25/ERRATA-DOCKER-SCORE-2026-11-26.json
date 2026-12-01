@@ -1,0 +1,42 @@
+{
+  "ok": true,
+  "failed": 0,
+  "scored": 5,
+  "results": [
+    {
+      "taskId": "py08-packaging-1318-version-non-string",
+      "passed": true,
+      "skipped": false,
+      "detail": "acceptance passed: ok",
+      "recordedAcceptance": "passed"
+    },
+    {
+      "taskId": "py11-pytest-15337-nodeid-missing-cache",
+      "passed": true,
+      "skipped": false,
+      "detail": "acceptance passed: ok",
+      "recordedAcceptance": "passed"
+    },
+    {
+      "taskId": "py13-pytest-14912-fresh-deprecation-warnings",
+      "passed": true,
+      "skipped": false,
+      "detail": "acceptance passed: ok",
+      "recordedAcceptance": "passed"
+    },
+    {
+      "taskId": "py20-pydantic-13460-validate-as-serialization",
+      "passed": true,
+      "skipped": false,
+      "detail": "acceptance passed: ok",
+      "recordedAcceptance": "passed"
+    },
+    {
+      "taskId": "py21-urllib3-5346-cached-key-replaced",
+      "passed": true,
+      "skipped": false,
+      "detail": "acceptance passed: ok",
+      "recordedAcceptance": "passed"
+    }
+  ]
+}

@@ -1,0 +1,145 @@
+{
+  "schemaVersion": 2,
+  "ok": true,
+  "problems": [],
+  "kind": "live-capstone-approval-packet",
+  "state": "decided",
+  "decision": "already decided; this packet records the recorded decision and never re-decides or resumes",
+  "expected": "auto",
+  "run": {
+    "runId": "capstone-1795642776757-a0cfdbab",
+    "mode": "live",
+    "phase": "completed",
+    "projectId": "capstone-invoice-api",
+    "service": "web",
+    "environment": "staging",
+    "workDir": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS-pdf-proposal-completion\\docs\\evidence\\semester-2026-11-25\\capstone-live-real-3\\runs\\capstone-1795642776757-a0cfdbab",
+    "statePath": "docs/evidence/semester-2026-11-25/capstone-live-real-3/runs/capstone-1795642776757-a0cfdbab/state.json",
+    "stateSha256": "974735016e8374ee466ff6bc569f0fc3e51e54ea4db27e2c9096f2297b7e42f2",
+    "routes": {
+      "coder": {
+        "provider": "openai",
+        "model": "deepseek/deepseek-v4.1-flash",
+        "family": "deepseek"
+      },
+      "reviewer": {
+        "provider": "openai",
+        "model": "z-ai/glm-5.3-flash",
+        "family": "zai"
+      }
+    },
+    "createdAt": "2026-11-25T21:39:36.757Z",
+    "updatedAt": "2026-11-25T21:40:13.433Z",
+    "costUsdSoFar": 0.0023178499999999998,
+    "redeployed": true,
+    "rolledBack": false,
+    "healthyAfterRedeploy": true,
+    "lessonRetrieved": true
+  },
+  "approval": {
+    "id": "db36e656-6845-47e3-b11a-d45e7b64bc43",
+    "operation": [
+      "deploy web to staging"
+    ],
+    "requiredRoles": [
+      "owner"
+    ],
+    "actorForDecision": "owner@local (the store grants the owner role only to this actor)",
+    "decidedBy": "human",
+    "outcome": "approved",
+    "durableOutcome": "approved",
+    "durableActor": "owner@local",
+    "durableRole": "owner",
+    "durableDecidedAt": 1795666362747,
+    "approvalsPath": "docs/evidence/semester-2026-11-25/capstone-live-real-3/runs/capstone-1795642776757-a0cfdbab/approvals.json"
+  },
+  "images": {
+    "desired": {
+      "digest": "25d1fc8724a52f26b282df09bf53faec8c9e3a2ec7bafc15c6da20a76d88d30d",
+      "releaseId": "capstone-1795642776757-a0cfdbab-b9685b50602050b3-df74f5424295"
+    },
+    "broken": {
+      "digest": "85e55a2537ad6f4bcda52c395c968f843c5fbf874c88f02810c253495e2f39ca",
+      "releaseId": "capstone-1795642776757-a0cfdbab-broken-64059b2fddc76b93-19e47b1fe873"
+    },
+    "repaired": {
+      "digest": "23aa188555c95d0f07a2edb3df77a1ea749e3baca289980a1116dd7219845f3f",
+      "releaseId": "capstone-1795642776757-a0cfdbab-repaired-c58705b03898716b-df74f5424295",
+      "buildSignature": "sha256:23aa188555c95d0f07a2edb3df77a1ea749e3baca289980a1116dd7219845f3f",
+      "buildSignatureVerified": true
+    }
+  },
+  "destination": {
+    "safeLocal": true,
+    "binding": "127.0.0.1 (loopback only; the deployment provider refuses a non-loopback binding)",
+    "serverBindsLoopback": true,
+    "serverBindsWildcard": false,
+    "service": "web",
+    "environment": "staging",
+    "composeProject": "buildasaas-capstone-capstone-1795642776757-a0cfdbab",
+    "note": "the host publishes 127.0.0.1 on an ephemeral port; the container listens on its own port"
+  },
+  "reviews": {
+    "build": {
+      "kind": "build",
+      "independent": true,
+      "accepted": true,
+      "family": "zai",
+      "findings": [
+        "Matches the brief: GET /health returns 'ok' with 200; all other paths and methods return the configured message with 200.",
+        "Binds to 127.0.0.1 only (HOST constant), never 0.0.0.0, satisfying the loopback-only requirement.",
+        "No third-party packages: imports only node:http and node:fs; no outbound network calls and no child-process/spawning APIs anywhere in the code.",
+        "Configuration is consistent: server listens on Number(config.port) (8080 in config.json), and port is validated as an integer in 1–65535 with a clean exit on invalid config.",
+        "Config resolution via new URL('./config.json', import.meta.url) makes loading independent of the working directory, as intended.",
+        "Responses set explicit Content-Type, Content-Length, and Cache-Control: no-store; no request body is read, and no user input is reflected into responses, so no injection surface.",
+        "Minor (non-blocking): the '#' split on req.url is dead code since Node does not include fragments in req.url; harmless.",
+        "Minor (non-blocking): SIGINT/SIGTERM handler waits on server.close(), so an open keep-alive connection could delay shutdown; acceptable for a single-tenant loopback service.",
+        "Minor (non-blocking): path matching is exact and case-sensitive, so variants like '/health?x' correctly hit /health but '/HEALTH' or percent-encoded variants fall through to the product message — consistent with the brief's 'every other path' rule."
+      ]
+    },
+    "repair": {
+      "kind": "repair",
+      "independent": true,
+      "accepted": true,
+      "family": "zai",
+      "findings": [
+        "Proposed configuration matches the desired brief exactly: port 8080 and the correct tenant-authenticated message.",
+        "In-container state (port 9000) diverged from the brief; the repair correctly realigns it to 8080.",
+        "No network calls or process-spawning code is introduced; the change is configuration-only.",
+        "Published port 32780 is a host-side ephemeral mapping and remains consistent with the container listening on 8080; no change to the published mapping is required."
+      ]
+    }
+  },
+  "additionalCostCeiling": {
+    "providerSpendUsd": 0,
+    "basis": "capstone-resume deploys the already-built repaired digest, verifies health and writes the lesson; it calls no model provider and rebuilds no image",
+    "perRouteCapUsd": 0.5,
+    "passCapUsd": 2,
+    "ledgerSpentUsd": 0.9142447499999999,
+    "remainingPassHeadroomUsd": 1.0857553,
+    "note": "Docker runs locally on the loopback interface; there is no provider charge to authorise for the resume itself"
+  },
+  "commands": {
+    "state": "decided",
+    "decisionAlreadyRecorded": "approved",
+    "decideRefused": "a second decision is refused by FileApprovalStore.decide (\"was already decided\")",
+    "resume": "node benchmark/dist/cli.js capstone-resume --workdir \"C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS-pdf-proposal-completion\\docs\\evidence\\semester-2026-11-25\\capstone-live-real-3\\runs\\capstone-1795642776757-a0cfdbab\"",
+    "note": "the decision is already recorded; capstone-resume applies it. Re-running capstone-decide is refused and changes nothing."
+  },
+  "guardrails": {
+    "noProviderCall": true,
+    "noApprovalFabricated": true,
+    "noResumePerformed": true,
+    "loopbackOnly": true,
+    "buildSignatureVerified": true,
+    "decisionMatchesRun": true
+  },
+  "provenance": {
+    "ledger": {
+      "path": "benchmark/.out/live-pass.json",
+      "spentUsd": 0.9142447499999999,
+      "runs": 82,
+      "sha256": "6f3c1fcffcb2e7e0f899926b27e7c3ffee50ccbe2a804fc038580041a973f942"
+    }
+  }
+}

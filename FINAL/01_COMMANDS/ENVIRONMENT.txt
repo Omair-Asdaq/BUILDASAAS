@@ -1,0 +1,51 @@
+ENVIRONMENT — live benchmark
+============================
+
+The Windows helper used for the recorded runs is scripts/live-d-env.ps1. It
+reads the key from ~/.commandcode/auth.json and prints only the model names, never
+the key. On another machine, export the same variables by hand.
+
+Coder
+  MODEL_PROVIDER=openai
+  MODEL_BASE_URL=https://api.commandcode.ai/provider
+  MODEL_NAME=deepseek/deepseek-v4.1-flash
+  MODEL_FAMILY=deepseek
+  MODEL_PRICE_IN=0.30
+  MODEL_PRICE_OUT=1.20
+  MODEL_API_KEY=<from auth.json>
+
+Independent reviewer
+  REVIEW_MODEL_PROVIDER=openai
+  REVIEW_MODEL_BASE_URL=https://api.commandcode.ai/provider
+  REVIEW_MODEL_NAME=z-ai/glm-5.3-flash
+  REVIEW_MODEL_FAMILY=zai
+  REVIEW_MODEL_PRICE_IN=0.15
+  REVIEW_MODEL_PRICE_OUT=0.50
+  REVIEW_MODEL_API_KEY=<from auth.json>
+
+Budget and limits
+  LIVE_MODEL=1
+  LIVE_BUDGET_CAP_USD=0.115
+  LIVE_PASS_CAP_USD=250.72
+  LIVE_AGENT_MAX_TOKENS=24576
+  LIVE_AGENT_MAX_REVISIONS=2
+  LIVE_BUDGET_TOKENS=800000
+  LIVE_REQUEST_TIMEOUT_MS=600000
+
+Images
+  LIVE_AGENT_IMAGE=buildasaas-acceptance:2-f4f83541
+  LIVE_ACCEPTANCE_IMAGE=buildasaas-acceptance:2-f4f83541
+  LIVE_PYTHON_ACCEPTANCE_IMAGE=buildasaas-semester-python:3.12
+
+Corpus, router and lessons
+  LIVE_ROUTER_RULES=benchmark/routers/router-2.json
+  LIVE_LESSONS=benchmark/lessons/lessons.json
+  LIVE_ROOT=benchmark/.out/<run-name>
+
+Other
+  DATABASE_URL=postgres://buildasaas:buildasaas@localhost:5432/buildasaas
+  REDIS_URL=redis://localhost:6379
+  Ports: Postgres 5432, Redis 6379.
+
+Secrets: never print, commit or include a key. .env.example is the template; the
+real key belongs in the auth file or the process environment only.

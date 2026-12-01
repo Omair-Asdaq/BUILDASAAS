@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "ok_means": "the plan is internally consistent and fits the recorded ceiling; NOT that a paid campaign was run",
+  "readyToRun": false,
+  "readyToRunReason": "a paid dev campaign is a separately recorded authorization; this worktree holds none, so the recipe is prepared and preflighted, not executed",
+  "campaign": {
+    "scope": "development only",
+    "corpus": "semester",
+    "arm": "C-revised (adaptive D)",
+    "configurationId": "D",
+    "tasks": 52,
+    "repeats": 1,
+    "routesPerRun": 2,
+    "taskRuns": 52
+  },
+  "spend": {
+    "perRouteCapUsd": 0.115,
+    "recordedPassCapUsd": 3.1,
+    "sizes": [
+      {
+        "id": "full",
+        "tasks": 52,
+        "worstCaseUsd": 11.96,
+        "fitsUnderRecordedPassCeiling": false,
+        "requiredPassCeilingUsd": 12.56,
+        "preflightLine": "live pass preflight: 52 task(s) × 1 config(s) × 1 repeat(s) × 2 capped route(s) × $0.115000 cap = $11.960000 worst case; already recorded $0.000000 of $3.100000 (LIVE_PASS_CAP_USD)"
+      },
+      {
+        "id": "pilot",
+        "tasks": 12,
+        "worstCaseUsd": 2.7600000000000002,
+        "fitsUnderRecordedPassCeiling": true,
+        "requiredPassCeilingUsd": 2.9,
+        "preflightLine": "live pass preflight: 12 task(s) × 1 config(s) × 1 repeat(s) × 2 capped route(s) × $0.115000 cap = $2.760000 worst case; already recorded $0.000000 of $3.100000 (LIVE_PASS_CAP_USD)"
+      }
+    ],
+    "recommendation": "authorise the pilot to fit the recorded cap; authorise the full size only with its own recorded ceiling"
+  },
+  "commands": {
+    "setEnvironment": ". .\\scripts/live-d-env.ps1   # loads the recorded routes into THIS process, never printed",
+    "run": "node benchmark/dist/cli.js run --corpus semester --split dev --config D --executor live --confirm-live --repeats 1 --out benchmark/results/dev-campaign-<date>",
+    "adapt": "node benchmark/dist/cli.js adapt --corpus semester --traces benchmark/results/dev-campaign-<date>/results.json --evidence <collected-evidence.json> --confirm-freeze --cap-usd 3.1 --out benchmark/.out/adapt-dev",
+    "preflight": "node benchmark/dist/cli.js adapt-preflight --corpus semester --freeze benchmark/.out/adapt-dev/freeze.json",
+    "whereTheFreezeLands": "benchmark/.out/adapt-dev/freeze.json"
+  },
+  "evidenceManifest": {
+    "source": "recorded dev campaign at benchmark/results/dev-campaign-<date> (C-revised, adaptive D)",
+    "howToCollect": [
+      "lessonReruns: for each failure cluster, re-run the same dev task with the candidate lesson seeded; record {taskId, cause, beforeRunId, afterRunId, beforePassed:false, afterPassed:true, at}",
+      "promptMeasurements: for each prompt candidate, the paired dev rows {candidateId, taskId, runId, beforePassed, afterPassed, at}",
+      "routeMeasurements: for each route the campaign exercised {role, provider, model, quality, costPerTaskUsd, runIds, at}",
+      "every row must carry a run id that exists in the campaign results.json; a claim without a transcript is refused by adapt"
+    ],
+    "refusedWithout": [
+      "a run id that exists in the campaign results.json",
+      "a task id in the frozen dev allowlist (split.json#dev)",
+      "a same-task before-failed/after-passed rerun to validate a lesson"
+    ]
+  },
+  "guardrails": [
+    "dev split only: a test or held-out id is refused by its trusted identity before any trace is read",
+    "the canonical split is required; a replacement split is refused before trace admission",
+    "no held-out run, no test-split run and no approval are created by this plan",
+    "a key is read from ~/.commandcode/auth.json into the process environment only, never printed or written to a tracked file"
+  ],
+  "provenance": {
+    "split": {
+      "path": "benchmark/semester/split.json",
+      "sha256": "07c365b764522ee05791eb84d39334f0337c33cf059eab1a8ee1e0721c28f25b"
+    },
+    "checksums": {
+      "path": "benchmark/semester/checksums.json",
+      "sha256": "8e410d1b5679dd275b6a4730a0483a518e63b2d25e3dca8f931fb172fb944842"
+    },
+    "canonicalSplitDigest": "15a28f24541d182b1ef58b9d53994ca8f24525f4614aa53a21f4c30c89011ca0",
+    "devAllowlistSource": "semester split.json#dev"
+  }
+}

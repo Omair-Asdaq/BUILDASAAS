@@ -1,0 +1,563 @@
+{
+  "schemaVersion": 2,
+  "ok": true,
+  "problems": [],
+  "distinctions": {
+    "actual": "measured by existing evidence on disk, named by source and sha256",
+    "ledger": "the shared pass ledger attributed per scope: capstone and dev campaign are named; a double count is refused and unexplained spend is reported as unattributed, never hidden",
+    "projected": "an estimate: measured per-task figures extrapolated to the seven-arm campaign",
+    "ceiling": "the enforced worst case from the pass-preflight formula, summed additively over the seven arms",
+    "heldOut": "dormant: no test-split or held-out run exists, so its actual block is empty by construction"
+  },
+  "assumptions": {
+    "campaign": "the seven configurations the proposal requires: A, B, C-revised, C-revised-without-memory, C-revised-without-independent-reviewer, C-revised-without-governance, C-revised-without-research",
+    "repeats": "3 repeats per arm, as requirements.json evaluation.testRepeats states",
+    "heldOutTasks": "99 held-out (test) tasks, as split.json and requirements.json state",
+    "routesSource": "each arm’s routes are re-derived from benchmark/dist (resolveProtocolArm + routesPerRun); a mismatch is a refusal",
+    "ablationBasis": "the four ablations have no recorded run; each is approximated by the measured C-revised per-task cost and wall clock",
+    "additive": "each arm is one run invocation, so the campaign ceiling is the additive sum of every arm’s passPreflight worst case"
+  },
+  "inputs": {
+    "corpus": {
+      "tasks": 151,
+      "dev": 52,
+      "test": 99
+    },
+    "arms": [
+      {
+        "id": "A",
+        "ablations": [],
+        "configurationId": "A",
+        "routesPerRun": 1
+      },
+      {
+        "id": "B",
+        "ablations": [],
+        "configurationId": "B",
+        "routesPerRun": 1
+      },
+      {
+        "id": "C-revised",
+        "ablations": [],
+        "configurationId": "D",
+        "routesPerRun": 2
+      },
+      {
+        "id": "C-revised-without-memory",
+        "ablations": [
+          "no-memory"
+        ],
+        "configurationId": "D",
+        "routesPerRun": 2
+      },
+      {
+        "id": "C-revised-without-independent-reviewer",
+        "ablations": [
+          "no-independent-reviewer"
+        ],
+        "configurationId": "D",
+        "routesPerRun": 1
+      },
+      {
+        "id": "C-revised-without-governance",
+        "ablations": [
+          "no-governance-gate"
+        ],
+        "configurationId": "D",
+        "routesPerRun": 2
+      },
+      {
+        "id": "C-revised-without-research",
+        "ablations": [
+          "no-research"
+        ],
+        "configurationId": "D",
+        "routesPerRun": 2
+      }
+    ],
+    "totalRoutes": 11,
+    "finalRepeats": 3,
+    "perRouteCapUsd": 0.5,
+    "passCapUsd": 2,
+    "capSources": "docs/evidence/semester-2026-11-25/CORPUS-AND-CAPSTONE.md §4d; overridable for a re-costed campaign"
+  },
+  "actual": {
+    "development": {
+      "scope": "development",
+      "armsMeasured": [
+        "A",
+        "B",
+        "C-revised"
+      ],
+      "basis": "historical 12-task dev pilot of the previous corpus; indicative for the semester corpus, not a semester result",
+      "runs": 36,
+      "costUsd": 0.408241,
+      "tokens": 435280,
+      "wallClockMs": 3667367,
+      "arms": [
+        {
+          "arm": "A",
+          "tasks": 12,
+          "costUsd": 0.1106331,
+          "tokens": 114266,
+          "wallClockMs": 1194237,
+          "costPerTaskUsd": 0.009219425,
+          "wallClockPerTaskMs": 99519.75,
+          "source": "benchmark/results/a-dev-2026-11-23/summary.json",
+          "sourceSha256": "1f66b0c1f3f60f9532b84e0b58d477f38385966f06d9bc3fec8781869e58787f"
+        },
+        {
+          "arm": "B",
+          "tasks": 12,
+          "costUsd": 0.1522767,
+          "tokens": 150007,
+          "wallClockMs": 1408501,
+          "costPerTaskUsd": 0.012689724999999999,
+          "wallClockPerTaskMs": 117375.08333333333,
+          "source": "benchmark/results/b-dev-2026-11-24/summary.json",
+          "sourceSha256": "b6cd2db8b1d340be98d8a3c2ad17335ab79514c651a920cc3c188b08b4b8e16a"
+        },
+        {
+          "arm": "C-revised",
+          "tasks": 12,
+          "costUsd": 0.14533084999999996,
+          "tokens": 171007,
+          "wallClockMs": 1064629,
+          "costPerTaskUsd": 0.012110904166666664,
+          "wallClockPerTaskMs": 88719.08333333333,
+          "source": "benchmark/results/c-revised-dev-2026-11-24/summary.json",
+          "sourceSha256": "1ed0d6db9a26bf45f2b93fae03f45b5adaf9ee7d66998ce6452bdcb1db71114c"
+        }
+      ]
+    },
+    "developmentCampaign": {
+      "scope": "development-campaign",
+      "runs": 79,
+      "costUsd": 0.90729625,
+      "basis": "recorded semester dev campaign rows (C-revised / adaptive D), enumerated from each invocation’s results.partial.jsonl",
+      "sources": [
+        "benchmark/results/dev-campaign-2026-11-26/results.partial.jsonl",
+        "benchmark/results/dev-campaign-deepseek-restart-2026-11-26/results.partial.jsonl",
+        "benchmark/results/dev-campaign-deepseek-resume-2026-11-26/results.partial.jsonl",
+        "benchmark/results/dev-campaign-free-2026-11-26/results.partial.jsonl",
+        "benchmark/results/dev-campaign-free-stream-2026-11-26/results.partial.jsonl"
+      ]
+    },
+    "capstone": {
+      "scope": "capstone",
+      "runs": 3,
+      "costUsd": 0.0069485,
+      "ledger": {
+        "spentUsd": 0.9142447499999999,
+        "runs": 82,
+        "ceilingUsd": 2,
+        "attributedToThisScopeUsd": 0.0069485
+      },
+      "attempts": [
+        {
+          "runId": "capstone-1795642392817-3e50cf53",
+          "phase": "blocked",
+          "costUsd": 0.0016947999999999998,
+          "wallClockMs": 14166,
+          "source": "docs/evidence/semester-2026-11-25/capstone-live-real/runs/capstone-1795642392817-3e50cf53/state.json",
+          "sourceSha256": "8ab2b083149a5fcf0aeb80254fd21ac739ca72ffdf7ad3c582c5d60933ee8ad0"
+        },
+        {
+          "runId": "capstone-1795642500377-a8a82ecc",
+          "phase": "awaiting-approval",
+          "costUsd": 0.00293585,
+          "wallClockMs": 46526,
+          "source": "docs/evidence/semester-2026-11-25/capstone-live-real-2/runs/capstone-1795642500377-a8a82ecc/state.json",
+          "sourceSha256": "aa3314c9fe5e3b28d635ab3ee433c9a87b5b21e22ee341086258d1ba2c8be6f8"
+        },
+        {
+          "runId": "capstone-1795642776757-a0cfdbab",
+          "phase": "completed",
+          "costUsd": 0.0023178499999999998,
+          "wallClockMs": 36676,
+          "source": "docs/evidence/semester-2026-11-25/capstone-live-real-3/runs/capstone-1795642776757-a0cfdbab/state.json",
+          "sourceSha256": "974735016e8374ee466ff6bc569f0fc3e51e54ea4db27e2c9096f2297b7e42f2"
+        }
+      ],
+      "note": "three live attempts; one was blocked by the reviewer (a preserved real finding), two reached awaiting-approval"
+    },
+    "heldOut": {
+      "scope": "held-out evaluation",
+      "runs": 0,
+      "costUsd": 0,
+      "note": "no test-split or held-out run has been performed; it is dormant pending separately recorded owner authorization and budget"
+    }
+  },
+  "projected": {
+    "development": {
+      "scope": "development",
+      "tasks": 52,
+      "arms": 7,
+      "repeats": 1,
+      "taskRuns": 364,
+      "projectedCostUsd": 4.288111,
+      "projectedSerialWallClockMs": 34345493,
+      "basis": "sum over the seven arms of the measured per-task figure; the four ablations are approximated by C-revised"
+    },
+    "developmentThreeRepeats": {
+      "scope": "development",
+      "tasks": 52,
+      "arms": 7,
+      "repeats": 3,
+      "taskRuns": 1092,
+      "projectedCostUsd": 12.864333,
+      "projectedSerialWallClockMs": 103036479,
+      "basis": "sum over the seven arms of the measured per-task figure; the four ablations are approximated by C-revised"
+    },
+    "capstone": {
+      "scope": "capstone",
+      "basis": "the two live attempts that reached awaiting-approval, plus the measured offline full loop",
+      "runs": 1,
+      "projectedCostUsd": 0.002936,
+      "projectedWallClockToGateMs": 46526,
+      "projectedWallClockFullLoopMs": 78926,
+      "note": "the resumed redeploy calls no provider; the full-loop wall clock adds the measured offline deploy/verify/lesson segment as an upper bound"
+    },
+    "heldOut": {
+      "scope": "held-out evaluation",
+      "tasks": 99,
+      "arms": 7,
+      "repeats": 3,
+      "taskRuns": 2079,
+      "projectedCostUsd": 24.49171,
+      "projectedSerialWallClockMs": 196165604,
+      "basis": "sum over the seven arms of the measured per-task figure; the four ablations are approximated by C-revised"
+    },
+    "perArm": [
+      {
+        "arm": "A",
+        "basis": "measured (historical 12-task dev pilot)",
+        "costPerTaskUsd": 0.009219425,
+        "wallClockPerTaskMs": 99519.75
+      },
+      {
+        "arm": "B",
+        "basis": "measured (historical 12-task dev pilot)",
+        "costPerTaskUsd": 0.012689724999999999,
+        "wallClockPerTaskMs": 117375.08333333333
+      },
+      {
+        "arm": "C-revised",
+        "basis": "measured (historical 12-task dev pilot)",
+        "costPerTaskUsd": 0.012110904166666664,
+        "wallClockPerTaskMs": 88719.08333333333
+      },
+      {
+        "arm": "C-revised-without-memory",
+        "basis": "estimated: approximated by the measured C-revised arm (ablations share its routes; never assumed cheaper)",
+        "costPerTaskUsd": 0.012110904166666664,
+        "wallClockPerTaskMs": 88719.08333333333
+      },
+      {
+        "arm": "C-revised-without-independent-reviewer",
+        "basis": "estimated: approximated by the measured C-revised arm (ablations share its routes; never assumed cheaper)",
+        "costPerTaskUsd": 0.012110904166666664,
+        "wallClockPerTaskMs": 88719.08333333333
+      },
+      {
+        "arm": "C-revised-without-governance",
+        "basis": "estimated: approximated by the measured C-revised arm (ablations share its routes; never assumed cheaper)",
+        "costPerTaskUsd": 0.012110904166666664,
+        "wallClockPerTaskMs": 88719.08333333333
+      },
+      {
+        "arm": "C-revised-without-research",
+        "basis": "estimated: approximated by the measured C-revised arm (ablations share its routes; never assumed cheaper)",
+        "costPerTaskUsd": 0.012110904166666664,
+        "wallClockPerTaskMs": 88719.08333333333
+      }
+    ]
+  },
+  "ceiling": {
+    "development": {
+      "oneRepeat": {
+        "tasks": 52,
+        "repeats": 1,
+        "perRouteCapUsd": 0.5,
+        "passCapUsd": 2,
+        "perArm": [
+          {
+            "arm": "A",
+            "routesPerRun": 1,
+            "worstCaseUsd": 26
+          },
+          {
+            "arm": "B",
+            "routesPerRun": 1,
+            "worstCaseUsd": 26
+          },
+          {
+            "arm": "C-revised",
+            "routesPerRun": 2,
+            "worstCaseUsd": 52
+          },
+          {
+            "arm": "C-revised-without-memory",
+            "routesPerRun": 2,
+            "worstCaseUsd": 52
+          },
+          {
+            "arm": "C-revised-without-independent-reviewer",
+            "routesPerRun": 1,
+            "worstCaseUsd": 26
+          },
+          {
+            "arm": "C-revised-without-governance",
+            "routesPerRun": 2,
+            "worstCaseUsd": 52
+          },
+          {
+            "arm": "C-revised-without-research",
+            "routesPerRun": 2,
+            "worstCaseUsd": 52
+          }
+        ],
+        "worstCaseUsd": 286,
+        "totalRoutes": 11,
+        "fitsUnderRecordedPassCap": false
+      },
+      "threeRepeats": {
+        "tasks": 52,
+        "repeats": 3,
+        "perRouteCapUsd": 0.5,
+        "passCapUsd": 2,
+        "perArm": [
+          {
+            "arm": "A",
+            "routesPerRun": 1,
+            "worstCaseUsd": 78
+          },
+          {
+            "arm": "B",
+            "routesPerRun": 1,
+            "worstCaseUsd": 78
+          },
+          {
+            "arm": "C-revised",
+            "routesPerRun": 2,
+            "worstCaseUsd": 156
+          },
+          {
+            "arm": "C-revised-without-memory",
+            "routesPerRun": 2,
+            "worstCaseUsd": 156
+          },
+          {
+            "arm": "C-revised-without-independent-reviewer",
+            "routesPerRun": 1,
+            "worstCaseUsd": 78
+          },
+          {
+            "arm": "C-revised-without-governance",
+            "routesPerRun": 2,
+            "worstCaseUsd": 156
+          },
+          {
+            "arm": "C-revised-without-research",
+            "routesPerRun": 2,
+            "worstCaseUsd": 156
+          }
+        ],
+        "worstCaseUsd": 858,
+        "totalRoutes": 11,
+        "fitsUnderRecordedPassCap": false
+      }
+    },
+    "heldOut": {
+      "threeRepeats": {
+        "tasks": 99,
+        "repeats": 3,
+        "perRouteCapUsd": 0.5,
+        "passCapUsd": 2,
+        "perArm": [
+          {
+            "arm": "A",
+            "routesPerRun": 1,
+            "worstCaseUsd": 148.5
+          },
+          {
+            "arm": "B",
+            "routesPerRun": 1,
+            "worstCaseUsd": 148.5
+          },
+          {
+            "arm": "C-revised",
+            "routesPerRun": 2,
+            "worstCaseUsd": 297
+          },
+          {
+            "arm": "C-revised-without-memory",
+            "routesPerRun": 2,
+            "worstCaseUsd": 297
+          },
+          {
+            "arm": "C-revised-without-independent-reviewer",
+            "routesPerRun": 1,
+            "worstCaseUsd": 148.5
+          },
+          {
+            "arm": "C-revised-without-governance",
+            "routesPerRun": 2,
+            "worstCaseUsd": 297
+          },
+          {
+            "arm": "C-revised-without-research",
+            "routesPerRun": 2,
+            "worstCaseUsd": 297
+          }
+        ],
+        "worstCaseUsd": 1633.5,
+        "totalRoutes": 11,
+        "fitsUnderRecordedPassCap": false
+      }
+    },
+    "capstone": {
+      "oneRun": {
+        "tasks": 1,
+        "repeats": 1,
+        "routesPerRun": 2,
+        "perRouteCapUsd": 0.5,
+        "passCapUsd": 2,
+        "worstCaseUsd": 1,
+        "fitsUnderRecordedPassCap": true
+      }
+    }
+  },
+  "throughput": {
+    "measured": {
+      "devWallClockPerTaskPerArmMs": [
+        99520,
+        117375,
+        88719
+      ],
+      "devWallClockPerTaskSevenArmsMs": 660490,
+      "capstoneWallClockToGateMs": 46526,
+      "offlineFullLoopMs": 32400
+    },
+    "projected": {
+      "development": {
+        "taskRuns": 364,
+        "serialHours": 9.54,
+        "atThreeRepeats": {
+          "taskRuns": 1092,
+          "serialHours": 28.621
+        }
+      },
+      "heldOut": {
+        "taskRuns": 2079,
+        "serialHours": 54.49
+      },
+      "capstone": {
+        "toGateMs": 46526,
+        "fullLoopMs": 78926
+      }
+    },
+    "assumptions": [
+      "serial projections: no concurrency is assumed. A parallel campaign lowers wall clock, never spend.",
+      "ablation wall clock and cost are approximated by the measured C-revised arm; a capability removed is not assumed cheaper.",
+      "the historical dev pilot ran 12 tasks per arm on the previous corpus; it is an indicative basis, not a semester measurement."
+    ]
+  },
+  "passLedger": {
+    "present": true,
+    "path": "benchmark/.out/live-pass.json",
+    "ledger": {
+      "spentUsd": 0.9142447499999999,
+      "runs": 82
+    },
+    "attributed": {
+      "spentUsd": 0.91424475,
+      "runs": 82
+    },
+    "scopes": [
+      {
+        "id": "capstone",
+        "runs": 3,
+        "costUsd": 0.0069485,
+        "basis": "three live capstone attempts, enumerated from each run state.json",
+        "sources": [
+          "docs/evidence/semester-2026-11-25/capstone-live-real/runs/capstone-1795642392817-3e50cf53/state.json",
+          "docs/evidence/semester-2026-11-25/capstone-live-real-2/runs/capstone-1795642500377-a8a82ecc/state.json",
+          "docs/evidence/semester-2026-11-25/capstone-live-real-3/runs/capstone-1795642776757-a0cfdbab/state.json"
+        ]
+      },
+      {
+        "id": "development-campaign",
+        "runs": 79,
+        "costUsd": 0.90729625,
+        "basis": "recorded semester dev campaign rows (C-revised / adaptive D), enumerated from each invocation’s results.partial.jsonl",
+        "sources": [
+          "benchmark/results/dev-campaign-2026-11-26/results.partial.jsonl",
+          "benchmark/results/dev-campaign-deepseek-restart-2026-11-26/results.partial.jsonl",
+          "benchmark/results/dev-campaign-deepseek-resume-2026-11-26/results.partial.jsonl",
+          "benchmark/results/dev-campaign-free-2026-11-26/results.partial.jsonl",
+          "benchmark/results/dev-campaign-free-stream-2026-11-26/results.partial.jsonl"
+        ]
+      }
+    ],
+    "unattributed": {
+      "spentUsd": 0,
+      "runs": 0,
+      "explanation": "every recorded dollar and run is attributed to one of the named scopes"
+    },
+    "rule": "the shared ledger is attributed per scope; a double count or a claim larger than the ledger is refused, and unexplained spend is reported, not hidden"
+  },
+  "provenance": {
+    "split": {
+      "path": "benchmark/semester/split.json",
+      "sha256": "07c365b764522ee05791eb84d39334f0337c33cf059eab1a8ee1e0721c28f25b"
+    },
+    "campaignModel": {
+      "path": "benchmark/src/campaign-arms.ts",
+      "dist": "benchmark/dist/campaign-arms.js",
+      "sha256": "db3ddc22f5e89aba316f8d85cdbf3583931f97453e41b0b8fac9c86183e29754"
+    },
+    "devArms": [
+      {
+        "arm": "A",
+        "source": "benchmark/results/a-dev-2026-11-23/summary.json",
+        "sha256": "1f66b0c1f3f60f9532b84e0b58d477f38385966f06d9bc3fec8781869e58787f"
+      },
+      {
+        "arm": "B",
+        "source": "benchmark/results/b-dev-2026-11-24/summary.json",
+        "sha256": "b6cd2db8b1d340be98d8a3c2ad17335ab79514c651a920cc3c188b08b4b8e16a"
+      },
+      {
+        "arm": "C-revised",
+        "source": "benchmark/results/c-revised-dev-2026-11-24/summary.json",
+        "sha256": "1ed0d6db9a26bf45f2b93fae03f45b5adaf9ee7d66998ce6452bdcb1db71114c"
+      }
+    ],
+    "liveAttempts": [
+      {
+        "runId": "capstone-1795642392817-3e50cf53",
+        "source": "docs/evidence/semester-2026-11-25/capstone-live-real/runs/capstone-1795642392817-3e50cf53/state.json",
+        "sha256": "8ab2b083149a5fcf0aeb80254fd21ac739ca72ffdf7ad3c582c5d60933ee8ad0"
+      },
+      {
+        "runId": "capstone-1795642500377-a8a82ecc",
+        "source": "docs/evidence/semester-2026-11-25/capstone-live-real-2/runs/capstone-1795642500377-a8a82ecc/state.json",
+        "sha256": "aa3314c9fe5e3b28d635ab3ee433c9a87b5b21e22ee341086258d1ba2c8be6f8"
+      },
+      {
+        "runId": "capstone-1795642776757-a0cfdbab",
+        "source": "docs/evidence/semester-2026-11-25/capstone-live-real-3/runs/capstone-1795642776757-a0cfdbab/state.json",
+        "sha256": "974735016e8374ee466ff6bc569f0fc3e51e54ea4db27e2c9096f2297b7e42f2"
+      }
+    ],
+    "passLedger": {
+      "path": "benchmark/.out/live-pass.json",
+      "sha256": "6f3c1fcffcb2e7e0f899926b27e7c3ffee50ccbe2a804fc038580041a973f942"
+    },
+    "offline": {
+      "path": "docs/evidence/semester-2026-11-25/capstone-live-offline/runs/capstone-1795639463183-10ee27a3/state.json",
+      "sha256": "d318cc87380f7c96b3be6cc3679222638a988fdf6c438087eec87f0c70a458dc"
+    }
+  }
+}

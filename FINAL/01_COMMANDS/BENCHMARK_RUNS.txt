@@ -1,0 +1,56 @@
+BENCHMARK RUNS — recorded commands
+==================================
+
+These are the commands that produced 03_RESULTS. They spend real money. Set the
+environment first (ENVIRONMENT.txt), then run from the repository root.
+
+C-revised / D (the proposal's C), completed result:
+  node benchmark/dist/cli.js run --corpus semester --split test --config D ^
+    --executor live --environment sandbox --confirm-live --confirm-test ^
+    --repeats 3 ^
+    --adaptation-freeze benchmark/.out/adapt-final-151/freeze.json ^
+    --owner-authorization 6b061cfa2cb2c9a6bd9345026d69b9a74cc36c78e76edc5fc5fc1d3040b133ea ^
+    --out benchmark/results/semester-test-2026-11-28
+
+A (single agent, one shot), completed:
+  node benchmark/dist/cli.js run --corpus semester --split test --config A ^
+    --executor live --environment sandbox --confirm-live --confirm-test ^
+    --repeats 3 ^
+    --adaptation-freeze benchmark/.out/adapt-final-151/freeze.json ^
+    --owner-authorization 6b061cfa2cb2c9a6bd9345026d69b9a74cc36c78e76edc5fc5fc1d3040b133ea ^
+    --out benchmark/results/semester-test-A-2026-11-30
+
+B (single agent + tests), completed:
+  node benchmark/dist/cli.js run --corpus semester --split test --config B ^
+    --executor live --environment sandbox --confirm-live --confirm-test ^
+    --repeats 3 ^
+    --adaptation-freeze benchmark/.out/adapt-final-151/freeze.json ^
+    --owner-authorization 6b061cfa2cb2c9a6bd9345026d69b9a74cc36c78e76edc5fc5fc1d3040b133ea ^
+    --out benchmark/results/semester-test-B-2026-11-30-full
+
+The four C-revised ablations (completed):
+  no-memory:
+    node benchmark/dist/cli.js run --corpus semester --split test ^
+      --arm C-revised --ablations no-memory ^
+      --executor live --environment sandbox --confirm-live --confirm-test ^
+      --repeats 3 --adaptation-freeze benchmark/.out/adapt-final-151/freeze.json ^
+      --owner-authorization 6b061cfa2cb2c9a6bd9345026d69b9a74cc36c78e76edc5fc5fc1d3040b133ea ^
+      --out benchmark/results/semester-test-ablation-no-memory-2026-11-29
+
+  no-governance-gate:  same, --ablations no-governance-gate, out ...-no-governance-2026-11-29
+  no-research:         same, --ablations no-research,        out ...-no-research-2026-11-29
+  no-independent-reviewer:
+    same, --ablations no-independent-reviewer,
+    out benchmark/results/semester-test-ablation-no-independent-reviewer-2026-11-30c
+
+F is an extra configuration, not one of the proposal's seven arms:
+  node benchmark/dist/cli.js run --corpus semester --split test --config F ^
+    ... --out benchmark/results/semester-test-F-2026-11-28
+
+A partial task set (the --tasks filter):
+  node benchmark/dist/cli.js run --corpus semester --split test --config B ^
+    --tasks capstone-invoice-api,d01-reconcile-config ^
+    ... --out benchmark/results/<out>
+
+Test-split rules: --repeats 3, --confirm-test, the freeze and the owner hash.
+Do not change a frozen artifact and do not tune after seeing test outcomes.

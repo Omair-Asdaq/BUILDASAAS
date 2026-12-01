@@ -32,6 +32,12 @@ FINAL/05_SOURCE/
 FINAL/*.zip
 deliverable/source/
 *.zip
+# A run's generated workspace is reproducible from the run's own record; only the record is evidence.
+FINAL/**/runs/
+deliverable/**/runs/
+# These generated workspace paths exceed Windows MAX_PATH, so git cannot read them at all.
+FINAL/**/build-context/
+deliverable/**/build-context/
 
 # living project notes (kept locally, never published)
 context.md

@@ -1,0 +1,100 @@
+{
+  "ok": true,
+  "project": "buildasaas-capstone-preflight-1795579914566-5e2a5b4b",
+  "workDir": "C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS-pdf-proposal-completion\\benchmark\\.out\\capstone-preflight-final\\runs\\1795579914566-5e2a5b4b",
+  "entries": [
+    {
+      "atMs": 3,
+      "step": "prepare",
+      "label": "fixture",
+      "outcome": "written",
+      "detail": "compose.yml and app/ under C:\\Users\\abort\\Desktop\\projectts\\AI SAAS BUILDER\\BUILDASAAS-pdf-proposal-completion\\benchmark\\.out\\capstone-preflight-final\\runs\\1795579914566-5e2a5b4b"
+    },
+    {
+      "atMs": 1832,
+      "step": "deploy desired",
+      "label": "real",
+      "outcome": "healthy",
+      "detail": "Compose project buildasaas-capstone-preflight-1795579914566-5e2a5b4b, host port 4387, in-container config {\"port\":8080,\"message\":\"capstone ok\"}, image sha256:0a7108bf6c7b…"
+    },
+    {
+      "atMs": 25993,
+      "step": "inject benign failure",
+      "label": "fixture",
+      "outcome": "observed unhealthy",
+      "detail": "in-container config {\"port\":9000,\"message\":\"capstone ok\"}; the published port 4391 does not reach it"
+    },
+    {
+      "atMs": 26286,
+      "step": "diagnose",
+      "label": "real",
+      "outcome": "mismatch",
+      "detail": "desired {\"port\":8080,\"message\":\"capstone ok\"} vs in-container {\"port\":9000,\"message\":\"capstone ok\"}; published 127.0.0.1:4391"
+    },
+    {
+      "atMs": 26478,
+      "step": "repair",
+      "label": "fixture",
+      "outcome": "repaired",
+      "detail": "config restored to desired"
+    },
+    {
+      "atMs": 26478,
+      "step": "independent review",
+      "label": "fixture",
+      "outcome": "accepted",
+      "detail": "independent true; findings none"
+    },
+    {
+      "atMs": 26484,
+      "step": "approval",
+      "label": "pending",
+      "outcome": "scripted-offline-preflight",
+      "detail": "the real owner approval stays pending and resumable in state.json"
+    },
+    {
+      "atMs": 30717,
+      "step": "verify redeploy",
+      "label": "real",
+      "outcome": "matches",
+      "detail": "in-container {\"port\":8080,\"message\":\"capstone ok\"}; published 127.0.0.1:4462"
+    },
+    {
+      "atMs": 30931,
+      "step": "redeploy",
+      "label": "real",
+      "outcome": "healthy",
+      "detail": "image sha256:0a7108bf6c7b…; published port 4462"
+    },
+    {
+      "atMs": 30934,
+      "step": "lesson",
+      "label": "real",
+      "outcome": "retrieved",
+      "detail": "symptom/cause/fix written and read back from lessons.json"
+    },
+    {
+      "atMs": 34634,
+      "step": "cleanup",
+      "label": "real",
+      "outcome": "down",
+      "detail": "docker compose down for buildasaas-capstone-preflight-1795579914566-5e2a5b4b only"
+    }
+  ],
+  "deployed": true,
+  "failureObserved": true,
+  "repaired": true,
+  "reviewerIndependent": true,
+  "approval": "scripted-offline-preflight",
+  "realApproval": "pending",
+  "redeployed": true,
+  "healthyAfterRedeploy": true,
+  "imageDigest": "sha256:0a7108bf6c7bf5de370ffb1a3ed6be93d405b43ff159f681a8d18c0e2bc2e402",
+  "lesson": {
+    "symptom": "the web service is unhealthy after a deploy although the container is running",
+    "cause": "the deployed configuration names port 9000 while the published mapping reaches 8080",
+    "fix": "restore the desired configuration (port 8080) and redeploy; verify /health"
+  },
+  "lessonRetrieved": true,
+  "reason": null
+}

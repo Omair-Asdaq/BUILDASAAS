@@ -1,0 +1,21 @@
+{
+  "at": "2026-11-28T18:17:13.186Z",
+  "prompts": {
+    "shipped-stub": "3164c7f4fc8e1f76b4c7366c5b31da944db9f4002a3069a1e8d7f9a488f49dff"
+  },
+  "lessons": [],
+  "routes": [
+    "3810c08eceffb0713ca5dd5d7a2738f919d34146a3f082308d8bb1cfd7a78dc3"
+  ],
+  "tasks": "aab1409f1e4a394a7fc07d23de4fc6e2761c3f61234802646fd2b30bc84ab869",
+  "checksums": "d93411dd62fe850f94d0124ea24379501faeaa48c630589d5697cea2745b530a",
+  "split": "15a28f24541d182b1ef58b9d53994ca8f24525f4614aa53a21f4c30c89011ca0",
+  "configs": "00acf5c6bce9b42186847abd849d91604591c40f26c2dfe69eea63bce0c1b96b",
+  "acceptance": "aa8bd5015e9207d15809a946572ee63fcf995ae5ca0da01b8abed48a15e47dec",
+  "memory": "7857df8ab3c054124545d7f8bbaf8bfedc4a3644c1e070903f0c9cbca27ac011",
+  "policy": "44a2cb03dc733f973ec083a1ec1633616afb695676ce6b4c1f4bdb30112ad953",
+  "source": "recorded-dev-evidence",
+  "evidence": "bc623534af9dafa591d92808b4e4168dc2d05e7ce674097719a54c365fdcc088",
+  "final": true,
+  "hash": "6b061cfa2cb2c9a6bd9345026d69b9a74cc36c78e76edc5fc5fc1d3040b133ea"
+}

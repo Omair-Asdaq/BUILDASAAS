@@ -1,0 +1,30 @@
+﻿[
+    {
+        "taskId":  "py39-pytest-14161-monkeypatch-undo-stale-entry",
+        "exit":  0,
+        "pristineOk":  true,
+        "referenceOk":  true,
+        "log":  "docs\\evidence\\semester-2026-11-25\\fixture-py39.log"
+    },
+    {
+        "taskId":  "py40-pytest-14036-exceptiongroup-tracebackhide",
+        "exit":  0,
+        "pristineOk":  true,
+        "referenceOk":  true,
+        "log":  "docs\\evidence\\semester-2026-11-25\\fixture-py40.log"
+    },
+    {
+        "taskId":  "py41-pytest-14214-raises-match-verbose-diff",
+        "exit":  0,
+        "pristineOk":  true,
+        "referenceOk":  true,
+        "log":  "docs\\evidence\\semester-2026-11-25\\fixture-py41.log"
+    },
+    {
+        "taskId":  "py42-pytest-13784-capsys-tee-doubled-output",
+        "exit":  0,
+        "pristineOk":  true,
+        "referenceOk":  true,
+        "log":  "docs\\evidence\\semester-2026-11-25\\fixture-py42.log"
+    }
+]
