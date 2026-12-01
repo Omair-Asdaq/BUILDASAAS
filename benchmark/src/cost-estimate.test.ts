@@ -106,7 +106,6 @@ describe('the cost gate covers the seven-arm campaign', () => {
     // On a checkout with the gitignored ledger, the gate must not pretend the ledger equals the three
     // capstone attempts: it names each scope and reports any residual. Without the ledger it is an
     // absence, and the gate refuses instead of passing a hidden zero.
-    const ledgerPath = join(BENCHMARK_ROOT, '.out', 'live-pass.json');
     const { artifact: raw } = runGate();
     const report = raw as {
       ok: boolean;
