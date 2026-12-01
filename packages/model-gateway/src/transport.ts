@@ -159,11 +159,18 @@ export function guardedLookup(guard: OutboundGuard, resolve: ResolveAll = lookup
         return;
       }
       const first = addresses[0] as LookupAddress;
+      // `LookupFunction` declares the single-address form; when the caller asked for every answer
+      // (`all: true`) the same callback is given the whole array, which is what undici expects.
+      const reply = callback as unknown as (
+        error: NodeJS.ErrnoException | null,
+        addresses: string | LookupAddress[],
+        family: number,
+      ) => void;
       if (options.all === true) {
-        callback(null, addresses as unknown as string, 0);
+        reply(null, addresses, 0);
         return;
       }
-      callback(null, first.address, first.family);
+      reply(null, first.address, first.family);
     });
   };
 }
