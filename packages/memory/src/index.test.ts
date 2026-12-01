@@ -72,6 +72,27 @@ describe('pii', () => {
   it('leaves clean text alone', () => {
     expect(containsPii('no personal data here')).toBe(false);
   });
+
+  it('detects a phone number with or without separators', () => {
+    expect(containsPii('call +1 (555) 123-4567')).toBe(true);
+    expect(containsPii('call 5551234567')).toBe(true);
+    expect(containsPii('call 555.123.4567')).toBe(true);
+    expect(redactPii('call 5551234567')).toBe('call [redacted-phone]');
+  });
+
+  it('does not read a UUID as a phone number', () => {
+    // A UUID segment is four hex digits, so a run of two segments can hold eight digits and separators
+    // but never ten: the tail `88-4017-9` of this id used to be tagged as a phone number, which made
+    // the postgres round-trip test fail for some ids and not others.
+    const uuids = [
+      '85a93247-cd88-4017-9de5-c7605c19fff7',
+      '3f2b8c1e-9a4d-4f6b-8c2e-1d5a7b9c0e3f',
+      'invoice export is a top request (81643bd0-5a59-4ab5-ad2d-610f9dd96ce0)',
+    ];
+    for (const uuid of uuids) {
+      expect(containsPii(uuid), uuid).toBe(false);
+    }
+  });
 });
 
 describe('procedural promotion', () => {
