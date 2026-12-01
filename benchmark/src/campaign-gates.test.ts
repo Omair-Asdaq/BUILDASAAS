@@ -13,7 +13,9 @@ import { fileURLToPath } from 'node:url';
 
 import { afterAll, describe, expect, it } from 'vitest';
 
+import { buildAdaptationFreeze } from './adaptation.js';
 import { decideCapstone } from './capstone-live.js';
+import { canonicalJson, sha256 } from './hash.js';
 
 /**
  * The campaign preflight and the dev-campaign plan are gates the proposal's evaluation depends on. Each
@@ -59,10 +61,8 @@ function unfrozenCorpus(): string {
  * its internal hash matches what `authoriseSemesterTest` recomputes; written per test so the preflight
  * does not depend on a local `benchmark/.out/adapt-final-151/freeze.json`.
  */
-async function finalFreezeFor(dir: string): Promise<string> {
+function finalFreezeFor(dir: string): string {
   const read = (name: string): string => readFileSync(join(dir, name), 'utf8');
-  const { canonicalJson, sha256 } = await import('../dist/hash.js');
-  const { buildAdaptationFreeze } = await import('../dist/adaptation.js');
   const dev = (JSON.parse(read('split.json')) as { dev: string[] }).dev;
   const freeze = buildAdaptationFreeze({
     at: '2026-01-01T00:00:00.000Z',
@@ -109,11 +109,11 @@ const DECIDED_LIVE_RUN = resolve(EVID, 'capstone-live-real-3', 'runs', 'capstone
 const LEDGER = resolve(BENCHMARK_ROOT, '.out', 'live-pass.json');
 
 describe('the campaign preflight proves seven arms and fail-closed gates', () => {
-  it('exits zero and records seven arms with a re-derived route count', async () => {
+  it('exits zero and records seven arms with a re-derived route count', () => {
     const corpus = unfrozenCorpus();
     const { status, stdout, artifact } = runScript('campaign-preflight.mjs', 'CAMPAIGN_PREFLIGHT_OUT', {
       CAMPAIGN_CORPUS: corpus,
-      CAMPAIGN_FREEZE: await finalFreezeFor(corpus),
+      CAMPAIGN_FREEZE: finalFreezeFor(corpus),
     });
     expect(status, stdout).toBe(0);
     const report = artifact as {
