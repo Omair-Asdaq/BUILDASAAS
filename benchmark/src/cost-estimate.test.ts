@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,6 +26,17 @@ afterAll(() => {
   }
 });
 
+/**
+ * A ledger the test states for itself. The real one is local, gitignored run state, so a clean
+ * checkout has none and the gate refuses — correctly, because "no ledger" must not read as "no spend".
+ * Supplying one keeps that refusal intact while making the gate runnable anywhere.
+ */
+function statedLedger(dir: string): string {
+  const path = join(dir, 'live-pass.json');
+  writeFileSync(path, JSON.stringify({ spentUsd: 0.91424475, runs: 82 }));
+  return path;
+}
+
 function runGate(): { status: number | null; stdout: string; artifact: unknown } {
   const dir = mkdtempSync(join(tmpdir(), 'cost-estimate-'));
   dirs.push(dir);
@@ -33,7 +44,7 @@ function runGate(): { status: number | null; stdout: string; artifact: unknown }
   const result = spawnSync(process.execPath, [SCRIPT], {
     cwd: BENCHMARK_ROOT,
     encoding: 'utf8',
-    env: { ...process.env, COST_ESTIMATE_OUT: out },
+    env: { ...process.env, COST_ESTIMATE_OUT: out, COST_ESTIMATE_LEDGER: statedLedger(dir) },
   });
   const stdout = `${result.stdout ?? ''}${result.stderr ?? ''}`;
   // A refusal exits before writing, so read the artifact only if it exists: a bare ENOENT here would
@@ -109,12 +120,9 @@ describe('the cost gate covers the seven-arm campaign', () => {
         rule: string;
       };
     };
-    if (!existsSync(ledgerPath)) {
-      expect(report.passLedger.present).toBe(false);
-      expect(report.ok).toBe(false);
-      expect(report.problems.join(' ')).toMatch(/ledger is missing/u);
-      return;
-    }
+    // The gate is now given the ledger this test states (see `statedLedger`), so the "absent" arm is
+    // asserted where it belongs — in its own case below, against a run with no ledger at all — rather
+    // than by branching on whatever this machine happens to have spent.
     expect(report.passLedger.present).toBe(true);
     const capstone = report.passLedger.scopes.find((scope) => scope.id === 'capstone');
     // The capstone scope is exactly the three live attempts, not the whole ledger.
@@ -127,5 +135,31 @@ describe('the cost gate covers the seven-arm campaign', () => {
       report.passLedger.ledger?.runs,
     );
     expect(report.passLedger.rule).toMatch(/attributed per scope/u);
+  });
+
+  it('refuses to reconcile spend when there is no ledger, rather than reading it as zero', () => {
+    // A checkout with no ledger: the gate must say so and fail, because "nothing spent" and "nothing
+    // recorded" are different facts and only one of them is knowable here.
+    const dir = mkdtempSync(join(tmpdir(), 'cost-estimate-absent-'));
+    dirs.push(dir);
+    const out = join(dir, 'COST-AND-THROUGHPUT.json');
+    const result = spawnSync(process.execPath, [SCRIPT], {
+      cwd: BENCHMARK_ROOT,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        COST_ESTIMATE_OUT: out,
+        COST_ESTIMATE_LEDGER: join(dir, 'no-such-ledger.json'),
+      },
+    });
+    const report = JSON.parse(readFileSync(out, 'utf8')) as {
+      ok: boolean;
+      problems: string[];
+      passLedger: { present: boolean };
+    };
+    expect(result.status, `${result.stdout ?? ''}${result.stderr ?? ''}`).toBe(1);
+    expect(report.ok).toBe(false);
+    expect(report.passLedger.present).toBe(false);
+    expect(report.problems.join(' ')).toMatch(/ledger is missing/u);
   });
 });

@@ -255,7 +255,12 @@ const liveTotalRawUsd = liveAttempts.reduce((sum, attempt) => sum + attempt.cost
 const { attributeLedger } = await import(
   new URL(`file://${join(DIST, 'ledger-attribution.js').replace(/\\/gu, '/')}`).href
 );
-const ledgerPath = join(ROOT, 'benchmark', '.out', 'live-pass.json');
+// The live pass ledger is local, gitignored run state. `COST_ESTIMATE_LEDGER` names a different one,
+// which is how a test states its own spend instead of asserting against whatever this machine has run.
+const ledgerPath = resolve(
+  ROOT,
+  process.env.COST_ESTIMATE_LEDGER ?? join('benchmark', '.out', 'live-pass.json'),
+);
 const ledger = existsSync(ledgerPath) ? JSON.parse(read(ledgerPath)) : null;
 
 // The development campaign is on disk as one directory per invocation under benchmark/results/. Each row
@@ -533,7 +538,13 @@ const report = {
     campaignModel: { path: 'benchmark/src/campaign-arms.ts', dist: 'benchmark/dist/campaign-arms.js', sha256: sha(join(DIST, 'campaign-arms.js')) },
     devArms: devArms.filter((arm) => arm !== null).map((arm) => ({ arm: arm.arm, source: arm.source, sha256: arm.sourceSha256 })),
     liveAttempts: liveAttempts.map((attempt) => ({ runId: attempt.runId, source: attempt.source, sha256: attempt.sourceSha256 })),
-    passLedger: { path: 'benchmark/.out/live-pass.json', sha256: sha(ledgerPath) },
+    // The ledger is local, gitignored run state, so a clean checkout has none. Absence is a fact to
+    // report ("no spend recorded"), not a crash: the estimate's own inputs are all in the repository.
+    passLedger: {
+      path: 'benchmark/.out/live-pass.json',
+      present: existsSync(ledgerPath),
+      sha256: existsSync(ledgerPath) ? sha(ledgerPath) : null,
+    },
     offline: { path: 'docs/evidence/semester-2026-11-25/capstone-live-offline/runs/capstone-1795639463183-10ee27a3/state.json', sha256: sha(offlineStatePath) },
   },
 };
