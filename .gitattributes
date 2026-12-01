@@ -1,0 +1,25 @@
+# Line endings are part of the data here: a benchmark manifest hashes file content, and a checkout
+# that silently rewrote every LF to CRLF would change the hash on Windows and nowhere else. Normalise
+# text to LF in the repository, so a Linux runner and a Windows desktop check out the same bytes.
+* text=auto eol=lf
+
+# A task snapshot under `benchmark/tasks/**` is scored byte-for-byte inside a Linux container, so its
+# line endings must not depend on which platform checked it out.
+benchmark/tasks/** text eol=lf
+benchmark/semester/** text eol=lf
+benchmark/routers/*.json text eol=lf
+benchmark/templates/** text eol=lf
+
+# Windows-only scripts are the one exception: PowerShell expects CRLF for its own line continuation.
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Binaries must never be normalised.
+*.png binary
+*.jpg binary
+*.ico binary
+*.zip binary
+*.docx binary
+*.pem binary
+*.onnx binary

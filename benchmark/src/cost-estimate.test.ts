@@ -35,10 +35,13 @@ function runGate(): { status: number | null; stdout: string; artifact: unknown }
     encoding: 'utf8',
     env: { ...process.env, COST_ESTIMATE_OUT: out },
   });
-  const artifact = readFileSync(out, 'utf8');
+  const stdout = `${result.stdout ?? ''}${result.stderr ?? ''}`;
+  // A refusal exits before writing, so read the artifact only if it exists: a bare ENOENT here would
+  // hide the script's own reason, which is the thing worth reading.
+  const artifact = existsSync(out) ? readFileSync(out, 'utf8') : 'null';
   return {
     status: result.status,
-    stdout: `${result.stdout ?? ''}${result.stderr ?? ''}`,
+    stdout,
     artifact: JSON.parse(artifact),
   };
 }
