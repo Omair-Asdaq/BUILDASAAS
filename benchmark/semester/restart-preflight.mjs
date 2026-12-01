@@ -204,7 +204,13 @@ const positiveEnv = (name, fallback) => {
 };
 const ROUTE_CAP_USD = positiveEnv('RESTART_ROUTE_CAP_USD', 0.115);
 const RECORDED_PASS_CAPS = [3.1, 12.56];
-const ledgerPath = join(ROOT, 'benchmark', '.out', 'live-pass.json');
+// The ledger the plan is fitted against is the real accumulated spend by default. `RESTART_LEDGER`
+// names a different one, which is how a test states its own spend instead of asserting against
+// whatever this machine happens to have run. `resolve` so an absolute override is honoured.
+const ledgerPath = resolve(
+  ROOT,
+  process.env.RESTART_LEDGER ?? join('benchmark', '.out', 'live-pass.json'),
+);
 const ledger = readPassLedger(ledgerPath);
 
 // The recorded routes, with their published rates, so the token/dollar trade-off is explicit. These are

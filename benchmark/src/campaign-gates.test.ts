@@ -1,5 +1,12 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +24,7 @@ import { decideCapstone } from './capstone-live.js';
  * tracked evidence artifacts under docs/evidence.
  */
 const BENCHMARK_ROOT = fileURLToPath(new URL('..', import.meta.url));
+const CORPUS = resolve(BENCHMARK_ROOT, 'semester');
 const dirs: string[] = [];
 afterAll(() => {
   for (const dir of dirs.splice(0)) {
@@ -24,13 +32,64 @@ afterAll(() => {
   }
 });
 
+function tempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  dirs.push(dir);
+  return dir;
+}
+
+/**
+ * A copy of the corpus laid out the way an *unfrozen* campaign expects to find it: the two files the
+ * preflight reads, and no freeze marker. The preflight's freeze assertions used to run against the
+ * real corpus, which is frozen deliberately (the 99-task test split has been run), so they failed on
+ * every clean checkout. Copying the corpus shape here keeps the gate's assertions honest without
+ * weakening them.
+ */
+function unfrozenCorpus(): string {
+  const dir = tempDir('campaign-corpus-');
+  for (const name of ['split.json', 'checksums.json']) {
+    copyFileSync(join(CORPUS, name), join(dir, name));
+  }
+  return dir;
+}
+
+/**
+ * A final freeze recording the corpus's own checksums and split, which is what the adaptation gate
+ * requires before it opens. Derived with the real `buildAdaptationFreeze` rather than hand-built, so
+ * its internal hash matches what `authoriseSemesterTest` recomputes; written per test so the preflight
+ * does not depend on a local `benchmark/.out/adapt-final-151/freeze.json`.
+ */
+async function finalFreezeFor(dir: string): Promise<string> {
+  const read = (name: string): string => readFileSync(join(dir, name), 'utf8');
+  const { canonicalJson, sha256 } = await import('../dist/hash.js');
+  const { buildAdaptationFreeze } = await import('../dist/adaptation.js');
+  const dev = (JSON.parse(read('split.json')) as { dev: string[] }).dev;
+  const freeze = buildAdaptationFreeze({
+    at: '2026-01-01T00:00:00.000Z',
+    prompts: { 'test-stub': sha256('test') },
+    lessons: [],
+    routes: [],
+    tasks: [...dev].sort().join(','),
+    checksums: sha256(canonicalJson(JSON.parse(read('checksums.json')))),
+    split: sha256(canonicalJson(JSON.parse(read('split.json')))),
+    configs: {},
+    acceptance: {},
+    memorySnapshot: sha256('none'),
+    policy: sha256('none'),
+    // Recorded dev evidence, not the offline preflight: the gate refuses a preflight freeze.
+    evidence: { source: 'campaign-gates.test.ts: a stated dev-evidence record' },
+  });
+  const path = join(dir, 'final-freeze.json');
+  writeFileSync(path, JSON.stringify(freeze));
+  return path;
+}
+
 function runScript(
   script: string,
   envName: string,
   extraEnv: Record<string, string> = {},
 ): { status: number | null; stdout: string; artifact: unknown } {
-  const dir = mkdtempSync(join(tmpdir(), 'campaign-'));
-  dirs.push(dir);
+  const dir = tempDir('campaign-');
   const out = join(dir, 'out.json');
   const result = spawnSync(process.execPath, [resolve(BENCHMARK_ROOT, 'semester', script)], {
     cwd: BENCHMARK_ROOT,
@@ -50,8 +109,12 @@ const DECIDED_LIVE_RUN = resolve(EVID, 'capstone-live-real-3', 'runs', 'capstone
 const LEDGER = resolve(BENCHMARK_ROOT, '.out', 'live-pass.json');
 
 describe('the campaign preflight proves seven arms and fail-closed gates', () => {
-  it('exits zero and records seven arms with a re-derived route count', () => {
-    const { status, stdout, artifact } = runScript('campaign-preflight.mjs', 'CAMPAIGN_PREFLIGHT_OUT');
+  it('exits zero and records seven arms with a re-derived route count', async () => {
+    const corpus = unfrozenCorpus();
+    const { status, stdout, artifact } = runScript('campaign-preflight.mjs', 'CAMPAIGN_PREFLIGHT_OUT', {
+      CAMPAIGN_CORPUS: corpus,
+      CAMPAIGN_FREEZE: await finalFreezeFor(corpus),
+    });
     expect(status, stdout).toBe(0);
     const report = artifact as {
       ok: boolean;

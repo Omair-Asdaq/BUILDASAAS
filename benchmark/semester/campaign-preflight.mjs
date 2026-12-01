@@ -28,6 +28,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..', '..');
 const SEM = join(ROOT, 'benchmark', 'semester');
+/**
+ * The corpus this gate reads: the committed semester corpus by default. `CAMPAIGN_CORPUS` names a
+ * different one, which is how a test exercises the gates against the corpus *shape* it intends (for
+ * example unfrozen, or with a marker that does not cover the manifest) instead of against whatever
+ * state this checkout happens to be in.
+ */
+const CORPUS = resolve(ROOT, process.env.CAMPAIGN_CORPUS ?? join('benchmark', 'semester'));
 const DIST = join(ROOT, 'benchmark', 'dist');
 const EVID = join(ROOT, 'docs', 'evidence', 'semester-2026-11-25');
 const OUT = process.env.CAMPAIGN_PREFLIGHT_OUT ?? join(EVID, 'CAMPAIGN-PREFLIGHT.json');
@@ -84,7 +91,7 @@ const arms = CAMPAIGN_ARMS.map((arm) => {
 });
 
 // 3. The held-out shape and repeats.
-const split = JSON.parse(read(join(SEM, 'split.json')));
+const split = JSON.parse(read(join(CORPUS, 'split.json')));
 check(split.test.length === HELDOUT_TASKS, `expected ${String(HELDOUT_TASKS)} held-out tasks, found ${String(split.test.length)}`);
 check(FINAL_REPEATS === 3, `the protocol requires 3 repeats, the model says ${String(FINAL_REPEATS)}`);
 check(TEST_RUN_REPEATS === FINAL_REPEATS, `the runner repeats ${String(TEST_RUN_REPEATS)} times, the model says ${String(FINAL_REPEATS)}`);
@@ -98,16 +105,16 @@ const expectedWorstCase = ceiling.perArm.reduce((sum, arm) => sum + arm.worstCas
 check(Math.abs(ceiling.worstCaseUsd - expectedWorstCase) < 1e-9, 'the additive ceiling does not equal the sum of its arms');
 
 // 5. The corpus freeze gate fails closed, three ways, individually.
-const checksums = JSON.parse(read(join(SEM, 'checksums.json')));
-const freeze = freezeState(SEM, checksums);
+const checksums = JSON.parse(read(join(CORPUS, 'checksums.json')));
+const freeze = freezeState(CORPUS, checksums);
 check(freeze.frozen === false, 'the semester corpus is unexpectedly frozen; this preflight expects an unfrozen corpus');
-const gateNoConfirmation = authoriseRun({ splitName: 'test', repeats: 3, confirmed: false, benchmarkRoot: SEM, checksums });
+const gateNoConfirmation = authoriseRun({ splitName: 'test', repeats: 3, confirmed: false, benchmarkRoot: CORPUS, checksums });
 check(gateNoConfirmation.authorised === false, 'a test run without the owner confirmation was authorised');
-const gateNoMarker = authoriseRun({ splitName: 'test', repeats: 3, confirmed: true, benchmarkRoot: SEM, checksums });
+const gateNoMarker = authoriseRun({ splitName: 'test', repeats: 3, confirmed: true, benchmarkRoot: CORPUS, checksums });
 check(gateNoMarker.authorised === false, 'a test run without a freeze marker was authorised');
-const gateFewRepeats = authoriseRun({ splitName: 'test', repeats: 1, confirmed: true, benchmarkRoot: SEM, checksums: { ...checksums } });
+const gateFewRepeats = authoriseRun({ splitName: 'test', repeats: 1, confirmed: true, benchmarkRoot: CORPUS, checksums: { ...checksums } });
 check(gateFewRepeats.authorised === false, 'a single-repeat test run was authorised');
-const devRun = authoriseRun({ splitName: 'dev', repeats: 1, confirmed: false, benchmarkRoot: SEM, checksums });
+const devRun = authoriseRun({ splitName: 'dev', repeats: 1, confirmed: false, benchmarkRoot: CORPUS, checksums });
 check(devRun.authorised === true, 'a dev run should not require the test gate');
 
 // 6–7. The adaptation gate fails closed, then opens only on the exact final freeze and owner hash.

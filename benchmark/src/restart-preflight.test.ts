@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,6 +22,13 @@ afterAll(() => {
   }
 });
 
+/**
+ * The spend the tests state for themselves: enough that a full 52-task scope ($11.96 worst case)
+ * cannot fit under the $12.56 pass cap, and small enough that one 5-task set can.
+ */
+const TEST_LEDGER_SPENT_USD = 0.9;
+const TEST_LEDGER_RUNS = 12;
+
 function runPreflight(env: Record<string, string> = {}): {
   status: number | null;
   stdout: string;
@@ -30,10 +37,20 @@ function runPreflight(env: Record<string, string> = {}): {
   const dir = mkdtempSync(join(tmpdir(), 'restart-preflight-'));
   dirs.push(dir);
   const out = join(dir, 'RESTART-PREFLIGHT.json');
+  // Spend this test states for itself. Without it the plan would be fitted against whatever this
+  // machine has actually spent, so the suite would pass or fail by how much it had been used and the
+  // "does not fit" and "fits" cases below could never both hold.
+  const ledger = join(dir, 'live-pass.json');
+  writeFileSync(ledger, JSON.stringify({ spentUsd: TEST_LEDGER_SPENT_USD, runs: TEST_LEDGER_RUNS }));
   const result = spawnSync(process.execPath, [SCRIPT], {
     cwd: BENCHMARK_ROOT,
     encoding: 'utf8',
-    env: { ...process.env, RESTART_PREFLIGHT_OUT: out, ...env },
+    env: {
+      ...process.env,
+      RESTART_PREFLIGHT_OUT: out,
+      RESTART_LEDGER: ledger,
+      ...env,
+    },
   });
   return {
     status: result.status,
