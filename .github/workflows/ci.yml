@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, master, adaptive-orchestration]
+    branches: [main]
   pull_request:
 
 jobs:
