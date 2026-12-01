@@ -36,6 +36,12 @@ jobs:
     env:
       DATABASE_URL: postgres://buildasaas:buildasaas@localhost:5432/buildasaas
       REDIS_URL: redis://localhost:6379
+      # `verify:db` refuses to pass while any gated suite is skipped ("a skip is not a pass"), and the
+      # GitHub runner has a Docker daemon, so the Docker-gated suites run here too rather than being
+      # excused. The `sandbox` and `deployment` jobs below cover the same suites with their own
+      # focus; this job's copy is what makes its verdict a real one.
+      SANDBOX_DOCKER: '1'
+      DEPLOYMENT_DOCKER: '1'
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
