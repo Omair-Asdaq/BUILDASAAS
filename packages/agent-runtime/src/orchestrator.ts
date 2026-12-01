@@ -64,6 +64,12 @@ export interface OrchestratorOptions {
   reviewerPolicy?: ReviewerPolicy;
   maxTokens?: number;
   /**
+   * Accept a same-family review as a review when the resolved configuration declares the review
+   * non-independent (the no-independent-reviewer ablation). Default false: a same-family review is
+   * refused, so an ordinary configuration cannot review itself.
+   */
+  allowNonIndependentReview?: boolean;
+  /**
    * Layered memory (optional). The orchestrator is the only writer: it retrieves context before a
    * stage, observes the outcome, and feeds the review verdict back. Memory is advisory — a memory
    * failure never fails a stage.
@@ -91,6 +97,7 @@ export class Orchestrator {
   private readonly memory: MemoryGovernor | undefined;
   private readonly projectId: string | undefined;
   private readonly planner: ((goal: string) => Promise<string[]>) | undefined;
+  private readonly allowNonIndependentReview: boolean;
   private spent = 0;
 
   constructor(
@@ -104,6 +111,7 @@ export class Orchestrator {
     this.memory = options.memory;
     this.projectId = options.projectId;
     this.planner = options.planner;
+    this.allowNonIndependentReview = options.allowNonIndependentReview === true;
   }
 
   /**
@@ -179,7 +187,7 @@ export class Orchestrator {
         `orchestrator: no independent reviewer available for '${producerId}', and no same-family reviewer either`,
       );
     }
-    if (!candidate.independent) {
+    if (!candidate.independent && !this.allowNonIndependentReview) {
       return {
         reviewerId: candidate.reviewer.id,
         score: 0,
@@ -188,6 +196,7 @@ export class Orchestrator {
         detail: `same-family, not independent (family '${candidate.reviewer.modelFamily}')`,
       };
     }
+    const independent = candidate.independent;
     const reviewer = candidate.reviewer;
 
     let dispatched: number | undefined;
@@ -217,8 +226,10 @@ export class Orchestrator {
         reviewerId: reviewer.id,
         score: dispatched,
         accepted: dispatched >= this.policy.acceptThreshold,
-        independent: true,
-        detail: `independent review by '${reviewer.id}' (score ${dispatched.toFixed(3)})`,
+        independent,
+        detail: independent
+          ? `independent review by '${reviewer.id}' (score ${dispatched.toFixed(3)})`
+          : `non-independent review by '${reviewer.id}' (score ${dispatched.toFixed(3)}); configuration declares a same-family review`,
       };
     }
 

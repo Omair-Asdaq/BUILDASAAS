@@ -106,6 +106,8 @@ export interface AgentPathWorkerConfig {
    * the context its task points at, and plans in a typed artifact. Absent, every run takes the fixed path.
    */
   adaptive?: { router: RouterRules };
+  /** Accept a declared same-family review (the no-independent-reviewer ablation). Default false. */
+  allowNonIndependentReview?: boolean;
 }
 
 export interface AgentPathPorts {
@@ -714,6 +716,7 @@ export function createAgentPathHandlers(
         ...(config.skills === undefined ? {} : { skills: config.skills }),
         maxRevisions: config.maxRevisions,
         ...(config.budgetUsd === undefined ? {} : { budgetUsd: config.budgetUsd }),
+        ...(config.allowNonIndependentReview === true ? { allowNonIndependentReview: true } : {}),
         // Configuration D: routed, with the context the task points at and a typed plan (ADR 0016).
         ...(config.adaptive === undefined
           ? {}

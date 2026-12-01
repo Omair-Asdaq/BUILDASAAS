@@ -765,6 +765,43 @@ describe('review independence', () => {
     expect((error as StageOutcome).outcome).toBe('failed');
     expect((error as StageOutcome).message).toMatch(/not independent/);
   });
+
+  it('accepts a declared non-independent review when the configuration allows it', async () => {
+    const workspace = new FakeWorkspace();
+    const reviewerPrompts: string[] = [];
+    const { handlers } = buildAgentPath(
+      base({
+        workspace,
+        coder: { family: 'family-a', tier: 'L', model: new FakeModel(() => patch('first')) },
+        reviewer: {
+          family: 'family-a',
+          tier: 'L',
+          model: new FakeModel((prompt) => {
+            reviewerPrompts.push(prompt);
+            return JSON.stringify({ accepted: true, findings: [] });
+          }),
+        },
+        config: {
+          image: 'node:20',
+          checks: [{ name: 'build', command: ['pnpm', 'build'] }],
+          maxRevisions: 2,
+          allowNonIndependentReview: true,
+        },
+      }),
+    );
+    await handlers.plan.run({ runId: 'run-path', stageKey: 'plan', params: {}, span: span() });
+
+    const coded = await handlers.code.run({ runId: 'run-path', stageKey: 'code', params: {}, span: span() });
+
+    // The ablation keeps the review and removes only its independence: the same-family verdict
+    // counts, and the detail says so rather than reporting an independent review.
+    expect(coded.detail).toContain('non-independent review');
+    expect(workspace.content('src/a.ts')).toBe('first');
+    expect(reviewerPrompts.length).toBeGreaterThan(0);
+
+    const reviewed = await handlers.review.run({ runId: 'run-path', stageKey: 'review', params: {}, span: span() });
+    expect(reviewed.detail).toContain('non-independent review');
+  });
 });
 
 describe('authority', () => {

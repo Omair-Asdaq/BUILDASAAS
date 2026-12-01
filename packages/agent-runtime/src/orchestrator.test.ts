@@ -291,6 +291,17 @@ describe('family-checked review (Phase 3b)', () => {
     expect(orchestrator.gate([outcome]).advanced).toBe(false);
   });
 
+  it('accepts a declared non-independent review when the configuration allows it', async () => {
+    const orchestrator = new Orchestrator(familyMesh('family-a', 0.9), pointVerifier(0.9), {
+      allowNonIndependentReview: true,
+    });
+    const outcome = await orchestrator.runStage(buildStage);
+
+    expect(outcome.independent).toBe(false);
+    expect(outcome.accepted).toBe(true);
+    expect(outcome.reviewDetail).toMatch(/non-independent review/);
+  });
+
   it('prefers an independent reviewer when one exists', () => {
     const mesh = familyMesh('family-a');
     const independentCritic = card({ ...criticBase, id: 'agent:critic-independent', modelFamily: 'family-d' });

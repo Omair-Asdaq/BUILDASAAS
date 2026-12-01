@@ -26,6 +26,13 @@ apps/harness-desktop/release/
 apps/harness-desktop/test-results/
 apps/harness-desktop/playwright-report/
 
+# The final deliverable's source archive is a copy of this working tree (including node_modules);
+# the tree itself is the source, so only the report/evidence/results parts are tracked.
+FINAL/05_SOURCE/
+FINAL/*.zip
+deliverable/source/
+*.zip
+
 # living project notes (kept locally, never published)
 context.md
 important_details.md

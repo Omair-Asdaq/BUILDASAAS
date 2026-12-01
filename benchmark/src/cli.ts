@@ -29,6 +29,7 @@ import { renderCapstonePreflight, runCapstonePreflight } from './capstone-prefli
 import type { CapstoneDeterministicExecution, CapstoneLiveExecution } from './capstone.js';
 import { loadCalibrationTasks, renderCalibration, runCalibration } from './calibration.js';
 import { resolveConfiguration } from './configurations.js';
+import { resolveProtocolArm } from './protocol.js';
 import {
   perTaskSuiteRunner,
   renderDiscrimination,
@@ -213,7 +214,9 @@ function usage(): string {
     '  self-test                run the harness self-test; exit 1 on any failure',
     '  verify-live              report what a live run would do here, and prove the wiring with a fake model',
     '',
-    'run flags: --split dev|test  --config A|B|C|D|E|F|G  --ablations a,b  --environment sandbox|real  --sets a,b',
+    'run flags: --split dev|test  --config A|B|C|D|E|F|G  --arm A|B|C-revised  --ablations a,b  --environment sandbox|real  --sets a,b',
+    '           --arm C-revised runs configuration D and accepts its four ablations: no-memory,',
+    '           no-independent-reviewer, no-governance-gate, no-research (use --arm with --ablations, not --config)',
     '           --tasks a,b  --repeats <n>  --executor synthetic|replay:<file>|live  --out <dir>  --confirm-test',
     '           --adaptation-freeze <freeze.json>  --owner-authorization <freeze hash>',
     '           (both required for a semester test run, in addition to the corpus freeze marker and --confirm-test)',
@@ -448,12 +451,28 @@ async function commandRun(root: string, at: CorpusAt, flags: Map<string, string>
   );
   const sets = [...new Set(tasks.filter((task) => selected.includes(task.manifest.id)).map((task) => task.manifest.set))] as TaskSet[];
 
-  const configuration = resolveConfiguration({
-    id: flags.get('config') ?? 'C',
-    ...(flags.has('ablations') ? { ablations: (flags.get('ablations') ?? '').split(',').filter((part) => part !== '') } : {}),
-    environment,
-    sets,
-  });
+  const arm = flags.get('arm');
+  if (arm !== undefined && flags.has('config')) {
+    console.error('run refused — use --arm or --config, not both');
+    return 1;
+  }
+  const ablate = flags.has('ablations')
+    ? (flags.get('ablations') ?? '').split(',').filter((part) => part !== '')
+    : undefined;
+  const configuration =
+    arm === undefined
+      ? resolveConfiguration({
+          id: flags.get('config') ?? 'C',
+          ...(ablate === undefined ? {} : { ablations: ablate }),
+          environment,
+          sets,
+        })
+      : resolveProtocolArm({
+          arm,
+          ...(ablate === undefined ? {} : { ablations: ablate }),
+          environment,
+          sets,
+        }).configuration;
 
   let executor: Executor;
   let scorer: Scorer | undefined;

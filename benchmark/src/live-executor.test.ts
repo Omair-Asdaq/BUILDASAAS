@@ -309,6 +309,7 @@ describe('configuration maps to stages, never beyond them', () => {
   });
 });
 
+
 describe('the research flag is read by the live executor', () => {
   const stagesRan = (record: TaskRunRecord): string[] =>
     (['plan', 'code', 'test', 'review'] as const).filter(
@@ -925,7 +926,7 @@ describe('the reviewer route is the reviewer’s model', () => {
     }
   });
 
-  it('records the reviewer’s declared family, and a same-family reviewer is never a pass', async () => {
+  it('records the reviewer’s declared family; the ablation reviews same-family but is never independent', async () => {
     const { task } = corpus();
     const independent = await run(options(), task, configuration('C'));
     expect(independent.reviewer).toEqual({
@@ -935,10 +936,17 @@ describe('the reviewer route is the reviewer’s model', () => {
     });
     expect(independent.reviewerIndependent).toBe(true);
 
+    // The ablation removes independence, not the review: the coder's own route reviews the candidate,
+    // its verdict counts, and the record says the review was not independent.
     const sameFamily = await run(options(), task, configuration('C', ['no-independent-reviewer']));
     expect(sameFamily.reviewerIndependent).toBe(false);
     expect(sameFamily.reviewer?.model).toBe(CODER.model);
-    expect(sameFamily.outcome).toBe('unresolved');
+    expect(sameFamily.outcome).toBe('succeeded');
+
+    // The declared configuration is what permits it: an independent configuration given a same-family
+    // reviewer route is still refused, never passed off as an independent review.
+    const refused = await run(options({ reviewer: CODER }), task, configuration('C'));
+    expect(refused.outcome).toBe('unresolved');
   });
 });
 

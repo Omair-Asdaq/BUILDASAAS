@@ -63,8 +63,10 @@ export { FileWorkspace } from './workspace.js';
  *   denial stops the stage rather than being recorded beside it.
  * - **A skip is not a pass.** The tester runs its checks and the acceptance leg and requires every one
  *   to have *passed*; a `skipped` check makes the stage not-passed and says so.
- * - **A reviewer must be independent.** The reviewer is a declared `family`, and a reviewer whose
- *   family equals the coder's is never a pass — it is reported "not independent".
+ * - **A reviewer must be independent unless the configuration declares otherwise.** The reviewer is a
+ *   declared `family`, and a reviewer whose family equals the coder's is never an independent pass —
+ *   it is reported "not independent" — except under the declared `no-independent-reviewer` ablation,
+ *   which runs the same-family review and records it as non-independent.
  * - **The revision bound is configuration.** An exhausted loop raises an approval and declares
  *   `unresolved`, because a run that could not converge has not failed — it has not been decided.
  */
@@ -389,6 +391,12 @@ export interface AgentPathConfig {
    * under `adaptive`; off under `fixed`, whose reviewer may quote only the specification.
    */
   reviewCitesRules?: boolean;
+  /**
+   * Accept a same-family review as a review when the resolved configuration declares the review
+   * non-independent (the no-independent-reviewer ablation). Default false: a same-family review is
+   * refused, so an ordinary configuration cannot review itself.
+   */
+  allowNonIndependentReview?: boolean;
   /**
    * The run's own spending limit. A run that has spent it, or whose next attempt is expected to pass it,
    * stops short as `unresolved`: it never proceeds with a change it could not afford to verify. Applies
@@ -1526,6 +1534,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     deps.config.orchestration === 'adaptive' ? requireRouter(deps.config.router) : null;
   const escalationOn = deps.config.escalation !== false;
   const reviewCitesRules = deps.config.reviewCitesRules ?? routerRules !== null;
+  const allowNonIndependentReview = deps.config.allowNonIndependentReview === true;
 
   /**
    * What a stage is shown of the repository under the configured policy, or `undefined` under the fixed
@@ -1968,7 +1977,8 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
    * meant to check. The rules are the baseline's: what the repository expected before the change.
    */
   const review = async (session: Session, evidence: TestEvidence): Promise<ReviewVerdict> => {
-    if (deps.coder.family === deps.reviewer.family) {
+    const independent = deps.coder.family !== deps.reviewer.family;
+    if (!independent && !allowNonIndependentReview) {
       // A declared family, never inferred: an equal family is not independence, whatever the model
       // name suggests, and it is recorded as such rather than passed.
       return {
@@ -2039,12 +2049,12 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       ...(parsed.overridden ? ['a rejection that cited no requirement was not upheld'] : []),
     ];
     return {
-      independent: true,
+      independent,
       accepted: parsed.accepted,
       family: deps.reviewer.family,
       detail: parsed.accepted
-        ? `accepted${notes.length === 0 ? '' : ` (${notes.join('; ')})`}`
-        : `rejected: ${parsed.findings.join('; ')}`,
+        ? `${independent ? 'accepted' : 'accepted as a non-independent review'}${notes.length === 0 ? '' : ` (${notes.join('; ')})`}`
+        : `${independent ? 'rejected' : 'non-independent review rejected'}: ${parsed.findings.join('; ')}`,
       findings: parsed.findings,
     };
   };
@@ -2210,7 +2220,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
 
   /** No number of revisions can make a same-family reviewer independent. A declared family, never inferred. */
   const assertIndependent = (): void => {
-    if (deps.coder.family === deps.reviewer.family) {
+    if (!allowNonIndependentReview && deps.coder.family === deps.reviewer.family) {
       throw new StageOutcome(
         'failed',
         `reviewer family '${deps.reviewer.family}' equals the coder's — not independent`,
@@ -3084,7 +3094,12 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
           await recordVerdict(session, verdict, attempt);
         }
 
-        if (evidence.passed && verdict !== null && verdict.accepted && verdict.independent) {
+        if (
+          evidence.passed &&
+          verdict !== null &&
+          verdict.accepted &&
+          (verdict.independent || allowNonIndependentReview)
+        ) {
           await reportToMemory(true, session);
           await recordVerifiedLesson(candidate, evidence);
           trace.add({
@@ -3092,7 +3107,9 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
             event: 'accepted',
             attempt,
             strategy: decision?.strategy ?? null,
-            detail: 'checks passed and the independent review accepted',
+            detail: verdict.independent
+              ? 'checks passed and the independent review accepted'
+              : 'checks passed and the declared non-independent review accepted',
           });
           context.span.setAttribute('agent_path.attempt', attempt);
           context.span.setAttribute('agent_path.reviewer_family', verdict.family);
@@ -3193,7 +3210,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         await recordVerdict(session, verdict, null);
       }
       session.verdict = verdict;
-      if (!verdict.independent) {
+      if (!verdict.independent && !allowNonIndependentReview) {
         throw new StageOutcome('failed', verdict.detail);
       }
       if (!verdict.accepted) {

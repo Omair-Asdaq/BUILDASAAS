@@ -2146,6 +2146,9 @@ export function createLiveExecutor(options: LiveExecutorOptions): { executor: Ex
           workspacePath: workspaceDir,
           ...(configuration.qa && taskQa !== undefined ? { qa: taskQa } : {}),
           // D: the model is shown what the task points at, the plan is typed, and the task is routed.
+          // The no-independent-reviewer ablation declares a same-family review, so the path must
+          // accept it as a review; every other configuration keeps the independent-review refusal.
+          allowNonIndependentReview: configuration.independentReviewer === false,
           ...(configuration.context === 'fixed' ? {} : { context: configuration.context }),
           ...(configuration.typedPlan ? { typedPlan: true } : {}),
           ...(routing === null
