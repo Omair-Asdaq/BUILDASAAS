@@ -1,14 +1,47 @@
-# Project — Autonomous SaaS Builder
+# BUILDASAAS — an orchestrated agentic engineering system
 
-Design documentation for an autonomous, end-to-end SaaS builder: a system that
-researches markets, identifies opportunities, generates and ranks SaaS concepts,
-produces specifications and architectures, generates and validates complete codebases,
-deploys and operates them, and continuously improves them — with humans holding
-authority over irreversible, sensitive, and budgeted actions.
+An autonomous, end-to-end SaaS builder. An agent loop researches a market, identifies an
+opportunity, ranks concepts, writes the specification and architecture, generates and verifies a
+codebase, deploys it, operates it, and improves it — while **humans hold authority over every
+irreversible, sensitive or budgeted action** through a deny-by-default policy engine and an approval
+inbox.
 
-> The design docs describe the full system. **Phase 0.1 — the buildable monorepo
-> skeleton — now exists under `apps/` and `packages/`**; later phases are tracked in
-> the roadmap.
+It is measured, not asserted. A 99-task held-out corpus scores each configuration against hidden
+acceptance tests, and the full result set ships with the repository.
+
+| Arm | Runs | Task success | Cost | Cost / success |
+|---|---:|---:|---:|---:|
+| **C-revised (config D)** — adaptive orchestration | 297 | **58.92%** | $3.9466 | **$0.02255** |
+| B | 297 | 58.59% | — | $0.02672 |
+| A | 297 | 57.58% | — | $0.02732 |
+| F (extra, not a proposal arm) | 297 | 58.25% | $4.0918 | $0.02365 |
+| ablation: no memory | 297 | 58.25% | $3.9566 | $0.02287 |
+| ablation: no governance gate | 297 | 57.91% | $4.2878 | $0.02493 |
+| ablation: no research | 297 | 57.24% | $4.0732 | $0.02396 |
+| ablation: no independent reviewer | 297 | 0% — 281 null | — | — |
+
+Zero executed policy violations in C/D and the completed arms. The honest reading, stated in
+[`FINAL/00_READ_FIRST/STATUS.md`](FINAL/00_READ_FIRST/STATUS.md): the full loop does **not** show a
+large correctness gain over the baselines, and the pre-registered held-out hard-set criterion is
+**NOT MET**. Its demonstrated value is governance, safety and the audit trail, plus a small cost
+advantage per success. A paired C-vs-F test is not distinguishable (+0.7 pp, 95% CI [−3.0, +4.4]).
+
+### Quickstart
+
+```bash
+pnpm install
+pnpm verify          # build + typecheck + lint + offline tests + docs gate
+pnpm stack           # Postgres + Redis + API + worker, prints the API URL and token
+pnpm --filter @buildasaas/control-ui dev   # the operator console, proxying /api
+```
+
+Requires Node >= 22 and pnpm >= 9, and Docker for the local services. No model key is needed for the
+deterministic phase pipeline; a live run needs a provider key, a stated budget and an explicit
+`--confirm-live`.
+
+Read the evidence in [`FINAL/`](FINAL/00_READ_FIRST/README.md) — the reproduction commands, the
+per-arm results, the gate logs, the technical report and the traceability matrix — or the design of
+record in [`docs/`](docs/ARCHITECTURE.md).
 
 ## Documentation index
 

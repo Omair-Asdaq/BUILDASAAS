@@ -328,9 +328,13 @@ describe('control UI', () => {
       'collect',
       'normalize',
       'score',
+      'concept',
       'specify',
     ]);
-    expect(stages[5]).toMatchObject({ action: 'generate', resource: 'research:specification' });
+    expect(stages.find((entry) => entry.key === 'specify')).toMatchObject({
+      action: 'generate',
+      resource: 'research:specification',
+    });
   });
 
   it('starts a product run that builds the approved brief, only with both boxes ticked', async () => {
@@ -360,13 +364,16 @@ describe('control UI', () => {
       'collect',
       'normalize',
       'score',
+      'concept',
       'specify',
       'plan',
       'code',
       'test',
       'review',
     ]);
-    expect(body.stages[6]?.params).toEqual({ adoptedScope: true });
+    expect(body.stages.find((entry) => entry.key === 'plan')?.params).toEqual({
+      adoptedScope: true,
+    });
   });
 
   it('builds a research run’s approved scope as a new run that carries no spec of its own', async () => {
