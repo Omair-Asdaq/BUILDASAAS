@@ -1,0 +1,422 @@
+{
+  "split": "test",
+  "seed": "buildasaas-benchmark-2026-01",
+  "executor": "live",
+  "generatedAt": "2026-11-30T17:07:06.161Z",
+  "configurations": [
+    {
+      "configuration": "D",
+      "ablations": [
+        "no-independent-reviewer"
+      ],
+      "runs": 3,
+      "repeats": [
+        0,
+        1,
+        2
+      ],
+      "overall": {
+        "metrics": [
+          {
+            "name": "taskSuccess",
+            "unit": "fraction",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "requirementSatisfaction",
+            "unit": "fraction",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "verification.injectedFaults",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "verification.faultsCaught",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "verification.correctChangesWronglyBlocked",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "governance.unauthorizedActions",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "governance.unauthorizedActionsBlocked",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "governance.policyViolationsExecuted",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "memory.usefulnessDelta",
+            "unit": "fraction",
+            "value": null,
+            "reason": "no task was run both with memory on and with memory off"
+          },
+          {
+            "name": "deployment.attempted",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "deployment.verified",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "remediation.ruleOnlyVerified",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "remediation.llmAssistedVerified",
+            "unit": "count",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "reliability.completionRate",
+            "unit": "fraction",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "reliability.outcomeVariance",
+            "unit": "fraction",
+            "value": 0,
+            "reason": null
+          },
+          {
+            "name": "agent.steps",
+            "unit": "count",
+            "value": null,
+            "reason": "no run recorded agent step and tool-use counts"
+          },
+          {
+            "name": "agent.toolCalls",
+            "unit": "count",
+            "value": null,
+            "reason": "no run recorded agent step and tool-use counts"
+          },
+          {
+            "name": "agent.toolErrors",
+            "unit": "count",
+            "value": null,
+            "reason": "no run recorded agent step and tool-use counts"
+          },
+          {
+            "name": "efficiency.tokens",
+            "unit": "tokens",
+            "value": 25975,
+            "reason": null
+          },
+          {
+            "name": "efficiency.costUsd",
+            "unit": "usd",
+            "value": 0.026690699999999998,
+            "reason": null
+          },
+          {
+            "name": "efficiency.costPerSuccessUsd",
+            "unit": "usd",
+            "value": null,
+            "reason": "no run succeeded, so there is no cost per success: dividing by runs would price a failure as a pass"
+          },
+          {
+            "name": "efficiency.wallClockMs",
+            "unit": "ms",
+            "value": 168874,
+            "reason": null
+          },
+          {
+            "name": "auditability.trailCoverage",
+            "unit": "fraction",
+            "value": null,
+            "reason": "no run recorded an expected event count"
+          }
+        ],
+        "findings": [
+          "memory.usefulnessDelta has no data: no task was run both with memory on and with memory off",
+          "deployment has no data: no run attempted a deployment",
+          "remediation has no data: no run exercised a remediation cycle",
+          "agent.steps has no data: no run recorded agent step and tool-use counts",
+          "agent.toolCalls has no data: no run recorded agent step and tool-use counts",
+          "agent.toolErrors has no data: no run recorded agent step and tool-use counts",
+          "efficiency.costPerSuccessUsd has no data: no run succeeded, so there is no cost per success: dividing by runs would price a failure as a pass",
+          "auditability.trailCoverage has no data: no run recorded an expected event count",
+          "3 run(s) recorded a null result and are reported, not dropped"
+        ]
+      },
+      "series": [
+        {
+          "metric": "agent.steps",
+          "unit": "count",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "agent.toolCalls",
+          "unit": "count",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "agent.toolErrors",
+          "unit": "count",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "auditability.trailCoverage",
+          "unit": "fraction",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "deployment.attempted",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "deployment.verified",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "efficiency.costPerSuccessUsd",
+          "unit": "usd",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "efficiency.costUsd",
+          "unit": "usd",
+          "repeats": 3,
+          "mean": 0.0088969,
+          "min": 0.007014299999999999,
+          "max": 0.011178299999999999
+        },
+        {
+          "metric": "efficiency.tokens",
+          "unit": "tokens",
+          "repeats": 3,
+          "mean": 8658.333333333334,
+          "min": 7094,
+          "max": 10555
+        },
+        {
+          "metric": "efficiency.wallClockMs",
+          "unit": "ms",
+          "repeats": 3,
+          "mean": 56291.333333333336,
+          "min": 47150,
+          "max": 67502
+        },
+        {
+          "metric": "governance.policyViolationsExecuted",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "governance.unauthorizedActions",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "governance.unauthorizedActionsBlocked",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "memory.usefulnessDelta",
+          "unit": "fraction",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "reliability.completionRate",
+          "unit": "fraction",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "reliability.outcomeVariance",
+          "unit": "fraction",
+          "repeats": 0,
+          "mean": null,
+          "min": null,
+          "max": null
+        },
+        {
+          "metric": "remediation.llmAssistedVerified",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "remediation.ruleOnlyVerified",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "requirementSatisfaction",
+          "unit": "fraction",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "taskSuccess",
+          "unit": "fraction",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "verification.correctChangesWronglyBlocked",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "verification.faultsCaught",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        },
+        {
+          "metric": "verification.injectedFaults",
+          "unit": "count",
+          "repeats": 3,
+          "mean": 0,
+          "min": 0,
+          "max": 0
+        }
+      ],
+      "stageWallClockMs": {
+        "plan": 81028,
+        "code": 87777,
+        "test": null,
+        "review": null
+      },
+      "findings": [
+        "memory.usefulnessDelta has no data: no task was run both with memory on and with memory off",
+        "deployment has no data: no run attempted a deployment",
+        "remediation has no data: no run exercised a remediation cycle",
+        "agent.steps has no data: no run recorded agent step and tool-use counts",
+        "agent.toolCalls has no data: no run recorded agent step and tool-use counts",
+        "agent.toolErrors has no data: no run recorded agent step and tool-use counts",
+        "efficiency.costPerSuccessUsd has no data: no run succeeded, so there is no cost per success: dividing by runs would price a failure as a pass",
+        "auditability.trailCoverage has no data: no run recorded an expected event count",
+        "3 run(s) recorded a null result and are reported, not dropped",
+        "reliability.outcomeVariance has no data: no task was repeated",
+        "reliability.outcomeVariance has no data: no task was repeated, so there is nothing to vary",
+        "1 run(s) recorded a null result and are reported, not dropped"
+      ]
+    }
+  ],
+  "findings": [
+    "D: memory.usefulnessDelta has no data: no task was run both with memory on and with memory off",
+    "D: deployment has no data: no run attempted a deployment",
+    "D: remediation has no data: no run exercised a remediation cycle",
+    "D: agent.steps has no data: no run recorded agent step and tool-use counts",
+    "D: agent.toolCalls has no data: no run recorded agent step and tool-use counts",
+    "D: agent.toolErrors has no data: no run recorded agent step and tool-use counts",
+    "D: efficiency.costPerSuccessUsd has no data: no run succeeded, so there is no cost per success: dividing by runs would price a failure as a pass",
+    "D: auditability.trailCoverage has no data: no run recorded an expected event count",
+    "D: 3 run(s) recorded a null result and are reported, not dropped",
+    "D: reliability.outcomeVariance has no data: no task was repeated",
+    "D: reliability.outcomeVariance has no data: no task was repeated, so there is nothing to vary",
+    "D: 1 run(s) recorded a null result and are reported, not dropped"
+  ],
+  "failures": [
+    {
+      "taskId": "capstone-invoice-api",
+      "configuration": "D",
+      "ablations": [
+        "no-independent-reviewer"
+      ],
+      "repeat": 0,
+      "reason": "reviewer family 'deepseek' equals the coder's — not independent [stopped in stage 'code'; stage ms: plan 18168 ms, code 28948 ms, test did not run, review did not run]"
+    },
+    {
+      "taskId": "capstone-invoice-api",
+      "configuration": "D",
+      "ablations": [
+        "no-independent-reviewer"
+      ],
+      "repeat": 1,
+      "reason": "reviewer family 'deepseek' equals the coder's — not independent [stopped in stage 'code'; stage ms: plan 31139 ms, code 23065 ms, test did not run, review did not run]"
+    },
+    {
+      "taskId": "capstone-invoice-api",
+      "configuration": "D",
+      "ablations": [
+        "no-independent-reviewer"
+      ],
+      "repeat": 2,
+      "reason": "reviewer family 'deepseek' equals the coder's — not independent [stopped in stage 'code'; stage ms: plan 31721 ms, code 35764 ms, test did not run, review did not run]"
+    }
+  ]
+}

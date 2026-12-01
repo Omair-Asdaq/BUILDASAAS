@@ -38,7 +38,6 @@ authority over irreversible, sensitive, and budgeted actions.
 | [docs/SECURITY-MATRIX.md](docs/SECURITY-MATRIX.md) | Threat → entry point → control → **missing control** → adversarial test → closure criterion, with every gap labelled |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | The deployment subsystem: lifecycle, authorization, verification, recovery, rollback, and what is deliberately unimplemented |
 | [docs/SYSTEM-RISKS.md](docs/SYSTEM-RISKS.md) | System-level risk register grounded in the book corpus: 62 risks with evidence, severity, and prioritised actions |
-| [apps/harness-desktop/README.md](apps/harness-desktop/README.md) | BUILDASAAS: the local desktop control plane (projects, runs, approvals, costs, artifacts) plus the Harness Lab |
 
 ## Decision records
 
@@ -88,9 +87,9 @@ pnpm lint
 pnpm test
 # everything at once:
 pnpm verify
-# the local desktop control plane:
-pnpm app
-# headless API + worker + Postgres/Redis:
+# the operator console (Vite + React over the API):
+pnpm --filter @buildasaas/control-ui dev
+# API + worker + Postgres/Redis, one command:
 pnpm stack
 ```
 
@@ -98,29 +97,17 @@ pnpm stack
 With no subsystem configured it runs the deterministic phase pipeline (`PHASE_PATH=1`), so no model key
 is required; set `AGENT_PATH_ROOT`, `AGENT_MESH=1`, `RESEARCH_PATH=1`, `IMAGE_BUILD_ROOT` or
 `DEPLOYMENT_PROVIDER` for another path. `pnpm stack --dry-run` prints the plan and resolved environment;
-`--down` removes the containers when the stack stops. A `.env` is read first (see `.env.example`), and the
-desktop app remains the single-project option.
+`--down` removes the containers when the stack stops. A `.env` is read first (see `.env.example`).
 
-## BUILDASAAS desktop control plane
+## The operator console
 
-`apps/harness-desktop` is the local Electron app **BUILDASAAS**. It chooses a project folder, starts the
-real API/worker and Docker Postgres/Redis, submits task/research/product runs, and records every run's
-plan, builds, verification, selected context and model usage. Research runs can find their own sources:
-the agent plans queries, uses DuckDuckGo result pages with no key (or an optional Brave/Tavily API),
-filters and ranks candidates, and freezes the discovery before fetching. Every included/excluded
-source, provider attempt, fetch failure and verified quote is shown in the run's Sources tab. It also
-provides approvals, alerts, a kill switch, cost controls, a searchable endpoint/ADR reference and a
-tool-driven orchestrator chat with confirmation for mutating tools. The renderer is sandboxed, makes no
-network requests and reaches the API only through named main-process operations; the bearer token and
-provider keys stay in main.
+`apps/control-ui` is a Vite + React single-page console over `apps/api` (`docs/API.md`). It covers runs
+and their timelines, the approvals inbox, the kill switch, alerts, and live updates over the SSE stream.
+Vite proxies `/api` to `API_PROXY_TARGET` (default `http://127.0.0.1:8787`), so the console and the API
+are one `pnpm stack` away and no separate desktop install is needed. The bearer token is entered in the
+console and held in page memory; provider keys never reach the browser.
 
-The original harness work is retained as **Harness Lab** (harness tree, compose, experience library,
-benchmark results and the allowlisted CLI console). See
-[apps/harness-desktop/README.md](apps/harness-desktop/README.md) for prerequisites, the live-stack
-setup, packaging and security model; [UI-REVIEW.md](apps/harness-desktop/UI-REVIEW.md) is the
-evidence-backed audit, including the live-path verification gap.
-
-Local services (required for the BUILDASAAS control plane; the Harness Lab works without them):
+Local services (required for the API, worker and console):
 
 ```bash
 docker compose up -d      # Postgres (pgvector) + Redis

@@ -24,9 +24,8 @@ pnpm typecheck
 pnpm lint
 pnpm test
 pnpm verify            # build + typecheck + lint + offline tests + the docs gate
-pnpm app               # BUILDASAAS desktop control plane (Electron + Vite)
-pnpm app:audit         # Playwright Electron + axe + screenshots for the app
 pnpm stack             # headless API + worker + Postgres/Redis (--dry-run prints the plan)
+pnpm --filter @buildasaas/control-ui dev   # the operator console, proxying /api
 ```
 
 ## Verification: evidence, not confidence
@@ -69,7 +68,6 @@ check must be able to fail. The benchmark self-test reports 64 checks; `docs/VER
 | Path | What |
 |---|---|
 | `apps/api`, `apps/worker`, `apps/orchestrator`, `apps/control-ui` | control plane, queue host, producer, operator console |
-| `apps/harness-desktop` | BUILDASAAS: local Electron control plane (projects, runs, approvals, costs, artifacts, chat) plus the Harness Lab |
 | `packages/runtime` | `RunExecutor`, the agent path, adaptive orchestration |
 | `packages/policy`, `packages/approvals` | deny-by-default authorizer, human gates |
 | `packages/memory` | migrations, event log, stores, lessons, retrieval |
@@ -88,8 +86,6 @@ check must be able to fail. The benchmark self-test reports 64 checks; `docs/VER
 - `docs/DATA-MODEL.md` — entities and migrations.
 - `docs/AGENTS.md`, `docs/AGENTIC-MESH.md`, `docs/AGENT-PROFILES.md` — the product's own agents.
 - `docs/adr/` — decisions, with their rejected alternatives.
-- `apps/harness-desktop/README.md` — run, package and audit BUILDASAAS; `UI-REVIEW.md` is its
-  evidence-backed UI audit and live-path verification gap.
 
 ## Session protocol
 

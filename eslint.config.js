@@ -13,7 +13,6 @@ export default tseslint.config(
       'eslint.config.js',
       // Standalone Node ops scripts live outside the typed workspace projects.
       'scripts/**',
-      'apps/harness-desktop/scripts/**',
       // Benchmark task material (briefs, workspace snapshots, hidden acceptance fixtures) is data
       // the harness loads, not workspace code, so it belongs to no tsconfig.
       'benchmark/tasks/**',
@@ -39,6 +38,10 @@ export default tseslint.config(
       // Evidence captured from real runs: model-authored prototype files, build contexts and logs.
       // They are recorded artifacts, not workspace code, and belong to no tsconfig.
       'docs/evidence/**',
+      // The final deliverable is a packaged copy of this tree, artifacts included; it is data, not
+      // workspace code, and linting it would scan a second copy of every dependency.
+      'FINAL/**',
+      'deliverable/**',
     ],
   },
   ...tseslint.configs.recommendedTypeChecked,
@@ -60,22 +63,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['apps/harness-desktop/electron/**/*.ts', 'apps/harness-desktop/electron/**/*.cts'],
-    languageOptions: {
-      parserOptions: {
-        projectService: false,
-        project: ['./apps/harness-desktop/tsconfig.lint.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-    },
-  },
-  {
-    files: [
-      'apps/harness-desktop/src/test/**/*.ts',
-      'apps/harness-desktop/src/test/**/*.tsx',
-      'apps/harness-desktop/**/*.test.ts',
-      'apps/harness-desktop/**/*.test.tsx',
-    ],
+    files: ['apps/control-ui/**/*.test.ts', 'apps/control-ui/**/*.test.tsx'],
     rules: {
       '@typescript-eslint/require-await': 'off',
       '@typescript-eslint/no-unsafe-assignment': 'off',
