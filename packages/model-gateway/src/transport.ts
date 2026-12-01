@@ -2,7 +2,17 @@
  * Minimal HTTP surface so adapters are testable without a network and without depending on
  * DOM/undici globals. `defaultTransport` wraps `fetch` **and guards the outbound request** (scheme,
  * host, credentials) — the classic SSRF hole in AI-written code.
+ *
+ * A URL check alone is not enough: the name it approves is resolved again by the socket, so a name
+ * that answers publicly when checked and privately when connected walks straight past it, and a
+ * redirect is never checked at all. `guardedLookup` validates the addresses the socket actually
+ * receives, and `redirect: 'manual'` means a 3xx is returned to the adapter instead of followed.
  */
+import { lookup } from 'node:dns';
+import type { LookupAddress, LookupOptions } from 'node:dns';
+import { isIP } from 'node:net';
+import type { LookupFunction } from 'node:net';
+
 import { Agent, fetch as undiciFetch } from 'undici';
 
 export interface HttpRequestInit {
@@ -114,6 +124,62 @@ export function dispatcherTimeouts(timeoutMs: number): { headersTimeout: number;
   return { headersTimeout: timeoutMs, bodyTimeout: timeoutMs };
 }
 
+/** The DNS resolver shape a socket lookup takes, injectable so a test needs no network. */
+export type ResolveAll = (
+  hostname: string,
+  options: LookupOptions & { all: true },
+  callback: (error: NodeJS.ErrnoException | null, addresses: LookupAddress[]) => void,
+) => void;
+
+/**
+ * Validate the same DNS answers the socket is about to connect to, so the check and the connection
+ * cannot disagree. The guard's own rules decide: a local-dev guard admits only loopback, and every
+ * other guard admits only global addresses. An empty or partly-unsafe answer set is refused whole —
+ * pinning the good half of a rebinding answer would still let the bad half through on the next try.
+ */
+export function guardedLookup(guard: OutboundGuard, resolve: ResolveAll = lookup): LookupFunction {
+  const localDev = guard.allowInsecureLocalhost === true;
+  return (hostname, options, callback) => {
+    resolve(hostname, { ...options, all: true }, (error, addresses) => {
+      if (error !== null) {
+        callback(error, '', 0);
+        return;
+      }
+      const unsafe = addresses.find(
+        ({ address, family }) =>
+          isIP(address) !== family ||
+          (localDev ? address !== '127.0.0.1' && address !== '::1' : isPrivateHost(address)),
+      );
+      if (unsafe !== undefined || addresses.length === 0) {
+        callback(
+          new Error('outbound request blocked: DNS resolved to an unsafe or empty address set'),
+          '',
+          0,
+        );
+        return;
+      }
+      const first = addresses[0] as LookupAddress;
+      if (options.all === true) {
+        callback(null, addresses as unknown as string, 0);
+        return;
+      }
+      callback(null, first.address, first.family);
+    });
+  };
+}
+
+/**
+ * The dispatcher every guarded request uses: the checked lookup, on the guard's timeout. Kept separate
+ * from `guardedTransport` so a client that manages its own redirects can still take the lookup.
+ */
+export function guardedDispatcher(guard: OutboundGuard = {}, resolve?: ResolveAll): Agent {
+  const timeoutMs = guard.timeoutMs ?? 30_000;
+  return new Agent({
+    ...dispatcherTimeouts(timeoutMs),
+    connect: { lookup: guardedLookup(guard, resolve) },
+  });
+}
+
 export function guardedTransport(guard: OutboundGuard = {}): Transport {
   const timeoutMs = guard.timeoutMs ?? 30_000;
   // A non-finite or non-positive timeout would make `AbortSignal.timeout` throw per request (or fire
@@ -123,11 +189,14 @@ export function guardedTransport(guard: OutboundGuard = {}): Transport {
       `outbound guard: timeoutMs must be a positive finite number (got ${String(guard.timeoutMs)})`,
     );
   }
-  const dispatcher = new Agent(dispatcherTimeouts(timeoutMs));
+  const dispatcher = guardedDispatcher(guard);
   return async (url, init) => {
     const safe = assertSafeOutboundUrl(url, guard);
     const response = await undiciFetch(safe, {
       ...init,
+      // Not followed: the destination of a redirect never passed the guard, so the 3xx goes back to
+      // the adapter as a non-success response rather than becoming a request this guard never saw.
+      redirect: 'manual',
       signal: AbortSignal.timeout(timeoutMs),
       dispatcher,
     });
