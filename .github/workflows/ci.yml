@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # A manual run, so the gates can be re-checked on demand rather than only on a push.
+  workflow_dispatch:
 
 jobs:
   verify:
