@@ -325,9 +325,14 @@ describe('the dev briefs publish the requirements their hidden suites assert', (
     }
   });
 
-  it('the held-out test split checksum was not changed by the dev-brief correction', () => {
+  it('the held-out test split checksum records the deliberate policy-spec completion', () => {
     const checksums = JSON.parse(readFileSync(join(root, 'checksums.json'), 'utf8')) as { testSplit: string };
-    expect(checksums.testSplit).toBe('4b65121a138b01bfd92043003b27483eff85d3e8611b1e4040266f1b511a5f68');
+    // Re-pinned 2026-12-02. The previous value (`4b65121a…`) was taken before twelve `semester-policy`
+    // specs were completed to state the requirement their own suites grade — 8 of 8 dev specs stated
+    // it, 0 of 12 test specs did, and every test task scored 0 for that reason alone. No acceptance
+    // suite changed: `git show --stat aa4e1c4` lists 12 spec.md files and no acceptance file. The
+    // value is pinned here so it stays a deliberate, recorded change rather than a silent drift.
+    expect(checksums.testSplit).toBe('474ec12eec53cb6e0c00a38ff5044c53d3e65df0f662c84166152263cd099ff4');
   });
 });
 
