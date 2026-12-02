@@ -1,0 +1,48 @@
+# Semester deliverable — how it was built and verified
+
+The distributable is `BUILDASAAS-semester-2026-12-02-75f9c20.zip`, beside this repository (not inside
+it — it would double every clone).
+
+| | |
+|---|---|
+| Commit | `75f9c20` (`75f9c2068e989c771b4ae9ab9b73fac770a335f9`), branch `main` |
+| Size | **15.3 MB**, 5,454 zip entries, 5,111 files |
+| SHA-256 | `5A816D7D8B1C8715D8DF439658760A5C17CACF650DE8F7E4CC25708A77A21DE3` |
+| Built from | `git archive HEAD` — the tracked tree only, never the working directory |
+
+## What is and is not in it
+
+In: every tracked file at that commit — source, the 151-task semester corpus, the benchmark harness, the
+docs, `FINAL/`, and the committed run records under `benchmark/results/`.
+
+Out: `node_modules`, `dist/`, `.turbo/`, coverage, and gitignored local state (`context.md`,
+`important_details.md`, `benchmark/.out/`, `*.docx`). The extraction had **no `node_modules`**, which is
+the check that the archive is a clean tree and not a snapshot of this machine.
+
+Two files are added to the archive that are not tracked: `READ-ME-FIRST.md` (apply it in one command)
+and `COMMIT.txt` (the commit it was built from).
+
+## How it was verified, not assumed
+
+The zip was extracted to an empty directory and the gate was run **from the extracted copy**:
+
+```
+pnpm install --frozen-lockfile   # exit 0 — the lockfile is complete and consistent
+pnpm verify                      # exit 0 — 54/54 tasks, verify:docs OK,
+                                 #          benchmark 50 test files passed / 2 skipped
+```
+
+`--frozen-lockfile` passing matters: it is what CI runs, so a stale or missing lockfile fails there
+rather than locally. Running `pnpm verify` from the extraction — rather than from this checkout — is what
+proves the zip stands on its own.
+
+The `sandbox: the host failed to launch ... try N of 4` lines in that output are the expected stderr of
+the retry test in `live-executor.test.ts`, not a failure.
+
+## Rebuilding it
+
+```bash
+git archive --format=tar --prefix="BUILDASAAS-semester-<date>-<sha>/" -o tree.tar HEAD
+tar -xf tree.tar && rm tree.tar        # then add READ-ME-FIRST.md and COMMIT.txt
+Compress-Archive -Path "BUILDASAAS-semester-<date>-<sha>" -DestinationPath "...zip"
+```
