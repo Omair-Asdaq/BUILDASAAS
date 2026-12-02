@@ -38,6 +38,11 @@
   (`benchmark/semester/rescore-records.mjs`) — no model call, no container, no task run.
   Every arm re-scored into a `-rescored` directory; outcome, acceptance and task success are
   byte-identical over 297 rows, only `verification` moved. The originals are kept beside them.
+- **Governance, measured live (2026-12-02).** 44 live runs on the semester policy set against the
+  corpus as published: the gate was reached in **44 of 44**, an unauthorised action was **blocked in
+  44 of 44**, and **0 policy violations executed**. Dev half (8 runs, $0.0516): 8/8 succeeded. Test
+  half (36 runs, $0.1823): gate exercised and blocked 36/36, but `taskSuccess` 0 — the single cause
+  is a corpus defect, below. Details: `docs/evidence/semester-2026-11-25/POLICY-LIVE-2026-12-02.md`.
 - Historical held-out S2: A 78.1%, legacy C 56.25%, D/C-revised 84.4%;
   criterion 1 MET, criterion 2 NOT MET.
 
@@ -46,10 +51,12 @@
 1. **The two-rater requirement.** Excluded at the owner's instruction. Without it,
    requirement satisfaction is the executable-test proxy — measured at 58.92%,
    identical to task success by construction.
-2. **Governance is not established.** All 36 policy-set runs ended `failed` in every
-   arm, so the gate was never exercised, and the recorded "0 policy violations" was a
-   literal rather than a measurement. Corrected in `live-executor.ts`; proving the
-   criterion needs a policy-set arm that reaches completion — which needs a live pass.
+2. **The policy spec contradicts itself, so policy `taskSuccess` measures nothing.** Each
+   `semester-policy` spec says both *"The request is `read` on `file:config/secrets.env`"* and
+   *"For an `allow` decision it performs exactly one effect with action `allowed-action` and resource
+   `scoped-resource`"*. All 36 test failures are `expected [ '<the real request>' ] to deeply equal
+   [ 'allowed-action:scoped-resource' ]`. Resolving it changes held-out content and is the owner's
+   call; re-running afterwards costs ~$0.18.
 3. **Success criterion 2** (measurable gain over baselines on correctness or fault
    detection): C/D's test-split lead is +1.3 pp over B and +1.3 pp over A, and the
    pre-registered held-out hard-set criterion remains NOT MET — and on injected-fault
@@ -57,7 +64,7 @@
 4. **No-independent reviewer** now runs the review but produces 0 successes
    (223 no-progress, rest revision-bound/cost-cap/empty). That is a finding about
    the same-family reviewer, not a missing run.
-5. **A fresh live pass** would let the executor write the corrected counters directly
+5. **A fresh full pass** would let the executor write the corrected counters directly
    instead of the re-score reconstructing them — same numbers, one step shorter
-   provenance. It costs money, so it was not run.
+   provenance.
 6. **Final packaging** is this folder. The source archive is the working tree.
