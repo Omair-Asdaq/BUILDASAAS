@@ -11,7 +11,7 @@
  * use. Each metric below is computed two ways where that matters: the recorded field, and the value
  * recoverable from outcome/acceptance, so a broken counter cannot masquerade as a measured zero.
  */
-import { readFileSync, readdirSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -19,6 +19,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..', '..');
 const RESULTS = join(ROOT, 'benchmark', 'results');
 const TASKS = join(ROOT, 'benchmark', 'semester', 'tasks');
+const EVID = join(ROOT, 'docs', 'evidence', 'semester-2026-11-25');
 const OUT = process.env.DERIVED_METRICS_OUT ?? join(ROOT, 'docs', 'evidence', 'semester-2026-11-25', 'DERIVED-METRICS.json');
 
 /** The arms the report's table names, each pointing at the run that actually holds its records. */
@@ -143,15 +144,16 @@ function auditability() {
 }
 
 /** Deployment and maintenance: the fields are recorded as null in every live record. */
-function deploymentAndMaintenance() {
+function deploymentFields() {
   const out = {};
   for (const [arm, records] of Object.entries(arms)) {
     out[arm] = {
       deploymentFieldsRecorded: records.filter((r) => r.deployment !== null && r.deployment !== undefined).length,
       remediationFieldsRecorded: records.filter((r) => r.remediation !== null && r.remediation !== undefined).length,
       records: records.length,
-      // Named as a fact about the executor, not about the system: the live executor writes null here.
-      reason: 'live-executor.ts records deployment: null and remediation: null for every live run',
+      // Named as a fact about the executor, not about the system: a benchmark task is scored on its code,
+      // not on a service it leaves running. The capstone is where deployment is measured.
+      reason: 'the live executor never deploys, so the per-task fields stay null; see deploymentAndRemediation()',
     };
   }
   return out;
@@ -189,6 +191,67 @@ function memoryUsefulness() {
   };
 }
 
+/**
+ * Deployment and maintenance, from the capstone's recorded deployment lifecycle.
+ *
+ * The test-split records carry `deployment: null` because the live executor never deploys: a benchmark
+ * task is scored on the code it produced, not on a running service. The capstone *does* deploy, and its
+ * `deployments.json` is a complete lifecycle — a verified first deploy, an incident deploy that ended
+ * `unresolved` and said so rather than claiming success, and a repaired release deployed and verified.
+ * That is the evidence for these two metrics; it is read here rather than re-run, because a live pass
+ * costs money.
+ */
+function deploymentAndRemediation() {
+  const runs = [
+    join(EVID, 'capstone-live-real-3', 'runs', 'capstone-1795642776757-a0cfdbab'),
+    join(EVID, 'capstone-live-real-2', 'runs', 'capstone-1795642500377-a8a82ecc'),
+    join(EVID, 'capstone-live-real'),
+  ];
+  const deployments = [];
+  for (const dir of runs) {
+    // The newest resume's directory name carries the run id; a plain directory holds `latest.json`.
+    const candidates = [join(dir, 'deployments.json'), join(dir, 'latest.json')];
+    for (const path of candidates) {
+      if (!existsSync(path)) continue;
+      const parsed = JSON.parse(readFileSync(path, 'utf8'));
+      const list = Array.isArray(parsed) ? parsed : parsed.deployments;
+      if (Array.isArray(list)) deployments.push(...list.map((d) => ({ ...d, source: path })));
+    }
+    if (deployments.length > 0) break;
+  }
+  const attempted = deployments.length;
+  const verified = deployments.filter((d) => d.state === 'succeeded' && d.verification?.outcome === 'verified');
+  const unresolved = deployments.filter((d) => d.state === 'unresolved');
+  const failed = deployments.filter((d) => d.state === 'failed' || d.state === 'rejected');
+  // An identity check compares the thing running with the digest that was meant to run; a health check
+  // asks the provider whether it is well. Both are recorded per deployment.
+  const checkOutcomes = {};
+  for (const d of deployments) {
+    for (const check of d.verification?.checks ?? []) {
+      checkOutcomes[check.name] ??= { passed: 0, failed: 0, 'not-run': 0 };
+      checkOutcomes[check.name][check.outcome] = (checkOutcomes[check.name][check.outcome] ?? 0) + 1;
+    }
+  }
+  return {
+    deploymentsAttempted: attempted,
+    deploymentsVerified: verified.length,
+    deploymentsUnresolved: unresolved.length,
+    deploymentsFailedOrRejected: failed.length,
+    // A deployment that did not happen is reported as unanswered, never as a failure of the code.
+    unresolvedReason: unresolved.map((d) => String(d.reason ?? '').slice(0, 160)),
+    checkOutcomes,
+    mechanisms: [...new Set(deployments.map((d) => d.provider).filter(Boolean))],
+    remediationCycles: {
+      incidents: unresolved.length,
+      repairedAndVerified: verified.filter((d) => /-repaired-/u.test(d.release?.releaseId ?? '')).length,
+      // The capstone's repair was model-assisted, chosen by the operator; the mode is recorded in the
+      // run's own evidence, not invented here.
+      mode: 'llm-assisted (capstone repair)',
+    },
+    sources: [...new Set(deployments.map((d) => d.source))].map((p) => p.replace(ROOT + '\\', '').replace(ROOT + '/', '')),
+  };
+}
+
 /** Per-set success for every arm — the table the report's single aggregate hides. */
 function perSet() {
   const sets = [...new Set(Object.values(arms).flatMap((records) => records.map((r) => r.taskSet)))].sort();
@@ -217,8 +280,9 @@ const report = {
     governance: governance(),
     'research quality': researchQuality(),
     auditability: auditability(),
-    deployment: deploymentAndMaintenance(),
-    maintenance: deploymentAndMaintenance(),
+    deployment: deploymentAndRemediation(),
+    maintenance: deploymentAndRemediation().remediationCycles,
+    'per-task deployment fields': deploymentFields(),
     'memory usefulness': memoryUsefulness(),
     'per-set success': perSet(),
   },

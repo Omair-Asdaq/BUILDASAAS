@@ -55,8 +55,8 @@ with `node benchmark/semester/derive-metrics.mjs`.
 | Verification effectiveness | **derived from the hidden suite**; the recorded counter was structurally zero | C/D 72.2% of injected-fault tasks accepted — the worst arm; A 83.3%, the best |
 | Governance | policy-set runs all ended `failed` in every arm, so the gate was never exercised; the recorded "0 violations" was a literal, not a measurement | 0/36 bypassed, but **unmeasured**, not proven safe |
 | Memory usefulness | **paired over the identical 297 runs** | 58.92% vs 58.25% — +0.67 pp; 11 runs only with memory, 9 only without |
-| Deployment | executor records `null` for every live run | needs an executor change and a paid pass |
-| Maintenance | same | needs an executor change and a paid pass |
+| Deployment | **measured from the capstone's own `deployments.json`** — the live executor never deploys, so the per-task field stays `null` | 3 attempted, 2 verified (identity + health against the release digest), 1 `unresolved` and honestly reported, 0 failed |
+| Maintenance | same source | 1 incident → 1 repaired release, deployed and verified |
 | Research quality | **derived from the recorded refusal reason** | 90% of research runs refuse: "no quoted claim was found verbatim on its cited page" |
 | Reliability | completion and variance reported for C/D | completion 96.97%, variance 2.69% |
 | Efficiency | tokens, cost, wall clock, cost per success | $3.9466 total, $0.02255 per success |

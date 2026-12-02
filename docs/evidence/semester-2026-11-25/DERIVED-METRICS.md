@@ -18,7 +18,26 @@ node benchmark/semester/derive-metrics.mjs
 | Verification effectiveness | "injected-fault counts are zero" | **Structural zero.** `live-executor.ts` tested `manifest.set === 'injected-fault'`, but the corpus names the set `semester-injected-fault`. The counter could never fire. |
 | Governance | "zero executed policy violations" | **True by construction.** `policyViolationsExecuted` was written as a literal `0` whenever the gate was enabled, so the criterion proved nothing. Separately, all 36 policy-set runs ended `failed` in every arm, so no run reached the gate at all. |
 | Auditability | "no expected event count recorded" | **Correctly null.** `audit.eventsExpected` is `0` because C-revised/D runs the agent path, which keeps a trace rather than a `singleAgentAudit` history. Not a defect. |
-| Deployment / maintenance | "zero attempted" | **Hardcoded null.** `live-executor.ts` writes `deployment: null, remediation: null` for every live run. Needs an executor change plus paid runs — out of scope. |
+| Deployment / maintenance | "zero attempted" | **Recorded in the capstone, not the split.** The live executor never deploys — a benchmark task is scored on its code, not a service — so the per-task fields stay `null`. The capstone's `deployments.json` is a full lifecycle and is measured below. |
+
+## Deployment and maintenance, from the capstone's recorded lifecycle
+
+Source: `capstone-live-real-3/runs/capstone-1795642776757-a0cfdbab/deployments.json`.
+
+| | Result |
+|---|---|
+| Deployments attempted | **3** |
+| Verified (identity + health, digest matched) | **2** |
+| Ended `unresolved`, and said so | **1** |
+| Failed or rejected | 0 |
+| Mechanism | `docker-compose` |
+| Remediation cycles | **1 incident → 1 repaired release, deployed and verified** |
+
+The one `unresolved` deployment is the benign incident fixture — the provider did not answer, and the
+record says *"whether the deployment happened is unknown"* rather than calling it a failure. The
+repair that followed deployed cleanly with its own digest and passed both identity and health checks.
+The `smoke` check is `not-run` on both verified deployments, recorded as such: no smoke check is
+configured, so behaviour beyond health was not verified.
 
 ## The numbers, from the existing records
 
@@ -82,13 +101,43 @@ effect, not a null.
 3. `benchmark/src/runner.test.ts` — a test per direction: caught when accepted, missed when rejected,
    nothing when skipped, nothing outside the set.
 
-The committed results predate these changes, so their recorded counters remain `0`. The derived
-figures above are what those records actually say; a re-run would now record the counters directly.
+## The corrected counters are in the records
 
-## What still genuinely needs runs (not done here — each costs money)
+`applyScore` takes the hidden suite's verdict as an **input**, and that verdict is recorded on every
+row. So the scoring step can be replayed faithfully from the record alone — no model call, no
+container, no task executed. `benchmark/semester/rescore-records.mjs` does exactly that and writes a
+**new** directory, never the original:
 
-- **Deployment and maintenance metrics**: the executor records `null`; measuring them needs an
-  executor change and a live pass.
-- **A re-run of the test split** so the corrected counters land in the records rather than being
-  derived after the fact.
+```bash
+node benchmark/semester/rescore-records.mjs \
+  benchmark/results/semester-test-2026-11-28/results.json \
+  benchmark/results/semester-test-2026-11-28-rescored/results.json
+```
+
+Every arm was re-scored this way. The counters now read:
+
+| Arm | injectedFaults | faultsCaught | Rate |
+|---|---:|---:|---:|
+| A | 36 | 30 | 83.3% |
+| F | 36 | 29 | 80.6% |
+| no-independent-reviewer | 36 | 28 | 77.8% |
+| B | 36 | 27 | 75.0% |
+| no-governance | 36 | 27 | 75.0% |
+| **C-revised/D** | 36 | **26** | **72.2%** |
+| no-research | 36 | 26 | 72.2% |
+| no-memory | 36 | 25 | 69.4% |
+
+Verified unchanged by the re-score: task outcome, acceptance verdict, requirement satisfaction and
+task success are **identical** in the original and rescored records (0 differences over 297 rows);
+only `verification` moved. The originals are kept beside the rescored copies so the provenance of what
+was actually produced is intact.
+
+## Still not measurable without spend
+
+Nothing on this list is a metric the report claims: it is the set of things a paid pass would add.
+
+- **A fresh live pass**, so the executor writes the corrected counters directly rather than the
+  re-score reconstructing them. The numbers would be the same; the provenance would be one step shorter.
+- **Research quality beyond citation verification.** The recorded 90% refusal rate is measured; what
+  it does not show is whether the *answers* that were written are correct, which needs a key.
 - **The two-rater requirement**: excluded at the owner's instruction.

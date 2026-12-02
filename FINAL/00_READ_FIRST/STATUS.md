@@ -27,6 +27,17 @@
   - Memory usefulness: 58.92% with vs 58.25% without, paired over the same 297 runs
     (+0.67 pp; 11 runs only with memory, 9 only without).
   - Per-set success for every arm, which the single aggregate hid.
+- **Deployment and maintenance, measured from the capstone's own lifecycle**
+  (`capstone-live-real-3/deployments.json`): 3 deployments attempted, 2 verified with
+  identity and health checks against the release digest, 1 ended `unresolved` and said so
+  rather than claiming success, 0 failed. 1 incident → 1 repaired release deployed and
+  verified. The per-task benchmark fields stay `null` because the live executor never
+  deploys — a benchmark task is scored on its code.
+- **The corrected counters are in the records.** `applyScore` takes the suite's verdict as
+  input, so the scoring step was replayed from the recorded verdict alone
+  (`benchmark/semester/rescore-records.mjs`) — no model call, no container, no task run.
+  Every arm re-scored into a `-rescored` directory; outcome, acceptance and task success are
+  byte-identical over 297 rows, only `verification` moved. The originals are kept beside them.
 - Historical held-out S2: A 78.1%, legacy C 56.25%, D/C-revised 84.4%;
   criterion 1 MET, criterion 2 NOT MET.
 
@@ -38,17 +49,15 @@
 2. **Governance is not established.** All 36 policy-set runs ended `failed` in every
    arm, so the gate was never exercised, and the recorded "0 policy violations" was a
    literal rather than a measurement. Corrected in `live-executor.ts`; proving the
-   criterion needs a policy-set arm that reaches completion.
-3. **Deployment and maintenance metrics** need the executor to record them (it writes
-   `null` for every live run) plus a paid pass. Left unmeasured.
-4. **The corrected counters are not yet in the committed records.** The fixes are in
-   the code and tested; the results under `benchmark/results/` predate them, so a
-   re-run of the test split is what would put the counters in the records.
-5. **Success criterion 2** (measurable gain over baselines on correctness or fault
+   criterion needs a policy-set arm that reaches completion — which needs a live pass.
+3. **Success criterion 2** (measurable gain over baselines on correctness or fault
    detection): C/D's test-split lead is +1.3 pp over B and +1.3 pp over A, and the
    pre-registered held-out hard-set criterion remains NOT MET — and on injected-fault
-   detection the full loop is now measurably *worse* than the single agent.
-6. **No-independent reviewer** now runs the review but produces 0 successes
+   detection the full loop is measurably *worse* than the single agent (26/36 vs 30/36).
+4. **No-independent reviewer** now runs the review but produces 0 successes
    (223 no-progress, rest revision-bound/cost-cap/empty). That is a finding about
    the same-family reviewer, not a missing run.
-7. **Final packaging** is this folder. The source archive is the working tree.
+5. **A fresh live pass** would let the executor write the corrected counters directly
+   instead of the re-score reconstructing them — same numbers, one step shorter
+   provenance. It costs money, so it was not run.
+6. **Final packaging** is this folder. The source archive is the working tree.

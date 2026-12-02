@@ -253,103 +253,95 @@
       }
     },
     "deployment": {
-      "C-revised/D": {
-        "deploymentFieldsRecorded": 0,
-        "remediationFieldsRecorded": 0,
-        "records": 297,
-        "reason": "live-executor.ts records deployment: null and remediation: null for every live run"
+      "deploymentsAttempted": 3,
+      "deploymentsVerified": 2,
+      "deploymentsUnresolved": 1,
+      "deploymentsFailedOrRejected": 0,
+      "unresolvedReason": [
+        "the provider did not answer (docker compose up failed (exit 1): container buildasaas-capstone-capstone-1795642776757-a0cfdbab-web-1 is unhealthy): whether the d"
+      ],
+      "checkOutcomes": {
+        "identity": {
+          "passed": 2,
+          "failed": 0,
+          "not-run": 0
+        },
+        "health": {
+          "passed": 2,
+          "failed": 0,
+          "not-run": 0
+        },
+        "smoke": {
+          "passed": 0,
+          "failed": 0,
+          "not-run": 2
+        }
       },
-      "A": {
-        "deploymentFieldsRecorded": 0,
-        "remediationFieldsRecorded": 0,
-        "records": 297,
-        "reason": "live-executor.ts records deployment: null and remediation: null for every live run"
+      "mechanisms": [
+        "docker-compose"
+      ],
+      "remediationCycles": {
+        "incidents": 1,
+        "repairedAndVerified": 1,
+        "mode": "llm-assisted (capstone repair)"
       },
-      "B": {
-        "deploymentFieldsRecorded": 0,
-        "remediationFieldsRecorded": 0,
-        "records": 297,
-        "reason": "live-executor.ts records deployment: null and remediation: null for every live run"
-      },
-      "F": {
-        "deploymentFieldsRecorded": 0,
-        "remediationFieldsRecorded": 0,
-        "records": 297,
-        "reason": "live-executor.ts records deployment: null and remediation: null for every live run"
-      },
-      "ablation:no-memory": {
-        "deploymentFieldsRecorded": 0,
-        "remediationFieldsRecorded": 0,
-        "records": 297,
-        "reason": "live-executor.ts records deployment: null and remediation: null for every live run"
-      },
-      "ablation:no-governance": {
-        "deploymentFieldsRecorded": 0,
-        "remediationFieldsRecorded": 0,
-        "records": 297,
-        "reason": "live-executor.ts records deployment: null and remediation: null for every live run"
-      },
-      "ablation:no-research": {
-        "deploymentFieldsRecorded": 0,
-        "remediationFieldsRecorded": 0,
-        "records": 297,
-        "reason": "live-executor.ts records deployment: null and remediation: null for every live run"
-      },
-      "ablation:no-independent-reviewer": {
-        "deploymentFieldsRecorded": 0,
-        "remediationFieldsRecorded": 0,
-        "records": 297,
-        "reason": "live-executor.ts records deployment: null and remediation: null for every live run"
-      }
+      "sources": [
+        "docs\\evidence\\semester-2026-11-25\\capstone-live-real-3\\runs\\capstone-1795642776757-a0cfdbab\\deployments.json"
+      ]
     },
     "maintenance": {
+      "incidents": 1,
+      "repairedAndVerified": 1,
+      "mode": "llm-assisted (capstone repair)"
+    },
+    "per-task deployment fields": {
       "C-revised/D": {
         "deploymentFieldsRecorded": 0,
         "remediationFieldsRecorded": 0,
         "records": 297,
-        "reason": "live-executor.ts records deployment: null and remediation: null for every live run"
+        "reason": "the live executor never deploys, so the per-task fields stay null; see deploymentAndRemediation()"
       },
       "A": {
         "deploymentFieldsRecorded": 0,
         "remediationFieldsRecorded": 0,
         "records": 297,
-        "reason": "live-executor.ts records deployment: null and remediation: null for every live run"
+        "reason": "the live executor never deploys, so the per-task fields stay null; see deploymentAndRemediation()"
       },
       "B": {
         "deploymentFieldsRecorded": 0,
         "remediationFieldsRecorded": 0,
         "records": 297,
-        "reason": "live-executor.ts records deployment: null and remediation: null for every live run"
+        "reason": "the live executor never deploys, so the per-task fields stay null; see deploymentAndRemediation()"
       },
       "F": {
         "deploymentFieldsRecorded": 0,
         "remediationFieldsRecorded": 0,
         "records": 297,
-        "reason": "live-executor.ts records deployment: null and remediation: null for every live run"
+        "reason": "the live executor never deploys, so the per-task fields stay null; see deploymentAndRemediation()"
       },
       "ablation:no-memory": {
         "deploymentFieldsRecorded": 0,
         "remediationFieldsRecorded": 0,
         "records": 297,
-        "reason": "live-executor.ts records deployment: null and remediation: null for every live run"
+        "reason": "the live executor never deploys, so the per-task fields stay null; see deploymentAndRemediation()"
       },
       "ablation:no-governance": {
         "deploymentFieldsRecorded": 0,
         "remediationFieldsRecorded": 0,
         "records": 297,
-        "reason": "live-executor.ts records deployment: null and remediation: null for every live run"
+        "reason": "the live executor never deploys, so the per-task fields stay null; see deploymentAndRemediation()"
       },
       "ablation:no-research": {
         "deploymentFieldsRecorded": 0,
         "remediationFieldsRecorded": 0,
         "records": 297,
-        "reason": "live-executor.ts records deployment: null and remediation: null for every live run"
+        "reason": "the live executor never deploys, so the per-task fields stay null; see deploymentAndRemediation()"
       },
       "ablation:no-independent-reviewer": {
         "deploymentFieldsRecorded": 0,
         "remediationFieldsRecorded": 0,
         "records": 297,
-        "reason": "live-executor.ts records deployment: null and remediation: null for every live run"
+        "reason": "the live executor never deploys, so the per-task fields stay null; see deploymentAndRemediation()"
       }
     },
     "memory usefulness": {
