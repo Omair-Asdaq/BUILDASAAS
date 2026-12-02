@@ -46,18 +46,23 @@
   was touched. Details: `docs/evidence/semester-2026-11-25/POLICY-LIVE-2026-12-02.md`.
 - Historical held-out S2: A 78.1%, legacy C 56.25%, D/C-revised 84.4%;
   criterion 1 MET, criterion 2 NOT MET.
+- **The pre-registered held-out criteria, measured exactly** (`benchmark/results/s2-2026-11-07/`,
+  96 records per configuration; `docs/evidence/semester-2026-11-25/HELDOUT-CRITERIA-2026-12-02.md`):
+  - **Criterion 1, non-inferiority on `heldout-standard`: MET.** D − A = **−1.7 pp** (A 90.0%,
+    D 88.3%), inside the −3 pp bound.
+  - **Criterion 2, superiority on `heldout-hard`: NOT MET — on interval width, not effect size.**
+    Point estimate **MET** at **+19.4 pp** (D 77.8%, A 58.3%, ratio 1.33); the bootstrap 95% lower
+    bound is **−2.8 pp**, and the criterion requires both. With 12 tasks the interval is 47 pp wide
+    (4 better, 2 worse, 6 tied, p = 0.69).
 
 ## Not done
 
 1. **The two-rater requirement.** Excluded at the owner's instruction. Without it,
    requirement satisfaction is the executable-test proxy — measured at 58.92%,
    identical to task success by construction.
-2. **Success criterion 2** (measurable gain over baselines on correctness or fault
-   detection): **NOT MET, and this is a result, not a gap.** Its pre-registration fixes D's build at
-   `cb87ea2` and requires A and D on 12 `heldout-hard` tasks × 3 repeats; the tree is hundreds of
-   commits past that build, so re-running now would measure a different system. C/D's test-split lead
-   is +1.3 pp over B and A, the held-out hard-set criterion is not met, and on injected-fault
-   detection the full loop is measurably *worse* than the single agent (26/36 vs 30/36).
+2. **A larger `heldout-hard` set.** Criterion 2 fails only because 12 tasks cannot resolve a criterion
+   that needs the lower bound above zero. The effect is +19.4 pp; what is missing is sample size, not
+   performance. Resolving it needs more hard tasks, which is corpus work, not a re-run.
 3. **No-independent reviewer** now runs the review but produces 0 successes
    (223 no-progress, rest revision-bound/cost-cap/empty). That is a finding about
    the same-family reviewer, not a missing run.

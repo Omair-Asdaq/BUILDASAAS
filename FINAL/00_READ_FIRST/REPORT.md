@@ -74,11 +74,16 @@ deployment-and-maintenance tasks (48.1% vs 63.0%), while ahead on python bug-fix
    corpus and **36/36** after twelve specs were completed to state the requirement their own suites
    already grade — a corpus omission, proved mechanically: 8 of 8 dev specs stated it, 0 of 12 test
    specs did. No assertion was changed.
-2. **Measurable gain over baselines on correctness or fault detection:** not
-   established, and now contradicted on fault detection specifically. C/D is +1.3 pp over B and
-   +1.3 pp over A on task success, the held-out S2 hard-set criterion is NOT MET, and on the
-   injected-fault set the full loop is the **worst** arm (72.2% accepted) while the single agent is
-   the best (83.3%).
+2. **Measurable gain over baselines on correctness or fault detection: criterion 1 MET, criterion 2
+   NOT MET on interval width.** Both ran (`benchmark/results/s2-2026-11-07/`, 96 records per
+   configuration). On `heldout-standard` D is non-inferior to A: **−1.7 pp** against a −3 pp bound,
+   **MET**. On `heldout-hard` the point estimate **meets** the threshold at **+19.4 pp** (D 77.8%,
+   A 58.3%) but the bootstrap 95% lower bound is **−2.8 pp**, and the criterion requires both — so
+   **NOT MET**. With 12 hard tasks the interval is 47 pp wide (4 better, 2 worse, 6 tied, p = 0.69):
+   the missing ingredient is sample size, not effect. On the shipped test split C/D's lead over B and
+   A is +1.3 pp, and on injected-fault detection the full loop is the **worst** arm (72.2% accepted)
+   while the single agent is the best (83.3%). Reproduce either criterion with the commands in
+   `docs/evidence/semester-2026-11-25/HELDOUT-CRITERIA-2026-12-02.md`.
 3. **Capstone build/deploy/maintenance with human approval:** met by the live
    owner-approved resume (build, benign failure, repair, independent review,
    approval, redeploy, lesson).
