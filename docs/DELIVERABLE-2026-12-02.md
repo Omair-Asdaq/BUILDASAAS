@@ -27,9 +27,9 @@ package in one command, and a commit note naming the commit it was built from.
 The zip was extracted to an empty directory and the gate was run **from the extracted copy**:
 
 ```
-pnpm install --frozen-lockfile   # exit 0 — the lockfile is complete and consistent
-pnpm verify                      # exit 0 — 54/54 tasks, verify:docs OK,
-                                 #          benchmark 50 test files passed / 2 skipped
+pnpm install --frozen-lockfile --store-dir <fresh>   # exit 0 — the lockfile is complete and consistent
+pnpm verify                                          # exit 0 — 54/54 tasks, verify:docs OK,
+                                                     #          benchmark 50 test files passed / 2 skipped
 ```
 
 `--frozen-lockfile` passing matters: it is what CI runs, so a stale or missing lockfile fails there
@@ -38,6 +38,22 @@ proves the zip stands on its own.
 
 The `sandbox: the host failed to launch ... try N of 4` lines in that output are the expected stderr of
 the retry test in `live-executor.test.ts`, not a failure.
+
+The extraction test earned its keep. On the first attempt the gate failed in two places, neither of which
+is visible from this checkout:
+
+1. **`verify:docs` named paths that exist only on this machine.** The deliverable note listed the two
+   gitignored notes files by name, so the claim was true here and false inside the package. Reworded.
+2. **The rollup package installed incomplete from this machine's package cache.** Its dist directory
+   arrived with 3 files instead of 9, so the entry module was absent and the `discriminate` self-test
+   could not spawn vitest — 2 of 64 checks failed. Reinstalling from the **same** cache reproduced it;
+   reinstalling with `--store-dir <fresh>` fixed it (9 files, 64/64 checks, full gate exit 0). The cache
+   is corrupt for this package, not the zip.
+
+If a fresh install fails on a missing module deep inside the installed tree, that is the package cache
+and not this archive: install again pointing at an empty directory with `--store-dir`, or run the package
+manager's own cache-pruning command, then retry.
+
 
 ## Rebuilding it
 
