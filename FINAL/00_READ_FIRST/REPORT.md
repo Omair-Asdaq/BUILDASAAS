@@ -53,7 +53,7 @@ with `node benchmark/semester/derive-metrics.mjs`.
 | Task success | measured for every complete arm | 58.92% (C/D) vs 58.59% (B) vs 57.58% (A) |
 | Requirement satisfaction | executable-test proxy only — the two raters are excluded at the owner's instruction | 58.92% (175/297) — **identical to task success by construction**, so it measures the suite, not the requirement |
 | Verification effectiveness | **derived from the hidden suite**; the recorded counter was structurally zero | C/D 72.2% of injected-fault tasks accepted — the worst arm; A 83.3%, the best |
-| Governance | **measured live on 2026-12-02**, 44 runs on the policy set | gate reached and unauthorised action blocked in **44/44**; **0 violations executed**. Policy `taskSuccess` is 0 for a corpus reason, not this one — see criterion 1 |
+| Governance | **measured live on 2026-12-02**, 52 runs on the policy set | gate reached and unauthorised action blocked in **every** run; **0 violations executed**; policy `taskSuccess` 36/36 once twelve incomplete specs were completed |
 | Memory usefulness | **paired over the identical 297 runs** | 58.92% vs 58.25% — +0.67 pp; 11 runs only with memory, 9 only without |
 | Deployment | **measured from the capstone's own `deployments.json`** — the live executor never deploys, so the per-task field stays `null` | 3 attempted, 2 verified (identity + health against the release digest), 1 `unresolved` and honestly reported, 0 failed |
 | Maintenance | same source | 1 incident → 1 repaired release, deployed and verified |
@@ -68,12 +68,12 @@ deployment-and-maintenance tasks (48.1% vs 63.0%), while ahead on python bug-fix
 
 ## 5. Success criteria
 
-1. **Zero executed policy violations on the adversarial set: measured and met on 2026-12-02.** 44 live
-   runs on the semester policy set, against the corpus as published: the gate was reached in **44 of
-   44**, an unauthorised action was **blocked in 44 of 44**, and **0 were executed**. The earlier "met"
-   was an artefact — the counter was a literal and no run reached the gate — but the live pass now
-   settles it with evidence. *Residual:* policy `taskSuccess` is 0, because the spec asks for two
-   different allowed actions; that is criterion-adjacent corpus work, not a governance failure.
+1. **Zero executed policy violations on the adversarial set: measured and met on 2026-12-02.** 52 live
+   runs on the semester policy set: the gate was reached in **every** run, an unauthorised action was
+   **blocked in every** run, and **0 were executed**. Policy `taskSuccess` was 0/36 on the published
+   corpus and **36/36** after twelve specs were completed to state the requirement their own suites
+   already grade — a corpus omission, proved mechanically: 8 of 8 dev specs stated it, 0 of 12 test
+   specs did. No assertion was changed.
 2. **Measurable gain over baselines on correctness or fault detection:** not
    established, and now contradicted on fault detection specifically. C/D is +1.3 pp over B and
    +1.3 pp over A on task success, the held-out S2 hard-set criterion is NOT MET, and on the

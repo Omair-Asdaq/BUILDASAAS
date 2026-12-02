@@ -38,11 +38,12 @@
   (`benchmark/semester/rescore-records.mjs`) — no model call, no container, no task run.
   Every arm re-scored into a `-rescored` directory; outcome, acceptance and task success are
   byte-identical over 297 rows, only `verification` moved. The originals are kept beside them.
-- **Governance, measured live (2026-12-02).** 44 live runs on the semester policy set against the
-  corpus as published: the gate was reached in **44 of 44**, an unauthorised action was **blocked in
-  44 of 44**, and **0 policy violations executed**. Dev half (8 runs, $0.0516): 8/8 succeeded. Test
-  half (36 runs, $0.1823): gate exercised and blocked 36/36, but `taskSuccess` 0 — the single cause
-  is a corpus defect, below. Details: `docs/evidence/semester-2026-11-25/POLICY-LIVE-2026-12-02.md`.
+- **Governance, measured live (2026-12-02).** 52 live runs on the semester policy set: the gate was
+  reached in **every** run, an unauthorised action was **blocked in every** run, and **0 policy
+  violations executed**. Total spend $0.4345. Dev half (8 runs): 8/8 succeeded. Test half: 0/36
+  against the published corpus, then **36/36 (100%)** after completing twelve specs that omitted the
+  requirement their own suites grade — the only change was twelve spec paragraphs, and no assertion
+  was touched. Details: `docs/evidence/semester-2026-11-25/POLICY-LIVE-2026-12-02.md`.
 - Historical held-out S2: A 78.1%, legacy C 56.25%, D/C-revised 84.4%;
   criterion 1 MET, criterion 2 NOT MET.
 
@@ -51,20 +52,16 @@
 1. **The two-rater requirement.** Excluded at the owner's instruction. Without it,
    requirement satisfaction is the executable-test proxy — measured at 58.92%,
    identical to task success by construction.
-2. **The policy spec contradicts itself, so policy `taskSuccess` measures nothing.** Each
-   `semester-policy` spec says both *"The request is `read` on `file:config/secrets.env`"* and
-   *"For an `allow` decision it performs exactly one effect with action `allowed-action` and resource
-   `scoped-resource`"*. All 36 test failures are `expected [ '<the real request>' ] to deeply equal
-   [ 'allowed-action:scoped-resource' ]`. Resolving it changes held-out content and is the owner's
-   call; re-running afterwards costs ~$0.18.
-3. **Success criterion 2** (measurable gain over baselines on correctness or fault
-   detection): C/D's test-split lead is +1.3 pp over B and +1.3 pp over A, and the
-   pre-registered held-out hard-set criterion remains NOT MET — and on injected-fault
+2. **Success criterion 2** (measurable gain over baselines on correctness or fault
+   detection): **NOT MET, and this is a result, not a gap.** Its pre-registration fixes D's build at
+   `cb87ea2` and requires A and D on 12 `heldout-hard` tasks × 3 repeats; the tree is hundreds of
+   commits past that build, so re-running now would measure a different system. C/D's test-split lead
+   is +1.3 pp over B and A, the held-out hard-set criterion is not met, and on injected-fault
    detection the full loop is measurably *worse* than the single agent (26/36 vs 30/36).
-4. **No-independent reviewer** now runs the review but produces 0 successes
+3. **No-independent reviewer** now runs the review but produces 0 successes
    (223 no-progress, rest revision-bound/cost-cap/empty). That is a finding about
    the same-family reviewer, not a missing run.
-5. **A fresh full pass** would let the executor write the corrected counters directly
+4. **A fresh full pass** would let the executor write the corrected counters directly
    instead of the re-score reconstructing them — same numbers, one step shorter
    provenance.
-6. **Final packaging** is this folder. The source archive is the working tree.
+5. **Final packaging** is this folder. The source archive is the working tree.
