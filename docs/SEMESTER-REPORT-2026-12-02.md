@@ -1,7 +1,7 @@
 # Semester plan — what was built, and what was measured
 
 This report answers one question for every requirement in the semester plan
-(`docs/proposal-pdf/requirements.json`, 22 numbered requirements across 7 stages): **what was done, how
+(`docs/proposal-pdf/requirements.json`, 21 numbered requirements across the 7 stages): **what was done, how
 it is proven, and what is honestly not proven.**
 
 It is written from the repository at commit `7bc32dc`, and every number in it comes from a committed
