@@ -1,14 +1,18 @@
 # Semester deliverable — how it was built and verified
 
-The distributable is `BUILDASAAS-semester-2026-12-02-75f9c20.zip`, beside this repository (not inside
+The distributable is `BUILDASAAS-semester-2026-12-02-d92b677.zip`, beside this repository (not inside
 it — it would double every clone).
 
 | | |
 |---|---|
-| Commit | `75f9c20` (`75f9c2068e989c771b4ae9ab9b73fac770a335f9`), branch `main` |
-| Size | **15.3 MB**, 5,454 zip entries, 5,111 files |
-| SHA-256 | `5A816D7D8B1C8715D8DF439658760A5C17CACF650DE8F7E4CC25708A77A21DE3` |
+| Commit | `d92b677` (`d92b67731a8402996b1cc3fd7781b67e19523f1e`), branch `main` |
+| Size | **15.3 MB**, 5,112 files |
+| SHA-256 | `3ABEF76E6DC3EE3BAF2DD11BAB5E67656CD2EB541CEEA5CD95D0760F551C8D9B` |
 | Built from | `git archive HEAD` — the tracked tree only, never the working directory |
+
+An archive cannot contain its own final hash, so **the authority for what a given zip holds is
+`COMMIT.txt` inside it**, written at build time. The table above is that file's content for the build
+described here.
 
 ## What is and is not in it
 
