@@ -1,18 +1,24 @@
 # Semester deliverable — how it was built and verified
 
-The distributable is `BUILDASAAS-semester-2026-12-02-d92b677.zip`, beside this repository (not inside
-it — it would double every clone).
+The distributable is `BUILDASAAS-semester-<date>-<sha>.zip`, placed beside this repository rather than
+inside it (it would double every clone). Two files travel with it and are the authority for its
+identity, because a tracked document cannot name the hash of an archive that contains it:
+
+- **`COMMIT.txt`** *inside* the zip — the full commit it was extracted from, written at build time;
+- **`<zip>.sha256`** *beside* the zip — the archive's own checksum, emitted at build time.
 
 | | |
 |---|---|
-| Commit | `d92b677` (`d92b67731a8402996b1cc3fd7781b67e19523f1e`), branch `main` |
-| Size | **15.3 MB**, 5,112 files |
-| SHA-256 | `3ABEF76E6DC3EE3BAF2DD11BAB5E67656CD2EB541CEEA5CD95D0760F551C8D9B` |
-| Built from | `git archive HEAD` — the tracked tree only, never the working directory |
+| Contents | the tracked tree at one commit, via `git archive HEAD` — never the working directory |
+| Size | about 15 MB, ~5,100 files |
+| Excludes | `node_modules`, build output, and all gitignored local state |
 
-An archive cannot contain its own final hash, so **the authority for what a given zip holds is
-`COMMIT.txt` inside it**, written at build time. The table above is that file's content for the build
-described here.
+Read the identity from the package, not from this page:
+
+```bash
+Get-Content COMMIT.txt        # or: cat COMMIT.txt — inside the extraction
+Get-FileHash <zip>.zip -Algorithm SHA256   # compare with <zip>.sha256
+```
 
 ## What is and is not in it
 
