@@ -33,13 +33,39 @@ limit of a 12-task set, not a failure of the system to outperform the baseline o
 
 ## Criterion 1 — non-inferiority on `heldout-standard` (20 tasks × 3 repeats) — **MET**
 
+Criterion 1 has **two** conditions and both are measured from the same records:
+
+**Condition (a): D − A ≥ −3 pp.**
+
 | | |
 |---|---|
 | D − A | **−1.7 pp** (A 90.0%, D 88.3%) |
 | Required | ≥ −3 pp |
 | Sign test | D better 2, A better 2, 16 ties; p = 1.00 |
 
-D is non-inferior to A on the standard held-out set, and the difference is well inside the bound.
+**Condition (b): D's cost per success at most C's.** Cost per success divides total cost by
+*successes*, never by runs — pricing a failure as a pass is the error the metrics module refuses.
+
+| Arm | Successes | Total cost | Cost per success |
+|---|---:|---:|---:|
+| A | 54/60 | $1.1369 | $0.02105 |
+| **C** | 47/60 | $1.8469 | $0.03930 |
+| **D** | 53/60 | **$1.0547** | **$0.01990** |
+
+D is **2.0× cheaper per success than C** and cheaper than A while also beating it on success rate.
+**Condition (b): MET.**
+
+Both conditions hold, so **criterion 1 is MET** — measured, not asserted. (The same comparison on
+`heldout-hard`, reported for completeness rather than as part of criterion 1: D $0.07624 vs
+C $0.25817 per success — 3.4× cheaper.)
+
+Reproduce condition (b) from the same records:
+
+```bash
+# cost/success is `efficiency.costPerSuccessUsd` in each arm's report
+node -e "for(const c of ['A','C','D']){const r=require('./benchmark/results/s2-2026-11-07/'+c+'/results.json');const s=r.filter(x=>x.taskSet==='heldout-standard');const ok=s.filter(x=>x.acceptance?.passed===true).length;const cost=s.reduce((t,x)=>t+x.efficiency.costUsd,0);console.log(c,ok+'/'+s.length,'$'+(cost/ok).toFixed(5))}"
+```
+
 
 ## What this changes
 

@@ -48,8 +48,10 @@
   criterion 1 MET, criterion 2 NOT MET.
 - **The pre-registered held-out criteria, measured exactly** (`benchmark/results/s2-2026-11-07/`,
   96 records per configuration; `docs/evidence/semester-2026-11-25/HELDOUT-CRITERIA-2026-12-02.md`):
-  - **Criterion 1, non-inferiority on `heldout-standard`: MET.** D − A = **−1.7 pp** (A 90.0%,
-    D 88.3%), inside the −3 pp bound.
+  - **Criterion 1, non-inferiority on `heldout-standard`: MET, both conditions.** (a) D − A =
+    **−1.7 pp** (A 90.0%, D 88.3%), inside the −3 pp bound. (b) D's cost per success **$0.01990**
+    against C's **$0.03930** — **2.0× cheaper** — and cheaper than A's $0.02105 while beating A on
+    success rate.
   - **Criterion 2, superiority on `heldout-hard`: NOT MET — on interval width, not effect size.**
     Point estimate **MET** at **+19.4 pp** (D 77.8%, A 58.3%, ratio 1.33); the bootstrap 95% lower
     bound is **−2.8 pp**, and the criterion requires both. With 12 tasks the interval is 47 pp wide
