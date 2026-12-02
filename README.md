@@ -20,11 +20,18 @@ acceptance tests, and the full result set ships with the repository.
 | ablation: no research | 297 | 57.24% | $4.0732 | $0.02396 |
 | ablation: no independent reviewer | 297 | 0% — 281 null | — | — |
 
-Zero executed policy violations in C/D and the completed arms. The honest reading, stated in
+The deeper metrics are measured too — injected-fault detection, research quality, memory usefulness and
+per-set success — in [`DERIVED-METRICS.md`](docs/evidence/semester-2026-11-25/DERIVED-METRICS.md),
+derived from the committed records without re-running anything. They do not all flatter the system:
+on injected-fault tasks the full loop is the **worst** arm (72.2% accepted) and the single agent the
+best (83.3%), and 90% of research runs refuse because their citation does not verify. The honest
+reading, stated in
 [`FINAL/00_READ_FIRST/STATUS.md`](FINAL/00_READ_FIRST/STATUS.md): the full loop does **not** show a
 large correctness gain over the baselines, and the pre-registered held-out hard-set criterion is
-**NOT MET**. Its demonstrated value is governance, safety and the audit trail, plus a small cost
-advantage per success. A paired C-vs-F test is not distinguishable (+0.7 pp, 95% CI [−3.0, +4.4]).
+**NOT MET**. What it does show is a small cost advantage per success ($0.02255 vs $0.02732 for A); a
+paired C-vs-F test is not distinguishable (+0.7 pp, 95% CI [−3.0, +4.4]). The governance boundary is
+**not yet demonstrated** — every policy-set run ended `failed`, so the gate was never exercised, and
+the earlier "zero policy violations" figure was a literal rather than a measurement.
 
 ### Quickstart
 
