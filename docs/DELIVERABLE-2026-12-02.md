@@ -19,8 +19,8 @@ Out: `node_modules`, `dist/`, `.turbo/`, coverage, and gitignored local state (`
 `important_details.md`, `benchmark/.out/`, `*.docx`). The extraction had **no `node_modules`**, which is
 the check that the archive is a clean tree and not a snapshot of this machine.
 
-Two files are added to the archive that are not tracked: `READ-ME-FIRST.md` (apply it in one command)
-and `COMMIT.txt` (the commit it was built from).
+Two files are added to the archive that are not tracked in this repository: a read-me that applies the
+package in one command, and a commit note naming the commit it was built from.
 
 ## How it was verified, not assumed
 
