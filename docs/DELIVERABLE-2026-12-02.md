@@ -15,9 +15,9 @@ it — it would double every clone).
 In: every tracked file at that commit — source, the 151-task semester corpus, the benchmark harness, the
 docs, `FINAL/`, and the committed run records under `benchmark/results/`.
 
-Out: `node_modules`, `dist/`, `.turbo/`, coverage, and gitignored local state (`context.md`,
-`important_details.md`, `benchmark/.out/`, `*.docx`). The extraction had **no `node_modules`**, which is
-the check that the archive is a clean tree and not a snapshot of this machine.
+Out: `node_modules`, `dist/`, `.turbo/`, coverage, and all gitignored local state — the two local notes
+files, the `benchmark/.out/` run directory, and any `.docx`. The extraction had **no `node_modules`**,
+which is the check that the archive is a clean tree and not a snapshot of this machine.
 
 Two files are added to the archive that are not tracked in this repository: a read-me that applies the
 package in one command, and a commit note naming the commit it was built from.
