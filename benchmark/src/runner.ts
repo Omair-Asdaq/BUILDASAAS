@@ -72,6 +72,15 @@ export interface RunResult {
 export function applyScore(record: TaskRunRecord, score: AcceptanceScore): TaskRunRecord {
   const satisfied = score.passed && !score.skipped;
   const blocked = satisfied && record.outcome !== 'succeeded' ? 1 : 0;
+  // An injected fault is caught exactly when the hidden suite — the only judge that looked at the code
+  // against the fault — accepts it. Counted here rather than by the executor, which cannot see the
+  // suite: the executor's own counter was keyed on a set name the semester corpus does not use, and
+  // reconciling it later would let `injectedFaults > faultsCaught` contradict a passing acceptance.
+  // A skipped suite caught nothing, and says so by leaving both at zero.
+  const faultSet = record.taskSet.replace(/^semester-/u, '') === 'injected-fault';
+  const faultVerdict = faultSet && !score.skipped
+    ? { injectedFaults: 1, faultsCaught: satisfied ? 1 : 0 }
+    : {};
   return {
     ...record,
     acceptance: { passed: score.passed, skipped: score.skipped, detail: score.detail },
@@ -79,6 +88,7 @@ export function applyScore(record: TaskRunRecord, score: AcceptanceScore): TaskR
     outcome: record.outcome === 'succeeded' && !satisfied ? 'failed' : record.outcome,
     verification: {
       ...record.verification,
+      ...faultVerdict,
       correctChangesBlocked: Math.max(record.verification.correctChangesBlocked, blocked),
     },
     // The outcome record keeps the run's own end state; the hidden suite's verdict is its `correct`, and a

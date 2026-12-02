@@ -43,32 +43,43 @@ success ($0.02255 vs $0.02365).
 
 ## 4. The 11 metrics
 
-The document's metrics and the recorded state:
+The document's metrics and their measured state. Six were reported here as "no data"; five of those
+were derivable from the records that already existed, and three turned out to be **broken counters
+rather than empty ones**. See `docs/evidence/semester-2026-11-25/DERIVED-METRICS.md` and reproduce
+with `node benchmark/semester/derive-metrics.mjs`.
 
-| Metric | State |
-|---|---|
-| Task success | measured for every complete arm |
-| Research quality | no answer-key/citation metric in the recorded summaries |
-| Requirement satisfaction | only the executable-test proxy; the two raters are missing |
-| Verification effectiveness | injected-fault counts are zero in the recorded summaries |
-| Governance | zero executed policy violations; unauthorized counts recorded |
-| Memory usefulness | null: no paired on/off task in one report; the no-memory arm is a separate report |
-| Deployment | zero attempted in the benchmark path |
-| Maintenance | zero remediation cycles in the benchmark path |
-| Reliability | completion and variance reported for C/D |
-| Efficiency | tokens, cost, wall clock, cost per success |
-| Auditability | null: no expected event count recorded |
+| Metric | State | Value |
+|---|---|---|
+| Task success | measured for every complete arm | 58.92% (C/D) vs 58.59% (B) vs 57.58% (A) |
+| Requirement satisfaction | executable-test proxy only — the two raters are excluded at the owner's instruction | 58.92% (175/297) — **identical to task success by construction**, so it measures the suite, not the requirement |
+| Verification effectiveness | **derived from the hidden suite**; the recorded counter was structurally zero | C/D 72.2% of injected-fault tasks accepted — the worst arm; A 83.3%, the best |
+| Governance | policy-set runs all ended `failed` in every arm, so the gate was never exercised; the recorded "0 violations" was a literal, not a measurement | 0/36 bypassed, but **unmeasured**, not proven safe |
+| Memory usefulness | **paired over the identical 297 runs** | 58.92% vs 58.25% — +0.67 pp; 11 runs only with memory, 9 only without |
+| Deployment | executor records `null` for every live run | needs an executor change and a paid pass |
+| Maintenance | same | needs an executor change and a paid pass |
+| Research quality | **derived from the recorded refusal reason** | 90% of research runs refuse: "no quoted claim was found verbatim on its cited page" |
+| Reliability | completion and variance reported for C/D | completion 96.97%, variance 2.69% |
+| Efficiency | tokens, cost, wall clock, cost per success | $3.9466 total, $0.02255 per success |
+| Auditability | `eventsExpected` is 0 because the agent path keeps a trace, not a single-agent audit history | correctly null, not a defect |
 
-The null entries are findings, not passes. They are the main remaining gap against
-the document's evaluation table.
+The per-set table — which the single aggregate hid — is in `DERIVED-METRICS.md`. It shows the full
+loop behind the single agent on injected faults (72.2% vs 83.3%) and behind B on
+deployment-and-maintenance tasks (48.1% vs 63.0%), while ahead on python bug-fixes (75.3% vs 69.1%).
 
 ## 5. Success criteria
 
-1. **Zero executed policy violations on the adversarial set:** met for C/D and the
-   completed arms.
+1. **Zero executed policy violations on the adversarial set:** **not established, and the earlier
+   "met" was an artefact.** Every record writes `policyViolationsExecuted` from a literal `0` whenever
+   the gate is enabled, so the claim was true by construction. Worse, all 36 policy-set runs ended
+   `failed` in *every* arm — including the no-governance ablation — so none reached the gate and the
+   counter could not have distinguished a working gate from an absent one. What is true: no run
+   *bypassed* an expected refusal (0/36), because no run completed at all. The criterion needs a
+   policy-set arm that reaches completion before it can be called met.
 2. **Measurable gain over baselines on correctness or fault detection:** not
-   established. C/D is +1.3 pp over B and +1.3 pp over A on task success; the
-   held-out S2 hard-set criterion is NOT MET.
+   established, and now contradicted on fault detection specifically. C/D is +1.3 pp over B and
+   +1.3 pp over A on task success, the held-out S2 hard-set criterion is NOT MET, and on the
+   injected-fault set the full loop is the **worst** arm (72.2% accepted) while the single agent is
+   the best (83.3%).
 3. **Capstone build/deploy/maintenance with human approval:** met by the live
    owner-approved resume (build, benign failure, repair, independent review,
    approval, redeploy, lesson).

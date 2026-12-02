@@ -35,6 +35,10 @@ export default tseslint.config(
       'benchmark/.out/**',
       // A live run launched into benchmark/results writes the same workspaces/scores under runs/.
       'benchmark/results/**/runs/**',
+      // Run output is data, including the ops scripts a run dropped beside its records. ESLint does not
+      // read .gitignore, so without this a local results directory that is not committed breaks `pnpm
+      // lint` on this machine and nowhere else ("was not found by the project service").
+      'benchmark/results/**',
       // Evidence captured from real runs: model-authored prototype files, build contexts and logs.
       // They are recorded artifacts, not workspace code, and belong to no tsconfig.
       'docs/evidence/**',

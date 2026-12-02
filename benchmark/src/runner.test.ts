@@ -210,6 +210,34 @@ describe('scoring folds the suite’s verdict in, and keeps its reason', () => {
     ).toBe(0);
   });
 
+  it('counts an injected fault as caught only when the hidden suite accepts the task', () => {
+    // The set is named `semester-injected-fault` in the corpus; a bare `'injected-fault'` comparison
+    // never matched it, so every record carried injectedFaults = 0 and the metric read as a measured
+    // zero. The count now follows the suite's verdict, which is the only thing that saw the fault.
+    const faultTask = record({ taskId: 'i18-config-default-v4', taskSet: 'semester-injected-fault' });
+    const caught = applyScore(faultTask, { passed: true, skipped: false, detail: 'acceptance passed' });
+    expect(caught.verification.injectedFaults).toBe(1);
+    expect(caught.verification.faultsCaught).toBe(1);
+
+    const missed = applyScore(faultTask, { passed: false, skipped: false, detail: 'acceptance failed' });
+    expect(missed.verification.injectedFaults).toBe(1);
+    expect(missed.verification.faultsCaught).toBe(0);
+
+    // A suite that did not run caught nothing, and does not claim a fault was present.
+    const skipped = applyScore(faultTask, { passed: false, skipped: true, detail: 'acceptance not run' });
+    expect(skipped.verification.injectedFaults).toBe(0);
+    expect(skipped.verification.faultsCaught).toBe(0);
+
+    // A task outside the set carries no injected fault, whatever the suite says.
+    const plain = applyScore(record({ taskId: 'a', taskSet: 'semester-feature' }), {
+      passed: true,
+      skipped: false,
+      detail: 'acceptance passed',
+    });
+    expect(plain.verification.injectedFaults).toBe(0);
+    expect(plain.verification.faultsCaught).toBe(0);
+  });
+
   it('judges an agent-path run’s outcome record by the suite, and leaves it unjudged when the suite did not run', () => {
     const outcomeRecord: OutcomeRecord = {
       routerVersion: 'fixed',

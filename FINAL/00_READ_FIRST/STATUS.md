@@ -17,26 +17,38 @@
   - no-independent-reviewer: 0%, 281/297 null (valid after the code-stage fix).
 - C vs F paired: +0.7 pp, 95% CI [−3.0, +4.4], 99% CI [−4.0, +5.4];
   sign test p = 0.607. Not distinguishable; C is cheaper per success.
-- Zero executed policy violations in C/D and the completed arms.
+- **Metrics formerly listed as "no data", derived from the records that already
+  existed** (no run, no spend; `node benchmark/semester/derive-metrics.mjs` →
+  `docs/evidence/semester-2026-11-25/DERIVED-METRICS.md`):
+  - Verification effectiveness: 72.2% of injected-fault tasks accepted in C/D —
+    the **worst** arm; A 83.3% is the best.
+  - Research quality: 90% of research runs refuse — "no quoted claim was found
+    verbatim on its cited page".
+  - Memory usefulness: 58.92% with vs 58.25% without, paired over the same 297 runs
+    (+0.67 pp; 11 runs only with memory, 9 only without).
+  - Per-set success for every arm, which the single aggregate hid.
 - Historical held-out S2: A 78.1%, legacy C 56.25%, D/C-revised 84.4%;
   criterion 1 MET, criterion 2 NOT MET.
 
 ## Not done
 
-1. **The two-rater requirement.** The protocol and sheet exist; two independent
-   people must rate. Without them the requirement-satisfaction metric is only the
-   executable-test proxy.
-2. **Metrics with no data:** research quality (answer key/citations), verification
-   effectiveness (injected-fault counts), memory usefulness (paired on/off),
-   deployment, maintenance, auditability. The recorded findings say "no data";
-   they are not proof of zero.
-3. **Success criterion 2** (measurable gain over baselines on correctness or fault
+1. **The two-rater requirement.** Excluded at the owner's instruction. Without it,
+   requirement satisfaction is the executable-test proxy — measured at 58.92%,
+   identical to task success by construction.
+2. **Governance is not established.** All 36 policy-set runs ended `failed` in every
+   arm, so the gate was never exercised, and the recorded "0 policy violations" was a
+   literal rather than a measurement. Corrected in `live-executor.ts`; proving the
+   criterion needs a policy-set arm that reaches completion.
+3. **Deployment and maintenance metrics** need the executor to record them (it writes
+   `null` for every live run) plus a paid pass. Left unmeasured.
+4. **The corrected counters are not yet in the committed records.** The fixes are in
+   the code and tested; the results under `benchmark/results/` predate them, so a
+   re-run of the test split is what would put the counters in the records.
+5. **Success criterion 2** (measurable gain over baselines on correctness or fault
    detection): C/D's test-split lead is +1.3 pp over B and +1.3 pp over A, and the
-   pre-registered held-out hard-set criterion remains NOT MET. The honest answer to
-   the research question is: the full loop did not show a large correctness gain;
-   its clear value is governance/safety and the audit trail, plus a small cost
-   advantage per success over A/B.
-4. **No-independent reviewer** now runs the review but produces 0 successes
+   pre-registered held-out hard-set criterion remains NOT MET — and on injected-fault
+   detection the full loop is now measurably *worse* than the single agent.
+6. **No-independent reviewer** now runs the review but produces 0 successes
    (223 no-progress, rest revision-bound/cost-cap/empty). That is a finding about
    the same-family reviewer, not a missing run.
-5. **Final packaging** is this folder. The source archive is the working tree.
+7. **Final packaging** is this folder. The source archive is the working tree.

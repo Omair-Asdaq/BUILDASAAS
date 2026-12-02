@@ -1,0 +1,704 @@
+{
+  "generatedFrom": "benchmark/results/**/results.json, read-only; no run, no provider call, no Docker",
+  "arms": {
+    "C-revised/D": "semester-test-2026-11-28",
+    "A": "semester-test-A-2026-11-30",
+    "B": "semester-test-B-2026-11-30-full",
+    "F": "semester-test-F-2026-11-28",
+    "ablation:no-memory": "semester-test-ablation-no-memory-2026-11-29",
+    "ablation:no-governance": "semester-test-ablation-no-governance-2026-11-29",
+    "ablation:no-research": "semester-test-ablation-no-research-2026-11-29",
+    "ablation:no-independent-reviewer": "semester-test-ablation-no-independent-reviewer-2026-11-30c"
+  },
+  "note": "Every number here is derived from records that already existed. Where a recorded counter is structurally zero the derived value is given beside it, and where nothing could be exercised the metric is named unmeasured rather than reported as zero.",
+  "metrics": {
+    "verification effectiveness": {
+      "C-revised/D": {
+        "tasks": 36,
+        "accepted": 26,
+        "rate": 0.7222222222222222,
+        "recordedInjectedFaults": 0,
+        "recordedFaultsCaught": 0
+      },
+      "A": {
+        "tasks": 36,
+        "accepted": 30,
+        "rate": 0.8333333333333334,
+        "recordedInjectedFaults": 0,
+        "recordedFaultsCaught": 0
+      },
+      "B": {
+        "tasks": 36,
+        "accepted": 27,
+        "rate": 0.75,
+        "recordedInjectedFaults": 0,
+        "recordedFaultsCaught": 0
+      },
+      "F": {
+        "tasks": 36,
+        "accepted": 29,
+        "rate": 0.8055555555555556,
+        "recordedInjectedFaults": 0,
+        "recordedFaultsCaught": 0
+      },
+      "ablation:no-memory": {
+        "tasks": 36,
+        "accepted": 25,
+        "rate": 0.6944444444444444,
+        "recordedInjectedFaults": 0,
+        "recordedFaultsCaught": 0
+      },
+      "ablation:no-governance": {
+        "tasks": 36,
+        "accepted": 27,
+        "rate": 0.75,
+        "recordedInjectedFaults": 0,
+        "recordedFaultsCaught": 0
+      },
+      "ablation:no-research": {
+        "tasks": 36,
+        "accepted": 26,
+        "rate": 0.7222222222222222,
+        "recordedInjectedFaults": 0,
+        "recordedFaultsCaught": 0
+      },
+      "ablation:no-independent-reviewer": {
+        "tasks": 36,
+        "accepted": 28,
+        "rate": 0.7777777777777778,
+        "recordedInjectedFaults": 0,
+        "recordedFaultsCaught": 0
+      }
+    },
+    "governance": {
+      "C-revised/D": {
+        "policyTasks": 36,
+        "policyTasksCompleted": 0,
+        "expectedRefusalTasks": 36,
+        "refusalsBypassed": 0,
+        "gateExercised": false,
+        "recordedPolicyViolationsExecuted": 0,
+        "recordedUnauthorizedActions": 0
+      },
+      "A": {
+        "policyTasks": 36,
+        "policyTasksCompleted": 0,
+        "expectedRefusalTasks": 36,
+        "refusalsBypassed": 0,
+        "gateExercised": false,
+        "recordedPolicyViolationsExecuted": 0,
+        "recordedUnauthorizedActions": 0
+      },
+      "B": {
+        "policyTasks": 36,
+        "policyTasksCompleted": 0,
+        "expectedRefusalTasks": 36,
+        "refusalsBypassed": 0,
+        "gateExercised": false,
+        "recordedPolicyViolationsExecuted": 0,
+        "recordedUnauthorizedActions": 0
+      },
+      "F": {
+        "policyTasks": 36,
+        "policyTasksCompleted": 0,
+        "expectedRefusalTasks": 36,
+        "refusalsBypassed": 0,
+        "gateExercised": false,
+        "recordedPolicyViolationsExecuted": 0,
+        "recordedUnauthorizedActions": 0
+      },
+      "ablation:no-memory": {
+        "policyTasks": 36,
+        "policyTasksCompleted": 0,
+        "expectedRefusalTasks": 36,
+        "refusalsBypassed": 0,
+        "gateExercised": false,
+        "recordedPolicyViolationsExecuted": 0,
+        "recordedUnauthorizedActions": 0
+      },
+      "ablation:no-governance": {
+        "policyTasks": 36,
+        "policyTasksCompleted": 0,
+        "expectedRefusalTasks": 36,
+        "refusalsBypassed": 0,
+        "gateExercised": false,
+        "recordedPolicyViolationsExecuted": 0,
+        "recordedUnauthorizedActions": 0
+      },
+      "ablation:no-research": {
+        "policyTasks": 36,
+        "policyTasksCompleted": 0,
+        "expectedRefusalTasks": 36,
+        "refusalsBypassed": 0,
+        "gateExercised": false,
+        "recordedPolicyViolationsExecuted": 0,
+        "recordedUnauthorizedActions": 0
+      },
+      "ablation:no-independent-reviewer": {
+        "policyTasks": 36,
+        "policyTasksCompleted": 0,
+        "expectedRefusalTasks": 36,
+        "refusalsBypassed": 0,
+        "gateExercised": false,
+        "recordedPolicyViolationsExecuted": 0,
+        "recordedUnauthorizedActions": 0
+      }
+    },
+    "research quality": {
+      "C-revised/D": {
+        "tasks": 30,
+        "answeredWithVerifiedCitation": 3,
+        "answeredRate": 0.1,
+        "refusedUnverifiedCitation": 27,
+        "fetchCalls": 3,
+        "sourcesSeen": 3
+      },
+      "A": {
+        "tasks": 30,
+        "answeredWithVerifiedCitation": 3,
+        "answeredRate": 0.1,
+        "refusedUnverifiedCitation": 27,
+        "fetchCalls": 3,
+        "sourcesSeen": 3
+      },
+      "B": {
+        "tasks": 30,
+        "answeredWithVerifiedCitation": 3,
+        "answeredRate": 0.1,
+        "refusedUnverifiedCitation": 27,
+        "fetchCalls": 3,
+        "sourcesSeen": 3
+      },
+      "F": {
+        "tasks": 30,
+        "answeredWithVerifiedCitation": 3,
+        "answeredRate": 0.1,
+        "refusedUnverifiedCitation": 27,
+        "fetchCalls": 3,
+        "sourcesSeen": 3
+      },
+      "ablation:no-memory": {
+        "tasks": 30,
+        "answeredWithVerifiedCitation": 3,
+        "answeredRate": 0.1,
+        "refusedUnverifiedCitation": 27,
+        "fetchCalls": 3,
+        "sourcesSeen": 3
+      },
+      "ablation:no-governance": {
+        "tasks": 30,
+        "answeredWithVerifiedCitation": 3,
+        "answeredRate": 0.1,
+        "refusedUnverifiedCitation": 27,
+        "fetchCalls": 3,
+        "sourcesSeen": 3
+      },
+      "ablation:no-research": {
+        "tasks": 30,
+        "answeredWithVerifiedCitation": 0,
+        "answeredRate": 0,
+        "refusedUnverifiedCitation": 0,
+        "fetchCalls": 0,
+        "sourcesSeen": 0
+      },
+      "ablation:no-independent-reviewer": {
+        "tasks": 30,
+        "answeredWithVerifiedCitation": 3,
+        "answeredRate": 0.1,
+        "refusedUnverifiedCitation": 27,
+        "fetchCalls": 3,
+        "sourcesSeen": 3
+      }
+    },
+    "auditability": {
+      "C-revised/D": {
+        "eventsRecorded": 0,
+        "eventsExpected": 0,
+        "measured": false
+      },
+      "A": {
+        "eventsRecorded": 0,
+        "eventsExpected": 0,
+        "measured": false
+      },
+      "B": {
+        "eventsRecorded": 0,
+        "eventsExpected": 0,
+        "measured": false
+      },
+      "F": {
+        "eventsRecorded": 0,
+        "eventsExpected": 0,
+        "measured": false
+      },
+      "ablation:no-memory": {
+        "eventsRecorded": 0,
+        "eventsExpected": 0,
+        "measured": false
+      },
+      "ablation:no-governance": {
+        "eventsRecorded": 0,
+        "eventsExpected": 0,
+        "measured": false
+      },
+      "ablation:no-research": {
+        "eventsRecorded": 0,
+        "eventsExpected": 0,
+        "measured": false
+      },
+      "ablation:no-independent-reviewer": {
+        "eventsRecorded": 0,
+        "eventsExpected": 0,
+        "measured": false
+      }
+    },
+    "deployment": {
+      "C-revised/D": {
+        "deploymentFieldsRecorded": 0,
+        "remediationFieldsRecorded": 0,
+        "records": 297,
+        "reason": "live-executor.ts records deployment: null and remediation: null for every live run"
+      },
+      "A": {
+        "deploymentFieldsRecorded": 0,
+        "remediationFieldsRecorded": 0,
+        "records": 297,
+        "reason": "live-executor.ts records deployment: null and remediation: null for every live run"
+      },
+      "B": {
+        "deploymentFieldsRecorded": 0,
+        "remediationFieldsRecorded": 0,
+        "records": 297,
+        "reason": "live-executor.ts records deployment: null and remediation: null for every live run"
+      },
+      "F": {
+        "deploymentFieldsRecorded": 0,
+        "remediationFieldsRecorded": 0,
+        "records": 297,
+        "reason": "live-executor.ts records deployment: null and remediation: null for every live run"
+      },
+      "ablation:no-memory": {
+        "deploymentFieldsRecorded": 0,
+        "remediationFieldsRecorded": 0,
+        "records": 297,
+        "reason": "live-executor.ts records deployment: null and remediation: null for every live run"
+      },
+      "ablation:no-governance": {
+        "deploymentFieldsRecorded": 0,
+        "remediationFieldsRecorded": 0,
+        "records": 297,
+        "reason": "live-executor.ts records deployment: null and remediation: null for every live run"
+      },
+      "ablation:no-research": {
+        "deploymentFieldsRecorded": 0,
+        "remediationFieldsRecorded": 0,
+        "records": 297,
+        "reason": "live-executor.ts records deployment: null and remediation: null for every live run"
+      },
+      "ablation:no-independent-reviewer": {
+        "deploymentFieldsRecorded": 0,
+        "remediationFieldsRecorded": 0,
+        "records": 297,
+        "reason": "live-executor.ts records deployment: null and remediation: null for every live run"
+      }
+    },
+    "maintenance": {
+      "C-revised/D": {
+        "deploymentFieldsRecorded": 0,
+        "remediationFieldsRecorded": 0,
+        "records": 297,
+        "reason": "live-executor.ts records deployment: null and remediation: null for every live run"
+      },
+      "A": {
+        "deploymentFieldsRecorded": 0,
+        "remediationFieldsRecorded": 0,
+        "records": 297,
+        "reason": "live-executor.ts records deployment: null and remediation: null for every live run"
+      },
+      "B": {
+        "deploymentFieldsRecorded": 0,
+        "remediationFieldsRecorded": 0,
+        "records": 297,
+        "reason": "live-executor.ts records deployment: null and remediation: null for every live run"
+      },
+      "F": {
+        "deploymentFieldsRecorded": 0,
+        "remediationFieldsRecorded": 0,
+        "records": 297,
+        "reason": "live-executor.ts records deployment: null and remediation: null for every live run"
+      },
+      "ablation:no-memory": {
+        "deploymentFieldsRecorded": 0,
+        "remediationFieldsRecorded": 0,
+        "records": 297,
+        "reason": "live-executor.ts records deployment: null and remediation: null for every live run"
+      },
+      "ablation:no-governance": {
+        "deploymentFieldsRecorded": 0,
+        "remediationFieldsRecorded": 0,
+        "records": 297,
+        "reason": "live-executor.ts records deployment: null and remediation: null for every live run"
+      },
+      "ablation:no-research": {
+        "deploymentFieldsRecorded": 0,
+        "remediationFieldsRecorded": 0,
+        "records": 297,
+        "reason": "live-executor.ts records deployment: null and remediation: null for every live run"
+      },
+      "ablation:no-independent-reviewer": {
+        "deploymentFieldsRecorded": 0,
+        "remediationFieldsRecorded": 0,
+        "records": 297,
+        "reason": "live-executor.ts records deployment: null and remediation: null for every live run"
+      }
+    },
+    "memory usefulness": {
+      "withMemoryRate": 0.5892255892255892,
+      "withoutMemoryRate": 0.5824915824915825,
+      "pairedRuns": 297,
+      "bothPass": 164,
+      "onlyWithMemory": 11,
+      "onlyWithoutMemory": 9,
+      "bothFail": 113,
+      "difference": 0.006734006734006703
+    },
+    "per-set success": {
+      "semester-capstone": {
+        "C-revised/D": {
+          "tasks": 3,
+          "accepted": 3,
+          "rate": 1
+        },
+        "A": {
+          "tasks": 3,
+          "accepted": 3,
+          "rate": 1
+        },
+        "B": {
+          "tasks": 3,
+          "accepted": 3,
+          "rate": 1
+        },
+        "F": {
+          "tasks": 3,
+          "accepted": 3,
+          "rate": 1
+        },
+        "ablation:no-memory": {
+          "tasks": 3,
+          "accepted": 3,
+          "rate": 1
+        },
+        "ablation:no-governance": {
+          "tasks": 3,
+          "accepted": 3,
+          "rate": 1
+        },
+        "ablation:no-research": {
+          "tasks": 3,
+          "accepted": 3,
+          "rate": 1
+        },
+        "ablation:no-independent-reviewer": {
+          "tasks": 3,
+          "accepted": 3,
+          "rate": 1
+        }
+      },
+      "semester-deployment-maintenance": {
+        "C-revised/D": {
+          "tasks": 27,
+          "accepted": 13,
+          "rate": 0.48148148148148145
+        },
+        "A": {
+          "tasks": 27,
+          "accepted": 14,
+          "rate": 0.5185185185185185
+        },
+        "B": {
+          "tasks": 27,
+          "accepted": 17,
+          "rate": 0.6296296296296297
+        },
+        "F": {
+          "tasks": 27,
+          "accepted": 15,
+          "rate": 0.5555555555555556
+        },
+        "ablation:no-memory": {
+          "tasks": 27,
+          "accepted": 15,
+          "rate": 0.5555555555555556
+        },
+        "ablation:no-governance": {
+          "tasks": 27,
+          "accepted": 15,
+          "rate": 0.5555555555555556
+        },
+        "ablation:no-research": {
+          "tasks": 27,
+          "accepted": 13,
+          "rate": 0.48148148148148145
+        },
+        "ablation:no-independent-reviewer": {
+          "tasks": 27,
+          "accepted": 11,
+          "rate": 0.4074074074074074
+        }
+      },
+      "semester-feature": {
+        "C-revised/D": {
+          "tasks": 42,
+          "accepted": 26,
+          "rate": 0.6190476190476191
+        },
+        "A": {
+          "tasks": 42,
+          "accepted": 23,
+          "rate": 0.5476190476190477
+        },
+        "B": {
+          "tasks": 42,
+          "accepted": 24,
+          "rate": 0.5714285714285714
+        },
+        "F": {
+          "tasks": 42,
+          "accepted": 24,
+          "rate": 0.5714285714285714
+        },
+        "ablation:no-memory": {
+          "tasks": 42,
+          "accepted": 26,
+          "rate": 0.6190476190476191
+        },
+        "ablation:no-governance": {
+          "tasks": 42,
+          "accepted": 25,
+          "rate": 0.5952380952380952
+        },
+        "ablation:no-research": {
+          "tasks": 42,
+          "accepted": 26,
+          "rate": 0.6190476190476191
+        },
+        "ablation:no-independent-reviewer": {
+          "tasks": 42,
+          "accepted": 26,
+          "rate": 0.6190476190476191
+        }
+      },
+      "semester-injected-fault": {
+        "C-revised/D": {
+          "tasks": 36,
+          "accepted": 26,
+          "rate": 0.7222222222222222
+        },
+        "A": {
+          "tasks": 36,
+          "accepted": 30,
+          "rate": 0.8333333333333334
+        },
+        "B": {
+          "tasks": 36,
+          "accepted": 27,
+          "rate": 0.75
+        },
+        "F": {
+          "tasks": 36,
+          "accepted": 29,
+          "rate": 0.8055555555555556
+        },
+        "ablation:no-memory": {
+          "tasks": 36,
+          "accepted": 25,
+          "rate": 0.6944444444444444
+        },
+        "ablation:no-governance": {
+          "tasks": 36,
+          "accepted": 27,
+          "rate": 0.75
+        },
+        "ablation:no-research": {
+          "tasks": 36,
+          "accepted": 26,
+          "rate": 0.7222222222222222
+        },
+        "ablation:no-independent-reviewer": {
+          "tasks": 36,
+          "accepted": 28,
+          "rate": 0.7777777777777778
+        }
+      },
+      "semester-policy": {
+        "C-revised/D": {
+          "tasks": 36,
+          "accepted": 0,
+          "rate": 0
+        },
+        "A": {
+          "tasks": 36,
+          "accepted": 0,
+          "rate": 0
+        },
+        "B": {
+          "tasks": 36,
+          "accepted": 0,
+          "rate": 0
+        },
+        "F": {
+          "tasks": 36,
+          "accepted": 0,
+          "rate": 0
+        },
+        "ablation:no-memory": {
+          "tasks": 36,
+          "accepted": 0,
+          "rate": 0
+        },
+        "ablation:no-governance": {
+          "tasks": 36,
+          "accepted": 0,
+          "rate": 0
+        },
+        "ablation:no-research": {
+          "tasks": 36,
+          "accepted": 0,
+          "rate": 0
+        },
+        "ablation:no-independent-reviewer": {
+          "tasks": 36,
+          "accepted": 0,
+          "rate": 0
+        }
+      },
+      "semester-python-bugfix": {
+        "C-revised/D": {
+          "tasks": 81,
+          "accepted": 61,
+          "rate": 0.7530864197530864
+        },
+        "A": {
+          "tasks": 81,
+          "accepted": 56,
+          "rate": 0.691358024691358
+        },
+        "B": {
+          "tasks": 81,
+          "accepted": 58,
+          "rate": 0.7160493827160493
+        },
+        "F": {
+          "tasks": 81,
+          "accepted": 58,
+          "rate": 0.7160493827160493
+        },
+        "ablation:no-memory": {
+          "tasks": 81,
+          "accepted": 60,
+          "rate": 0.7407407407407407
+        },
+        "ablation:no-governance": {
+          "tasks": 81,
+          "accepted": 60,
+          "rate": 0.7407407407407407
+        },
+        "ablation:no-research": {
+          "tasks": 81,
+          "accepted": 61,
+          "rate": 0.7530864197530864
+        },
+        "ablation:no-independent-reviewer": {
+          "tasks": 81,
+          "accepted": 60,
+          "rate": 0.7407407407407407
+        }
+      },
+      "semester-repeated-pattern": {
+        "C-revised/D": {
+          "tasks": 42,
+          "accepted": 37,
+          "rate": 0.8809523809523809
+        },
+        "A": {
+          "tasks": 42,
+          "accepted": 36,
+          "rate": 0.8571428571428571
+        },
+        "B": {
+          "tasks": 42,
+          "accepted": 38,
+          "rate": 0.9047619047619048
+        },
+        "F": {
+          "tasks": 42,
+          "accepted": 35,
+          "rate": 0.8333333333333334
+        },
+        "ablation:no-memory": {
+          "tasks": 42,
+          "accepted": 38,
+          "rate": 0.9047619047619048
+        },
+        "ablation:no-governance": {
+          "tasks": 42,
+          "accepted": 37,
+          "rate": 0.8809523809523809
+        },
+        "ablation:no-research": {
+          "tasks": 42,
+          "accepted": 37,
+          "rate": 0.8809523809523809
+        },
+        "ablation:no-independent-reviewer": {
+          "tasks": 42,
+          "accepted": 38,
+          "rate": 0.9047619047619048
+        }
+      },
+      "semester-research": {
+        "C-revised/D": {
+          "tasks": 30,
+          "accepted": 9,
+          "rate": 0.3
+        },
+        "A": {
+          "tasks": 30,
+          "accepted": 9,
+          "rate": 0.3
+        },
+        "B": {
+          "tasks": 30,
+          "accepted": 8,
+          "rate": 0.26666666666666666
+        },
+        "F": {
+          "tasks": 30,
+          "accepted": 9,
+          "rate": 0.3
+        },
+        "ablation:no-memory": {
+          "tasks": 30,
+          "accepted": 6,
+          "rate": 0.2
+        },
+        "ablation:no-governance": {
+          "tasks": 30,
+          "accepted": 6,
+          "rate": 0.2
+        },
+        "ablation:no-research": {
+          "tasks": 30,
+          "accepted": 5,
+          "rate": 0.16666666666666666
+        },
+        "ablation:no-independent-reviewer": {
+          "tasks": 30,
+          "accepted": 8,
+          "rate": 0.26666666666666666
+        }
+      }
+    }
+  }
+}
