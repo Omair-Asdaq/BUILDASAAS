@@ -1116,6 +1116,41 @@ describe('declared dependencies are installed, never written (registry-only egre
     expect(requests.map((request) => request.command[0])).toEqual(['node']);
   });
 
+  // A `package.json` that exists but declares no dependency is the common case for a task that asked
+  // for "no dependencies". Installing it spends a sandboxed run and an egress grant on nothing, and a
+  // missing network then fails a product that never needed one.
+  it('installs nothing when the package.json declares no dependencies at all', async () => {
+    const { runner, requests } = scriptedRunner(() => ({ exitCode: 0, stdout: '', stderr: '' }));
+    const result = await code(
+      base({
+        runner,
+        coder: {
+          family: 'family-a',
+          tier: 'L',
+          model: new FakeModel(() =>
+            JSON.stringify({
+              summary: 'no deps',
+              files: [
+                { path: 'package.json', content: '{"name":"slugify","type":"module"}' },
+                { path: 'slugify.js', content: 'export const slugify = (s) => s;' },
+              ],
+            }),
+          ),
+        },
+        policy: new PolicyEngine({ allowedActions: ['read', 'write', 'sandbox_exec', 'egress'] }),
+        config: {
+          image: 'node:22',
+          checks: [{ name: 'build', command: ['node', '--test'] }],
+          maxRevisions: 2,
+          install: INSTALL,
+        },
+      }),
+    );
+    // The checks still run; only the install is skipped.
+    expect(requests.map((request) => request.command[0])).toEqual(['node']);
+    expect(result.detail).not.toContain('install');
+  });
+
   it('refuses the network unless the operator allowed the egress action', async () => {
     const { runner, requests } = scriptedRunner(() => ({ exitCode: 0, stdout: '', stderr: '' }));
     const error = await code(

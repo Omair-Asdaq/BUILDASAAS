@@ -1660,6 +1660,13 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
         detail: `nothing was installed: ${refused.join('; ')}.${allowlistInstructions(install.allowedPackages)}`,
       };
     }
+    // A manifest that declares no dependency in any of the four fields has nothing to install, so the
+    // sandbox run and its egress grant would buy nothing — and a missing network would then fail a
+    // candidate that never needed one.
+    const declared = declaredDependencies(manifest);
+    if (declared === null || declared.size === 0) {
+      return null;
+    }
     authorize('sandbox_exec', 'sandbox:install');
     for (const host of install.egressAllowlist) {
       authorize('egress', `egress:${host}`);
