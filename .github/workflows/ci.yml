@@ -51,6 +51,13 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      # `turbo run build` already covers `@buildasaas/control-ui` (`apps/*` is in pnpm-workspace.yaml),
+      # so this is not a second build — it is the assertion that the console the API serves was
+      # actually produced. The API treats a missing `index.html` as "no console" and boots API-only,
+      # which is right for a source checkout and wrong for this job: without this line a console that
+      # silently stopped building would leave every gate green.
+      - name: The console the API serves was built
+        run: test -f apps/control-ui/dist/index.html
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm test
