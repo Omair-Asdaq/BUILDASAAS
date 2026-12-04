@@ -1,4 +1,5 @@
-import { resolve } from 'node:path';
+import { existsSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { serve } from '@hono/node-server';
@@ -26,7 +27,42 @@ import { loadApiConfig } from './config.js';
 export interface ApiRuntime {
   readonly server: ServerType;
   readonly port: number;
+  /** The directory the console is served from, or null when no build was found. */
+  readonly uiDist: string | null;
   close(): Promise<void>;
+}
+
+/** The repo root, found by walking up to the workspace file, so `dist` depth changes nothing. */
+function repoRoot(from: string): string {
+  let current = resolve(from);
+  for (;;) {
+    if (existsSync(join(current, 'pnpm-workspace.yaml'))) {
+      return current;
+    }
+    const parent = dirname(current);
+    if (parent === current) {
+      return resolve(from);
+    }
+    current = parent;
+  }
+}
+
+/**
+ * Where the built console lives. `CONTROL_UI=0` serves no console at all; `CONTROL_UI_DIST`
+ * overrides the directory; the default is the sibling app's dist, resolved from the repo root rather
+ * than the process cwd, so the API finds it wherever it is started from. Null — and the API serves no
+ * UI — when there is no build: a source checkout must still boot.
+ */
+export function resolveUiDist(env: NodeJS.ProcessEnv = process.env): string | null {
+  if ((env.CONTROL_UI ?? '').trim() === '0') {
+    return null;
+  }
+  const configured = (env.CONTROL_UI_DIST ?? '').trim();
+  const directory =
+    configured !== ''
+      ? resolve(configured)
+      : join(repoRoot(dirname(fileURLToPath(import.meta.url))), 'apps', 'control-ui', 'dist');
+  return existsSync(join(directory, 'index.html')) ? directory : null;
 }
 
 /**
@@ -38,6 +74,8 @@ export async function bootstrapApi(env: NodeJS.ProcessEnv = process.env): Promis
   const databaseUrl = loadDatabaseUrl(env);
   const redisUrl = loadRedisUrl(env);
   const queueConfig = loadQueueConfig(env);
+  // Resolved before the pool opens: a missing build is not a boot failure, only a missing console.
+  const uiDist = resolveUiDist(env);
 
   const pool = createPool(databaseUrl);
   let engine: BullMqEngine<RunRequest> | undefined;
@@ -65,6 +103,7 @@ export async function bootstrapApi(env: NodeJS.ProcessEnv = process.env): Promis
         },
       },
       config,
+      uiDist === null ? {} : { uiDist },
     );
 
     const server = await new Promise<ServerType>((resolveServer, reject) => {
@@ -78,6 +117,7 @@ export async function bootstrapApi(env: NodeJS.ProcessEnv = process.env): Promis
     return {
       server,
       port: config.port,
+      uiDist,
       close: async () => {
         if (closed) {
           return;
@@ -110,6 +150,11 @@ if (isInvokedDirectly()) {
   bootstrapApi()
     .then((runtime) => {
       console.log(`api listening on port ${runtime.port}`);
+      console.log(
+        runtime.uiDist === null
+          ? 'console not built (pnpm --filter @buildasaas/control-ui build); serving the API only'
+          : `console served from ${runtime.uiDist}`,
+      );
       let stopping = false;
       const shutdown = (): void => {
         // A second signal during a slow shutdown forces the exit, as an operator expects.

@@ -1,3 +1,7 @@
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import type { ApprovalRecord } from '@buildasaas/approvals';
@@ -302,5 +306,40 @@ describe('regression intelligence', () => {
     const response = await app.request('/api/knowledge/regressions', { headers: auth });
     expect(response.status).toBe(400);
     expect(((await response.json()) as { error: string }).error).toMatch(/projectId is required/);
+  });
+});
+
+describe('the console, served by the api', () => {
+  const config = { token: TOKEN, operator: 'operator', operatorRoles: [], corsOrigin: null, streamPollMs: 100 };
+
+  function builtConsole(): string {
+    const directory = mkdtempSync(join(tmpdir(), 'ui-dist-'));
+    writeFileSync(join(directory, 'index.html'), '<!doctype html><title>console</title>', 'utf8');
+    return directory;
+  }
+
+  it('serves the built index at / and falls back to it for a deep client route', async () => {
+    const withUi = createApp(plane.deps(), config, { uiDist: builtConsole() });
+    expect(await (await withUi.request('/')).text()).toContain('<title>console</title>');
+    // A deep link is a client route: the SPA shell, not a 404.
+    expect(await (await withUi.request('/projects')).text()).toContain('<title>console</title>');
+  });
+
+  it('still answers /api with JSON and 404s an unknown api route', async () => {
+    const withUi = createApp(plane.deps(), config, { uiDist: builtConsole() });
+    expect((await withUi.request('/api/runs', { headers: auth })).status).toBe(200);
+    // The console fallback must not answer for the API namespace: a mistyped endpoint is not a page.
+    expect((await withUi.request('/api/nope', { headers: auth })).status).toBe(404);
+  });
+
+  it('serves no console when the directory has no index.html, and keeps the API working', async () => {
+    // The boot rule: a source checkout with no build still starts, it just has no console.
+    const bare = createApp(plane.deps(), config, { uiDist: mkdtempSync(join(tmpdir(), 'ui-empty-')) });
+    expect((await bare.request('/')).status).toBe(404);
+    expect((await bare.request('/api/health')).status).toBe(200);
+  });
+
+  it('serves no console at all when none was configured', async () => {
+    expect((await app.request('/')).status).toBe(404);
   });
 });

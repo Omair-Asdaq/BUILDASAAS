@@ -38,9 +38,11 @@ the earlier "zero policy violations" figure was a literal rather than a measurem
 ```bash
 pnpm install
 pnpm verify          # build + typecheck + lint + offline tests + docs gate
-pnpm stack           # Postgres + Redis + API + worker, prints the API URL and token
-pnpm --filter @buildasaas/control-ui dev   # the operator console, proxying /api
+pnpm start           # Postgres + Redis + API + worker; the API serves the console too
 ```
+
+`pnpm start` prints one URL — `http://127.0.0.1:8787/` — that opens the console, and the API token to
+sign in with. There is nothing else to start: the console is a static build the API serves same-origin.
 
 Requires Node >= 22 and pnpm >= 9, and Docker for the local services. No model key is needed for the
 deterministic phase pipeline; a live run needs a provider key, a stated budget and an explicit
@@ -112,10 +114,9 @@ record in [`docs/`](docs/ARCHITECTURE.md).
   backbone `Requirement → Component → TestCase → Deployment → Metric → Outcome`.
 - **Governance:** every side-effecting action is authorized; irreversible/sensitive ones
   require human approval.
-- **Declared placeholders:** `packages/concepts/src/axes.ts` (13-axis scores from TAM and string length),
-  `packages/agent-runtime/src/orchestrator.ts`'s `splitPlan` (a deterministic plan splitter, not a model
-  planner) and `apps/orchestrator/src/index.ts`'s `echoWorker` are labelled stand-ins in code, not
-  model-backed implementations.
+- **Declared placeholders:** `packages/concepts/src/axes.ts` (13-axis scores from TAM and string length)
+  and `packages/agent-runtime/src/orchestrator.ts`'s `splitPlan` (a deterministic plan splitter, not a
+  model planner) are labelled stand-ins in code, not model-backed implementations.
 
 ## Getting started
 
@@ -129,25 +130,36 @@ pnpm lint
 pnpm test
 # everything at once:
 pnpm verify
-# the operator console (Vite + React over the API):
-pnpm --filter @buildasaas/control-ui dev
-# API + worker + Postgres/Redis, one command:
-pnpm stack
+# the whole app — API, worker, Postgres/Redis and the console — on one port:
+pnpm start
 ```
 
-`pnpm stack` starts Postgres and Redis, then the API and the worker, and prints the API URL and token.
-With no subsystem configured it runs the deterministic phase pipeline (`PHASE_PATH=1`), so no model key
-is required; set `AGENT_PATH_ROOT`, `AGENT_MESH=1`, `RESEARCH_PATH=1`, `IMAGE_BUILD_ROOT` or
-`DEPLOYMENT_PROVIDER` for another path. `pnpm stack --dry-run` prints the plan and resolved environment;
-`--down` removes the containers when the stack stops. A `.env` is read first (see `.env.example`).
+`pnpm start` is the one command: it starts Postgres and Redis, builds the console if it is missing,
+then starts the API and the worker. The API serves the built console under `apps/control-ui/dist` on
+its own port, so `http://127.0.0.1:8787/` is the app and `/api/health` is its health — one origin, no
+CORS, no second server. With no subsystem configured the worker runs the deterministic phase pipeline
+(`PHASE_PATH=1`), so no model key is required; set `AGENT_PATH_ROOT`, `AGENT_MESH=1`, `RESEARCH_PATH=1`,
+`IMAGE_BUILD_ROOT` or `DEPLOYMENT_PROVIDER` for another path. `pnpm stack --dry-run` prints the plan and
+resolved environment, `--down` removes the containers when the stack stops, `--no-ui` serves no console
+and `--ui-only` just builds it. A `.env` is read first (see `.env.example`).
 
 ## The operator console
 
-`apps/control-ui` is a Vite + React single-page console over `apps/api` (`docs/API.md`). It covers runs
-and their timelines, the approvals inbox, the kill switch, alerts, and live updates over the SSE stream.
-Vite proxies `/api` to `API_PROXY_TARGET` (default `http://127.0.0.1:8787`), so the console and the API
-are one `pnpm stack` away and no separate desktop install is needed. The bearer token is entered in the
-console and held in page memory; provider keys never reach the browser.
+`apps/control-ui` is a Vite + React single-page console over `apps/api` (`docs/API.md`). It is the
+workspace the mockups describe: **Home · New Build · Projects · Approvals · Knowledge · System Health ·
+Settings**, on the dark theme, with the live event stream wired into every screen.
+
+The API serves the built console itself (`apps/api/src/app.ts`), so `pnpm start` is the whole install:
+
+```bash
+pnpm start      # then open http://127.0.0.1:8787/ and sign in with the printed token
+```
+
+`CONTROL_UI_DIST` points the API at a different build, and `CONTROL_UI=0` serves no console at all; with
+no build present the API boots and serves `/api` only. `pnpm --filter @buildasaas/control-ui dev` still
+runs Vite with hot reload, proxying `/api` to `API_PROXY_TARGET` (default `http://127.0.0.1:8787`), which
+is what to use while changing the console. The bearer token is kept in `localStorage` so a reload does not
+sign you out; provider keys never reach the browser.
 
 Local services (required for the API, worker and console):
 
@@ -161,10 +173,10 @@ With `DATABASE_URL` set, the Postgres-backed integration tests in `@buildasaas/m
 
 Workspace layout:
 
-- `apps/` — `orchestrator` (control-loop driver), `worker` (BullMQ worker host), `api` (the
-  operator's HTTP control plane: runs, approvals, kill switch, alerts, live event stream — `docs/API.md`),
-  `control-ui` (the operator's console over `api`: runs and their timelines, the approvals inbox, the kill
-  switch, alerts, and live updates — `pnpm --filter @buildasaas/control-ui dev`, proxying `/api`).
+- `apps/` — `worker` (BullMQ worker host), `api` (the operator's HTTP control plane and the static host
+  for the built console: runs, approvals, kill switch, alerts, projects, knowledge, system health,
+  settings, live event stream — `docs/API.md`), `control-ui` (the operator's console over `api`, served
+  by `api` and also runnable with hot reload via `pnpm --filter @buildasaas/control-ui dev`).
 - `packages/` — `shared-types`, `contracts` (the zod wire contract shared by `api` and `control-ui`), `workflow`, `model-gateway`, `memory`, `policy`,
   `sandbox`, `observability`, `agent-runtime`, `approvals`, `evaluation`, `runtime`,
   `research`, `concepts`, `spec`, `architecture`, `implementation`, `verification`,

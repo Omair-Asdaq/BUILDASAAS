@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 
+import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { cors } from 'hono/cors';
@@ -89,12 +92,21 @@ function positiveInt(raw: string | undefined, fallback: number): number | null {
   return /^\d+$/.test(raw) ? Number(raw) : null;
 }
 
+export interface AppOptions {
+  /**
+   * The directory holding the built console (`index.html` plus its assets). Present, the API serves
+   * it same-origin, so one command and one port open the whole app and CORS never applies. Absent —
+   * a source checkout with no build — nothing is served and the API is just the API.
+   */
+  uiDist?: string;
+}
+
 /**
  * The control plane over HTTP. Every route except `/api/health` requires the bearer token; every
  * mutation acts as the configured operator and is appended to the hash-chained log, so the audit
  * trail of "who flipped the kill switch" is the same chain that records what the engine did.
  */
-export function createApp(deps: ApiDeps, config: AppConfig): Hono {
+export function createApp(deps: ApiDeps, config: AppConfig, options: AppOptions = {}): Hono {
   const app = new Hono();
   const resolveRoles = (actor: string): string[] =>
     actor === config.operator ? config.operatorRoles : [];
@@ -352,6 +364,22 @@ export function createApp(deps: ApiDeps, config: AppConfig): Hono {
       }
     });
   });
+
+  // Only when a build is present: a source checkout with no dist must still boot.
+  const uiDist = (options.uiDist ?? '').trim();
+  if (uiDist !== '' && existsSync(join(uiDist, 'index.html'))) {
+    const index = serveStatic({ path: join(uiDist, 'index.html') });
+    // Real files (the js/css assets) are served as themselves.
+    app.use('/*', serveStatic({ root: uiDist }));
+    // SPA fallback: a deep link into the console is a client route, not a missing file. `/api/*` is
+    // excluded — a mistyped endpoint must stay a JSON 404, not a 200 HTML page.
+    app.get('/*', async (c, next) => {
+      if (c.req.path === '/api' || c.req.path.startsWith('/api/')) {
+        return next();
+      }
+      return index(c, next);
+    });
+  }
 
   app.notFound((c) => c.json({ error: 'not found' }, 404));
   return app;
