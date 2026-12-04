@@ -4,13 +4,23 @@ import type { ReactElement } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 
 import { SCOPE_ADOPTED_EVENT, adoptedScopeStages } from '@buildasaas/contracts';
-import type { Event } from '@buildasaas/contracts';
+import type { Event, RunStatus } from '@buildasaas/contracts';
 
 import { ApiError } from '../api/client';
 import { useClient } from '../api/context';
-import { ApprovalCard, ErrorNote, StatusChip, Time } from '../components';
+import {
+  ApprovalCard,
+  ErrorNote,
+  Pill,
+  Progress,
+  StatusChip,
+  Stepper,
+  Time,
+  elapsed,
+} from '../components';
 import { summarizeOrchestration } from '../orchestration';
 import type { RunOrchestration } from '../orchestration';
+import { describeEvent, phaseFraction, phaseProgress } from '../pipeline';
 import { formatUsd, summarizeUsage } from '../usage';
 import type { RunUsage } from '../usage';
 
@@ -199,6 +209,130 @@ function OrchestrationPanel({ orchestration }: { orchestration: RunOrchestration
   );
 }
 
+/**
+ * The mockup's *Execution pipeline*: the five phases, derived from the stage keys this run actually
+ * carries. A phase with no matching stage prints an em dash and stays out of the progress fraction.
+ */
+function ExecutionPipeline({
+  events,
+  status,
+}: {
+  events: readonly Event[];
+  status: string;
+}): ReactElement {
+  const progress = phaseProgress(events, status);
+  const carried = progress.filter((entry) => entry.state !== 'absent');
+  return (
+    <section className="card" aria-label="execution pipeline">
+      <div className="card-head">
+        <h2>Execution pipeline</h2>
+        <span className="muted" style={{ fontSize: 12 }}>
+          {carried.filter((entry) => entry.state === 'done').length} of {carried.length} phase
+          {carried.length === 1 ? '' : 's'} complete
+        </span>
+      </div>
+      <Stepper progress={progress} />
+      <div style={{ marginTop: 22 }}>
+        <Progress fraction={phaseFraction(progress)} />
+      </div>
+    </section>
+  );
+}
+
+/**
+ * The mockup's *Run summary*. Every figure is read from what the run recorded: elapsed time between
+ * its own timestamps, the summed `model.usage` cost, the files its events name, and the check results
+ * its `test` stage reported. A figure the run did not record is an em dash, never a zero.
+ */
+function RunSummary({
+  status,
+  startedAt,
+  finishedAt,
+  usage,
+  events,
+}: {
+  status: RunStatus;
+  startedAt: string | null;
+  finishedAt: string | null;
+  usage: RunUsage | null;
+  events: readonly Event[];
+}): ReactElement {
+  const took = elapsed(startedAt, finishedAt);
+  // A file is "changed" when an event names it: the agent path records the paths it touched.
+  const files = new Set<string>();
+  for (const event of events) {
+    const payload = event.payload;
+    if (payload === null || typeof payload !== 'object') {
+      continue;
+    }
+    const record = payload as Record<string, unknown>;
+    for (const key of ['files', 'filesChanged']) {
+      const value = record[key];
+      if (Array.isArray(value)) {
+        for (const entry of value) {
+          if (typeof entry === 'string') {
+            files.add(entry);
+          }
+        }
+      }
+    }
+  }
+  // The test stage's own detail is the only place a pass count is recorded; it is quoted, not parsed
+  // into a number, because a run that reported "12/14 passing" did not report a success.
+  const testStage = [...events]
+    .reverse()
+    .find((event) => event.type.startsWith('stage.') && (event.payload as { key?: unknown } | null)?.key === 'test');
+
+  return (
+    <section className="card" aria-label="run summary">
+      <div className="card-head">
+        <h2>Run summary</h2>
+        <StatusChip status={status} />
+      </div>
+      <dl className="kv">
+        <div>
+          <dt>Elapsed time</dt>
+          <dd>{took ?? '—'}</dd>
+        </div>
+        <div>
+          <dt>Model cost</dt>
+          <dd>{usage === null ? '—' : formatUsd(usage.costUsd)}</dd>
+        </div>
+        <div>
+          <dt>Model calls</dt>
+          <dd>{usage === null ? '—' : String(usage.calls)}</dd>
+        </div>
+        <div>
+          <dt>Files named</dt>
+          <dd>{files.size === 0 ? '—' : String(files.size)}</dd>
+        </div>
+        <div>
+          <dt>Checks</dt>
+          <dd
+            title={
+              typeof (testStage?.payload as { detail?: unknown } | null)?.detail === 'string'
+                ? (testStage?.payload as { detail: string }).detail
+                : undefined
+            }
+          >
+            {testStage === undefined
+              ? '—'
+              : testStage.type === 'stage.succeeded'
+                ? 'passed'
+                : testStage.type === 'stage.failed'
+                  ? 'failed'
+                  : 'unresolved'}
+          </dd>
+        </div>
+      </dl>
+      <p className="muted" style={{ margin: '12px 0 0', fontSize: 12 }}>
+        Operator controls: a run cannot be paused or stopped through this API. Use the kill switch on
+        System Health to stop the engine starting further work.
+      </p>
+    </section>
+  );
+}
+
 export function RunDetailPage(): ReactElement {
   const client = useClient();
   const runId = useParams().runId ?? '';
@@ -238,63 +372,93 @@ export function RunDetailPage(): ReactElement {
       <div className="page-head">
         <div>
           <p>
-            <Link to="/">Runs</Link> /
+            <Link to="/projects">Projects</Link> / <Link to="/runs">Runs</Link> /
           </p>
-          <h1 className="mono">{data.runId}</h1>
+          <h1>Run details</h1>
+          <p>
+            Inspect execution progress, stage output, logs and operator controls.
+          </p>
         </div>
-        <StatusChip status={data.status} />
+        <div className="page-head-actions">
+          <span className="search-pill" aria-hidden="true">
+            ⌕ Search projects, runs, knowledge…
+          </span>
+        </div>
       </div>
+
+      <div className="card highlight">
+        <div className="card-head" style={{ marginBottom: 6 }}>
+          <div>
+            <h2 className="mono" style={{ marginBottom: 4 }}>
+              {data.runId}
+            </h2>
+            <span className="muted" style={{ fontSize: 12 }}>
+              {data.kind} · started <Time at={data.startedAt ?? data.requestedAt} /> by {data.actor}
+              {data.productId === null ? '' : ` · ${data.productId}`}
+            </span>
+          </div>
+          <StatusChip status={data.status} />
+        </div>
+      </div>
+
       {data.status === 'unresolved' ? (
         <div className="banner danger">
           This run's outcome is unknown: an effect may or may not have been applied. Check the
           timeline before re-running anything.
         </div>
       ) : null}
-      <dl className="card meta">
-        <div>
-          <dt>Kind</dt>
-          <dd>{data.kind}</dd>
-        </div>
-        <div>
-          <dt>Actor</dt>
-          <dd>{data.actor}</dd>
-        </div>
-        <div>
-          <dt>Product</dt>
-          <dd>{data.productId ?? '—'}</dd>
-        </div>
-        <div>
-          <dt>Requested</dt>
-          <dd>
-            <Time at={data.requestedAt} />
-          </dd>
-        </div>
-        <div>
-          <dt>Started</dt>
-          <dd>
-            <Time at={data.startedAt} />
-          </dd>
-        </div>
-        <div>
-          <dt>Finished</dt>
-          <dd>
-            <Time at={data.finishedAt} />
-          </dd>
-        </div>
-        <div>
-          <dt>Attempt</dt>
-          <dd>{data.attempt ?? '—'}</dd>
-        </div>
-        <div>
-          <dt>Reason</dt>
-          <dd>{data.reason ?? '—'}</dd>
-        </div>
-      </dl>
-      {usage === null ? null : <UsagePanel usage={usage} />}
-      {orchestration === null ? null : <OrchestrationPanel orchestration={orchestration} />}
-      {scope === null ? null : <BuildFromScope runId={data.runId} title={scope} />}
 
-      <div className="tabs" role="group" aria-label="run sections" style={{ marginTop: 20 }}>
+      <div style={{ marginTop: 18 }}>
+        <ExecutionPipeline events={events.data ?? []} status={data.status} />
+      </div>
+
+      <div className="home-grid">
+        <div className="stack">
+          {usage === null ? null : <UsagePanel usage={usage} />}
+          {orchestration === null ? null : <OrchestrationPanel orchestration={orchestration} />}
+          {scope === null ? null : <BuildFromScope runId={data.runId} title={scope} />}
+        </div>
+        <div className="stack">
+          <RunSummary
+            status={data.status}
+            startedAt={data.startedAt}
+            finishedAt={data.finishedAt}
+            usage={usage}
+            events={events.data ?? []}
+          />
+          <section className="card">
+            <h2>Details</h2>
+            <dl className="kv">
+              <div>
+                <dt>Product</dt>
+                <dd>{data.productId ?? '—'}</dd>
+              </div>
+              <div>
+                <dt>Requested</dt>
+                <dd>
+                  <Time at={data.requestedAt} />
+                </dd>
+              </div>
+              <div>
+                <dt>Finished</dt>
+                <dd>
+                  <Time at={data.finishedAt} />
+                </dd>
+              </div>
+              <div>
+                <dt>Attempt</dt>
+                <dd>{data.attempt ?? '—'}</dd>
+              </div>
+              <div>
+                <dt>Reason</dt>
+                <dd>{data.reason ?? '—'}</dd>
+              </div>
+            </dl>
+          </section>
+        </div>
+      </div>
+
+      <div className="tabs" role="group" aria-label="run sections" style={{ marginTop: 22 }}>
         <button
           type="button"
           className="tab"
@@ -321,21 +485,52 @@ export function RunDetailPage(): ReactElement {
             {events.isPending ? 'Loading…' : 'No events recorded for this run yet.'}
           </div>
         ) : (
-          <ol className="card timeline" style={{ padding: 0 }}>
-            {(events.data ?? []).map((event) => (
-              <li key={event.seq}>
-                <span className="mono muted">#{event.seq}</span>
-                <span>
-                  <strong>{event.type}</strong>
-                  <br />
-                  <small className="muted">
-                    <Time at={event.at} /> · {event.actor}
-                  </small>
-                </span>
-                <EventPayload payload={event.payload} />
-              </li>
-            ))}
-          </ol>
+          <div className="home-grid" style={{ marginTop: 0 }}>
+            {/* The mockup's *Live execution log*: the readable line for each event. */}
+            <section className="card" aria-label="live execution log">
+              <div className="card-head">
+                <h2>Live execution log</h2>
+                <Pill tone="info">{events.data?.length ?? 0} events</Pill>
+              </div>
+              <ol className="log">
+                {[...(events.data ?? [])].reverse().slice(0, 20).map((event) => {
+                  const line = describeEvent(event);
+                  return (
+                    <li key={event.seq}>
+                      <span className="stamp">
+                        {new Date(line.at).toLocaleTimeString(undefined, {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                          second: '2-digit',
+                        })}
+                      </span>
+                      <span className={line.tone === 'warn' ? 'warn' : undefined}>{line.text}</span>
+                    </li>
+                  );
+                })}
+              </ol>
+            </section>
+
+            {/* The raw record, which the readable line summarises and must never replace. */}
+            <section className="card" aria-label="event timeline">
+              <h2>Recorded events</h2>
+              <ol className="timeline">
+                {(events.data ?? []).map((event) => (
+                  <li key={event.seq}>
+                    <span className="mono muted">#{event.seq}</span>
+                    <span>
+                      <strong>{event.type}</strong>
+                      <br />
+                      <small className="muted">
+                        <Time at={event.at} /> · {event.actor}
+                      </small>
+                    </span>
+                    <EventPayload payload={event.payload} />
+                  </li>
+                ))}
+              </ol>
+            </section>
+          </div>
         )
       ) : approvals.isError ? (
         <ErrorNote error={approvals.error} />

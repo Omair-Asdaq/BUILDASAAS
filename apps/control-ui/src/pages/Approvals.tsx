@@ -4,7 +4,7 @@ import type { ReactElement } from 'react';
 import type { GovernancePatterns } from '@buildasaas/contracts';
 
 import { useClient } from '../api/context';
-import { ApprovalCard, ErrorNote } from '../components';
+import { ApprovalCard, ErrorNote, Pill } from '../components';
 
 /**
  * What humans decided at each gate, so far. Analysis only: a gate approved every time is a question
@@ -75,23 +75,48 @@ export function ApprovalsPage(): ReactElement {
     <>
       <div className="page-head">
         <div>
-          <h1>Approvals</h1>
-          <p>Actions waiting on a human. Read the exact operations before you decide.</p>
+          <h1>Approval inbox</h1>
+          <p>Review consequential actions before the system is allowed to proceed.</p>
+        </div>
+        <div className="page-head-actions">
+          <Pill tone={pending.data !== undefined && pending.data.length > 0 ? 'warn' : 'ok'}>
+            {pending.data === undefined
+              ? 'checking…'
+              : `${String(pending.data.length)} pending`}
+          </Pill>
         </div>
       </div>
+
       {pending.isError ? <ErrorNote error={pending.error} /> : null}
       {pending.data === undefined ? (
         pending.isPending ? (
           <p className="muted">Loading…</p>
         ) : null
       ) : pending.data.length === 0 ? (
-        <div className="card empty">Nothing is waiting for a decision.</div>
-      ) : (
-        <div className="stack">
-          {pending.data.map((approval) => (
-            <ApprovalCard key={approval.id} approval={approval} />
-          ))}
+        <div className="card highlight">
+          <h2 style={{ marginBottom: 4 }}>Nothing needs your attention</h2>
+          <p className="muted" style={{ margin: 0 }}>
+            Nothing executes until an authorised operator approves it. When something does, it
+            appears here and in the live stream.
+          </p>
         </div>
+      ) : (
+        <>
+          <div className="card highlight">
+            <h2 className="approval-title" style={{ fontSize: 22 }}>
+              {pending.data.length} action{pending.data.length === 1 ? '' : 's'} need
+              {pending.data.length === 1 ? 's' : ''} your attention
+            </h2>
+            <p className="muted" style={{ margin: 0 }}>
+              Nothing executes until an authorized operator approves it.
+            </p>
+          </div>
+          <div className="stack" style={{ marginTop: 18 }}>
+            {pending.data.map((approval) => (
+              <ApprovalCard key={approval.id} approval={approval} />
+            ))}
+          </div>
+        </>
       )}
       {history.data === undefined ? null : <GateHistory data={history.data} />}
     </>

@@ -8,8 +8,12 @@ import {
   EventListSchema,
   KillSwitchListSchema,
   KillSwitchSchema,
+  KnowledgeListSchema,
+  ProjectListSchema,
   RunListSchema,
   RunSchema,
+  SettingsSchema,
+  SystemHealthSchema,
 } from '@buildasaas/contracts';
 import type {
   Alert,
@@ -19,9 +23,13 @@ import type {
   Event,
   GovernancePatterns,
   KillSwitch,
+  KnowledgeItemView,
+  ProjectSummary,
   Run,
   RunStatus,
   SetKillSwitchBody,
+  Settings,
+  SystemHealth,
 } from '@buildasaas/contracts';
 import type { z } from 'zod';
 
@@ -55,6 +63,14 @@ export interface ControlPlaneClient {
   setKillSwitch(body: SetKillSwitchBody): Promise<KillSwitch>;
   alerts(filter?: { unacked?: boolean }): Promise<Alert[]>;
   ackAlert(seq: number): Promise<void>;
+  /** Projects as the API derives them from runs — there is no project record to create or edit. */
+  projects(): Promise<ProjectSummary[]>;
+  /** Stored knowledge: the shared layers, plus one project's own when named. */
+  knowledge(projectId?: string): Promise<KnowledgeItemView[]>;
+  /** The measured aggregate behind the status pill and the System Health page. */
+  systemHealth(): Promise<SystemHealth>;
+  /** The effective non-secret configuration. A key is never part of it. */
+  settings(): Promise<Settings>;
   /** The URL an `EventSource` connects to; it carries the token because EventSource sends no headers. */
   streamUrl(): string;
 }
@@ -119,6 +135,24 @@ export class HttpClient implements ControlPlaneClient {
 
   async ackAlert(seq: number): Promise<void> {
     await this.request('POST', `/alerts/${seq}/ack`);
+  }
+
+  async projects(): Promise<ProjectSummary[]> {
+    return (await this.get('/projects', ProjectListSchema)).projects;
+  }
+
+  async knowledge(projectId?: string): Promise<KnowledgeItemView[]> {
+    const query =
+      projectId === undefined ? '' : `?projectId=${encodeURIComponent(projectId)}`;
+    return (await this.get(`/knowledge${query}`, KnowledgeListSchema)).items;
+  }
+
+  systemHealth(): Promise<SystemHealth> {
+    return this.get('/system/health', SystemHealthSchema);
+  }
+
+  settings(): Promise<Settings> {
+    return this.get('/settings', SettingsSchema);
   }
 
   streamUrl(): string {

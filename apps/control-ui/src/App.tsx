@@ -8,25 +8,56 @@ import type { ControlPlaneClient } from './api/client';
 import { SessionProvider, useClient, useSession } from './api/context';
 import { useEventStream } from './api/useEventStream';
 import type { StreamState } from './api/useEventStream';
-import { AlertsPage } from './pages/Alerts';
 import { ApprovalsPage } from './pages/Approvals';
-import { KillSwitchPage } from './pages/KillSwitch';
+import { HomePage } from './pages/Home';
+import { KnowledgePage } from './pages/Knowledge';
 import { LoginPage } from './pages/Login';
-import { NewRunPage } from './pages/NewRun';
+import { NewBuildPage } from './pages/NewBuild';
+import { ProjectsPage } from './pages/Projects';
 import { RunDetailPage } from './pages/RunDetail';
 import { RunsPage } from './pages/Runs';
+import { SettingsPage } from './pages/Settings';
+import { SystemPage } from './pages/System';
 
 const STREAM_LABEL: Record<StreamState, string> = {
   connecting: 'connecting…',
-  live: 'live',
+  live: 'live updates',
   down: 'disconnected — data may be stale',
   unsupported: 'no live updates in this browser',
 };
 
-function NavItem({ to, label, count }: { to: string; label: string; count?: number }): ReactElement {
+/** The seven destinations the mockups draw, with the glyph each one carries there. */
+const NAV = [
+  { to: '/', label: 'Home', glyph: '⌂' },
+  { to: '/runs/new', label: 'New Build', glyph: '+' },
+  { to: '/projects', label: 'Projects', glyph: '▣' },
+  { to: '/approvals', label: 'Approvals', glyph: '⬡' },
+  { to: '/knowledge', label: 'Knowledge', glyph: '▤' },
+  { to: '/system', label: 'System Health', glyph: '⌁' },
+  { to: '/settings', label: 'Settings', glyph: '⚙' },
+] as const;
+
+function NavItem({
+  to,
+  label,
+  glyph,
+  count,
+}: {
+  to: string;
+  label: string;
+  glyph: string;
+  count?: number;
+}): ReactElement {
   return (
-    <NavLink to={to} end={to === '/'} className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}>
-      <span>{label}</span>
+    <NavLink
+      to={to}
+      end={to === '/'}
+      className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
+    >
+      <span className="glyph" aria-hidden="true">
+        {glyph}
+      </span>
+      <span className="label">{label}</span>
       {count !== undefined && count > 0 ? (
         <span className="badge" aria-label={`${count} waiting`}>
           {count}
@@ -36,33 +67,70 @@ function NavItem({ to, label, count }: { to: string; label: string; count?: numb
   );
 }
 
+/**
+ * The workspace shell: the 250px sidebar from the mockups, with the footer pill reading the measured
+ * aggregate (`/api/system/health`) rather than assuming anything is operational. When the query has
+ * not answered yet the pill says so instead of showing a green dot.
+ */
 function Shell({ children }: { children: ReactNode }): ReactElement {
   const client = useClient();
   const { signOut } = useSession();
   const stream = useEventStream(client);
-  const approvals = useQuery({ queryKey: ['approvals', 'pending'], queryFn: () => client.pendingApprovals() });
-  const alerts = useQuery({ queryKey: ['alerts', 'unacked'], queryFn: () => client.alerts({ unacked: true }) });
+  const approvals = useQuery({
+    queryKey: ['approvals', 'pending'],
+    queryFn: () => client.pendingApprovals(),
+  });
+  const health = useQuery({ queryKey: ['system', 'health'], queryFn: () => client.systemHealth() });
   const switches = useQuery({ queryKey: ['kill-switch'], queryFn: () => client.killSwitches() });
   const globalStop = (switches.data ?? []).find((record) => record.scope === 'global' && record.enabled);
+
+  const statusTone = health.data === undefined ? 'idle' : health.data.ok ? 'ok' : 'danger';
+  const statusText =
+    health.data === undefined
+      ? health.isError
+        ? 'Status unavailable'
+        : 'Checking…'
+      : health.data.ok
+        ? 'All operational'
+        : globalStop !== undefined
+          ? 'Kill switch engaged'
+          : 'Needs attention';
 
   return (
     <div className="shell">
       <nav className="sidebar" aria-label="main">
         <div className="brand">
-          SaaS Builder
-          <small>control plane</small>
+          <span className="mark" aria-hidden="true">
+            ⬡
+          </span>
+          <span className="brand-text">
+            BUILDASAAS
+            <small>WORKSPACE</small>
+          </span>
         </div>
-        <NavItem to="/" label="Runs" />
-        <NavItem to="/runs/new" label="New run" />
-        <NavItem to="/approvals" label="Approvals" {...(approvals.data ? { count: approvals.data.length } : {})} />
-        <NavItem to="/alerts" label="Alerts" {...(alerts.data ? { count: alerts.data.length } : {})} />
-        <NavItem to="/kill-switch" label="Kill switch" />
+        <div className="sidebar-section">Workspace</div>
+        {NAV.map((item) => (
+          <NavItem
+            key={item.to}
+            to={item.to}
+            label={item.label}
+            glyph={item.glyph}
+            {...(item.to === '/approvals' && approvals.data !== undefined
+              ? { count: approvals.data.length }
+              : {})}
+          />
+        ))}
         <div className="sidebar-foot">
-          <span className="stream" aria-live="polite">
+          <span className="status-line">
+            <span className={`dot ${statusTone === 'ok' ? 'live' : statusTone === 'danger' ? 'down' : ''}`} />
+            {statusText}
+          </span>
+          <span className="subtle">Operator workspace</span>
+          <span className="stream subtle" aria-live="polite">
             <span className={`dot ${stream === 'live' ? 'live' : stream === 'down' ? 'down' : ''}`} />
             {STREAM_LABEL[stream]}
           </span>
-          <button type="button" className="btn" onClick={signOut}>
+          <button type="button" className="btn small ghost" onClick={signOut}>
             Sign out
           </button>
         </div>
@@ -87,12 +155,15 @@ function Screens({ probe }: { probe: (token: string) => ControlPlaneClient }): R
   return (
     <Shell>
       <Routes>
-        <Route path="/" element={<RunsPage />} />
-        <Route path="/runs/new" element={<NewRunPage />} />
+        <Route path="/" element={<HomePage />} />
+        <Route path="/runs" element={<RunsPage />} />
+        <Route path="/runs/new" element={<NewBuildPage />} />
         <Route path="/runs/:runId" element={<RunDetailPage />} />
+        <Route path="/projects" element={<ProjectsPage />} />
         <Route path="/approvals" element={<ApprovalsPage />} />
-        <Route path="/alerts" element={<AlertsPage />} />
-        <Route path="/kill-switch" element={<KillSwitchPage />} />
+        <Route path="/knowledge" element={<KnowledgePage />} />
+        <Route path="/system" element={<SystemPage />} />
+        <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Shell>
