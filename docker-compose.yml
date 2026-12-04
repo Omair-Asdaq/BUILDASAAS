@@ -51,6 +51,70 @@ services:
       - default
       - egress
 
+  # The control plane over HTTP, with the built console served from the same origin and port — so
+  # http://127.0.0.1:8787 is the whole app, no CORS, and `?token=` only on /api/stream as before.
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    image: buildasaas/api:local
+    # `.env` is the one place configuration lives, so the container reads the same file the host does.
+    env_file: .env
+    environment:
+      # Overridden, not inherited. `.env` is written for a host process and names `localhost`, which
+      # inside this container is the container itself. The service names are the addresses that
+      # resolve on the compose network; leaving them as localhost is the classic compose failure that
+      # looks like "the database is unreachable" while the database is perfectly healthy.
+      DATABASE_URL: postgres://buildasaas:buildasaas@postgres:5432/buildasaas
+      REDIS_URL: redis://redis:6379
+      # The published port must bind every interface inside the container; the host side below is
+      # already restricted to loopback.
+      API_HOST: 0.0.0.0
+      API_PORT: '8787'
+    ports:
+      # Loopback on the host: the API holds the kill switch and every approval, and an API_TOKEN in
+      # `.env` is a local secret, not a public one. Publish it elsewhere only as a deliberate choice.
+      - '127.0.0.1:8787:8787'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # The job worker. It consumes the same BullMQ queue the API produces into, and registers whichever
+  # subsystems `.env` opts into (`AGENT_PATH_ROOT`, `RESEARCH_PATH=1`, `PHASE_PATH=1`, ...).
+  worker:
+    build:
+      context: .
+      dockerfile: apps/worker/Dockerfile
+    image: buildasaas/worker:local
+    env_file: .env
+    environment:
+      # The same override as the api service, for the same reason.
+      DATABASE_URL: postgres://buildasaas:buildasaas@postgres:5432/buildasaas
+      REDIS_URL: redis://redis:6379
+      # `.env` names a host path (`C:\Users\...\buildasaas-workspace`) for the run workspaces this
+      # process writes. A host path is meaningless inside a Linux container, so it is repointed at a
+      # volume: the runs it creates then survive the container instead of filling its writable layer.
+      AGENT_PATH_ROOT: /data/workspaces
+      PHASE_ARTIFACT_ROOT: /data/phases
+    volumes:
+      - workerdata:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      egress-proxy:
+        condition: service_started
+    # Both networks on purpose: `default` reaches Postgres, Redis and the API, and `egress` is what
+    # the sandbox joins when a run is granted network access — the proxy is the only way out of it.
+    networks:
+      - default
+      - egress
+    restart: unless-stopped
+
 networks:
   egress:
     name: buildasaas-egress
@@ -59,3 +123,4 @@ networks:
 volumes:
   pgdata:
   redisdata:
+  workerdata:

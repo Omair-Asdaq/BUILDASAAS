@@ -1,0 +1,54 @@
+# Everything the image builds for itself, or must never carry.
+# `pnpm install --frozen-lockfile` needs every workspace project's package.json, so apps/,
+# packages/ and benchmark/ stay; their build output and the host's node_modules do not.
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+.turbo/
+**/.turbo/
+coverage/
+**/coverage/
+
+.git/
+.gitignore
+.gitattributes
+.github/
+
+# A developer's own environment and keys never enter an image layer.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+.npmrc.local
+
+# Live project notes, generated evidence and benchmark output are not inputs to a build.
+context.md
+important_details.md
+audit-run.txt
+dres.txt
+*.log
+.buildasaas/
+.cache/
+benchmark/.out/
+benchmark/results/*/runs/
+FINAL/
+deliverable/
+*.zip
+
+# Books and other local-only material.
+Books/
+.bookres/
+*.epub
+*.mobi
+*.azw3
+*.azw
+*.djvu
+*.chm
+*.fb2
+*.pdf
+
+.DS_Store
