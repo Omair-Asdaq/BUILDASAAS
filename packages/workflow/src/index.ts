@@ -270,6 +270,17 @@ export class BullMqEngine<TRequest = unknown> implements WorkflowEngine<TRequest
   async close(): Promise<void> {
     await this.queue.close();
   }
+
+  /**
+   * Delivery depth of the queue, for the System Health page. These are BullMQ's own counters, so a
+   * number here is observed rather than derived from the run table.
+   */
+  async counts(): Promise<{ waiting: number; active: number; failed: number }> {
+    const counts = await this.queue.getJobCounts('waiting', 'active', 'failed', 'delayed', 'prioritized');
+    const waiting =
+      (counts.waiting ?? 0) + (counts.delayed ?? 0) + (counts.prioritized ?? 0);
+    return { waiting, active: counts.active ?? 0, failed: counts.failed ?? 0 };
+  }
 }
 
 export interface WorkerOptions {

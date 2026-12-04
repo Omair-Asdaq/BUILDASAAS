@@ -23,6 +23,8 @@ import { BullMqEngine, WORKFLOW_QUEUE, loadRedisUrl } from '@buildasaas/workflow
 
 import { createApp } from './app.js';
 import { loadApiConfig } from './config.js';
+import { PostgresRunUsage } from './run-usage.js';
+import { configuredSubsystems, describeSettings } from './settings.js';
 
 export interface ApiRuntime {
   readonly server: ServerType;
@@ -87,6 +89,9 @@ export async function bootstrapApi(env: NodeJS.ProcessEnv = process.env): Promis
       resolveRunStatus: (runId) => runs.statusOf(runId),
     });
     const queue = engine;
+    // The same `model.usage` events the runs page sums, asked for in one statement per project list.
+    const runUsage = new PostgresRunUsage(pool);
+    const subsystems = configuredSubsystems(env);
     const app = createApp(
       {
         runs,
@@ -97,6 +102,17 @@ export async function bootstrapApi(env: NodeJS.ProcessEnv = process.env): Promis
         killSwitch: new PostgresKillSwitchStore(pool),
         alerts: new PostgresAlertStore(pool),
         knowledge: new PostgresKnowledgeStore(pool),
+        queue: { counts: () => queue.counts() },
+        runUsage,
+        settings: () =>
+          Promise.resolve(
+            describeSettings(
+              { name: config.operator, roles: config.operatorRoles },
+              env,
+            ),
+          ),
+        consoleBuilt: () => uiDist !== null,
+        subsystems: () => subsystems,
         ready: async () => {
           await pool.query('SELECT 1');
           return true;

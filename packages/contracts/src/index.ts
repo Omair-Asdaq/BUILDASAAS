@@ -463,3 +463,126 @@ export const GovernancePatternsSchema = z.object({
   patterns: z.array(GatePatternSchema),
 });
 export type GovernancePatterns = z.infer<typeof GovernancePatternsSchema>;
+
+/**
+ * A project as the console lists it (`GET /api/projects`). Derived, never a stored entity: there is no
+ * `project` table, so a project is the set of runs sharing a `productId`. `productId` is null for the
+ * runs that carry none — they are reported as their own row rather than dropped, because a run that
+ * belongs to no project is still a run somebody started.
+ */
+export const ProjectSummarySchema = z.object({
+  productId: z.string().nullable(),
+  runs: z.number().int(),
+  activeRuns: z.number().int(),
+  /** The status of the newest run, so a row can show where the project last got to. */
+  latestStatus: RunStatusSchema,
+  latestRunId: z.string(),
+  lastActivityAt: z.string().nullable(),
+  /** Total model spend on these runs, or null when no usage was recorded (never a silent 0). */
+  costUsd: z.number().nullable(),
+});
+export type ProjectSummary = z.infer<typeof ProjectSummarySchema>;
+export const ProjectListSchema = z.object({ projects: z.array(ProjectSummarySchema) });
+
+/**
+ * One knowledge item as the console lists it (`GET /api/knowledge`): the fields a person reads. The
+ * embedding and the full provenance blob are deliberately not part of this view.
+ */
+export const KnowledgeItemViewSchema = z.object({
+  id: z.string(),
+  layer: z.string(),
+  status: z.string(),
+  statement: z.string(),
+  topic: z.string(),
+  scope: z.string(),
+  confidence: z.number(),
+  projectId: z.string().nullable(),
+  tags: z.array(z.string()),
+  createdAt: z.string(),
+  lastVerifiedAt: z.string().nullable(),
+  supersededBy: z.string().nullable(),
+  deprecated: z.boolean(),
+  stale: z.boolean(),
+  evidenceCount: z.number().int(),
+  /** The source recorded with the item, e.g. `agent-path:family-a`; null when none was recorded. */
+  provenanceSource: z.string().nullable(),
+  /** True when the item records a failure, so the list can mark regression knowledge. */
+  hasFailure: z.boolean(),
+});
+export type KnowledgeItemView = z.infer<typeof KnowledgeItemViewSchema>;
+export const KnowledgeListSchema = z.object({
+  projectId: z.string().nullable(),
+  items: z.array(KnowledgeItemViewSchema),
+});
+
+/** Queue delivery state, when the API can reach it. Null fields mean "not asked", never "zero". */
+export const QueueHealthSchema = z.object({
+  waiting: z.number().int().nullable(),
+  active: z.number().int().nullable(),
+  failed: z.number().int().nullable(),
+});
+export type QueueHealth = z.infer<typeof QueueHealthSchema>;
+
+/**
+ * The aggregate the console's footer pill and System Health page read (`GET /api/system/health`).
+ * Every field is a measurement taken when the request was answered, or null where it could not be
+ * taken — nothing here is assumed green.
+ */
+export const SystemHealthSchema = z.object({
+  ok: z.boolean(),
+  checkedAt: z.string(),
+  database: z.object({ ok: z.boolean(), detail: z.string().nullable() }),
+  /** Null when no queue is configured for this API, which is not the same as an idle queue. */
+  queue: QueueHealthSchema.nullable(),
+  killSwitches: z.object({
+    engaged: z.number().int(),
+    global: KillSwitchSchema.nullable(),
+  }),
+  alerts: z.object({ unacked: z.number().int() }),
+  console: z.object({ built: z.boolean() }),
+  /** The worker subsystems this deployment registers, as named by the operator's environment. */
+  subsystems: z.array(z.string()),
+});
+export type SystemHealth = z.infer<typeof SystemHealthSchema>;
+
+/**
+ * The effective non-secret configuration (`GET /api/settings`). **No secret is ever part of this**:
+ * keys, tokens and credentials are absent by construction, and a base URL is reduced to its host so a
+ * credential embedded in one cannot leak.
+ */
+export const SettingsSchema = z.object({
+  operator: z.object({ name: z.string(), roles: z.array(z.string()) }),
+  models: z.object({
+    provider: z.string(),
+    name: z.string(),
+    baseUrlHost: z.string().nullable(),
+    /** The published rate per million tokens, so the cost readout can be checked against it. */
+    priceInPerMillion: z.number().nullable(),
+    priceOutPerMillion: z.number().nullable(),
+    priceCachedInPerMillion: z.number().nullable(),
+    costCapUsd: z.number().nullable(),
+  }),
+  review: z
+    .object({
+      provider: z.string(),
+      name: z.string(),
+      baseUrlHost: z.string().nullable(),
+      family: z.string().nullable(),
+    })
+    .nullable(),
+  families: z.object({
+    coder: z.string().nullable(),
+    reviewer: z.string().nullable(),
+  }),
+  policy: z.object({ allowedActions: z.array(z.string()) }),
+  sandbox: z.object({
+    docker: z.boolean(),
+    image: z.string().nullable(),
+    egressHosts: z.array(z.string()),
+  }),
+  paths: z.object({
+    agentWorkspaceRoot: z.string().nullable(),
+    phaseArtifactRoot: z.string().nullable(),
+  }),
+});
+export type Settings = z.infer<typeof SettingsSchema>;

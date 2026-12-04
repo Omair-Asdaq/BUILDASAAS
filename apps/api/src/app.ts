@@ -16,15 +16,15 @@ import {
   RunStatusSchema,
   SetKillSwitchBodySchema,
 } from '@buildasaas/contracts';
-import type { StageSpecSchema } from '@buildasaas/contracts';
+import type { ProjectSummary, StageSpecSchema, SystemHealth } from '@buildasaas/contracts';
 import { analyzeFailures } from '@buildasaas/memory';
-import type { ChainedEvent } from '@buildasaas/memory';
-import { describeError } from '@buildasaas/observability';
+import type { ChainedEvent, RunRecord } from '@buildasaas/memory';
+import { describeError, scrubValue } from '@buildasaas/observability';
 import type { RunRequest, StageSpec } from '@buildasaas/runtime';
 
 import { bearerToken, tokenMatches } from './auth.js';
 import type { ApiConfig } from './config.js';
-import type { ApiDeps } from './ports.js';
+import type { ApiDeps, RunUsageReader, SettingsView } from './ports.js';
 
 type AppConfig = Pick<
   ApiConfig,
@@ -99,6 +99,67 @@ export interface AppOptions {
    * a source checkout with no build — nothing is served and the API is just the API.
    */
   uiDist?: string;
+}
+
+/**
+ * Groups runs into projects by `productId`. There is no project record to join on, so this is the only
+ * honest derivation: the newest run's status is the group's status, and the group's cost is what its
+ * runs recorded — null when none did, because "no usage recorded" is not a spend of zero.
+ *
+ * Runs carrying no `productId` are grouped together under a null key. They are not dropped: a run with
+ * no product is still a run somebody started, and hiding it would make the count wrong.
+ */
+async function summarizeProjects(
+  runs: readonly RunRecord[],
+  usage: RunUsageReader | undefined,
+): Promise<ProjectSummary[]> {
+  const groups = new Map<string | null, RunRecord[]>();
+  for (const run of runs) {
+    const key = run.productId;
+    const group = groups.get(key);
+    if (group === undefined) {
+      groups.set(key, [run]);
+    } else {
+      group.push(run);
+    }
+  }
+  const costs =
+    usage === undefined ? null : await usage.costs(runs.map((run) => run.runId)).catch(() => null);
+
+  const summaries: ProjectSummary[] = [];
+  for (const [productId, group] of groups) {
+    // `list` answers newest-first, but the group's order is the contract this relies on, so it is
+    // re-established here rather than assumed.
+    const newestFirst = [...group].sort((a, b) =>
+      a.requestedAt < b.requestedAt ? 1 : a.requestedAt > b.requestedAt ? -1 : 0,
+    );
+    const latest = newestFirst[0];
+    if (latest === undefined) {
+      continue;
+    }
+    let costUsd: number | null = null;
+    if (costs !== null) {
+      for (const run of newestFirst) {
+        const cost = costs.get(run.runId);
+        if (typeof cost === 'number') {
+          costUsd = (costUsd ?? 0) + cost;
+        }
+      }
+    }
+    summaries.push({
+      productId,
+      runs: newestFirst.length,
+      activeRuns: newestFirst.filter(
+        (run) => run.status === 'pending' || run.status === 'running',
+      ).length,
+      latestStatus: latest.status,
+      latestRunId: latest.runId,
+      lastActivityAt: latest.finishedAt ?? latest.startedAt ?? latest.requestedAt,
+      costUsd,
+    });
+  }
+  // Most recently active first, so the list reads as a workspace rather than an arbitrary grouping.
+  return summaries.sort((a, b) => ((a.lastActivityAt ?? '') < (b.lastActivityAt ?? '') ? 1 : -1));
 }
 
 /**
@@ -227,6 +288,101 @@ export function createApp(deps: ApiDeps, config: AppConfig, options: AppOptions 
       return c.json({ error: 'projectId is required: failures are recorded per project' }, 400);
     }
     return c.json({ projectId, ...analyzeFailures(await deps.knowledge.scopedItems(projectId)) });
+  });
+
+  // Projects are derived, not stored: there is no `project` table, so a project is the runs that share
+  // a `productId`. Nothing is invented — a group's status is its newest run's status, and its cost is
+  // the sum of what those runs actually recorded, or null when none of them recorded any.
+  app.get('/api/projects', async (c) => {
+    const limit = positiveInt(c.req.query('limit'), 500);
+    if (limit === null) {
+      return c.json({ error: 'limit must be a positive integer' }, 400);
+    }
+    const runs = await deps.runs.list({ limit });
+    return c.json({ projects: await summarizeProjects(runs, deps.runUsage) });
+  });
+
+  // What the system learned, as the reader already returns it. The full provenance blob and the
+  // embedding stay out of the wire view: a screen shows what a person can act on.
+  app.get('/api/knowledge', async (c) => {
+    const raw = (c.req.query('projectId') ?? '').trim();
+    if (raw !== '' && !/^[A-Za-z0-9._:-]{1,200}$/.test(raw)) {
+      return c.json({ error: 'projectId must be letters, digits and . _ : - only' }, 400);
+    }
+    const projectId = raw === '' ? undefined : raw;
+    const items = await deps.knowledge.scopedItems(projectId);
+    return c.json({
+      projectId: projectId ?? null,
+      items: items.map((item) => ({
+        id: item.id,
+        layer: item.layer,
+        status: item.status,
+        statement: item.statement,
+        topic: item.topic,
+        scope: item.scope,
+        confidence: item.confidence,
+        projectId: item.projectId,
+        tags: [...item.tags],
+        createdAt: item.createdAt,
+        lastVerifiedAt: item.lastVerifiedAt,
+        supersededBy: item.supersededBy,
+        deprecated: item.deprecated,
+        stale: item.stale,
+        evidenceCount: item.evidence.length,
+        provenanceSource:
+          typeof item.provenance?.source === 'string' ? item.provenance.source : null,
+        hasFailure: item.failure !== null,
+      })),
+    });
+  });
+
+  // The aggregate the footer pill and the System Health page read. Every field is measured when the
+  // request is answered; a field that could not be measured is null, never assumed healthy.
+  app.get('/api/system/health', async (c) => {
+    const checkedAt = new Date().toISOString();
+    const [ready, queue, switches, unacked] = await Promise.all([
+      deps.ready === undefined
+        ? Promise.resolve({ ok: true, detail: null as string | null })
+        : deps.ready().then(
+            (ok) => ({ ok, detail: ok ? null : 'the database did not answer' }),
+            (error: unknown) => ({ ok: false, detail: describeError(error) }),
+          ),
+      deps.queue === undefined
+        ? Promise.resolve(null)
+        : deps.queue
+            .counts()
+            .then(
+              (counts) => counts,
+              () => null,
+            ),
+      deps.killSwitch.list(),
+      deps.alerts.list({ unackedOnly: true }),
+    ]);
+    const global = switches.find((record) => record.scope === 'global' && record.enabled) ?? null;
+    const health: SystemHealth = {
+      // `ok` is the database plus the absence of a global stop; a null queue is not an unhealthy one.
+      ok: ready.ok && global === null,
+      checkedAt,
+      database: ready,
+      queue,
+      killSwitches: { engaged: switches.filter((record) => record.enabled).length, global },
+      alerts: { unacked: unacked.length },
+      console: { built: deps.consoleBuilt === undefined ? false : deps.consoleBuilt() },
+      subsystems: deps.subsystems === undefined ? [] : deps.subsystems(),
+    };
+    return c.json(health);
+  });
+
+  // The effective configuration, without a single secret. A base URL is reduced to its host, so a
+  // credential embedded in one cannot ride along; the assembler chooses every field.
+  app.get('/api/settings', async (c) => {
+    if (deps.settings === undefined) {
+      return c.json({ error: 'no configuration is exposed by this deployment' }, 404);
+    }
+    const settings: SettingsView = await deps.settings();
+    // Belt and braces: the scrubber runs over the whole view, so a field added later that happens to
+    // carry a credential is redacted rather than served.
+    return c.json(scrubValue(settings));
   });
 
   app.get('/api/approvals', async (c) => {

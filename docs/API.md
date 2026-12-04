@@ -5,11 +5,16 @@ decide approvals, flip the kill switch, acknowledge alerts, and follow the event
 existed, none of these had a channel: approvals and kill switches were written only by tests, and run
 status could be read only from the database.
 
-It is a [Hono](https://hono.dev) app (`apps/api/src/app.ts`, `createApp(deps, config)`) over ports the
-API declares (`apps/api/src/ports.ts`), satisfied structurally by the Postgres stores in
+It is a [Hono](https://hono.dev) app (`apps/api/src/app.ts`, `createApp(deps, config, options)`) over
+ports the API declares (`apps/api/src/ports.ts`), satisfied structurally by the Postgres stores in
 `@buildasaas/memory` and by `InMemoryControlPlane` (`apps/api/src/fakes.ts`) in tests. Request and
 response shapes are the zod schemas in `@buildasaas/contracts` (`packages/contracts/src/index.ts`),
 the same ones the UI parses.
+
+It also serves the built operator console (`apps/control-ui/dist`) as static files on the same origin
+and port, so one command and one URL open the whole app with no CORS. The static middleware is mounted
+only when a build is present; the console's SPA fallback excludes `/api/*`, so a mistyped endpoint stays
+a JSON `404` rather than becoming a `200` HTML page.
 
 ## Running it
 
@@ -18,6 +23,14 @@ docker compose up -d                       # Postgres + Redis
 pnpm --filter @buildasaas/api build
 API_TOKEN=<24+ chars> DATABASE_URL=... REDIS_URL=... node apps/api/dist/main.js
 ```
+
+`pnpm start` runs the whole stack — containers, console build, API and worker — and prints the URL and
+token; see `README.md`.
+
+The console is served from `CONTROL_UI_DIST` when set, else from the sibling app's `dist`, resolved from
+the repository root (so the API does not depend on the directory it was started from). With no build
+present the API boots anyway and logs `console not built`, serving `/api` only; `CONTROL_UI=0` disables
+the console explicitly. The resolved directory is reported on boot (`console served from <dir>`).
 
 `loadApiConfig` (`apps/api/src/config.ts`) validates everything before a connection opens. The
 variables are documented in `.env.example`. **`API_TOKEN` is required** (≥ 24 characters): an API with
@@ -63,6 +76,10 @@ audit record, and a failed audit append rolls the mutation back.
 | `GET /api/approvals` | The pending inbox, oldest first |
 | `GET /api/governance/patterns` | Per gate, from the last 1,000 decided approvals: approved / denied / edited counts, median decision latency, and whether the history is one-sided (`always-approved`, `always-denied`, `mixed`, `too-few` under 10 decisions). **Analysis only** — it never changes a gate or decides anything |
 | `GET /api/knowledge/regressions?projectId=<id>` | Where one project's recorded failures cluster: per file, the rejected changes that touched it and the checks that failed with them; per check, the files it caught; and, for a file with two or more failures, which checks to run first or that a regression test is missing (every check passed and a reviewer still rejected it). `projectId` is required (400 without it); the shared layers and that project's own are read, as retrieval reads them. **Analysis only**: it never runs a test, changes a check or blocks a change |
+| `GET /api/knowledge?projectId=` | The knowledge the system holds, as a list a person reads: the shared layers (`global`, `external`) plus one project's own when `projectId` is given. The embedding and the full provenance blob are not part of this view. Read-only |
+| `GET /api/projects?limit=` | **Derived, not stored**: there is no `project` table, so a project is the runs sharing a `productId`. Per group: run count, how many are still active, the newest run's status and id, last activity, and the model spend those runs recorded — `null` when none of them recorded any, because "no usage recorded" is not a spend of zero. Runs with no `productId` form their own row rather than being dropped |
+| `GET /api/system/health` | The aggregate the console's status pill and System Health page read: database liveness, queue depth (`null` when this API has no queue, which is not an idle queue), engaged kill switches (with the global one, if any), unacknowledged alert count, whether a console build is served, and the worker subsystems the deployment registers. Every field is measured when the request is answered; `ok` is the database plus the absence of a global stop. Answers `200` even when unhealthy — the body says so |
+| `GET /api/settings` | The **effective non-secret configuration**: operator and roles, provider/model name and published price per million tokens, cost cap, the reviewer route and family, the policy allowlist, sandbox image and egress hosts, and the configured roots. A base URL is reduced to its **host**, so a credential embedded in one cannot ride along; no key, token or password is read at all, and the whole view is passed through the telemetry scrubber as a second line. `404` when the deployment exposes no configuration |
 | `POST /api/approvals/:id/decision` | `{outcome:'approved', rationale?}` or `{outcome:'denied', rationale}` — a denial must say why. `404` unknown, `403` when the operator lacks a required role, **`409` when already decided** |
 | `GET /api/kill-switch` / `PUT /api/kill-switch` | List, or set `{scope, scopeRef, enabled, reason}`. `global` takes no `scopeRef`; `product`/`agent` require one |
 | `GET /api/alerts?unacked=true` | `alert.raised` events, newest first, with their acknowledgement |
@@ -82,13 +99,19 @@ skips. A new client starts at the chain's tip, not at genesis. It polls every `A
 
 ## Not yet served
 
+A run cannot be **paused or stopped** through this API. There is no pause control, deliberately, because
+a pause needs a queue-side effect that the workflow engine does not implement: shipping a button that
+writes a flag no worker reads would be a control that does nothing. Stopping work is done with the kill
+switch, which the policy engine consults on every stage.
+
 A run's **model spend** is durable and read through the timeline: the worker's agent path appends one
 `model.usage` event per completed model call (`stage`, `role`, `specialist` — planner, coder, qa or
 reviewer, read from the prompt version, so the record is also the run's log of who was invoked — `provider`, `model`, `tokensIn`,
 `cachedTokensIn`, `tokensOut`, `reasoningTokens`, `costUsd`, `latencyMs`; a figure the model port did not
 report is `null`, never 0), so `GET /api/runs/:id/events` carries it and the console's run page sums it by
-stage. Two limits: a call that failed before the provider answered is not in it (the gateway's in-memory
-`InMemoryCostLedger` keeps those attempts, process-wide), and there is no aggregate route across runs yet.
+stage. One limit: a call that failed before the provider answered is not in it (the gateway's in-memory
+`InMemoryCostLedger` keeps those attempts, process-wide). `GET /api/projects` aggregates these per
+project from the same events.
 An adaptive run (`AGENT_PATH_ORCHESTRATION=adaptive`) also carries one `orchestration.outcome` event once its
 path decides it: the route, escalations, anomalies, stop reason and end state (ADR 0016). A run's newest such
 event is its outcome. Phase artifacts have no API route: the worker writes `artifacts.jsonl` beside each run's

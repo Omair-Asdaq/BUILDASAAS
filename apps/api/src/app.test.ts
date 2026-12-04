@@ -5,8 +5,16 @@ import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import type { ApprovalRecord } from '@buildasaas/approvals';
-import type { KnowledgeItem } from '@buildasaas/memory';
-import { ApprovalSchema, RunListSchema, RunSchema } from '@buildasaas/contracts';
+import type { KnowledgeItem, RunRecord } from '@buildasaas/memory';
+import {
+  ApprovalSchema,
+  KnowledgeListSchema,
+  ProjectListSchema,
+  RunListSchema,
+  RunSchema,
+  SettingsSchema,
+  SystemHealthSchema,
+} from '@buildasaas/contracts';
 
 import { createApp } from './app.js';
 import { InMemoryControlPlane } from './fakes.js';
@@ -341,5 +349,284 @@ describe('the console, served by the api', () => {
 
   it('serves no console at all when none was configured', async () => {
     expect((await app.request('/')).status).toBe(404);
+  });
+});
+
+describe('projects, derived from runs', () => {
+  const config = { token: TOKEN, operator: 'operator', operatorRoles: [], corsOrigin: null, streamPollMs: 100 };
+  const appWith = (): ReturnType<typeof createApp> => createApp(plane.deps(), config);
+
+  function record(id: string, productId: string | null, status: RunRecord['status'], at: string): void {
+    plane.runRecords.set(id, {
+      runId: id,
+      kind: 'build',
+      actor: 'operator',
+      productId,
+      status,
+      attempt: null,
+      reason: null,
+      requestedAt: at,
+      startedAt: null,
+      finishedAt: null,
+    });
+  }
+
+  it('groups runs by productId and reports the newest run as the group’s status', async () => {
+    record('r1', 'studioflow', 'failed', '2026-11-01T00:00:00.000Z');
+    record('r2', 'studioflow', 'running', '2026-11-02T00:00:00.000Z');
+    record('r3', 'ecotrack', 'succeeded', '2026-11-03T00:00:00.000Z');
+
+    expect((await appWith().request('/api/projects')).status).toBe(401);
+    const response = await appWith().request('/api/projects', { headers: auth });
+    expect(response.status).toBe(200);
+    const body = ProjectListSchema.parse(await response.json());
+    expect(body.projects).toHaveLength(2);
+    // Most recently active first.
+    expect(body.projects[0]).toMatchObject({
+      productId: 'ecotrack',
+      runs: 1,
+      latestStatus: 'succeeded',
+      latestRunId: 'r3',
+    });
+    expect(body.projects[1]).toMatchObject({
+      productId: 'studioflow',
+      runs: 2,
+      activeRuns: 1,
+      latestStatus: 'running',
+      latestRunId: 'r2',
+    });
+  });
+
+  it('keeps runs that carry no product as their own row rather than dropping them', async () => {
+    record('r1', null, 'pending', '2026-11-01T00:00:00.000Z');
+    record('r2', null, 'succeeded', '2026-11-02T00:00:00.000Z');
+    const body = ProjectListSchema.parse(
+      await (await appWith().request('/api/projects', { headers: auth })).json(),
+    );
+    expect(body.projects).toEqual([
+      expect.objectContaining({ productId: null, runs: 2, latestRunId: 'r2' }),
+    ]);
+  });
+
+  it('sums what the runs recorded, and reports cost as unknown when nothing was recorded', async () => {
+    record('r1', 'p', 'succeeded', '2026-11-01T00:00:00.000Z');
+    record('r2', 'p', 'succeeded', '2026-11-02T00:00:00.000Z');
+    record('r3', 'quiet', 'succeeded', '2026-11-03T00:00:00.000Z');
+    await plane.append({
+      actor: 'agent-path:r1',
+      type: 'model.usage',
+      payload: { runId: 'r1', stage: 'code', costUsd: 0.25 },
+    });
+    await plane.append({
+      actor: 'agent-path:r2',
+      type: 'model.usage',
+      payload: { runId: 'r2', stage: 'review', costUsd: 0.125 },
+    });
+
+    const body = ProjectListSchema.parse(
+      await (await appWith().request('/api/projects', { headers: auth })).json(),
+    );
+    const byProduct = new Map(body.projects.map((project) => [project.productId, project]));
+    expect(byProduct.get('p')?.costUsd).toBeCloseTo(0.375, 10);
+    // No usage event at all is not a spend of zero.
+    expect(byProduct.get('quiet')?.costUsd).toBeNull();
+  });
+
+  it('refuses a malformed limit', async () => {
+    expect((await appWith().request('/api/projects?limit=-1', { headers: auth })).status).toBe(400);
+    expect((await appWith().request('/api/projects?limit=abc', { headers: auth })).status).toBe(400);
+  });
+});
+
+describe('knowledge', () => {
+  const config = { token: TOKEN, operator: 'operator', operatorRoles: [], corsOrigin: null, streamPollMs: 100 };
+  const appWith = (): ReturnType<typeof createApp> => createApp(plane.deps(), config);
+
+  function item(id: string, layer: KnowledgeItem['layer'], projectId: string | null): KnowledgeItem {
+    return {
+      id,
+      layer,
+      status: 'project_knowledge',
+      statement: `statement ${id}`,
+      topic: 'agent-path/revision',
+      scope: layer === 'global' ? 'reusable' : 'project',
+      confidence: 0.6,
+      projectId,
+      provenance: {
+        source: 'agent-path:family-a',
+        date: '2026-10-20T00:00:00.000Z',
+        verificationStatus: 'unverified',
+      },
+      tags: ['t1'],
+      retrievalScore: 0,
+      createdAt: '2026-10-20T00:00:00.000Z',
+      lastVerifiedAt: null,
+      supersededBy: null,
+      deprecated: false,
+      stale: false,
+      contentHash: id,
+      evidence: [],
+      failure: null,
+      decision: null,
+    };
+  }
+
+  it('lists the shared layers with the project’s own, and no embedding', async () => {
+    plane.knowledgeItems.push(
+      item('g1', 'global', null),
+      item('p1', 'project', 'p1'),
+      item('p2', 'project', 'p2'),
+    );
+    expect((await appWith().request('/api/knowledge')).status).toBe(401);
+    const body = KnowledgeListSchema.parse(
+      await (await appWith().request('/api/knowledge?projectId=p1', { headers: auth })).json(),
+    );
+    expect(body.projectId).toBe('p1');
+    expect(body.items.map((entry) => entry.id).sort()).toEqual(['g1', 'p1']);
+    expect(body.items[0]).not.toHaveProperty('retrievalScore');
+    expect(body.items[0]).toMatchObject({ provenanceSource: 'agent-path:family-a', hasFailure: false });
+  });
+
+  it('answers with the shared layers only when no project is named', async () => {
+    plane.knowledgeItems.push(item('g1', 'global', null), item('p1', 'project', 'p1'));
+    const body = KnowledgeListSchema.parse(
+      await (await appWith().request('/api/knowledge', { headers: auth })).json(),
+    );
+    expect(body.projectId).toBeNull();
+    expect(body.items.map((entry) => entry.id)).toEqual(['g1']);
+  });
+
+  it('refuses a project id that is not an id', async () => {
+    expect(
+      (await appWith().request('/api/knowledge?projectId=a%20b', { headers: auth })).status,
+    ).toBe(400);
+  });
+});
+
+describe('system health', () => {
+  const config = { token: TOKEN, operator: 'operator', operatorRoles: [], corsOrigin: null, streamPollMs: 100 };
+
+  it('reports which measurements it could take, and does not invent a queue', async () => {
+    const response = await createApp(plane.deps(), config).request('/api/system/health', {
+      headers: auth,
+    });
+    expect(response.status).toBe(200);
+    const health = SystemHealthSchema.parse(await response.json());
+    expect(health).toMatchObject({
+      ok: true,
+      database: { ok: true, detail: null },
+      // No queue configured is reported as null, not as an idle queue.
+      queue: null,
+      killSwitches: { engaged: 0, global: null },
+      alerts: { unacked: 0 },
+    });
+    expect(health.console.built).toBe(false);
+  });
+
+  it('turns not-ready into a health answer that says so, not a 500', async () => {
+    const response = await createApp(
+      { ...plane.deps(), ready: () => Promise.reject(new Error('db down')) },
+      config,
+    ).request('/api/system/health', { headers: auth });
+    expect(response.status).toBe(200);
+    const health = SystemHealthSchema.parse(await response.json());
+    expect(health.ok).toBe(false);
+    expect(health.database.ok).toBe(false);
+    expect(health.database.detail).toMatch(/db down/);
+  });
+
+  it('counts an engaged global kill switch as not operational, and lists unacked alerts', async () => {
+    await plane.set({ scope: 'global', scopeRef: null, enabled: true, reason: 'incident' });
+    await plane.append({ actor: 'system', type: 'alert.raised', payload: { rule: 'r' } });
+    const health = SystemHealthSchema.parse(
+      await (
+        await createApp(plane.deps(), config).request('/api/system/health', { headers: auth })
+      ).json(),
+    );
+    expect(health.ok).toBe(false);
+    expect(health.killSwitches.engaged).toBe(1);
+    expect(health.killSwitches.global).toMatchObject({ scope: 'global', enabled: true });
+    expect(health.alerts.unacked).toBe(1);
+  });
+
+  it('reports the queue depth the queue actually answers with', async () => {
+    const response = await createApp(
+      { ...plane.deps(), queue: { counts: () => Promise.resolve({ waiting: 3, active: 1, failed: 2 }) } },
+      config,
+    ).request('/api/system/health', { headers: auth });
+    expect(SystemHealthSchema.parse(await response.json()).queue).toEqual({
+      waiting: 3,
+      active: 1,
+      failed: 2,
+    });
+  });
+
+  it('reports an unreachable queue as null rather than as an empty one', async () => {
+    const response = await createApp(
+      { ...plane.deps(), queue: { counts: () => Promise.reject(new Error('redis down')) } },
+      config,
+    ).request('/api/system/health', { headers: auth });
+    expect(SystemHealthSchema.parse(await response.json()).queue).toBeNull();
+  });
+
+  it('names the worker subsystems the deployment registers', async () => {
+    const response = await createApp(
+      { ...plane.deps(), subsystems: () => ['agent path'] },
+      config,
+    ).request('/api/system/health', { headers: auth });
+    expect(SystemHealthSchema.parse(await response.json()).subsystems).toEqual(['agent path']);
+  });
+});
+
+describe('settings', () => {
+  const config = { token: TOKEN, operator: 'operator', operatorRoles: ['deployer'], corsOrigin: null, streamPollMs: 100 };
+  const settings = {
+    operator: { name: 'operator', roles: ['deployer'] },
+    models: {
+      provider: 'openai',
+      name: 'deepseek/deepseek-v4.1-flash',
+      baseUrlHost: 'api.commandcode.ai',
+      priceInPerMillion: 0.03,
+      priceOutPerMillion: 0.12,
+      priceCachedInPerMillion: null,
+      costCapUsd: 1,
+    },
+    review: null,
+    families: { coder: 'deepseek', reviewer: null },
+    policy: { allowedActions: ['read', 'write'] },
+    sandbox: { docker: true, image: 'node:22-alpine', egressHosts: ['registry.npmjs.org'] },
+    paths: { agentWorkspaceRoot: 'C:/ws', phaseArtifactRoot: null },
+  };
+
+  it('serves the effective non-secret configuration', async () => {
+    expect((await createApp(plane.deps(), config).request('/api/settings')).status).toBe(401);
+    const response = await createApp(plane.deps(), config, {}).request('/api/settings', {
+      headers: auth,
+    });
+    // No assembler configured: the deployment exposes nothing rather than inventing it.
+    expect(response.status).toBe(404);
+
+    const withSettings = createApp(
+      { ...plane.deps(), settings: () => Promise.resolve(settings) },
+      config,
+    );
+    const served = SettingsSchema.parse(
+      await (await withSettings.request('/api/settings', { headers: auth })).json(),
+    );
+    expect(served).toEqual(settings);
+  });
+
+  it('never serves a secret, even one smuggled into a field', async () => {
+    const leaky = {
+      ...settings,
+      models: { ...settings.models, name: 'model with Bearer sk_live_51Habc9xyz inside' },
+    };
+    const response = await createApp(
+      { ...plane.deps(), settings: () => Promise.resolve(leaky) },
+      config,
+    ).request('/api/settings', { headers: auth });
+    const text = await response.text();
+    expect(text).not.toContain('sk_live_51Habc9xyz');
+    expect(text).toContain('[redacted]');
   });
 });

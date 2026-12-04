@@ -1,4 +1,5 @@
 import type { ApprovalRecord } from '@buildasaas/approvals';
+import type { Settings, SystemHealth } from '@buildasaas/contracts';
 import type {
   AckOutcome,
   AlertRecord,
@@ -78,6 +79,22 @@ export interface KnowledgeReader {
   scopedItems(projectId?: string): Promise<KnowledgeItem[]>;
 }
 
+/**
+ * Queue depth, when the API has a queue to ask. Absent from `ApiDeps` means the deployment runs no
+ * queue, which the health answer reports as `null` rather than as an idle queue.
+ */
+export interface QueueReader {
+  counts(): Promise<{ waiting: number; active: number; failed: number }>;
+}
+
+/**
+ * Model spend per run, for the Projects list. A single answer for many runs rather than one query per
+ * run: `null` for a run means no `model.usage` event was recorded, which is not a cost of zero.
+ */
+export interface RunUsageReader {
+  costs(runIds: readonly string[]): Promise<Map<string, number | null>>;
+}
+
 export interface ApiDeps {
   runs: RunReader;
   startRun: RunStarter;
@@ -89,4 +106,21 @@ export interface ApiDeps {
   knowledge: KnowledgeReader;
   /** Liveness of what the API depends on; `false` turns `/api/health` into a 503. */
   ready?: () => Promise<boolean>;
+  /** Queue depth for the System Health page; absent when this API has no queue configured. */
+  queue?: QueueReader;
+  /** Model spend per run for the Projects list; absent means the list reports cost as unknown. */
+  runUsage?: RunUsageReader;
+  /** The effective model/sandbox configuration the Settings page shows, already secret-free. */
+  settings?: () => Promise<SettingsView>;
+  /** Registers that a build of the console exists, so System Health can say so without a file read. */
+  consoleBuilt?: () => boolean;
+  /** The worker subsystems this deployment registers, as named by the operator's environment. */
+  subsystems?: () => string[];
 }
+
+/**
+ * What `GET /api/settings` returns. Typed by the contract so the wire shape and this port cannot drift;
+ * every field is a non-secret value chosen by the API's own assembler.
+ */
+export type SettingsView = Settings;
+export type SystemHealthView = SystemHealth;

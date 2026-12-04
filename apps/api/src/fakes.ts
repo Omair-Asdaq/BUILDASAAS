@@ -240,6 +240,30 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink {
             ),
           ),
       },
+      // Spend is summed from the `model.usage` events this fake already holds, so the Projects list is
+      // exercised against the same records every other assertion sees.
+      runUsage: {
+        costs: (runIds) => {
+          const want = new Set(runIds);
+          const totals = new Map<string, number | null>();
+          for (const event of this.eventRows) {
+            if (event.type !== 'model.usage') {
+              continue;
+            }
+            const payload = (event.payload ?? {}) as { runId?: unknown; costUsd?: unknown };
+            if (typeof payload.runId !== 'string' || !want.has(payload.runId)) {
+              continue;
+            }
+            const current = totals.get(payload.runId);
+            if (typeof payload.costUsd === 'number' && Number.isFinite(payload.costUsd)) {
+              totals.set(payload.runId, (current ?? 0) + payload.costUsd);
+            } else {
+              totals.set(payload.runId, current ?? null);
+            }
+          }
+          return Promise.resolve(totals);
+        },
+      },
     };
   }
 }
