@@ -1705,7 +1705,7 @@ export function createResearchHandlers(
           typeof context.params.projectId === 'string' && context.params.projectId.trim() !== ''
             ? context.params.projectId.trim()
             : 'product';
-        const architecture = new ArchitecturePipeline().run({
+        const architecture = await new ArchitecturePipeline().run({
           productId,
           requirementIds: architectureRequirementIds(productId, drafted.spec.requirements.length),
         });

@@ -13,6 +13,13 @@ import type { Authorizer, StageContext, StageHandler } from '@buildasaas/runtime
 
 import { modelConceptAnalyst, modelSignalAxisDeriver } from './analysts.js';
 import type { AnalystModel } from './analysts.js';
+import {
+  modelArchitectureAnalyst,
+  modelGrowthAnalyst,
+  modelImplementationAnalyst,
+  modelOperationsAnalyst,
+  modelVerificationAnalyst,
+} from './phase-analysts.js';
 import { MasterPipeline } from './pipeline.js';
 import { persistMasterResult } from './persist.js';
 import type { PhasePersistReport } from './persist.js';
@@ -27,6 +34,12 @@ export interface PhasePathConfig {
   actor: string;
   /** When true, the phase analysts use the configured model; otherwise the deterministic baselines. */
   modelAnalysis: boolean;
+  /**
+   * `PHASE_MODEL_ANALYSTS=1`. Separate from `modelAnalysis` on purpose: `modelAnalysis` turns on the
+   * Phase-1/2 analysts (axes, concept scores), while this turns on the Phase-4–8 analysts as well. A
+   * worker without a provider keeps booting deterministically either way.
+   */
+  modelPhaseAnalysts: boolean;
 }
 
 export interface PhasePathPorts {
@@ -124,6 +137,7 @@ export function loadPhasePathConfig(
     artifactRoot: resolve(root),
     actor: nonEmpty(env.PHASE_ACTOR) ?? 'system:pipeline',
     modelAnalysis: (env.PHASE_MODEL_ANALYSIS ?? '').trim() === '1',
+    modelPhaseAnalysts: (env.PHASE_MODEL_ANALYSTS ?? '').trim() === '1',
   };
 }
 
@@ -205,16 +219,41 @@ export function createPhasePathHandlers(
 ): Record<(typeof PHASE_STAGES)[number], StageHandler> {
   const store = new PhaseArtifactStore(config.artifactRoot);
   const fetcher = ports.fetcher ?? new PoliteFetcher(new HttpSourceFetcher());
-  if (config.modelAnalysis && ports.model === undefined) {
-    throw new Error('PHASE_MODEL_ANALYSIS=1 requires MODEL_* for the phase analysts');
+  const wantsModel = config.modelAnalysis || config.modelPhaseAnalysts;
+  if (wantsModel && ports.model === undefined) {
+    throw new Error(
+      config.modelPhaseAnalysts
+        ? 'PHASE_MODEL_ANALYSTS=1 requires MODEL_* for the phase analysts'
+        : 'PHASE_MODEL_ANALYSIS=1 requires MODEL_* for the phase analysts',
+    );
   }
   const analysts =
     ports.model === undefined
       ? {}
       : {
-          axisDeriver: modelSignalAxisDeriver(ports.model),
-          conceptAnalyst: modelConceptAnalyst(ports.model),
+          // Phase 1/2 keep their existing switch: `PHASE_MODEL_ANALYSIS`.
+          ...(config.modelAnalysis
+            ? {
+                axisDeriver: modelSignalAxisDeriver(ports.model),
+                conceptAnalyst: modelConceptAnalyst(ports.model),
+              }
+            : {}),
+          // Phase 4-8 are opt-in behind `PHASE_MODEL_ANALYSTS`, so a worker that only wanted the
+          // concept scores does not start paying for five more calls per run.
+          ...(config.modelPhaseAnalysts
+            ? {
+                architectureAnalyst: modelArchitectureAnalyst(ports.model),
+                implementationAnalyst: modelImplementationAnalyst(ports.model),
+                verificationAnalyst: modelVerificationAnalyst(ports.model),
+                operationsAnalyst: modelOperationsAnalyst(ports.model),
+                growthAnalyst: modelGrowthAnalyst(ports.model),
+              }
+            : {}),
         };
+  // Phase 1/2 need an analyst to have been asked for at all; with neither switch on, the `analysts`
+  // bag is empty and `MasterPipeline` runs its deterministic baselines. With only
+  // `PHASE_MODEL_ANALYSTS=1`, Phases 4-8 are analysed and 1-2 are not — `verified` stays false, and
+  // the artifact records which slots were missing.
 
   return {
     phases: {
@@ -254,7 +293,12 @@ export function createPhasePathHandlers(
           detail:
             `phases 1-8 generated for ${result.productId}: ` +
             `${String(result.gate.phasesCompleted)}/8 phases, templatesWellFormed=${String(result.gate.templatesWellFormed)}, ` +
-            `verified=${String(result.gate.verified)}, perPhase=${JSON.stringify(counts)}`,
+            `verified=${String(result.gate.verified)}, perPhase=${JSON.stringify(counts)}` +
+            // `verified` is only true with every analyst supplied *and* every gate passing over their
+            // artifacts; naming what was missing makes a false flag readable rather than mysterious.
+            (result.gate.analystsMissing.length === 0
+              ? ''
+              : `, analystsMissing=${result.gate.analystsMissing.join('+')}`),
         };
       },
     },

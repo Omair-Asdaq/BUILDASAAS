@@ -73,6 +73,26 @@ describe('the phase worker path', () => {
     ).toMatchObject({ actor: 'a', modelAnalysis: true });
   });
 
+  it('keeps the phase-4-8 analyst switch off unless PHASE_MODEL_ANALYSTS=1 asks for it', () => {
+    // Two switches, deliberately: wanting concept scores is not the same as wanting five more calls
+    // per run, and a worker with neither must still boot deterministically.
+    const base = { PHASE_PATH: '1', PHASE_ARTIFACT_ROOT: root() };
+    expect(loadPhasePathConfig(base)?.modelPhaseAnalysts).toBe(false);
+    expect(loadPhasePathConfig({ ...base, PHASE_MODEL_ANALYSIS: '1' })?.modelPhaseAnalysts).toBe(
+      false,
+    );
+    expect(loadPhasePathConfig({ ...base, PHASE_MODEL_ANALYSTS: '1' })?.modelPhaseAnalysts).toBe(true);
+  });
+
+  it('refuses PHASE_MODEL_ANALYSTS=1 without a model, rather than silently degrading', () => {
+    expect(() =>
+      createPhasePathHandlers(
+        { artifactRoot: root(), actor: 'system:pipeline', modelAnalysis: false, modelPhaseAnalysts: true },
+        { pool: {} as never, policy: allow, fetcher },
+      ),
+    ).toThrow(/PHASE_MODEL_ANALYSTS=1 requires MODEL_\*/);
+  });
+
   it('writes and reads a run-scoped artifact, refusing another run', () => {
     const store = new PhaseArtifactStore(root());
     const result = { productId: 'product-1', phase1: {} } as never;
@@ -86,7 +106,7 @@ describe('the phase worker path', () => {
 
   it('refuses a non-https source before any fetch', async () => {
     const handlers = createPhasePathHandlers(
-      { artifactRoot: root(), actor: 'system:pipeline', modelAnalysis: false },
+      { artifactRoot: root(), actor: 'system:pipeline', modelAnalysis: false, modelPhaseAnalysts: false },
       { pool: {} as never, policy: allow, fetcher },
     );
     await expect(
@@ -109,7 +129,7 @@ describe('the phase worker path', () => {
       },
     };
     const handlers = createPhasePathHandlers(
-      { artifactRoot: root(), actor: 'system:pipeline', modelAnalysis: false },
+      { artifactRoot: root(), actor: 'system:pipeline', modelAnalysis: false, modelPhaseAnalysts: false },
       { pool: {} as never, policy: deny, fetcher: counting },
     );
     await expect(
@@ -148,7 +168,7 @@ describe('the phase worker path', () => {
       },
     };
     const handlers = createPhasePathHandlers(
-      { artifactRoot: dir, actor: 'system:pipeline', modelAnalysis: true },
+      { artifactRoot: dir, actor: 'system:pipeline', modelAnalysis: true, modelPhaseAnalysts: false },
       { pool: {} as never, policy: allow, fetcher, model },
     );
     const detail = await handlers.phases.run(
@@ -175,7 +195,7 @@ describe('the phase worker path', () => {
   it('generates and freezes the phases artifact', async () => {
     const dir = root();
     const handlers = createPhasePathHandlers(
-      { artifactRoot: dir, actor: 'system:pipeline', modelAnalysis: false },
+      { artifactRoot: dir, actor: 'system:pipeline', modelAnalysis: false, modelPhaseAnalysts: false },
       { pool: {} as never, policy: allow, fetcher },
     );
     const detail = await handlers.phases.run(

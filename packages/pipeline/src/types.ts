@@ -27,15 +27,22 @@ export interface MasterResult {
     phasesCompleted: number;
     /**
      * Every phase produced a well-formed template result. This is **not** a verification claim:
-     * phases 3–8 generate deterministic templates and their checks are computed over those templates,
-     * so they pass for any concept that survives phase 2. A consumer must not read this as "verified".
+     * phases 3–8 fall back to deterministic templates when no analyst is supplied, and their checks
+     * are then computed over those same templates, so they pass for any concept that survives phase 2.
+     * A consumer must not read this as "verified".
      */
     templatesWellFormed: boolean;
     /**
-     * Whether a real generation/verification run established the artifacts. Always false for this
-     * template pipeline; only evidence-bearing producers may set it.
+     * True only when **every** analyst in `REQUIRED_ANALYSTS` was supplied *and* every phase gate
+     * passed over the artifacts those analysts returned. A missing analyst leaves it false (the
+     * templates were checked against themselves); a supplied analyst that reported a failure leaves it
+     * false too, because the gate failed. `analystsMissing` says which half was missing.
      */
     verified: boolean;
     perPhase: Record<string, boolean>;
+    /** The analyst slots this run supplied, from `REQUIRED_ANALYSTS`. */
+    analystsSupplied: string[];
+    /** The analyst slots this run did **not** supply. Empty is a precondition for `verified`. */
+    analystsMissing: string[];
   };
 }

@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   SCREEN_STATES,
   ImplementationPipeline,
+  deterministicImplementation,
   docsMatchCode,
   iacAppliesInSandbox,
   installIsReproducible,
 } from './index.js';
+import type { ImplementationArtifacts } from './index.js';
 
 const input = {
   productId: 'concept-opp-1',
@@ -14,8 +16,8 @@ const input = {
 };
 
 describe('implementation pipeline', () => {
-  it('generates a complete implementation plan whose gate passes', () => {
-    const { plan, gate } = new ImplementationPipeline().run(input);
+  it('generates a complete implementation plan whose gate passes', async () => {
+    const { plan, gate } = await new ImplementationPipeline().run(input);
     expect(gate).toEqual({
       repoBuilds: true,
       reproducibleInstall: true,
@@ -30,8 +32,8 @@ describe('implementation pipeline', () => {
     expect(plan.dependencies.envSchema).toContain('DATABASE_URL');
   });
 
-  it('covers every ROADMAP 5.x area', () => {
-    const { plan } = new ImplementationPipeline().run(input);
+  it('covers every ROADMAP 5.x area', async () => {
+    const { plan } = await new ImplementationPipeline().run(input);
     expect(plan.backend.length).toBeGreaterThanOrEqual(3);
     expect(plan.frontend).toHaveLength(3);
     expect(plan.migrations.length).toBeGreaterThanOrEqual(2);
@@ -41,23 +43,23 @@ describe('implementation pipeline', () => {
     expect(plan.localDev.services).toEqual(['postgres', 'redis']);
   });
 
-  it('gives every page all four states', () => {
-    const { plan } = new ImplementationPipeline().run(input);
+  it('gives every page all four states', async () => {
+    const { plan } = await new ImplementationPipeline().run(input);
     for (const page of plan.frontend) {
       expect(page.states).toEqual([...SCREEN_STATES]);
     }
   });
 
-  it('provides reversible migrations', () => {
-    const { plan } = new ImplementationPipeline().run(input);
+  it('provides reversible migrations', async () => {
+    const { plan } = await new ImplementationPipeline().run(input);
     for (const migration of plan.migrations) {
       expect(migration.up.length).toBeGreaterThan(0);
       expect(migration.down.length).toBeGreaterThan(0);
     }
   });
 
-  it('fails the install gate when a version is not pinned or the lockfile is not committed', () => {
-    const { plan } = new ImplementationPipeline().run(input);
+  it('fails the install gate when a version is not pinned or the lockfile is not committed', async () => {
+    const { plan } = await new ImplementationPipeline().run(input);
     expect(installIsReproducible(plan)).toBe(true);
 
     // A range resolves differently on the next install; a lockfile nobody commits is no lock.
@@ -72,8 +74,8 @@ describe('implementation pipeline', () => {
     ).toBe(false);
   });
 
-  it('fails the sandbox gate when an IaC asset was never applied', () => {
-    const { plan } = new ImplementationPipeline().run(input);
+  it('fails the sandbox gate when an IaC asset was never applied', async () => {
+    const { plan } = await new ImplementationPipeline().run(input);
     expect(iacAppliesInSandbox(plan)).toBe(true);
 
     expect(
@@ -86,8 +88,8 @@ describe('implementation pipeline', () => {
     expect(iacAppliesInSandbox({ ...plan, sandbox: plan.sandbox.slice(1) })).toBe(false);
   });
 
-  it('fails the docs gate when a doc describes something the plan does not contain', () => {
-    const { plan } = new ImplementationPipeline().run(input);
+  it('fails the docs gate when a doc describes something the plan does not contain', async () => {
+    const { plan } = await new ImplementationPipeline().run(input);
     expect(docsMatchCode(plan)).toBe(true);
 
     expect(
@@ -101,9 +103,44 @@ describe('implementation pipeline', () => {
     );
   });
 
-  it('is reproducible', () => {
-    const first = new ImplementationPipeline().run(input);
-    const second = new ImplementationPipeline().run(input);
+  it('is reproducible', async () => {
+    const first = await new ImplementationPipeline().run(input);
+    const second = await new ImplementationPipeline().run(input);
     expect(first.plan).toEqual(second.plan);
+  });
+
+  it('fails the gate when an analyst reports IaC that did not apply', async () => {
+    // The gate must judge the sandbox *results* it was handed. Before the seam the pipeline invented
+    // `applied: true` for every asset and then read that same array back, so this could not fail.
+    const base = deterministicImplementation(input);
+    const unapplied: ImplementationArtifacts = {
+      ...base,
+      sandbox: base.sandbox.map((run) => ({ ...run, applied: false })),
+    };
+    const { gate, plan } = await new ImplementationPipeline({ analyst: () => unapplied }).run(
+      input,
+    );
+    expect(gate.iacAppliesInSandbox).toBe(false);
+    expect(plan.sandbox.every((run) => !run.applied)).toBe(true);
+  });
+
+  it('fails the gate when an analyst leaves a page without its states', async () => {
+    const base = deterministicImplementation(input);
+    const { gate } = await new ImplementationPipeline({
+      analyst: () => ({
+        ...base,
+        frontend: base.frontend.map((page) => ({ ...page, states: ['success'] })),
+      }),
+    }).run(input);
+    expect(gate.a11yChecksPass).toBe(false);
+  });
+
+  it('fails the gate when an analyst pins versions as ranges', async () => {
+    const base = deterministicImplementation(input);
+    const { gate } = await new ImplementationPipeline({
+      analyst: () =>
+        Promise.resolve({ ...base, dependencies: { ...base.dependencies, pinned: ['node@latest'] } }),
+    }).run(input);
+    expect(gate.reproducibleInstall).toBe(false);
   });
 });

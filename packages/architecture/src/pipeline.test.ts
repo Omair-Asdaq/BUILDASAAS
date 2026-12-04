@@ -3,16 +3,18 @@ import {
   ArchitecturePipeline,
   SCREEN_STATES,
   componentGraphValid,
+  deterministicArchitecture,
   everyRequirementHasComponent,
   everyRequirementHasSecurityControl,
   everyRequirementObservable,
 } from './index.js';
+import type { ArchitectureArtifacts } from './index.js';
 
 const input = { productId: 'concept-opp-1', requirementIds: ['req-1', 'req-2', 'nfr-1'] };
 
 describe('architecture pipeline', () => {
-  it('generates a complete architecture whose gate passes', () => {
-    const { spec, gate } = new ArchitecturePipeline().run(input);
+  it('generates a complete architecture whose gate passes', async () => {
+    const { spec, gate } = await new ArchitecturePipeline().run(input);
     expect(gate).toEqual({
       everyRequirementHasComponent: true,
       everyEndpointHasAuthz: true,
@@ -31,8 +33,8 @@ describe('architecture pipeline', () => {
     expect(spec.devTooling).toContain('vitest');
   });
 
-  it('covers every ROADMAP 4.x area', () => {
-    const { spec } = new ArchitecturePipeline().run(input);
+  it('covers every ROADMAP 4.x area', async () => {
+    const { spec } = await new ArchitecturePipeline().run(input);
     expect(spec.frontend.bundleBudgetKb).toBeGreaterThan(0);
     expect(spec.auth.roles.length).toBeGreaterThan(0);
     expect(spec.queues[0]?.idempotencyKey).toBeTruthy();
@@ -45,15 +47,15 @@ describe('architecture pipeline', () => {
     expect(spec.ui.accessibility).toMatch(/WCAG/);
   });
 
-  it('gives every screen all four states', () => {
-    const { spec } = new ArchitecturePipeline().run(input);
+  it('gives every screen all four states', async () => {
+    const { spec } = await new ArchitecturePipeline().run(input);
     for (const screen of spec.ui.screens) {
       expect(screen.states).toEqual([...SCREEN_STATES]);
     }
   });
 
-  it('keeps the component graph internally consistent', () => {
-    const { spec } = new ArchitecturePipeline().run(input);
+  it('keeps the component graph internally consistent', async () => {
+    const { spec } = await new ArchitecturePipeline().run(input);
     expect(componentGraphValid(spec.components)).toBe(true);
   });
 
@@ -63,15 +65,15 @@ describe('architecture pipeline', () => {
     expect(everyRequirementHasComponent(['req-1'], components)).toBe(true);
   });
 
-  it('justifies every tech choice with an ADR or rationale', () => {
-    const { spec, gate } = new ArchitecturePipeline().run(input);
+  it('justifies every tech choice with an ADR or rationale', async () => {
+    const { spec, gate } = await new ArchitecturePipeline().run(input);
     // The gate reads the same property as the type: an ADR *and* a rationale per choice.
     expect(gate.everyTechChoiceJustified).toBe(true);
     expect(spec.tech.every((choice) => choice.adr !== null && choice.rationale.length > 0)).toBe(true);
   });
 
-  it('binds every requirement to the observability signals that watch it', () => {
-    const { spec, gate } = new ArchitecturePipeline().run(input);
+  it('binds every requirement to the observability signals that watch it', async () => {
+    const { spec, gate } = await new ArchitecturePipeline().run(input);
 
     // Coverage is the union of the signals' own bindings, not a copy of the requirement list.
     expect(new Set(spec.observability.requirementCoverage)).toEqual(new Set(input.requirementIds));
@@ -88,8 +90,8 @@ describe('architecture pipeline', () => {
     ).toBe(false);
   });
 
-  it('emits a secure-by-default baseline covering every requirement', () => {
-    const { spec, gate } = new ArchitecturePipeline().run(input);
+  it('emits a secure-by-default baseline covering every requirement', async () => {
+    const { spec, gate } = await new ArchitecturePipeline().run(input);
     expect(spec.securityBaseline.length).toBeGreaterThanOrEqual(8);
     expect(gate.everyRequirementHasSecurityControl).toBe(true);
     expect(
@@ -99,9 +101,50 @@ describe('architecture pipeline', () => {
     ).toBe(false);
   });
 
-  it('is reproducible', () => {
-    const first = new ArchitecturePipeline().run(input);
-    const second = new ArchitecturePipeline().run(input);
+  it('is reproducible', async () => {
+    const first = await new ArchitecturePipeline().run(input);
+    const second = await new ArchitecturePipeline().run(input);
     expect(first.spec).toEqual(second.spec);
+  });
+
+  it('fails the gate when an analyst returns artifacts that do not satisfy it', async () => {
+    // Before the seam existed this case could not exist: the pipeline generated the components and
+    // then checked those same components, so `everyRequirementHasComponent` was true by construction.
+    // An analyst that simply forgets `req-2` must now be *caught*, not quietly passed.
+    const sloppy: ArchitectureArtifacts = deterministicArchitecture(input);
+    const biased = {
+      ...sloppy,
+      components: sloppy.components.map((component) => ({
+        ...component,
+        requirementIds: component.requirementIds.filter((id) => id !== 'req-2'),
+      })),
+    };
+    const { gate, spec } = await new ArchitecturePipeline({ analyst: () => biased }).run(input);
+
+    expect(gate.everyRequirementHasComponent).toBe(false);
+    // The artifact the gate judged is the artifact that was returned — not a freshly generated one.
+    expect(
+      spec.components.some((component) => component.requirementIds.includes('req-2')),
+    ).toBe(false);
+  });
+
+  it('fails the gate when an analyst leaves a requirement unobservable', async () => {
+    const base = deterministicArchitecture(input);
+    const { gate } = await new ArchitecturePipeline({
+      analyst: () => ({
+        ...base,
+        observability: { ...base.observability, requirementCoverage: ['req-1'] },
+      }),
+    }).run(input);
+    expect(gate.everyRequirementObservable).toBe(false);
+  });
+
+  it('awaits an asynchronous analyst and judges its output', async () => {
+    const base = deterministicArchitecture(input);
+    const { gate } = await new ArchitecturePipeline({
+      analyst: () =>
+        Promise.resolve({ ...base, apis: base.apis.map((api) => ({ ...api, authz: '' })) }),
+    }).run(input);
+    expect(gate.everyEndpointHasAuthz).toBe(false);
   });
 });

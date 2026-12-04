@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { MasterPipeline } from './index.js';
+import { MasterPipeline, REQUIRED_ANALYSTS } from './index.js';
+import type { PhaseAnalysts } from './index.js';
 import type { Source, WebFetcher } from '@buildasaas/research';
+import { deterministicArchitecture } from '@buildasaas/architecture';
+import { axesFor as conceptAxesFor } from '@buildasaas/concepts';
+import { deterministicGrowth } from '@buildasaas/growth';
+import { deterministicImplementation } from '@buildasaas/implementation';
+import { deterministicOperations } from '@buildasaas/operations';
+import { axesFor } from '@buildasaas/research';
+import { deterministicVerification } from '@buildasaas/verification';
 
 const CATEGORIES = ['market', 'industry', 'competitor', 'regulation', 'community', 'review', 'trend', 'job'] as const;
 
@@ -56,6 +64,27 @@ const brief = {
   budgetUsd: 50,
 };
 
+/**
+ * Every analyst supplied, and every one of them returning artifacts that satisfy its gate — the only
+ * shape in which `verified` may be true. The phases 4–8 analysts delegate to their deterministic
+ * baselines, which is legitimate here: the point of the test is the *wiring and the flag*, not that a
+ * model was called.
+ */
+function fullyAnalysed(overrides: Partial<PhaseAnalysts> = {}): PhaseAnalysts {
+  return {
+    // The deterministic baselines, reached through the analyst seam. Using them here keeps the test
+    // about the wiring and the flag rather than about a model call, which needs a provider.
+    axisDeriver: (problem, maxFrequency) => axesFor(problem, maxFrequency),
+    conceptAnalyst: (concept) => conceptAxesFor(concept),
+    architectureAnalyst: (input) => deterministicArchitecture(input),
+    implementationAnalyst: (input) => deterministicImplementation(input),
+    verificationAnalyst: (input) => deterministicVerification(input),
+    operationsAnalyst: (input) => deterministicOperations(input),
+    growthAnalyst: (input) => deterministicGrowth(input),
+    ...overrides,
+  };
+}
+
 describe('master pipeline (phases 1-8)', () => {
   it('runs every phase in sequence and every gate passes', async () => {
     const result = await new MasterPipeline(fetcher).run({ brief, sources });
@@ -75,6 +104,55 @@ describe('master pipeline (phases 1-8)', () => {
     expect(result.phase6.testCases.length).toBeGreaterThan(0);
     expect(result.phase7.plan.release.steps.length).toBeGreaterThan(0);
     expect(result.phase8.plan.newRequirementIds.length).toBeGreaterThan(0);
+  });
+
+  it('names every analyst it was not given, so `verified: false` is explained rather than implied', async () => {
+    const result = await new MasterPipeline(fetcher).run({ brief, sources });
+    expect(result.gate.analystsSupplied).toEqual([]);
+    expect(result.gate.analystsMissing).toEqual([...REQUIRED_ANALYSTS]);
+  });
+
+  it('sets verified when every analyst is supplied and every gate passes over their artifacts', async () => {
+    const result = await new MasterPipeline(fetcher, fullyAnalysed()).run({ brief, sources });
+    expect(result.gate.analystsMissing).toEqual([]);
+    expect(result.gate.phasesCompleted).toBe(8);
+    expect(result.gate.verified).toBe(true);
+  });
+
+  it('leaves verified false when one analyst is missing, however green the gates are', async () => {
+    // `growthAnalyst` omitted: phase 8 then checks its own literals, so the run is not verified even
+    // though every gate says true. This is the distinction the flag exists to make.
+    const analysts = fullyAnalysed();
+    delete analysts.growthAnalyst;
+    const result = await new MasterPipeline(fetcher, analysts).run({ brief, sources });
+
+    expect(result.gate.perPhase.phase8).toBe(true);
+    expect(result.gate.templatesWellFormed).toBe(true);
+    expect(result.gate.analystsMissing).toEqual(['growthAnalyst']);
+    expect(result.gate.verified).toBe(false);
+  });
+
+  it('leaves verified false when an analyst reports a failing gate', async () => {
+    // Every analyst supplied — but the verification analyst reports half its checks failing. The gate
+    // fails, so the run is not verified. Flipping this to true is the failure mode this guards.
+    const analysts = fullyAnalysed({
+      verificationAnalyst: (input) => {
+        const base = deterministicVerification(input);
+        return {
+          ...base,
+          testRuns: base.testRuns.map((run) =>
+            run.testCaseId.includes(':nfr') ? { ...run, passed: false } : run,
+          ),
+        };
+      },
+    });
+    const result = await new MasterPipeline(fetcher, analysts).run({ brief, sources });
+
+    expect(result.gate.perPhase.phase6).toBe(false);
+    expect(result.gate.phasesCompleted).toBe(7);
+    expect(result.gate.verified).toBe(false);
+    // The failure is visible in the artifact, not just in the flag.
+    expect(result.phase6.gate.coverageMet).toBe(false);
   });
 
   it('carries the selected concept from Phase 2 into Phases 3-8', async () => {
