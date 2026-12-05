@@ -1,4 +1,4 @@
-﻿import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type {
@@ -6,6 +6,8 @@ import type {
   Approval,
   CreateRunBody,
   DecisionBody,
+  DeployBody,
+  Deployment,
   Event,
   GovernancePatterns,
   KillSwitch,
@@ -128,6 +130,14 @@ class FakeClient implements ControlPlaneClient {
   created: CreateRunBody[] = [];
   events: Event[] = [];
   gateHistory: GovernancePatterns = { decisionsRead: 0, patterns: [] };
+  /** Deployment records by product id: what the Deployment card and Projects row read. */
+  byProduct = new Map<string, Deployment[]>();
+  /** Deployment records by run id, for the run-scoped route. */
+  runDeployments = new Map<string, Deployment[]>();
+  /** When set, the deployment routes answer 404, the way an API with no deployment wiring does. */
+  deploymentsUnwired = false;
+  /** Every deploy request the console made, so a test can assert the body it sent. */
+  deployRequests: { runId: string; body: DeployBody }[] = [];
 
   constructor(private readonly token: string) {}
 
@@ -263,6 +273,39 @@ class FakeClient implements ControlPlaneClient {
 
   streamUrl(): string {
     return '/api/stream';
+  }
+
+  deployments(runId: string): Promise<Deployment[]> {
+    this.guard();
+    if (this.deploymentsUnwired) {
+      return Promise.reject(new ApiError(404, 'deployment is not configured for this API'));
+    }
+    return Promise.resolve(this.runDeployments.get(runId) ?? []);
+  }
+
+  projectDeployments(productId: string): Promise<Deployment[]> {
+    this.guard();
+    if (this.deploymentsUnwired) {
+      return Promise.reject(new ApiError(404, 'deployment is not configured for this API'));
+    }
+    return Promise.resolve(this.byProduct.get(productId) ?? []);
+  }
+
+  deployment(id: string): Promise<Deployment> {
+    this.guard();
+    for (const records of this.runDeployments.values()) {
+      const found = records.find((record) => record.deploymentId === id);
+      if (found !== undefined) {
+        return Promise.resolve(found);
+      }
+    }
+    return Promise.reject(new ApiError(404, 'deployment not found'));
+  }
+
+  deploy(runId: string, body: DeployBody): Promise<{ runId: string; sourceRunId: string; productId: string }> {
+    this.guard();
+    this.deployRequests.push({ runId, body });
+    return Promise.resolve({ runId: 'run-deploy', sourceRunId: runId, productId: 'slugify-live' });
   }
 }
 
@@ -936,5 +979,215 @@ describe('control UI', () => {
     fake.runs = [run('run-u', 'unresolved')];
     mount(fake, { path: '/runs/run-u' });
     expect(await screen.findByText(/outcome is unknown/)).toBeTruthy();
+  });
+
+  it('enables Deploy only on a succeeded run whose review accepted the work', async () => {
+    const fake = new FakeClient(TOKEN);
+    fake.runs = [run('run-ok', 'succeeded', 'slugify-live')];
+    fake.events = [
+      {
+        seq: 1,
+        actor: 'agent-path:run-ok',
+        type: 'stage.succeeded',
+        payload: { runId: 'run-ok', key: 'review', detail: 'accepted (2 advisory finding(s))' },
+        at: '2026-10-16T10:00:00.000Z',
+      },
+    ];
+    mount(fake, { path: '/runs/run-ok' });
+
+    const card = await screen.findByRole('region', { name: 'deployment' });
+    const button = within(card).getByRole('button', { name: 'Deploy to staging' });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+
+    fireEvent.click(button);
+    await waitFor(() => expect(fake.deployRequests).toHaveLength(1));
+    expect(fake.deployRequests[0]).toEqual({
+      runId: 'run-ok',
+      // The console names *what* and *where*; it never names a release or an approval.
+      body: { service: 'product', environment: 'staging' },
+    });
+  });
+
+  it('disables Deploy with the reason shown when the run is not succeeded', async () => {
+    const fake = new FakeClient(TOKEN);
+    fake.runs = [run('run-bad', 'failed', 'slugify-live')];
+    mount(fake, { path: '/runs/run-bad' });
+
+    const card = await screen.findByRole('region', { name: 'deployment' });
+    const button = within(card).getByRole('button', { name: 'Deploy to staging' });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(true));
+    // The refusal the worker would apply is stated before the click, not discovered after it.
+    expect(card.textContent).toContain('the run failed, so nothing it wrote was accepted');
+    expect(card.textContent).toContain('only a succeeded run can be deployed');
+    expect(fake.deployRequests).toHaveLength(0);
+  });
+
+  it('disables Deploy when a succeeded run recorded no accepting review', async () => {
+    const fake = new FakeClient(TOKEN);
+    fake.runs = [run('run-norev', 'succeeded', 'slugify-live')];
+    fake.events = [
+      {
+        seq: 1,
+        actor: 'agent-path:run-norev',
+        type: 'stage.failed',
+        payload: { runId: 'run-norev', key: 'review', detail: 'adversarial review rejected it' },
+        at: '2026-10-16T10:00:00.000Z',
+      },
+    ];
+    mount(fake, { path: '/runs/run-norev' });
+
+    const card = await screen.findByRole('region', { name: 'deployment' });
+    const button = within(card).getByRole('button', { name: 'Deploy to staging' });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(true));
+    expect(card.textContent).toContain('the review did not accept the work');
+  });
+
+  it('shows the deployment record\u2019s own state and reason, never collapsing it into a run status', async () => {
+    const fake = new FakeClient(TOKEN);
+    fake.runs = [run('run-blocked', 'succeeded', 'slugify-live')];
+    fake.events = [
+      {
+        seq: 1,
+        actor: 'agent-path:run-blocked',
+        type: 'stage.succeeded',
+        payload: { runId: 'run-blocked', key: 'review', detail: 'accepted' },
+        at: '2026-10-16T10:00:00.000Z',
+      },
+    ];
+    fake.byProduct.set('slugify-live', [
+      {
+        deploymentId: 'dep-blocked-1',
+        runId: 'run-blocked',
+        target: { projectId: 'slugify-live', environment: 'staging', service: 'product' },
+        release: {
+          releaseId: 'rel-1',
+          artifactId: 'img:rel-1',
+          digest: 'a'.repeat(64),
+          source: 'img:rel-1',
+          verification: { passed: true, reference: 'review:h' },
+        },
+        strategy: null,
+        rollbackOf: null,
+        mechanism: null,
+        state: 'blocked',
+        reason: 'irreversible action \u2018deploy\u2019 requires confirmation; no approval is recorded',
+        provider: 'docker-compose',
+        providerDeploymentId: null,
+        endpoint: null,
+        findings: [],
+        verification: null,
+        createdAt: '2026-10-16T10:00:00.000Z',
+        updatedAt: '2026-10-16T10:00:01.000Z',
+      },
+    ]);
+    mount(fake, { path: '/runs/run-blocked' });
+
+    const card = await screen.findByRole('region', { name: 'deployment' });
+    // The record arrives on its own query, so it is waited for rather than read at first paint.
+    await waitFor(() => expect(card.textContent).toContain('dep-blocked-1'));
+    expect(card.textContent).toContain('blocked');
+    expect(card.textContent).toContain('no approval is recorded');
+    // A blocked deployment is waiting on a human, and is not a failure.
+    expect(card.textContent).not.toContain('failed');
+  });
+
+  it('says a deploy cannot be requested when the API has no deployment wiring', async () => {
+    const fake = new FakeClient(TOKEN);
+    fake.deploymentsUnwired = true;
+    fake.runs = [run('run-container', 'succeeded', 'slugify-live')];
+    fake.events = [
+      {
+        seq: 1,
+        actor: 'agent-path:run-container',
+        type: 'stage.succeeded',
+        payload: { runId: 'run-container', key: 'review', detail: 'accepted' },
+        at: '2026-10-16T10:00:00.000Z',
+      },
+    ];
+    mount(fake, { path: '/runs/run-container' });
+
+    const card = await screen.findByRole('region', { name: 'deployment' });
+    await waitFor(() =>
+      expect(card.textContent).toContain('no deployment wiring'),
+    );
+    expect(
+      (within(card).getByRole('button', { name: 'Deploy to staging' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it('links a successfully deployed project to its proxied product on Projects', async () => {
+    const fake = new FakeClient(TOKEN);
+    fake.runs = [run('run-live', 'succeeded', 'slugify-live')];
+    fake.byProduct.set('slugify-live', [
+      {
+        deploymentId: 'dep-live-1',
+        runId: 'run-live',
+        target: { projectId: 'slugify-live', environment: 'staging', service: 'product' },
+        release: {
+          releaseId: 'rel-1',
+          artifactId: 'img:rel-1',
+          digest: 'a'.repeat(64),
+          source: 'img:rel-1',
+          verification: { passed: true, reference: 'review:h' },
+        },
+        strategy: null,
+        rollbackOf: null,
+        mechanism: null,
+        state: 'succeeded',
+        reason: 'verified',
+        provider: 'docker-compose',
+        providerDeploymentId: 'container-1',
+        endpoint: { host: '127.0.0.1', port: 54_231 },
+        findings: [],
+        verification: { outcome: 'verified', checks: [] },
+        createdAt: '2026-10-16T10:00:00.000Z',
+        updatedAt: '2026-10-16T10:00:05.000Z',
+      },
+    ]);
+    mount(fake, { path: '/projects' });
+
+    const row = await screen.findByLabelText('project slugify-live');
+    await waitFor(() => expect(row.textContent).toContain('deployed'));
+    // One origin: the product is reached through the API's proxy, not a second published port.
+    const open = within(row).getByRole('link', { name: /Open \u2197/ });
+    expect(open.getAttribute('href')).toBe('/apps/slugify-live/');
+  });
+
+  it('marks a project whose deployment needs attention rather than calling it deployed', async () => {
+    const fake = new FakeClient(TOKEN);
+    fake.runs = [run('run-attn', 'succeeded', 'slugify-live')];
+    fake.byProduct.set('slugify-live', [
+      {
+        deploymentId: 'dep-rejected-1',
+        runId: 'run-attn',
+        target: { projectId: 'slugify-live', environment: 'staging', service: 'product' },
+        release: {
+          releaseId: 'rel-1',
+          artifactId: 'img:rel-1',
+          digest: 'a'.repeat(64),
+          source: 'img:rel-1',
+          verification: { passed: true, reference: 'review:h' },
+        },
+        strategy: null,
+        rollbackOf: null,
+        mechanism: null,
+        state: 'rejected',
+        reason: "deny-by-default: action 'deploy' is not allowed",
+        provider: 'docker-compose',
+        providerDeploymentId: null,
+        endpoint: null,
+        findings: [],
+        verification: null,
+        createdAt: '2026-10-16T10:00:00.000Z',
+        updatedAt: '2026-10-16T10:00:01.000Z',
+      },
+    ]);
+    mount(fake, { path: '/projects' });
+
+    const row = await screen.findByLabelText('project slugify-live');
+    await waitFor(() => expect(row.textContent).toContain('attention'));
+    expect(row.textContent).not.toContain('deployed');
+    // Nothing is live, so there is no product link to offer.
+    expect(within(row).queryByRole('link', { name: /Open \u2197/ })).toBeNull();
   });
 });

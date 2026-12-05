@@ -3,6 +3,9 @@ import {
   ApprovalListSchema,
   ApprovalSchema,
   CreatedRunSchema,
+  DeploymentListSchema,
+  DeploymentSchema,
+  DeployedRunSchema,
   GovernancePatternsSchema,
   ErrorSchema,
   EventListSchema,
@@ -20,6 +23,8 @@ import type {
   Approval,
   CreateRunBody,
   DecisionBody,
+  DeployBody,
+  Deployment,
   Event,
   GovernancePatterns,
   KillSwitch,
@@ -73,6 +78,25 @@ export interface ControlPlaneClient {
   settings(): Promise<Settings>;
   /** The URL an `EventSource` connects to; it carries the token because EventSource sends no headers. */
   streamUrl(): string;
+  /**
+   * What a run has deployed. The console's Deployment card reads this, and the record's own `state` —
+   * `blocked`, `rejected`, `succeeded` — is what the card shows. `ApiError` 404 means this API has no
+   * deployment wiring (the containerised stack), which the card reports rather than treating as "none".
+   */
+  deployments(runId: string): Promise<Deployment[]>;
+  /**
+   * What a **product** has deployed, newest first. This is what the Deployment card and the Projects row
+   * read: a deployment belongs to the product, and a console deploy starts its own release run, so reading
+   * by run would show "not deployed" on the run whose product is live.
+   */
+  projectDeployments(productId: string): Promise<Deployment[]>;
+  /** One deployment, by id. */
+  deployment(id: string): Promise<Deployment>;
+  /**
+   * Request a deploy of what `runId` built. Returns the id of the run that will perform it: this starts a
+   * release run, it does not deploy synchronously, and it never approves anything.
+   */
+  deploy(runId: string, body: DeployBody): Promise<{ runId: string; sourceRunId: string; productId: string }>;
 }
 
 export class HttpClient implements ControlPlaneClient {
@@ -157,6 +181,33 @@ export class HttpClient implements ControlPlaneClient {
 
   streamUrl(): string {
     return `${this.base}/stream?token=${encodeURIComponent(this.token)}`;
+  }
+
+  async deployments(runId: string): Promise<Deployment[]> {
+    return (await this.get(`/runs/${encodeURIComponent(runId)}/deployments`, DeploymentListSchema))
+      .deployments;
+  }
+
+  deployment(id: string): Promise<Deployment> {
+    return this.get(`/deployments/${encodeURIComponent(id)}`, DeploymentSchema);
+  }
+
+  async projectDeployments(productId: string): Promise<Deployment[]> {
+    return (
+      await this.get(`/projects/${encodeURIComponent(productId)}/deployments`, DeploymentListSchema)
+    ).deployments;
+  }
+
+  async deploy(
+    runId: string,
+    body: DeployBody,
+  ): Promise<{ runId: string; sourceRunId: string; productId: string }> {
+    return this.send(
+      'POST',
+      `/runs/${encodeURIComponent(runId)}/deploy`,
+      body,
+      DeployedRunSchema,
+    );
   }
 
   private async get<S extends z.ZodType>(path: string, schema: S): Promise<z.infer<S>> {

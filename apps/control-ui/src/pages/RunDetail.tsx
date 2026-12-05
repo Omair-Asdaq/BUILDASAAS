@@ -4,7 +4,7 @@ import type { ReactElement } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 
 import { SCOPE_ADOPTED_EVENT, adoptedScopeStages } from '@buildasaas/contracts';
-import type { Event, RunStatus } from '@buildasaas/contracts';
+import type { Deployment, Event, RunStatus } from '@buildasaas/contracts';
 
 import { ApiError } from '../api/client';
 import { useClient } from '../api/context';
@@ -333,6 +333,219 @@ function RunSummary({
   );
 }
 
+/**
+ * Whether this run may be deployed, and why not when it may not.
+ *
+ * The rule is the one `build-handler.ts` enforces in the worker, surfaced *before* the click rather than
+ * after it: only a `succeeded` run whose work an independent reviewer accepted has anything to package.
+ * Stating it here is the whole point of the card — a button that would certainly fail is worse than a
+ * reason, because it teaches the operator that the control is broken rather than that the run is not
+ * ready.
+ *
+ * `reviewAccepted` is read from the run's own `review` stage, which is the last thing the agent path
+ * recorded about it. `null` means the run recorded no review stage at all (a run built some other way),
+ * and the reason says so instead of guessing either way.
+ */
+export function deployability(
+  status: RunStatus,
+  events: readonly Event[],
+): { allowed: true } | { allowed: false; reason: string } {
+  if (status !== 'succeeded') {
+    const why =
+      status === 'failed'
+        ? 'the run failed, so nothing it wrote was accepted'
+        : status === 'unresolved'
+          ? 'the run is unresolved, so there is nothing verified to ship'
+          : 'the run has not finished';
+    return { allowed: false, reason: `${why} — only a succeeded run can be deployed` };
+  }
+  const review = [...events]
+    .reverse()
+    .find(
+      (event) =>
+        event.type.startsWith('stage.') &&
+        (event.payload as { key?: unknown } | null)?.key === 'review',
+    );
+  if (review === undefined) {
+    return {
+      allowed: false,
+      reason:
+        'this run recorded no review stage, so no independent acceptance exists to package; build-image refuses work with no accepted review',
+    };
+  }
+  if (review.type !== 'stage.succeeded') {
+    return {
+      allowed: false,
+      reason: `the review did not accept the work (${review.type.replace('stage.', '')}), so build-image would refuse to package it`,
+    };
+  }
+  return { allowed: true };
+}
+
+/** The most recent deployment of this run, or null. The API answers newest-first. */
+function currentDeployment(deployments: readonly Deployment[]): Deployment | null {
+  return deployments[0] ?? null;
+}
+
+/**
+ * The Deployment card: what this run has deployed, in what state, and the one control that starts a
+ * deploy.
+ *
+ * Every figure is the deployment record's own. In particular the state is the **deployment's** state, not
+ * the run's: `blocked` (waiting on a human), `rejected` (refused before any effect) and `unresolved`
+ * (nobody established what happened) are three different facts, and collapsing any of them into "failed"
+ * is the mistake `DEPLOYMENT_STATES` exists to prevent. The reason is shown whenever the state is not
+ * `succeeded`, because that is the field that says *why*.
+ *
+ * The button starts a **release run**; it does not deploy synchronously and cannot approve anything. A
+ * deploy that needs an approval will land in the Approvals inbox, and this card follows it there through
+ * the `deployment.*` events on the live stream — the same `/api/stream` every other card reads.
+ */
+function DeploymentCard({
+  runId,
+  status,
+  events,
+  productId,
+}: {
+  runId: string;
+  status: RunStatus;
+  events: readonly Event[];
+  productId: string | null;
+}): ReactElement {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const deployments = useQuery({
+    // Read by **product**, not by run: a deploy starts its own release run, so this run's own records would
+    // read "not deployed" while the product it built is live. The newest record is the product's current
+    // state, whichever run performed it.
+    queryKey: ['project', productId, 'deployments'],
+    queryFn: () => client.projectDeployments(productId ?? ''),
+    // Nothing to ask about when the run belongs to no product, and no deployment wiring is a 404 that will
+    // not change by asking again.
+    enabled: productId !== null,
+    retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 2,
+  });
+  const allowed = deployability(status, events);
+
+  // A project id is what makes a deployment record addressable and what `/apps/<id>/` resolves, so a run
+  // without one cannot be deployed however succeeded it is. Said plainly rather than discovered later.
+  const noProduct = productId === null;
+  const blockedReason = allowed.allowed
+    ? noProduct
+      ? 'this run carries no product id, so it belongs to no project to deploy'
+      : null
+    : allowed.reason;
+
+  const deploy = useMutation({
+    mutationFn: () => client.deploy(runId, { service: 'product', environment: 'staging' }),
+    onSuccess: async (started) => {
+      await queryClient.invalidateQueries({ queryKey: ['runs'] });
+      // The new run is where the deploy happens, so that is where the operator should watch it.
+      void navigate(`/runs/${encodeURIComponent(started.runId)}`);
+    },
+  });
+
+  const wired = !(deployments.error instanceof ApiError && deployments.error.status === 404);
+  const latest = currentDeployment(deployments.data ?? []);
+
+  return (
+    <section className="card" aria-label="deployment" style={{ marginTop: 20 }}>
+      <div className="card-head">
+        <h2>Deployment</h2>
+        {latest === null ? (
+          <Pill tone="idle">not deployed</Pill>
+        ) : (
+          <Pill tone={latest.state === 'succeeded' ? 'ok' : latest.state === 'failed' ? 'danger' : 'warn'}>
+            {latest.state}
+          </Pill>
+        )}
+      </div>
+
+      {!wired ? (
+        <p className="muted">
+          This deployment has no deployment wiring, so a deploy cannot be requested from here.
+        </p>
+      ) : null}
+
+      {deployments.isError && wired ? (
+        <ErrorNote error={deployments.error} />
+      ) : latest === null ? (
+        <p className="muted">
+          {deployments.isPending ? 'Loading…' : 'Nothing has been deployed from this run yet.'}
+        </p>
+      ) : (
+        <dl className="kv">
+          <div>
+            <dt>Deployment</dt>
+            <dd className="mono">{latest.deploymentId}</dd>
+          </div>
+          <div>
+            <dt>State</dt>
+            <dd>{latest.state}</dd>
+          </div>
+          <div>
+            <dt>Environment</dt>
+            <dd>{latest.target.environment}</dd>
+          </div>
+          <div>
+            <dt>Release</dt>
+            <dd className="mono">{latest.release.releaseId}</dd>
+          </div>
+          <div>
+            <dt>Updated</dt>
+            <dd>
+              <Time at={latest.updatedAt} />
+            </dd>
+          </div>
+          {latest.state === 'succeeded' ? (
+            <div>
+              <dt>Open</dt>
+              <dd>
+                <Link to={`/apps/${encodeURIComponent(latest.target.projectId)}/`}>
+                  /apps/{latest.target.projectId}/
+                </Link>
+              </dd>
+            </div>
+          ) : null}
+        </dl>
+      )}
+
+      {latest !== null && latest.state !== 'succeeded' && latest.reason !== null ? (
+        <p>
+          <strong>Why:</strong> {latest.reason}
+        </p>
+      ) : null}
+
+      {deploy.isError ? <ErrorNote error={deploy.error} /> : null}
+
+      <div style={{ marginTop: 12 }}>
+        <button
+          type="button"
+          className="btn primary"
+          disabled={blockedReason !== null || deploy.isPending || !wired}
+          title={blockedReason ?? undefined}
+          onClick={() => deploy.mutate()}
+        >
+          {deploy.isPending ? 'Starting…' : 'Deploy to staging'}
+        </button>
+      </div>
+      {blockedReason !== null ? (
+        <p className="muted" style={{ fontSize: 12 }}>
+          {blockedReason}
+        </p>
+      ) : (
+        <p className="muted" style={{ fontSize: 12 }}>
+          Starts a release run that packages this run&rsquo;s reviewed workspace and deploys the image it
+          builds. The deploy needs a policy allowance for <code>deploy</code> and an approval naming
+          &ldquo;deploy product to staging&rdquo;; it appears in the Approvals inbox when it reaches that
+          gate.
+        </p>
+      )}
+    </section>
+  );
+}
+
 export function RunDetailPage(): ReactElement {
   const client = useClient();
   const runId = useParams().runId ?? '';
@@ -417,6 +630,12 @@ export function RunDetailPage(): ReactElement {
           {usage === null ? null : <UsagePanel usage={usage} />}
           {orchestration === null ? null : <OrchestrationPanel orchestration={orchestration} />}
           {scope === null ? null : <BuildFromScope runId={data.runId} title={scope} />}
+          <DeploymentCard
+            runId={data.runId}
+            status={data.status}
+            events={events.data ?? []}
+            productId={data.productId}
+          />
         </div>
         <div className="stack">
           <RunSummary
