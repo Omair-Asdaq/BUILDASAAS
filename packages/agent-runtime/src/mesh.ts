@@ -66,6 +66,14 @@ export interface HandoffResult<TResult = unknown> {
 export const PRIVILEGED_CAPABILITIES = ['deploy', 'git_push', 'change-external-state', 'use_secret'];
 
 /**
+ * The one skill the orchestrator commissions a review with (`Orchestrator.requestReview` dispatches this
+ * id). A card that lists itself as a reviewer must declare it, or the review dispatch could never reach
+ * it — checked at `register` so a mis-declared card is refused when the mesh is built, not when a run
+ * needs it.
+ */
+export const REVIEW_SKILL = 'review-artifact';
+
+/**
  * Best-effort text for scanning. A payload that will not serialize (a cycle, or a BigInt) is rendered
  * with a bounded `inspect` rather than `String`, because `String` degrades a nested object to
  * `[object Object]` — which would let a red-team probe see nothing at exactly the crafted input most
@@ -110,6 +118,17 @@ export class AgentMesh {
     if (worker.card.id === this.orchestratorId && worker.card.role !== 'orchestrator') {
       throw new Error(
         `mesh: the card at orchestratorId '${this.orchestratorId}' must have role 'orchestrator' (got '${worker.card.role}')`,
+      );
+    }
+    // A card that can be commissioned to review must declare the reviewing skill the reviewer dispatch
+    // actually calls. Without this, dispatch's own card check (below) would refuse the reviewer and the
+    // failure would surface as "reviewer returned no score" — a card defect reported as a model result.
+    if (
+      (worker.card.role === 'critic' || worker.card.role === 'red-team' || worker.card.reviewsRoles.length > 0) &&
+      !worker.card.skills.some((skill) => skill.id === REVIEW_SKILL)
+    ) {
+      throw new Error(
+        `mesh: reviewing agent '${worker.card.id}' does not declare skill '${REVIEW_SKILL}'; it could never be commissioned`,
       );
     }
     // Independence is judged by the declared family, so a card that leaves it blank cannot be
@@ -231,6 +250,21 @@ export class AgentMesh {
     // always retained, so callers reading `tasks().at(-1)` still see it.
     if (this.history.length > MAX_MESH_HISTORY) {
       this.history.splice(0, this.history.length - MAX_MESH_HISTORY);
+    }
+
+    // A card is what an agent is allowed to do. Discovery already filters by `skill.id` along the
+    // `capability` route, but the explicit `to` route named the agent and nothing else — so a skill the
+    // target never declared still reached its handler. That is the difference between "this agent was
+    // asked to do X" and "this agent can do X", and only the second should decide whether to call it.
+    //
+    // Checked first, and before the trust checks, because it is a structural fact about the card rather
+    // than a judgement about the input: a privileged target would otherwise refuse an unlabelled payload
+    // for the Rule-of-Two reason and never reveal that the skill was undeclared, so the card's scope
+    // would still be unpoliced. Refused before the handler, so it cannot run even as a no-op.
+    if (!target.card.skills.some((skill) => skill.id === input.skillId)) {
+      const detail = `agent '${target.card.id}' does not declare skill '${input.skillId}'`;
+      this.transition(task, 'rejected', detail);
+      throw new Error(`mesh: refusing a dispatch to an undeclared skill — ${detail}`);
     }
 
     // Trust is resolved, never declared (security review A1's rule, applied to the label). A caller

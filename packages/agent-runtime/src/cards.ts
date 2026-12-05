@@ -180,7 +180,13 @@ export const DEFAULT_ROSTER: AgentCard[] = [
     role: 'red-team',
     displayName: 'Red Team',
     capabilities: ['red-team'],
-    skills: [skill('probe', 'adversarial probes + kill criteria', '{ artifactId: string }', '{ findings: RedTeamFinding[] }')],
+    // It is a reviewer (`allowedReviewersFor` admits every red-team card), so it must declare the
+    // reviewing skill the orchestrator actually dispatches. It lacked it, which meant the review
+    // fallback could pick a card its own dispatch would refuse.
+    skills: [
+      skill('probe', 'adversarial probes + kill criteria', '{ artifactId: string }', '{ findings: RedTeamFinding[] }'),
+      skill('review-artifact', 'adversarial review', '{ artifactId: string }', '{ verdict: string }'),
+    ],
     tools: ['read', 'probe'],
     tier: 'L',
     trustInput: 'trusted',
