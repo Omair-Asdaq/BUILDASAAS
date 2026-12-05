@@ -116,6 +116,23 @@ export class InMemoryDeploymentStore implements DeploymentStore {
     return Promise.resolve(records);
   }
 
+  /** The same rule the Postgres query encodes: the newest `succeeded` record of a project. */
+  latestServing(projectId: string): Promise<DeploymentRecord | null> {
+    const matching = [...this.records.values()]
+      .filter(
+        (record) => record.target.projectId === projectId && record.state === 'succeeded',
+      )
+      .sort((left, right) => {
+        const byTime = Date.parse(right.createdAt) - Date.parse(left.createdAt);
+        if (byTime !== 0) {
+          return byTime;
+        }
+        return (this.sequence.get(right.deploymentId) ?? 0) - (this.sequence.get(left.deploymentId) ?? 0);
+      });
+    const found = matching[0];
+    return Promise.resolve(found === undefined ? null : structuredClone(found));
+  }
+
   resolve(
     deploymentId: string,
     state: ReconciledDeploymentState,

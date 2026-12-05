@@ -749,4 +749,28 @@ CREATE INDEX IF NOT EXISTS knowledge_embedding_local_hnsw
   ON knowledge_embedding_local USING hnsw (vector vector_cosine_ops);
 `,
   },
+  {
+    id: '0022_deployment_endpoint',
+    sql: `
+-- Where a deployed product is reachable, recorded when the provider actually put it there.
+--
+-- The console proxies a product at /apps/<projectId>/ by resolving the project's current *succeeded*
+-- deployment to this port. Recorded rather than configured, because a generated product is published on
+-- an ephemeral loopback port by its own stack: the only honest answer to "which port" is the one the
+-- provider observed and wrote down. A NULL port means this deployment's mechanism publishes none (the
+-- simulated provider, or a compose file with no published port), and the proxy reports 404 rather than
+-- guessing one.
+--
+-- Loopback only. The endpoint_host column exists so the fact is stated in the record instead of being
+-- assumed by every reader; it is written '127.0.0.1' and is refused by the proxy if it is anything else.
+ALTER TABLE deployment ADD COLUMN IF NOT EXISTS endpoint_host text;
+ALTER TABLE deployment ADD COLUMN IF NOT EXISTS endpoint_port integer
+  CHECK (endpoint_port IS NULL OR (endpoint_port > 0 AND endpoint_port < 65536));
+
+-- The proxy's lookup: the newest succeeded deployment of a project.
+CREATE INDEX IF NOT EXISTS deployment_serving
+  ON deployment (project_id, created_at DESC)
+  WHERE state = 'succeeded';
+`,
+  },
 ];

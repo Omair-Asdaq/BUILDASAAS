@@ -9,7 +9,7 @@ import type {
   ProviderHealth,
   ProviderObservation,
 } from './provider.js';
-import type { DeploymentTarget, ReleaseIdentity } from './types.js';
+import type { DeploymentTarget, DeploymentEndpoint, ReleaseIdentity } from './types.js';
 
 /**
  * A real deployment mechanism: a **Docker Compose staging stack**, behind the existing provider
@@ -164,7 +164,72 @@ export class DockerComposeProvider implements DeploymentProvider {
         `docker compose reported success but no '${this.options.service}' container is running`,
       );
     }
-    return { providerDeploymentId: containerId, release: request.release };
+    return {
+      providerDeploymentId: containerId,
+      release: request.release,
+      ...(await this.endpointOf(containerId).then((endpoint) =>
+        endpoint === null ? {} : { endpoint },
+      )),
+    };
+  }
+
+  /**
+   * The loopback port the container's published mapping landed on, or `null` when it publishes none.
+   *
+   * Read from `docker inspect` rather than computed: the compose file asks for an ephemeral host port
+   * (`${PRODUCT_PORT:-0}`), so the number is chosen by the daemon and the only honest source is the
+   * container's own record. Anything bound to an interface other than loopback is reported as no
+   * endpoint at all — this subsystem does not publish model-written code beyond `127.0.0.1`.
+   */
+  private async endpointOf(containerId: string): Promise<DeploymentEndpoint | null> {
+    const published = await this.run([
+      this.dockerBinary(),
+      'inspect',
+      '--format',
+      PUBLISHED_FORMAT,
+      containerId,
+    ]);
+    if (published.exitCode !== 0) {
+      // A container that ran is still a deployment; not knowing its port means the proxy reports 404
+      // for it, which is true ("nothing is reachable through the console"), not a guess.
+      return null;
+    }
+    let ports: unknown;
+    try {
+      ports = JSON.parse(published.stdout.trim() || '{}');
+    } catch {
+      return null;
+    }
+    if (ports === null || typeof ports !== 'object') {
+      return null;
+    }
+    for (const bindings of Object.values(ports as Record<string, unknown>)) {
+      if (!Array.isArray(bindings)) {
+        continue;
+      }
+      for (const binding of bindings) {
+        if (binding === null || typeof binding !== 'object') {
+          continue;
+        }
+        const { HostIp: hostIp, HostPort: hostPort } = binding as {
+          HostIp?: unknown;
+          HostPort?: unknown;
+        };
+        if (typeof hostPort !== 'string' || !/^\d+$/.test(hostPort)) {
+          continue;
+        }
+        // `0.0.0.0` here would be a mapping this subsystem refuses to advertise, even though the
+        // container is reachable on loopback too: recording it would license publishing the product.
+        if (hostIp !== '127.0.0.1' && hostIp !== '::1' && hostIp !== 'localhost') {
+          continue;
+        }
+        const port = Number(hostPort);
+        if (port > 0 && port < 65_536) {
+          return { host: '127.0.0.1', port };
+        }
+      }
+    }
+    return null;
   }
 
   async observe(input: ObserveInput): Promise<ProviderObservation> {
@@ -389,6 +454,9 @@ export class DockerComposeProvider implements DeploymentProvider {
 }
 
 const STATE_FORMAT = '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}';
+
+/** The container's published port bindings, as JSON: `{"3000/tcp":[{"HostIp":"127.0.0.1","HostPort":"54231"}]}`. */
+const PUBLISHED_FORMAT = '{{json .NetworkSettings.Ports}}';
 
 /** The identity of a release that was observed but not requested. Its digest is the running image's. */
 /** A digest without its algorithm prefix, so `sha256:abc` and `abc` compare equal. */

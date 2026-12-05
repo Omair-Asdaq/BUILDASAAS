@@ -39,6 +39,15 @@ export interface PersistedDeploymentTarget {
   service: string;
 }
 
+/**
+ * Where a deployed product answers (migration `0022_deployment_endpoint`). Loopback only: a generated
+ * product is untrusted code, so an address on any other interface is not a fact this store will hold.
+ */
+export interface PersistedDeploymentEndpoint {
+  host: '127.0.0.1';
+  port: number;
+}
+
 export interface PersistedReleaseIdentity {
   releaseId: string;
   artifactId: string;
@@ -82,6 +91,11 @@ export interface DeploymentRecordData {
   reason: string | null;
   provider: string;
   providerDeploymentId: string | null;
+  /**
+   * Where the release answers, recorded by the provider. Absent and `null` both read as "no endpoint":
+   * the mechanism publishes no port, so the console's proxy reports the product unreachable.
+   */
+  endpoint?: PersistedDeploymentEndpoint | null;
   findings: PersistedDeploymentFinding[];
   verification: PersistedVerificationReport | null;
   createdAt: string;
@@ -101,6 +115,7 @@ export interface DeploymentPatchData {
   reason?: string | null;
   providerDeploymentId?: string | null;
   mechanism?: PersistedRollbackMechanism | null;
+  endpoint?: PersistedDeploymentEndpoint | null;
   findings?: PersistedDeploymentFinding[];
   verification?: PersistedVerificationReport | null;
 }
@@ -124,6 +139,8 @@ interface DeploymentRow {
   reason: string | null;
   provider: string;
   provider_deployment_id: string | null;
+  endpoint_host: string | null;
+  endpoint_port: number | null;
   findings: PersistedDeploymentFinding[] | string;
   verification: PersistedVerificationReport | string | null;
   created_at: Date;
@@ -132,7 +149,7 @@ interface DeploymentRow {
 
 const COLUMNS = `id, run_id, project_id, environment, service, release_id, artifact_id, digest, source,
   release_verified, verification_ref, strategy, rollback_of, mechanism, state, reason, provider,
-  provider_deployment_id, findings, verification, created_at, updated_at`;
+  provider_deployment_id, endpoint_host, endpoint_port, findings, verification, created_at, updated_at`;
 
 const STRATEGIES: readonly string[] = ['canary', 'blue-green', 'rolling', 'flagged'];
 const ENVIRONMENTS: readonly string[] = ['development', 'staging', 'production'];
@@ -184,6 +201,17 @@ function asEnvironment(value: string): PersistedEnvironment {
   return value as PersistedEnvironment;
 }
 
+/**
+ * The recorded endpoint, or null. A host other than loopback is not something this store will serve,
+ * because the only address the subsystem will publish a generated product on is `127.0.0.1`.
+ */
+function asEndpoint(host: string | null, port: number | null): PersistedDeploymentEndpoint | null {
+  if (host !== '127.0.0.1' || port === null || port < 1 || port > 65_535) {
+    return null;
+  }
+  return { host: '127.0.0.1', port };
+}
+
 function toRecord(row: DeploymentRow): DeploymentRecordData {
   return {
     deploymentId: row.id,
@@ -207,6 +235,7 @@ function toRecord(row: DeploymentRow): DeploymentRecordData {
     reason: row.reason,
     provider: row.provider,
     providerDeploymentId: row.provider_deployment_id,
+    endpoint: asEndpoint(row.endpoint_host, row.endpoint_port),
     findings: asJson<PersistedDeploymentFinding[]>(row.findings),
     verification:
       row.verification === null ? null : asJson<PersistedVerificationReport>(row.verification),
@@ -236,8 +265,9 @@ export class PostgresDeploymentStore {
     await this.pool.query(
       `INSERT INTO deployment (id, run_id, project_id, environment, service, release_id, artifact_id,
          digest, source, release_verified, verification_ref, strategy, rollback_of, mechanism, state,
-         reason, provider, provider_deployment_id, findings, verification, created_at, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
+         reason, provider, provider_deployment_id, endpoint_host, endpoint_port, findings, verification,
+         created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
        ON CONFLICT (id) DO NOTHING`,
       [
         record.deploymentId,
@@ -258,6 +288,8 @@ export class PostgresDeploymentStore {
         record.reason,
         record.provider,
         record.providerDeploymentId,
+        record.endpoint?.host ?? null,
+        record.endpoint?.port ?? null,
         JSON.stringify(record.findings),
         record.verification === null ? null : JSON.stringify(record.verification),
         record.createdAt,
@@ -279,6 +311,10 @@ export class PostgresDeploymentStore {
     if (patch.reason !== undefined) set('reason', patch.reason);
     if (patch.providerDeploymentId !== undefined) set('provider_deployment_id', patch.providerDeploymentId);
     if (patch.mechanism !== undefined) set('mechanism', patch.mechanism);
+    if (patch.endpoint !== undefined) {
+      set('endpoint_host', patch.endpoint === null ? null : patch.endpoint.host);
+      set('endpoint_port', patch.endpoint === null ? null : patch.endpoint.port);
+    }
     if (patch.findings !== undefined) set('findings', JSON.stringify(patch.findings));
     if (patch.verification !== undefined) {
       set('verification', patch.verification === null ? null : JSON.stringify(patch.verification));
@@ -344,6 +380,36 @@ export class PostgresDeploymentStore {
       [target.projectId, target.environment, target.service, Math.max(1, Math.floor(limit))],
     );
     return rows.rows.map(toRecord);
+  }
+
+  /**
+   * Every deployment of one project, most recent first — what the console's Deployment card and Projects
+   * row read. A deployment belongs to the product, not to the run that requested it: a console deploy
+   * starts its own release run, so the run being viewed would otherwise always read "not deployed".
+   */
+  async listByProject(projectId: string, limit = 50): Promise<DeploymentRecordData[]> {
+    const rows = await this.pool.query<DeploymentRow>(
+      `SELECT ${COLUMNS} FROM deployment WHERE project_id = $1 ORDER BY created_at DESC LIMIT $2`,
+      [projectId, Math.max(1, Math.floor(limit))],
+    );
+    return rows.rows.map(toRecord);
+  }
+
+  /**
+   * The newest `succeeded` deployment of a project, or null — the only lookup the console's
+   * `/apps/<projectId>/` proxy performs. No port is derived: the record either carries the endpoint the
+   * provider observed or it carries none, and the proxy reports the product as unreachable.
+   */
+  async latestServing(projectId: string): Promise<DeploymentRecordData | null> {
+    const rows = await this.pool.query<DeploymentRow>(
+      `SELECT ${COLUMNS} FROM deployment
+        WHERE project_id = $1 AND state = 'succeeded'
+        ORDER BY created_at DESC
+        LIMIT 1`,
+      [projectId],
+    );
+    const row = rows.rows[0];
+    return row === undefined ? null : toRecord(row);
   }
 
   /** Deployments that have not settled — the reconciler's work list. `blocked` is not one of these. */

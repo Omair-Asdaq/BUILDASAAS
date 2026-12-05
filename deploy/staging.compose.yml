@@ -1,0 +1,19 @@
+# The staging stack a generated product is deployed into (packages/deployment's docker-compose
+# provider). It sits outside `apps/` so it is not a workspace package and no build reads it.
+#
+# ${RELEASE_IMAGE} is required and supplied by the provider on every invocation, so this file stays
+# release-agnostic: nothing here names an image, and `docker compose` refuses the project without it.
+#
+# Two deliberate omissions:
+#   - No `env_file`. A generated product is untrusted code written by a model; it must not inherit this
+#     repository's secrets (API_TOKEN, MODEL_*_KEY, DATABASE_URL) by being started from its stack.
+#   - No `0.0.0.0` bind. The published port is loopback only, because publishing a product on every
+#     interface puts arbitrary model-written software on the LAN.
+services:
+  product:
+    image: ${RELEASE_IMAGE}
+    # Port 3000 on the container side is the convention the provider's behavioural check assumes
+    # (`.env.example`'s DEPLOYMENT_COMPOSE_BEHAVIOURAL_CHECK example). ${PRODUCT_PORT:-0} asks Docker
+    # for an ephemeral host port when the operator does not name one, so two products never collide.
+    ports:
+      - '127.0.0.1:${PRODUCT_PORT:-0}:3000'

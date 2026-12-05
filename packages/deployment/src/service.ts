@@ -11,6 +11,7 @@ import { preflight } from './preflight.js';
 import type { DeploymentProvider } from './provider.js';
 import { IN_FLIGHT_DEPLOYMENT_STATES } from './types.js';
 import type {
+  DeploymentEndpoint,
   DeploymentKey,
   DeploymentPatch,
   DeploymentRecord,
@@ -263,6 +264,10 @@ export class DeploymentService {
       record = await this.transition(request, record, 'deploying', null, {
         providerDeploymentId,
         mechanism: submitted.mechanism,
+        // Recorded as the provider observed it, and only when it observed one: a mechanism that publishes
+        // no port leaves this null, which the console's proxy reads as "not reachable" rather than as a
+        // port to try.
+        endpoint: submitted.endpoint ?? null,
       });
     } catch (error) {
       const reason = describe(error);
@@ -404,6 +409,7 @@ export class DeploymentService {
       reason: null,
       provider: this.deps.provider.name,
       providerDeploymentId: null,
+      endpoint: null,
       findings: [],
       verification: null,
       createdAt: at,
@@ -446,7 +452,11 @@ export class DeploymentService {
     request: DeploymentRequest,
     operation: 'deploy' | 'rollback',
     deploymentId: string,
-  ): Promise<{ providerDeploymentId: string; mechanism: RollbackMechanism | null }> {
+  ): Promise<{
+    providerDeploymentId: string;
+    mechanism: RollbackMechanism | null;
+    endpoint?: DeploymentEndpoint;
+  }> {
     const providerRequest = {
       // The record's own id is the provider's deployment id. Deriving it from `runId` (or the rollback
       // source, or the service name) made two deployments of the same run/rollback share a handle, so a
@@ -458,7 +468,11 @@ export class DeploymentService {
 
     if (operation !== 'rollback') {
       const deployed = await this.deps.provider.deploy(providerRequest);
-      return { providerDeploymentId: deployed.providerDeploymentId, mechanism: null };
+      return {
+        providerDeploymentId: deployed.providerDeploymentId,
+        mechanism: null,
+        ...(deployed.endpoint === undefined ? {} : { endpoint: deployed.endpoint }),
+      };
     }
 
     const capability = this.deps.provider.capabilities().rollback;
@@ -468,12 +482,17 @@ export class DeploymentService {
     }
     if (capability === 'traffic-switch') {
       const switched = await this.deps.provider.rollback(providerRequest);
-      return { providerDeploymentId: switched.providerDeploymentId, mechanism: 'traffic-switch' };
+      return {
+        providerDeploymentId: switched.providerDeploymentId,
+        mechanism: 'traffic-switch',
+        ...(switched.endpoint === undefined ? {} : { endpoint: switched.endpoint }),
+      };
     }
     const redeployed = await this.deps.provider.deploy(providerRequest);
     return {
       providerDeploymentId: redeployed.providerDeploymentId,
       mechanism: 'redeploy-artifact',
+      ...(redeployed.endpoint === undefined ? {} : { endpoint: redeployed.endpoint }),
     };
   }
 

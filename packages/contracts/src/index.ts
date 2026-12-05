@@ -68,6 +68,20 @@ export const CreateRunBodySchema = z.strictObject({
 });
 export type CreateRunBody = z.infer<typeof CreateRunBodySchema>;
 
+/**
+ * A console-initiated deploy (`POST /api/runs/:id/deploy`). The request names *what* to deploy and
+ * *where*; it never names a release, an image or an approval, because none of those is the caller's to
+ * decide. The release is the image the build stage records for this run, and the approval is read from
+ * the approval system's own records — the A1 rule, which is why there is no `approvedBy` field here
+ * either.
+ */
+export const DeployBodySchema = z.strictObject({
+  /** The service in the staging stack the release runs as; the provider's compose service. */
+  service: z.string().min(1).max(200).regex(/^[A-Za-z0-9._-]+$/, 'letters, digits and . _ - only'),
+  environment: z.enum(['development', 'staging', 'production']),
+});
+export type DeployBody = z.infer<typeof DeployBodySchema>;
+
 /** A task description for the agent path: what the coder builds and the reviewer judges against. */
 export const AgentTaskSchema = z.string().trim().min(10).max(20_000);
 
@@ -352,6 +366,156 @@ export function capstoneStages(
       : [{ key: options.portfolio, action: 'read' as const, resource: 'portfolio:decision', retrySafe: true, params: {} }]),
   ];
 }
+
+/**
+ * The two stages a console-initiated deploy of a run's built product carries: package the reviewed
+ * workspace into an image, then deploy exactly that image.
+ *
+ * `build-image` is authorised as `write` on `image`, which is what `packages/deployment`'s build stage
+ * asks for. `deploy` is authorised as `deploy` on `<projectId>:<environment>`, which is the exact
+ * `AuthorizeRequest` `DeploymentService` builds for itself (`service.ts`, `authorizeRequestOf`) — so the
+ * stage's own policy verdict and the service's verdict are the same question about the same resource,
+ * and a second, weaker check cannot be slipped in between them.
+ *
+ * `params.fromRun: true` is load-bearing: it makes the deploy read the image the build stage recorded for
+ * **this** run and refuse a caller-supplied `release`, so a console request cannot smuggle in an arbitrary
+ * image. `sourceRun` names the run whose workspace is being shipped; the route refuses it unless that run
+ * is `succeeded`.
+ *
+ * `provenanceId` is the deployment principal's provenance record, and it is **a claim, not a grant**. The
+ * `deploy` stage is a live-system action, so `PolicyEngine` refuses it when the input it derives from is
+ * untrusted. The stage carries `trustLabel: 'trusted'` and this reference, and the executor's resolver —
+ * the provenance table — decides whether the claim holds. An id that resolves untrusted, or none at all,
+ * makes the stage untrusted and the deploy refused, which is the fail-closed direction.
+ *
+ * Nothing here grants anything. Every action still goes through `PolicyEngine`, the environment
+ * capability (`DEPLOYMENT_ENVIRONMENTS`) and the approval the service reads from its own records.
+ */
+export function deployStages(input: {
+  projectId: string;
+  service: string;
+  environment: 'development' | 'staging' | 'production';
+  sourceRun: string;
+  provenanceId?: string;
+}): z.infer<typeof StageSpecSchema>[] {
+  const projectId = Id.parse(input.projectId);
+  const service = Id.parse(input.service);
+  const sourceRun = RunId.parse(input.sourceRun);
+  const provenanceId =
+    typeof input.provenanceId === 'string' && input.provenanceId.trim() !== ''
+      ? input.provenanceId.trim()
+      : undefined;
+  return [
+    {
+      key: 'build-image',
+      action: 'write',
+      resource: 'image',
+      retrySafe: false,
+      params: {
+        projectId,
+        service,
+        environment: input.environment,
+        sourceRun,
+      },
+    },
+    {
+      key: 'deploy',
+      action: 'deploy',
+      resource: `${projectId}:${input.environment}`,
+      retrySafe: false,
+      ...(provenanceId === undefined
+        ? {}
+        : { trustLabel: 'trusted' as const, provenanceId }),
+      params: {
+        projectId,
+        service,
+        environment: input.environment,
+        fromRun: true,
+        sourceRun,
+      },
+    },
+  ];
+}
+
+/**
+ * A deployment record as the console reads it (`GET /api/runs/:id/deployments`, `GET /api/deployments/:id`).
+ * The whole record, because the fact a screen needs when something went wrong is `reason`, and the fact it
+ * needs when something went right is `verification` — neither of which a summary could carry honestly.
+ *
+ * `state` is the deployment's own lifecycle, deliberately separate from a run's status: `blocked` is
+ * waiting on a human, `rejected` is a refusal before any effect, and `unresolved` is "nobody established
+ * what happened". None of them is `failed`.
+ */
+export const DeploymentSchema = z.object({
+  deploymentId: z.string(),
+  runId: z.string().nullable(),
+  target: z.object({
+    projectId: z.string(),
+    environment: z.enum(['development', 'staging', 'production']),
+    service: z.string(),
+  }),
+  release: z.object({
+    releaseId: z.string(),
+    artifactId: z.string(),
+    digest: z.string(),
+    source: z.string(),
+    verification: z.object({ passed: z.boolean(), reference: z.string() }),
+  }),
+  strategy: z.enum(['canary', 'blue-green', 'rolling', 'flagged']).nullable(),
+  rollbackOf: z.string().nullable(),
+  mechanism: z.enum(['traffic-switch', 'redeploy-artifact']).nullable(),
+  state: z.enum([
+    'requested',
+    'blocked',
+    'rejected',
+    'preparing',
+    'deploying',
+    'verifying',
+    'succeeded',
+    'failed',
+    'rollback_pending',
+    'rolled_back',
+    'unresolved',
+  ]),
+  reason: z.string().nullable(),
+  provider: z.string(),
+  providerDeploymentId: z.string().nullable(),
+  /**
+   * Where the product answers through the console (`/apps/<projectId>/`), when the provider publishes a
+   * loopback port. Null means no endpoint is recorded, which the proxy reports as "not reachable" — it
+   * never guesses a port.
+   */
+  endpoint: z.object({ host: z.literal('127.0.0.1'), port: z.number().int() }).nullable(),
+  findings: z.array(z.object({ check: z.string(), ok: z.boolean(), detail: z.string() })),
+  verification: z
+    .object({
+      outcome: z.enum(['verified', 'failed', 'unknown']),
+      checks: z.array(
+        z.object({
+          name: z.string(),
+          outcome: z.enum(['passed', 'failed', 'unknown', 'not-run']),
+          detail: z.string(),
+        }),
+      ),
+    })
+    .nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type Deployment = z.infer<typeof DeploymentSchema>;
+export const DeploymentListSchema = z.object({ deployments: z.array(DeploymentSchema) });
+
+/**
+ * The answer to `POST /api/runs/:id/deploy`: the run that will perform the deploy. Not a deployment
+ * record — nothing has been attempted yet, and saying otherwise would be the one thing this route must
+ * not do. The record appears on the new run's own timeline once its `deploy` stage reaches the service.
+ */
+export const DeployedRunSchema = z.object({
+  runId: z.string(),
+  sourceRunId: z.string(),
+  productId: z.string(),
+});
+export type DeployedRun = z.infer<typeof DeployedRunSchema>;
 
 export const RunSchema = z.object({
   runId: z.string(),

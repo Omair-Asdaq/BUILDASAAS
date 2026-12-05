@@ -1,4 +1,4 @@
-import type { DeploymentTarget, ReleaseIdentity } from './types.js';
+import type { DeploymentEndpoint, DeploymentTarget, ReleaseIdentity } from './types.js';
 
 /**
  * How the provider can return a target to a previous release.
@@ -33,6 +33,12 @@ export interface ProviderDeployment {
   providerDeploymentId: string;
   /** What the provider says is now in place. Verification compares this against what was requested. */
   release: ReleaseIdentity;
+  /**
+   * Where the provider observed the release answering, when it publishes one. Optional because a
+   * mechanism may publish nothing (an artifact, a batch job); `undefined` is recorded as "no endpoint"
+   * rather than as a default port.
+   */
+  endpoint?: DeploymentEndpoint;
 }
 
 /**

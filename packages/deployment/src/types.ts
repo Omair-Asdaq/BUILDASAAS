@@ -152,6 +152,20 @@ export interface VerificationReport {
 /** How a rollback actually returned the target to a previous release. */
 export type RollbackMechanism = 'traffic-switch' | 'redeploy-artifact';
 
+/**
+ * Where the running release is reachable, recorded by the provider that put it there (migration
+ * `0022_deployment_endpoint`).
+ *
+ * Loopback is not a default — it is the rule. A generated product is untrusted code, so the only address
+ * this subsystem will record is `127.0.0.1`; a provider that observed anything else reports no endpoint
+ * rather than publishing arbitrary model-written software on an interface. `null` on a record means the
+ * mechanism publishes no port at all (the simulated provider, or a stack with nothing bound).
+ */
+export interface DeploymentEndpoint {
+  host: '127.0.0.1';
+  port: number;
+}
+
 export interface DeploymentRecord {
   deploymentId: string;
   /** The run this deployment was performed for, when it came through the orchestration path. */
@@ -171,6 +185,13 @@ export interface DeploymentRecord {
   provider: string;
   /** The provider's own handle for the deployment. Persisted so reconciliation can ask about it. */
   providerDeploymentId: string | null;
+  /**
+   * Where the release answers, when the mechanism publishes a loopback port. Absent or `null` both read
+   * as "no endpoint recorded" — the console's proxy reports the product unreachable rather than guessing
+   * a port — and both are honest: a settleable deployment may be written by a mechanism that publishes
+   * nothing.
+   */
+  endpoint?: DeploymentEndpoint | null;
   findings: PreflightFinding[];
   verification: VerificationReport | null;
   createdAt: string;
@@ -183,6 +204,7 @@ export interface DeploymentPatch {
   reason?: string | null;
   providerDeploymentId?: string | null;
   mechanism?: RollbackMechanism | null;
+  endpoint?: DeploymentEndpoint | null;
   findings?: PreflightFinding[];
   verification?: VerificationReport | null;
 }
@@ -204,6 +226,12 @@ export interface DeploymentStore {
    */
   findByKey(key: DeploymentKey): Promise<DeploymentRecord | null>;
   listUnfinished(olderThanMs: number): Promise<DeploymentRecord[]>;
+  /**
+   * The youngest `succeeded` deployment of a project, or null. The console's `/apps/<id>/` proxy resolves
+   * through this and nothing else: a project with no settled success has nothing to serve, and a port is
+   * never guessed.
+   */
+  latestServing(projectId: string): Promise<DeploymentRecord | null>;
   /**
    * The reconciler's verdict. Returns false when the deployment had already **settled**, so a settled
    * record is never overwritten — while an `unresolved` one may be, because new evidence changed the

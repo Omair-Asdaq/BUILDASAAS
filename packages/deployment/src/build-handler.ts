@@ -24,6 +24,33 @@ function requireString(context: StageContext, field: string): string {
 }
 
 /**
+ * The run whose workspace and review this build packages.
+ *
+ * Absent, it is the run the stage belongs to — the ordinary case, where a run builds its own work.
+ * Present (`params.sourceRun`), the stage packages **that** run's reviewed workspace while recording the
+ * image on its own run. That is what makes "deploy the product run X built" a request that names X rather
+ * than one that re-runs X: the review verdict and the workspace still come from X, so the same refusal
+ * (no accepted, independent review → nothing built) applies to X's work and not to a run that produced
+ * nothing.
+ *
+ * It is not a grant of anything: nothing about X's state is trusted here beyond its recorded artifacts,
+ * and the deploy stage that follows still needs policy, the environment capability and an approval.
+ */
+function sourceRunOf(context: StageContext): string {
+  const value = context.params.sourceRun;
+  if (value === undefined) {
+    return context.runId;
+  }
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw new StageOutcome(
+      'failed',
+      `build stage '${context.stageKey}': 'sourceRun' must be a non-empty run id when set`,
+    );
+  }
+  return value.trim();
+}
+
+/**
  * The build stage: package a run's **reviewed** workspace into an immutable image and record the
  * identity. It refuses before the Docker call when the review is absent, rejected, or not
  * independent, so an image can never be built from work the system did not accept.
@@ -42,8 +69,9 @@ export function imageBuildStageHandlers(
           `build stage '${context.stageKey}': unknown environment '${environment}'`,
         );
       }
-      const artifacts = options.artifactsForRun(context.runId);
-      const verification = await artifacts.latest(context.runId, 'verification');
+      const sourceRun = sourceRunOf(context);
+      const artifacts = options.artifactsForRun(sourceRun);
+      const verification = await artifacts.latest(sourceRun, 'verification');
       if (verification === null) {
         throw new StageOutcome(
           'failed',
@@ -60,8 +88,8 @@ export function imageBuildStageHandlers(
       let built;
       try {
         built = await options.builder.build({
-          runId: context.runId,
-          workspacePath: options.workspaceFor(context.runId),
+          runId: sourceRun,
+          workspacePath: options.workspaceFor(sourceRun),
           target: { projectId, service, environment },
           verification: {
             accepted: verification.accepted,
@@ -83,7 +111,10 @@ export function imageBuildStageHandlers(
         );
       }
 
-      await artifacts.append(context.runId, {
+      // The image is recorded on **this** run, even when the work came from another one: the deploy
+      // stage that follows reads `fromRun` from its own run's artifacts, so a build that filed its
+      // result under the source run would be invisible to the deploy it was made for.
+      await options.artifactsForRun(context.runId).append(context.runId, {
         kind: 'image',
         v: 1,
         imageRef: built.imageRef,
@@ -96,7 +127,7 @@ export function imageBuildStageHandlers(
       });
 
       return {
-        detail: `built ${built.imageRef} (sha256:${built.digest.slice(0, 12)}); context ${built.contextDigest.slice(0, 12)}`,
+        detail: `built ${built.imageRef} (sha256:${built.digest.slice(0, 12)})${sourceRun === context.runId ? '' : ` from run '${sourceRun}'`}; context ${built.contextDigest.slice(0, 12)}`,
       };
     },
   };

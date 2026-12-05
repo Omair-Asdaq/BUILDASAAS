@@ -12,8 +12,12 @@ import type { DeploymentRecord, DeploymentRequest } from './types.js';
 const RUN = 'run-1';
 const TARGET = { projectId: 'proj-1', service: 'web', environment: 'staging' as const };
 
-function context(params: Record<string, unknown>, stageKey = 'build-image'): StageContext {
-  return { runId: RUN, stageKey, params, span: undefined } as unknown as StageContext;
+function context(
+  params: Record<string, unknown>,
+  stageKey = 'build-image',
+  runId = RUN,
+): StageContext {
+  return { runId, stageKey, params, span: undefined } as unknown as StageContext;
 }
 
 function verification(accepted = true, independent = true) {
@@ -132,6 +136,61 @@ describe('the image build stage', () => {
       });
       await expect(handlers['build-image']!.run(context({ ...TARGET }))).rejects.toThrow(message);
     }
+  });
+
+  it('packages a named source run and files the image on its own run', async () => {
+    // A deploy run builds another run's reviewed workspace. The refusals still apply to the *source*
+    // run's review, so a run with no accepted review cannot be shipped by naming it.
+    const source = new InMemoryArtifactStore();
+    await source.append(RUN, verification());
+    const own = new InMemoryArtifactStore();
+    const built: string[] = [];
+    const handlers = imageBuildStageHandlers({
+      builder: {
+        build: (request) => {
+          built.push(request.runId);
+          return Promise.resolve({
+            imageRef: 'example/buildasaas/proj-1/web:rel-1',
+            digest: 'a'.repeat(64),
+            contextDigest: 'b'.repeat(64),
+            releaseId: 'rel-1',
+            log: 'ok',
+          });
+        },
+      },
+      workspaceFor: (runId) => `/tmp/${runId}`,
+      // The source run's store and the deploy run's store are different files in production; the fake
+      // answers for each by run id, which is what the handler must ask for.
+      artifactsForRun: (runId) => (runId === RUN ? source : own),
+      stages: ['build-image'],
+    });
+
+    const result = await handlers['build-image']!.run(
+      context({ ...TARGET, sourceRun: RUN }, 'build-image', 'deploy-run'),
+    );
+    expect(built).toEqual([RUN]);
+    expect(result.detail).toContain(`from run '${RUN}'`);
+    // Filed on the deploy run, which is the run whose `deploy` stage reads `fromRun`.
+    expect(await own.latest('deploy-run', 'image')).not.toBeNull();
+    // Never filed on the source run: its own artifacts record what it built for itself.
+    expect(await source.latest(RUN, 'image')).toBeNull();
+  });
+
+  it('refuses a source run whose review was not accepted, and one that names itself blankly', async () => {
+    const source = new InMemoryArtifactStore();
+    await source.append(RUN, verification(false, true));
+    const handlers = imageBuildStageHandlers({
+      builder: { build: () => Promise.reject(new Error('must not build')) },
+      workspaceFor: (runId) => `/tmp/${runId}`,
+      artifactsForRun: (runId) => (runId === RUN ? source : new InMemoryArtifactStore()),
+      stages: ['build-image'],
+    });
+    await expect(
+      handlers['build-image']!.run(context({ ...TARGET, sourceRun: RUN }, 'build-image')),
+    ).rejects.toThrow(/did not accept the work independently/);
+    await expect(
+      handlers['build-image']!.run(context({ ...TARGET, sourceRun: '  ' }, 'build-image')),
+    ).rejects.toThrow(/'sourceRun' must be a non-empty run id/);
   });
 });
 
