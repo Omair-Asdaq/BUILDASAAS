@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 
 import { containsPii } from './pii.js';
+import { PostgresProvenanceStore } from './provenance-store.js';
 import { VECTOR_DIMS } from './types.js';
 import type { MemoryRecord, MemorySearchResult, MemoryStore, RememberInput } from './types.js';
 
@@ -40,11 +41,29 @@ function toVectorLiteral(vector: number[]): string {
 export class PostgresMemoryStore implements MemoryStore {
   constructor(private readonly pool: Pool) {}
 
+  /** The taint a `provenance` row was written with; `null` when there is no such row. */
+  private async resolvedTaint(provenanceId: string): Promise<'trusted' | 'untrusted' | null> {
+    return new PostgresProvenanceStore(this.pool).taintOf(provenanceId);
+  }
+
   async remember(input: RememberInput): Promise<MemoryRecord> {
     const provenanceRef = input.provenanceRef ?? null;
 
-    if (input.kind === 'procedural' && !(input.trustLabel === 'trusted' && provenanceRef !== null)) {
-      throw new Error('refusing to write procedural memory from untrusted or unattributed content');
+    if (input.kind === 'procedural') {
+      // Procedural memory is the authoritative, reusable layer, so a claim of `trusted` must be backed
+      // by a provenance record this deployment wrote **as trusted** — the same rule the executor and
+      // the mesh apply (R18–R20). Requiring only that an id is present let a caller promote a record
+      // whose provenance was recorded untrusted, with the label supplied by the caller being the whole
+      // gate. The reference's own taint decides, not the caller's claim about it.
+      if (input.trustLabel !== 'trusted' || provenanceRef === null) {
+        throw new Error('refusing to write procedural memory from untrusted or unattributed content');
+      }
+      const taint = await this.resolvedTaint(provenanceRef);
+      if (taint !== 'trusted') {
+        throw new Error(
+          `refusing to write procedural memory: provenance '${provenanceRef}' is ${taint ?? 'not recorded'}, and procedural memory requires a trusted provenance`,
+        );
+      }
     }
 
     if (input.embedding !== undefined && input.embedding.length !== VECTOR_DIMS) {

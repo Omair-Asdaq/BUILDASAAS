@@ -116,4 +116,58 @@ describeDb('memory <-> postgres integration', () => {
     });
     expect(record.taint).toBe('untrusted');
   });
+
+  it('refuses procedural memory backed by a provenance recorded untrusted', async () => {
+    // The defect this closes: the gate asked only that a `provenance_ref` was *present*, so the
+    // caller's own `trustLabel: 'trusted'` was the whole authorisation and an untrusted record could
+    // be promoted. The reference's taint now decides.
+    const provenance = new PostgresProvenanceStore(pool);
+    const untrusted = await provenance.record({
+      artifactId: `art-untrusted-${Date.now()}`,
+      sourceKind: 'repository',
+      taint: 'untrusted',
+    });
+    const store = new PostgresMemoryStore(pool);
+
+    await expect(
+      store.remember({
+        kind: 'procedural',
+        summary: 'a rule learned from a repository this deployment does not trust',
+        trustLabel: 'trusted',
+        provenanceRef: untrusted.id,
+      }),
+    ).rejects.toThrow(/provenance .* is untrusted/);
+  });
+
+  it('refuses procedural memory whose provenance id names no recorded row', async () => {
+    // A well-formed uuid that was never recorded resolves to "not recorded", never to trusted.
+    const store = new PostgresMemoryStore(pool);
+    await expect(
+      store.remember({
+        kind: 'procedural',
+        summary: 'a rule with no provenance behind it',
+        trustLabel: 'trusted',
+        provenanceRef: randomUUID(),
+      }),
+    ).rejects.toThrow(/not recorded/);
+  });
+
+  it('writes procedural memory once a trusted provenance backs it, so the gate is not a block', async () => {
+    const provenance = new PostgresProvenanceStore(pool);
+    const trusted = await provenance.record({
+      artifactId: `art-trusted-${Date.now()}`,
+      sourceKind: 'agent',
+      taint: 'trusted',
+    });
+    const store = new PostgresMemoryStore(pool);
+
+    const record = await store.remember({
+      kind: 'procedural',
+      summary: `an independently verified rule ${Date.now()}`,
+      trustLabel: 'trusted',
+      provenanceRef: trusted.id,
+    });
+    expect(record.kind).toBe('procedural');
+    expect(record.provenanceRef).toBe(trusted.id);
+  });
 });
