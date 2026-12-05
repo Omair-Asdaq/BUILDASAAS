@@ -24,7 +24,7 @@
     "@buildasaas/research": "workspace:*",
     "@buildasaas/shared-types": "workspace:*",
     "@buildasaas/spec": "workspace:*",
-    "pg": "^8.13.0"
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "@types/pg": "^8.11.10"
