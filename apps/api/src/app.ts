@@ -13,8 +13,10 @@ import { approvalPatterns, authorizeDecision } from '@buildasaas/approvals';
 import {
   CreateRunBodySchema,
   DecisionBodySchema,
+  DeployBodySchema,
   RunStatusSchema,
   SetKillSwitchBodySchema,
+  deployStages,
 } from '@buildasaas/contracts';
 import type { ProjectSummary, StageSpecSchema, SystemHealth } from '@buildasaas/contracts';
 import { analyzeFailures } from '@buildasaas/memory';
@@ -22,14 +24,16 @@ import type { ChainedEvent, RunRecord } from '@buildasaas/memory';
 import { describeError, scrubValue } from '@buildasaas/observability';
 import type { RunRequest, StageSpec } from '@buildasaas/runtime';
 
+import { loadAppsProxyConfig, registerAppsProxy } from './apps-proxy.js';
 import { bearerToken, tokenMatches } from './auth.js';
 import type { ApiConfig } from './config.js';
 import type { ApiDeps, RunUsageReader, SettingsView } from './ports.js';
 
+/** `deployProvenanceId` is optional because a test (and an unconfigured deployment) has none. */
 type AppConfig = Pick<
   ApiConfig,
   'token' | 'operator' | 'operatorRoles' | 'corsOrigin' | 'streamPollMs'
->;
+> & { deployProvenanceId?: string | null };
 
 /** How many events one SSE poll delivers; a backlog drains over successive polls. */
 const STREAM_BATCH = 200;
@@ -99,6 +103,12 @@ export interface AppOptions {
    * a source checkout with no build — nothing is served and the API is just the API.
    */
   uiDist?: string;
+  /**
+   * The product proxy's own configuration, read from `PRODUCT_PROXY_*`. Absent, it is read from the
+   * process environment; the tests pass it explicitly so a developer's environment cannot change what a
+   * test asserts about the proxy.
+   */
+  appsProxy?: { methods: ReadonlySet<string>; timeoutMs: number };
 }
 
 /**
@@ -197,6 +207,17 @@ export function createApp(deps: ApiDeps, config: AppConfig, options: AppOptions 
     return undefined;
   });
 
+  // A deployed product is reached through the same token as the control plane, and for the same reason:
+  // it is model-written code running in the operator's workspace on the operator's behalf. The proxy
+  // strips `authorization` before forwarding, so the token reaches the proxy and never the product.
+  app.use('/apps/*', async (c, next) => {
+    if (!tokenMatches(bearerToken(c.req.header('Authorization')), config.token)) {
+      return c.json({ error: 'unauthorized' }, 401);
+    }
+    await next();
+    return undefined;
+  });
+
   app.onError((error, c) => {
     // Never the stack, and through the scrubbing describer, so a credential in an error stays out.
     console.error(`api: ${c.req.method} ${c.req.path}: ${describeError(error)}`);
@@ -271,6 +292,112 @@ export function createApp(deps: ApiDeps, config: AppConfig, options: AppOptions 
     }
     const approvals = await deps.approvals.listByRun(runId);
     return c.json({ approvals });
+  });
+
+  // What a run has deployed. A mistyped run id is 404 for the same reason as every sibling: the answer
+  // "this run deployed nothing" is a claim about a run, and it is not one to make about a run that does
+  // not exist. Absent deployment wiring (the containerised stack) is also 404 — not an empty list, which
+  // would claim the capability exists and found nothing.
+  app.get('/api/runs/:id/deployments', async (c) => {
+    const runId = c.req.param('id');
+    if ((await deps.runs.get(runId)) === null) {
+      return c.json({ error: 'run not found' }, 404);
+    }
+    if (deps.deployments === undefined) {
+      return c.json({ error: 'deployment is not configured for this API' }, 404);
+    }
+    return c.json({ deployments: await deps.deployments.listByRun(runId) });
+  });
+
+  // What a **product** has deployed, newest first. This is the read the console's Deployment card and
+  // Projects row use, because a deployment belongs to the product: a deploy starts its own release run, so
+  // reading by run would show "not deployed" on the run whose product is live. A project that merely has no
+  // deployments is an empty list — the project id is not an existence claim, unlike a run id.
+  app.get('/api/projects/:id/deployments', async (c) => {
+    if (deps.deployments === undefined) {
+      return c.json({ error: 'deployment is not configured for this API' }, 404);
+    }
+    return c.json({ deployments: await deps.deployments.listByProject(c.req.param('id')) });
+  });
+
+  // One deployment, in full: its state, its reason, and the checks verification recorded. A deployment
+  // that is `blocked` or `rejected` is not a failure, and the record's own `state` says which it is.
+  app.get('/api/deployments/:id', async (c) => {
+    if (deps.deployments === undefined) {
+      return c.json({ error: 'deployment is not configured for this API' }, 404);
+    }
+    const record = await deps.deployments.get(c.req.param('id'));
+    return record === null ? c.json({ error: 'deployment not found' }, 404) : c.json(record);
+  });
+
+  /**
+   * The launch path: deploy what a run built.
+   *
+   * This route does **not** call the deployment provider, and it cannot approve anything. It enqueues one
+   * ordinary run whose two stages are `build-image` and `deploy`, and every gate those stages meet is the
+   * one that already exists: the executor's policy check per stage, the deployment service's policy and
+   * environment capability, the approval read from the approval system's records, and `fromRun` refusing
+   * any release the caller did not build. The console gains a request path, not a bypass.
+   *
+   * Three refusals happen here rather than in a worker, because they are about the *request*:
+   *   - an unknown run is 404;
+   *   - a run that is not `succeeded` is 400 (nothing was accepted, so there is nothing to ship);
+   *   - a run carrying no `productId` is 400 (a deployment record is project-scoped, and inventing a
+   *     project id would put the record somewhere nobody asked for).
+   *
+   * The source run is the run named in the path. `build-image` packages **that** run's reviewed
+   * workspace, and `deploy` ships the image it recorded — so this route names what to deploy and nothing
+   * about *what it is*.
+   */
+  app.post('/api/runs/:id/deploy', async (c) => {
+    const sourceRunId = c.req.param('id');
+    const source = await deps.runs.get(sourceRunId);
+    if (source === null) {
+      return c.json({ error: 'run not found' }, 404);
+    }
+    const body = await parseBody(c, DeployBodySchema);
+    if (!body.ok) {
+      return body.response;
+    }
+    if (source.status !== 'succeeded') {
+      // A deploy of work nobody accepted is not a request worth queueing: `build-image` would refuse it
+      // anyway (build-handler.ts), and saying so here answers the operator before a job is created.
+      return c.json(
+        {
+          error: `run '${sourceRunId}' is ${source.status}; only a succeeded run can be deployed`,
+          status: source.status,
+          reason: source.reason,
+        },
+        400,
+      );
+    }
+    if (source.productId === null) {
+      return c.json(
+        {
+          error: `run '${sourceRunId}' carries no product id, so it belongs to no project to deploy`,
+        },
+        400,
+      );
+    }
+
+    const runId = `deploy-${randomUUID()}`;
+    const request: RunRequest = {
+      runId,
+      actor: config.operator,
+      kind: 'release',
+      productId: source.productId,
+      stages: deployStages({
+        projectId: source.productId,
+        service: body.value.service,
+        environment: body.value.environment,
+        sourceRun: sourceRunId,
+        ...(config.deployProvenanceId === null || config.deployProvenanceId === undefined
+          ? {}
+          : { provenanceId: config.deployProvenanceId }),
+      }).map(toStageSpec),
+    };
+    await deps.startRun(request);
+    return c.json({ runId, sourceRunId, productId: source.productId }, 202);
   });
 
   // Learned governance, as analysis only: what humans decided at each gate. It reports; it never
@@ -520,6 +647,19 @@ export function createApp(deps: ApiDeps, config: AppConfig, options: AppOptions 
       }
     });
   });
+
+  // The proxy for deployed products, behind the same bearer token as the rest of `/api` — because a
+  // product is model-written code running in the operator's own workspace, and the console reaches it on
+  // the operator's behalf. Registered before the console's SPA fallback so `/apps/*` is never answered
+  // with the console's HTML.
+  if (deps.products !== undefined) {
+    const proxyConfig = options.appsProxy ?? loadAppsProxyConfig();
+    registerAppsProxy(app, {
+      products: deps.products,
+      methods: [...proxyConfig.methods].join(','),
+      timeoutMs: proxyConfig.timeoutMs,
+    });
+  }
 
   // Only when a build is present: a source checkout with no dist must still boot.
   const uiDist = (options.uiDist ?? '').trim();

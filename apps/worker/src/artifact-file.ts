@@ -1,4 +1,5 @@
-import { appendFile, readFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
 
 import { readArtifact } from '@buildasaas/runtime';
 import type { ArtifactKind, ArtifactOf, ArtifactStore, StageArtifact } from '@buildasaas/runtime';
@@ -24,6 +25,11 @@ export class FileArtifactStore implements ArtifactStore {
 
   async append(runId: string, artifact: StageArtifact): Promise<void> {
     this.assertRun(runId);
+    // The directory is created on the first write, not assumed. A run that never wrote a workspace —
+    // a release run, whose `build-image` stage packages another run's work and only files the image it
+    // built — would otherwise fail its first append with ENOENT, and the deploy would end `unresolved`
+    // for a reason that has nothing to do with the deploy.
+    await mkdir(dirname(this.file), { recursive: true });
     await appendFile(this.file, `${JSON.stringify(artifact)}\n`, 'utf8');
   }
 

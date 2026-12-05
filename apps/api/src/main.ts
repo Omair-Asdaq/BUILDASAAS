@@ -8,6 +8,7 @@ import type { ServerType } from '@hono/node-server';
 import {
   PostgresAlertStore,
   PostgresApprovalStore,
+  PostgresDeploymentStore,
   PostgresEventLog,
   PostgresKillSwitchStore,
   PostgresKnowledgeStore,
@@ -23,6 +24,7 @@ import { BullMqEngine, WORKFLOW_QUEUE, loadRedisUrl } from '@buildasaas/workflow
 
 import { createApp } from './app.js';
 import { loadApiConfig } from './config.js';
+import { locateProducts, readDeployments } from './products.js';
 import { PostgresRunUsage } from './run-usage.js';
 import { configuredSubsystems, describeSettings } from './settings.js';
 
@@ -91,6 +93,9 @@ export async function bootstrapApi(env: NodeJS.ProcessEnv = process.env): Promis
     const queue = engine;
     // The same `model.usage` events the runs page sums, asked for in one statement per project list.
     const runUsage = new PostgresRunUsage(pool);
+    // The deployment records the console reads, and the lookup its `/apps/<id>/` proxy resolves through.
+    // One store for both, so a card and a proxy cannot disagree about which deployment is serving.
+    const deployments = new PostgresDeploymentStore(pool);
     const subsystems = configuredSubsystems(env);
     const app = createApp(
       {
@@ -104,6 +109,8 @@ export async function bootstrapApi(env: NodeJS.ProcessEnv = process.env): Promis
         knowledge: new PostgresKnowledgeStore(pool),
         queue: { counts: () => queue.counts() },
         runUsage,
+        deployments: readDeployments(deployments),
+        products: locateProducts(deployments),
         settings: () =>
           Promise.resolve(
             describeSettings(

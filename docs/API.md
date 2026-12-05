@@ -73,6 +73,10 @@ audit record, and a failed audit append rolls the mutation back.
 | `GET /api/runs/:id` | The run record. **`404` when absent** — never a synthesized `pending` |
 | `GET /api/runs/:id/events` | The run's timeline from `event_log` (index `event_log_run`) |
 | `GET /api/runs/:id/approvals` | Every approval raised for the run, decided or not |
+| `GET /api/runs/:id/deployments` | Every deployment record for the run, newest first. `404` for an unknown run, and `404` when this API has no deployment wiring — never an empty list, which would claim the capability exists and found nothing |
+| `GET /api/deployments/:id` | One deployment in full: `state`, `reason`, the preflight findings, the verification checks, and the loopback `endpoint` its provider recorded. `404` when absent |
+| `GET /api/projects/:id/deployments` | Every deployment of a **product**, newest first. This is what the console's Deployment card and Projects row read, because a deployment belongs to the product: a deploy starts its own release run, so reading by run would show "not deployed" on the run whose product is live. A project with none is an empty list — a project id is derived, not an entity |
+| `POST /api/runs/:id/deploy` | `{service, environment}` → `202 {runId, sourceRunId, productId}`. The **launch path**: it enqueues one `release` run whose two stages are `build-image` and `deploy`, and does not call the provider. `404` unknown run; `400` when the run is not `succeeded` or carries no `productId`. It approves nothing and builds no release of its own: the deploy stage reads the image the build stage recorded (`fromRun`), and the approval is read from the approval system's records |
 | `GET /api/approvals` | The pending inbox, oldest first |
 | `GET /api/governance/patterns` | Per gate, from the last 1,000 decided approvals: approved / denied / edited counts, median decision latency, and whether the history is one-sided (`always-approved`, `always-denied`, `mixed`, `too-few` under 10 decisions). **Analysis only** — it never changes a gate or decides anything |
 | `GET /api/knowledge/regressions?projectId=<id>` | Where one project's recorded failures cluster: per file, the rejected changes that touched it and the checks that failed with them; per check, the files it caught; and, for a file with two or more failures, which checks to run first or that a regression test is missing (every check passed and a reviewer still rejected it). `projectId` is required (400 without it); the shared layers and that project's own are read, as retrieval reads them. **Analysis only**: it never runs a test, changes a check or blocks a change |
@@ -89,6 +93,26 @@ audit record, and a failed audit append rolls the mutation back.
 A decision is atomic: `PostgresApprovalStore.decide` updates only while `decided_at IS NULL`, so of two
 concurrent decisions exactly one lands and the other answers `409` (proved against Postgres in
 `packages/memory/src/control-plane.integration.test.ts`). `record`, which upserts, is not used for this.
+
+## Deployed products: `/apps/<projectId>/`
+
+A product a run deployed is reached through the API at `/apps/<projectId>/` — one origin, no CORS, and
+nothing published on a second port. The route is behind the **same bearer token** as `/api/*`: a product is
+model-written code, and the console is acting on the operator's behalf when it opens one.
+
+- The id resolves to the project's youngest `succeeded` deployment, and to the **loopback port that record
+  carries** (recorded by the provider when it put the release in place, migration `0022_deployment_endpoint`).
+  A project with no succeeded deployment, or one whose deployment recorded no endpoint, is `404`. No port is
+  guessed, and a previous success is not resurrected after a failure.
+- The prefix is stripped before forwarding (`/apps/x/a/b` → `/a/b`, `/apps/x/` → `/`), and a `Location` the
+  product sets is rewritten back under the prefix so a redirect cannot escape it.
+- **`GET` and `HEAD` only by default** (`PRODUCT_PROXY_METHODS`). A generated product inherits none of this
+  repository's trust, so giving it write access through the operator's console is an opt-in, not a default.
+  Anything else answers `405` with the methods that are proxied.
+- The operator's `Authorization` header and cookies are **never** forwarded: the token reaches the proxy,
+  never the product.
+- A deployment whose recorded port no longer answers is `502` with the deployment id and the port; one that
+  does not answer within `PRODUCT_PROXY_TIMEOUT_MS` (default 15 s) is `504`. Nothing is cached.
 
 ## The live stream
 

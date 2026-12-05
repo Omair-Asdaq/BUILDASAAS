@@ -77,6 +77,18 @@ describe('a run’s artifacts kept beside its workspace', () => {
     expect((await store.latest('run-1', 'plan'))?.text).toBe('whole');
   });
 
+  it('creates its directory on the first write, so a run with no workspace can still record an image', async () => {
+    // A release run writes no workspace of its own: its `build-image` stage packages another run's, and
+    // then files the image it built here. The directory does not exist yet, and that must not be an error.
+    const dir = mkdtempSync(join(tmpdir(), 'buildasaas-artifacts-'));
+    dirs.push(dir);
+    const path = join(dir, 'nested', 'deeper', ARTIFACTS_FILE);
+    await new FileArtifactStore(path, 'release-1').append('release-1', verdict);
+    expect((await new FileArtifactStore(path, 'release-1').latest('release-1', 'verification'))?.accepted).toBe(
+      true,
+    );
+  });
+
   it('refuses another run’s id: one file is one run’s record', async () => {
     const store = new FileArtifactStore(file(), 'run-1');
     await expect(store.append('run-2', plan('x'))).rejects.toThrow(/each run keeps its own/);

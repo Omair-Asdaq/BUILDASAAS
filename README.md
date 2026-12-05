@@ -83,6 +83,7 @@ record in [`docs/`](docs/ARCHITECTURE.md).
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | The deployment subsystem: lifecycle, authorization, verification, recovery, rollback, and what is deliberately unimplemented |
 | [docs/SYSTEM-RISKS.md](docs/SYSTEM-RISKS.md) | System-level risk register grounded in the book corpus: 62 risks with evidence, severity, and prioritised actions |
 | [docs/evidence/functional-2026-12-04/RUN.md](docs/evidence/functional-2026-12-04/RUN.md) | One live agent-path run end to end: run id, every event, model spend, the approval and its decision, the workspace tree, and the first attempt that failed and why |
+| [docs/evidence/functional-2026-12-05/DEPLOY.md](docs/evidence/functional-2026-12-05/DEPLOY.md) | One live console deploy end to end: the run it shipped, the deployment id, the policy refusal and the environment refusal that were both exercised, the approval that turned `blocked` into `succeeded`, and the product served through `/apps/<projectId>/` |
 
 ## Decision records
 

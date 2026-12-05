@@ -15,6 +15,13 @@ export interface ApiConfig {
   /** Absent means no CORS header at all (the UI is served same-origin through its proxy). */
   corsOrigin: string | null;
   streamPollMs: number;
+  /**
+   * The deployment principal's provenance record (`DEPLOYMENT_PROVENANCE_ID`), carried by a deploy stage
+   * as its **claim** of trust. Absent, a deploy stage is untrusted and the policy refuses it — which is the
+   * fail-closed direction, not an error: a deployment with no provenance configured should not be able to
+   * deploy at all.
+   */
+  deployProvenanceId: string | null;
 }
 
 /** Long enough that a guessed or placeholder value is refused. */
@@ -49,6 +56,7 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     throw new Error('API_OPERATOR must not be empty');
   }
   const corsOrigin = (env.API_CORS_ORIGIN ?? '').trim();
+  const deployProvenanceId = (env.DEPLOYMENT_PROVENANCE_ID ?? '').trim();
   return {
     token,
     port: integer(env, 'API_PORT', 8787, 1, 65535),
@@ -60,5 +68,6 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
       .filter((role) => role !== ''),
     corsOrigin: corsOrigin === '' ? null : corsOrigin,
     streamPollMs: integer(env, 'API_STREAM_POLL_MS', 1000, 100, 60_000),
+    deployProvenanceId: deployProvenanceId === '' ? null : deployProvenanceId,
   };
 }

@@ -5,9 +5,12 @@ import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import type { ApprovalRecord } from '@buildasaas/approvals';
+import type { Deployment } from '@buildasaas/contracts';
 import type { KnowledgeItem, RunRecord } from '@buildasaas/memory';
 import {
   ApprovalSchema,
+  DeploymentListSchema,
+  DeploymentSchema,
   KnowledgeListSchema,
   ProjectListSchema,
   RunListSchema,
@@ -628,5 +631,159 @@ describe('settings', () => {
     const text = await response.text();
     expect(text).not.toContain('sk_live_51Habc9xyz');
     expect(text).toContain('[redacted]');
+  });
+});
+
+/** A stored deployment record, in the shape the API serves. */
+function deployment(overrides: Partial<Deployment> = {}): Deployment {
+  return {
+    deploymentId: 'dep-1',
+    runId: 'run-built',
+    target: { projectId: 'slugify-live', environment: 'staging', service: 'product' },
+    release: {
+      releaseId: 'rel-1',
+      artifactId: 'buildasaas-products/slugify-live/product:rel-1',
+      digest: 'a'.repeat(64),
+      source: 'buildasaas-products/slugify-live/product:rel-1',
+      verification: { passed: true, reference: 'review:h' },
+    },
+    strategy: null,
+    rollbackOf: null,
+    mechanism: null,
+    state: 'succeeded',
+    reason: 'verified',
+    provider: 'docker-compose',
+    providerDeploymentId: 'container-1',
+    endpoint: { host: '127.0.0.1', port: 54_231 },
+    findings: [],
+    verification: { outcome: 'verified', checks: [] },
+    createdAt: '2026-12-05T10:00:00.000Z',
+    updatedAt: '2026-12-05T10:00:05.000Z',
+    ...overrides,
+  };
+}
+
+describe('deploying a run', () => {
+  const config = { token: TOKEN, operator: 'operator', operatorRoles: [], corsOrigin: null, streamPollMs: 100 };
+  // A run that finished and was accepted: the only kind this route will ship.
+  const built: RunRecord = {
+    runId: 'run-built',
+    kind: 'build',
+    actor: 'operator',
+    productId: 'slugify-live',
+    status: 'succeeded',
+    attempt: 1,
+    reason: null,
+    requestedAt: '2026-12-04T16:02:34.000Z',
+    startedAt: '2026-12-04T16:02:35.000Z',
+    finishedAt: '2026-12-04T16:03:00.000Z',
+  };
+
+  function withRun(record: RunRecord = built): void {
+    plane.runRecords.set(record.runId, record);
+    build();
+  }
+
+  it('enqueues one run whose two stages build and then deploy that run\'s image', async () => {
+    withRun();
+    const response = await app.request('/api/runs/run-built/deploy', {
+      method: 'POST',
+      headers: json,
+      body: JSON.stringify({ service: 'product', environment: 'staging' }),
+    });
+    expect(response.status).toBe(202);
+    const created = (await response.json()) as { runId: string; sourceRunId: string; productId: string };
+    expect(created.sourceRunId).toBe('run-built');
+    expect(created.productId).toBe('slugify-live');
+
+    // One run, two stages, and the second one names the exact resource `DeploymentService` authorizes.
+    const started = plane.started.at(-1);
+    expect(started?.runId).toBe(created.runId);
+    expect(started?.actor).toBe('operator');
+    expect(started?.kind).toBe('release');
+    expect(started?.productId).toBe('slugify-live');
+    expect(started?.stages.map((spec) => [spec.key, spec.action, spec.resource])).toEqual([
+      ['build-image', 'write', 'image'],
+      ['deploy', 'deploy', 'slugify-live:staging'],
+    ]);
+    // `fromRun` is what stops a caller supplying a release: the deploy reads the image the build recorded.
+    expect(started?.stages[1]?.params).toMatchObject({ fromRun: true, sourceRun: 'run-built' });
+    expect(started?.stages[1]?.params).not.toHaveProperty('release');
+  });
+
+  it('refuses a run that did not succeed, and names its status rather than queueing a doomed job', async () => {
+    withRun({ ...built, runId: 'run-failed', status: 'failed', reason: 'stage test failed' });
+    const response = await app.request('/api/runs/run-failed/deploy', {
+      method: 'POST',
+      headers: json,
+      body: JSON.stringify({ service: 'product', environment: 'staging' }),
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ status: 'failed', reason: 'stage test failed' });
+    expect(plane.started).toHaveLength(0);
+  });
+
+  it('answers 404 for an unknown run and 400 for a run belonging to no project', async () => {
+    withRun();
+    expect(
+      (
+        await app.request('/api/runs/nope/deploy', {
+          method: 'POST',
+          headers: json,
+          body: JSON.stringify({ service: 'product', environment: 'staging' }),
+        })
+      ).status,
+    ).toBe(404);
+
+    withRun({ ...built, runId: 'run-orphan', productId: null });
+    const orphan = await app.request('/api/runs/run-orphan/deploy', {
+      method: 'POST',
+      headers: json,
+      body: JSON.stringify({ service: 'product', environment: 'staging' }),
+    });
+    expect(orphan.status).toBe(400);
+    const refusal = (await orphan.json()) as { error: string };
+    expect(refusal.error).toContain('product id');
+  });
+
+  it('reads a run\'s deployments and one deployment by id, 404 for an unknown run', async () => {
+    withRun();
+    plane.deploymentRecords.set('dep-1', deployment());
+    expect(
+      (await app.request('/api/runs/run-built/deployments', { headers: auth })).status,
+    ).toBe(200);
+    const listed = DeploymentListSchema.parse(
+      await (await app.request('/api/runs/run-built/deployments', { headers: auth })).json(),
+    );
+    expect(listed.deployments.map((record) => record.deploymentId)).toEqual(['dep-1']);
+
+    const one = DeploymentSchema.parse(
+      await (await app.request('/api/deployments/dep-1', { headers: auth })).json(),
+    );
+    expect(one.state).toBe('succeeded');
+    expect(one.endpoint).toEqual({ host: '127.0.0.1', port: 54_231 });
+    expect((await app.request('/api/deployments/nope', { headers: auth })).status).toBe(404);
+    expect((await app.request('/api/runs/nope/deployments', { headers: auth })).status).toBe(404);
+
+    // Without deployment wiring the routes say so rather than returning an empty list.
+    const unwiredDeps = plane.deps();
+    delete unwiredDeps.deployments;
+    delete unwiredDeps.products;
+    const unwired = createApp(unwiredDeps, config);
+    expect((await unwired.request('/api/deployments/dep-1', { headers: auth })).status).toBe(404);
+
+    // A product's deployments, which is what the console reads: a deployment belongs to the product, not
+    // to the run that requested it, because a deploy starts its own release run.
+    const byProject = DeploymentListSchema.parse(
+      await (
+        await app.request('/api/projects/slugify-live/deployments', { headers: auth })
+      ).json(),
+    );
+    expect(byProject.deployments.map((record) => record.deploymentId)).toEqual(['dep-1']);
+    // A project with no deployments is an empty list, not a 404: a project id is derived, not an entity.
+    const emptyProject = DeploymentListSchema.parse(
+      await (await app.request('/api/projects/other/deployments', { headers: auth })).json(),
+    );
+    expect(emptyProject.deployments).toEqual([]);
   });
 });

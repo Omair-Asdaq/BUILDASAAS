@@ -141,8 +141,38 @@ verified. `rollback` is a `live-system` action in policy, so it needs its own au
 | `IMAGE_BUILD_NETWORK` | `none` (default) or `default` — an explicit choice to allow build-time network |
 | `IMAGE_BUILD_STAGES` | comma-separated build stage keys; default `build-image` |
 
-Unset, the worker registers nothing deployment-related and a deployment stage is a missing handler,
-which fails loudly — the same fail-closed shape as `WORKER_HANDLERS`.
+Unset, the worker registers nothing deployment-related and a deployment stage is a missing handler, which
+fails loudly — the same fail-closed shape as `WORKER_HANDLERS`.
+
+The `api` and `worker` services in `docker-compose.yml` set `DEPLOYMENT_PROVIDER: ''` explicitly. `.env`
+configures the docker-compose provider for the **host** stack, where the Docker socket is; the containers
+have none, so inheriting it would give them a deploy stage whose every provider call fails. Empty is the
+honest setting: the containerised console reports deploy as unavailable rather than offering a button that
+cannot work.
+
+### 7.0 Deploying from the console
+
+`POST /api/runs/:id/deploy` (docs/API.md) is the launch path, and it is deliberately thin: it enqueues one
+`release` run whose two stages are `build-image` and `deploy`, built by `deployStages()` in
+`packages/contracts`. Everything that decides whether the deploy happens is unchanged and downstream of it:
+
+| Gate | Where it is decided |
+|---|---|
+| the run may be shipped at all | the route refuses a run that is not `succeeded`; `build-image` refuses one with no accepted, independent review |
+| the image is the run's own | `deploy` carries `fromRun: true`, so it reads the image `build-image` recorded and refuses a caller-supplied release |
+| the action is allowed | `PolicyEngine`, on `action: 'deploy'`, `resource: '<projectId>:<environment>'` — the same request `DeploymentService` builds for itself |
+| the principal may deploy *here* | `DEPLOYMENT_ENVIRONMENTS` |
+| a human confirmed it | an approval naming `deploy <service> to <environment>`, read from the approval records for the run |
+
+A deploy that reaches the approval gate is recorded `blocked`, raised in the operator's inbox, and resumed
+on approval; a deploy the policy refuses is recorded `rejected` and never reaches the provider. The console
+adds a request path, not a bypass.
+
+The release's address is recorded when it is put in place: `endpoint_host · endpoint_port`, from
+`docker inspect` of the container's published binding (migration `0022_deployment_endpoint`). Only a
+loopback binding is recorded — a generated product is untrusted code, so an address on any other interface
+is reported as no endpoint at all. The console proxies the product at `/apps/<projectId>/` from that
+record (docs/API.md), so nothing is published on a second port and no port is ever guessed.
 
 ### 7.1 The `docker-compose` provider (Phase 4)
 

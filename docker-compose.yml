@@ -71,6 +71,12 @@ services:
       # already restricted to loopback.
       API_HOST: 0.0.0.0
       API_PORT: '8787'
+      # Deployment is OFF inside this container, deliberately. `.env` configures the docker-compose
+      # provider for the *host* stack, which has the Docker socket; this container has none, so the
+      # provider's every `docker compose` call would fail. Confirming it rather than inheriting it
+      # means the containerised console reports deploy as unavailable instead of offering a button
+      # whose every attempt fails. Run the host stack (`pnpm start`) to deploy.
+      DEPLOYMENT_PROVIDER: ''
     ports:
       # Loopback on the host: the API holds the kill switch and every approval, and an API_TOKEN in
       # `.env` is a local secret, not a public one. Publish it elsewhere only as a deliberate choice.
@@ -99,6 +105,11 @@ services:
       # volume: the runs it creates then survive the container instead of filling its writable layer.
       AGENT_PATH_ROOT: /data/workspaces
       PHASE_ARTIFACT_ROOT: /data/phases
+      # The same override as the api service, for the same reason: no Docker socket lives here, so a
+      # deploy stage would fail on its first `docker compose` call. Empty means the worker registers no
+      # deployment handlers at all, and a deploy stage is a missing handler that fails loudly rather
+      # than a handler that pretends it will work.
+      DEPLOYMENT_PROVIDER: ''
     volumes:
       - workerdata:/data
     depends_on:

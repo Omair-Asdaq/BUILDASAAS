@@ -1,5 +1,5 @@
 import type { ApprovalRecord } from '@buildasaas/approvals';
-import type { Settings, SystemHealth } from '@buildasaas/contracts';
+import type { Deployment, Settings, SystemHealth } from '@buildasaas/contracts';
 import type {
   AckOutcome,
   AlertRecord,
@@ -95,6 +95,39 @@ export interface RunUsageReader {
   costs(runIds: readonly string[]): Promise<Map<string, number | null>>;
 }
 
+/**
+ * The deployment records the API reads. `PostgresDeploymentStore` satisfies this structurally — the
+ * shape is the wire contract's `Deployment`, which the contract parses on the client side too, so a
+ * drifted record is an error rather than a silently wrong card.
+ *
+ * Two reads, deliberately: what one run deployed, and one deployment by id. There is no write here,
+ * because a deploy is not a record the API creates — it is a run, enqueued through `startRun`, and the
+ * record is written by the worker's `DeploymentService` when it performs it.
+ */
+export interface DeploymentReader {
+  listByRun(runId: string): Promise<Deployment[]>;
+  /**
+   * Every deployment of a project, newest first. What the console's Deployment card and Projects row
+   * read, because a deployment belongs to the **product**, not to the run that requested it: a deploy
+   * starts its own release run, so the run an operator is looking at would otherwise always read "not
+   * deployed" while its product is live.
+   */
+  listByProject(projectId: string): Promise<Deployment[]>;
+  get(deploymentId: string): Promise<Deployment | null>;
+}
+
+/**
+ * The one succeeded deployment serving a project, and the loopback port it is reachable on. This is what
+ * the `/apps/<projectId>/` proxy resolves against — never a configured port, never a scan.
+ *
+ * `null` means "no deployment of this project is currently serving", which the proxy turns into a 404.
+ * It is answered from recorded state: a project with no `succeeded` deployment has nothing to proxy,
+ * and a deployment with no recorded port was performed by a provider that does not publish one.
+ */
+export interface ProductLocator {
+  locate(projectId: string): Promise<{ port: number; deploymentId: string } | null>;
+}
+
 export interface ApiDeps {
   runs: RunReader;
   startRun: RunStarter;
@@ -110,6 +143,10 @@ export interface ApiDeps {
   queue?: QueueReader;
   /** Model spend per run for the Projects list; absent means the list reports cost as unknown. */
   runUsage?: RunUsageReader;
+  /** Deployment records, when this deployment runs one. Absent, the deploy routes answer 404. */
+  deployments?: DeploymentReader;
+  /** Where a project's live product is reachable, for the `/apps/` proxy. Absent, the proxy is off. */
+  products?: ProductLocator;
   /** The effective model/sandbox configuration the Settings page shows, already secret-free. */
   settings?: () => Promise<SettingsView>;
   /** Registers that a build of the console exists, so System Health can say so without a file read. */

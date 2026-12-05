@@ -4,7 +4,9 @@ Postgres is the system of record. pgvector provides semantic recall. The event l
 append-only and hash-chained. All identifiers are UUIDv7 unless noted. Timestamps are
 `timestamptz` (UTC).
 
-The latest migration is `0021_knowledge_embedding_local` (384-dimension local-model vectors).
+The latest migration is `0022_deployment_endpoint` (the loopback address a deployed product answers on, so
+the console's `/apps/<projectId>/` proxy resolves a project to a recorded port rather than guessing one).
+`0021_knowledge_embedding_local` holds 384-dimension local-model vectors;
 `0020_knowledge_embedding` holds the 1536-dimension gateway vectors; `0019_phase_run_artifacts`
 adds `phase_run` (full per-phase JSON + gate) and `ver_test_case.expectation`. The phase pipeline
 writes both the normalized projection and these artifacts; see §1.1.
@@ -206,7 +208,7 @@ this section that is implemented; the rest are still design.
 - `repo` — `id · product_id · remote · default_branch · created_at` — *not implemented*
 - `build` — `id · repo_id · commit_sha · status · ci_url · duration_ms` — *not implemented*
 - `artifact` — `id · build_id · kind(container/package/report) · storage_ref · hash · trust_label · provenance_ref · prompt_version_id` — *not implemented*
-- `deployment` — **implemented** (migration `0013_deployment`): `id · run_id · project_id · environment(development/staging/production) · service · release_id · artifact_id · digest · source · release_verified · verification_ref · strategy · rollback_of · mechanism(traffic-switch/redeploy-artifact) · state · reason · provider · provider_deployment_id · findings jsonb · verification jsonb · created_at · updated_at`. Two constraints carry meaning: a partial unique index makes at most one deployment per `(project, environment, service, release_id, digest)` in flight at a time, and the state list distinguishes a refusal (`rejected`) and a drawn-out human decision (`blocked`) from a failure. See `docs/DEPLOYMENT.md`.
+- `deployment` — **implemented** (migration `0013_deployment`): `id · run_id · project_id · environment(development/staging/production) · service · release_id · artifact_id · digest · source · release_verified · verification_ref · strategy · rollback_of · mechanism(traffic-switch/redeploy-artifact) · state · reason · provider · provider_deployment_id · findings jsonb · verification jsonb · created_at · updated_at`. Two constraints carry meaning: a partial unique index makes at most one deployment per `(project, environment, service, release_id, digest)` in flight at a time, and the state list distinguishes a refusal (`rejected`) and a drawn-out human decision (`blocked`) from a failure. Migration `0022_deployment_endpoint` adds `endpoint_host · endpoint_port`: the loopback address the provider observed the release answering on, `NULL` when the mechanism publishes no port. It is recorded rather than configured, because the only honest answer to "which port is the product on" is the one the provider saw — and the console's `/apps/<projectId>/` proxy reads it, returning `404` rather than guessing when it is absent. See `docs/DEPLOYMENT.md` and `docs/API.md`.
 - `release` — `id · product_id · version · notes_ref · flags jsonb · rolled_back boolean` — *not implemented*
 - `migration` — `id · product_id · version · direction(up/down) · applied_at · reversible boolean` — *not implemented* (the generated-product migrations live in `impl_migration`)
 

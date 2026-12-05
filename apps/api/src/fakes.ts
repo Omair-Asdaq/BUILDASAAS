@@ -1,4 +1,5 @@
 import type { ApprovalRecord } from '@buildasaas/approvals';
+import type { Deployment } from '@buildasaas/contracts';
 import type {
   AckOutcome,
   AlertRecord,
@@ -28,6 +29,9 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink {
   readonly switches: KillSwitchRecord[] = [];
   readonly acks = new Map<number, { by: string; at: string }>();
   readonly knowledgeItems: KnowledgeItem[] = [];
+  readonly deploymentRecords = new Map<string, Deployment>();
+  /** Which project each fake deployment serves, so `latestServing` can answer without trusting state. */
+  readonly servingPorts = new Map<string, { port: number; deploymentId: string }>();
 
   // RunReader
   list(filter: ListRunsFilter = {}): Promise<RunRecord[]> {
@@ -227,6 +231,24 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink {
       alerts: {
         list: (filter) => this.listAlerts(filter),
         ack: (seq, actor, audit) => this.ack(seq, actor, audit),
+      },
+      deployments: {
+        listByRun: (runId) =>
+          Promise.resolve(
+            [...this.deploymentRecords.values()]
+              .filter((record) => record.runId === runId)
+              .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0)),
+          ),
+        listByProject: (projectId) =>
+          Promise.resolve(
+            [...this.deploymentRecords.values()]
+              .filter((record) => record.target.projectId === projectId)
+              .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0)),
+          ),
+        get: (deploymentId) => Promise.resolve(this.deploymentRecords.get(deploymentId) ?? null),
+      },
+      products: {
+        locate: (projectId) => Promise.resolve(this.servingPorts.get(projectId) ?? null),
       },
       // The store's scope rule: shared layers always, project layers only for the asked-for project.
       knowledge: {
