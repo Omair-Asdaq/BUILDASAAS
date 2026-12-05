@@ -131,6 +131,20 @@ export class AgentMesh {
         `mesh: reviewing agent '${worker.card.id}' does not declare skill '${REVIEW_SKILL}'; it could never be commissioned`,
       );
     }
+    // Rule of Two, made unrepresentable rather than merely checked at dispatch: an agent that may take
+    // untrusted input and also holds a privileged capability is one compromised input away from
+    // external state change. `dispatch` already refuses an untrusted *payload* aimed at such an agent,
+    // but that is a per-call check on a card that should never have existed. Refused at registration,
+    // so no run can construct the combination (R22 — capabilities were declarative and unenforced).
+    if (
+      worker.card.trustInput === 'untrusted' &&
+      worker.card.capabilities.some((c) => PRIVILEGED_CAPABILITIES.includes(c))
+    ) {
+      const privileged = worker.card.capabilities.filter((c) => PRIVILEGED_CAPABILITIES.includes(c));
+      throw new Error(
+        `mesh: agent '${worker.card.id}' may take untrusted input and holds privileged capability(ies) ${privileged.join(', ')}; the Rule of Two permits at most two of untrusted input, sensitive access and external state change`,
+      );
+    }
     // Independence is judged by the declared family, so a card that leaves it blank cannot be
     // admitted: an absent family is not "unknown, assume different" (Phase 3b).
     if (typeof worker.card.modelFamily !== 'string' || worker.card.modelFamily.trim() === '') {

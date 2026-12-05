@@ -414,7 +414,12 @@ consulted** by `decide()` (`packages/policy/src/engine.ts:77`) — the policy de
 - **Applies to:** `packages/agent-runtime/src/cards.ts` (tool scopes), `packages/policy`
 - **Suggestion:** keep tool sets disjoint per role (already asserted for backend/frontend) and audit any role whose tools span planes.
 - **Signal:** a card whose tools cross two planes (e.g. `devops` holding `deploy` + `read`).
-- **Mitigated?** Partially.
+- **Mitigated?** **Partially** (2026-12-05): the Rule-of-Two half is now unrepresentable rather than
+  checked per dispatch — `AgentMesh.register` refuses a card that may take `untrusted` input **and**
+  holds a `PRIVILEGED_CAPABILITIES` entry, proven in `packages/agent-runtime/src/mesh-skill-scope.test.ts`
+  ("refuses to register a card that takes untrusted input and holds a privileged capability"). The
+  suggestion's own scope question remains open: the roster still has node-tool mismatches, e.g.
+  `agent:devops` holds `sandbox_exec` beside `deploy`/`git_push`, and no audit of those exists.
 
 ### R23 — Blast radius is not yet a policy input · high · [book]
 - **Evidence:** `An agent that sends emails, processes payments, or changes live systems has a large blast radius. Errors can reach customers before anyone notices.` — Playbook p.54

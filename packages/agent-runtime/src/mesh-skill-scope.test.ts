@@ -137,3 +137,67 @@ describe('a reviewing card must declare the skill a review is commissioned with'
     }
   });
 });
+
+describe('R22 — the Rule of Two is unrepresentable, not merely checked at dispatch', () => {
+  const capable = (trustInput: 'trusted' | 'untrusted', capabilities: string[]): AgentCard => ({
+    id: 'agent:ambitious',
+    role: 'analyst',
+    displayName: 'Ambitious',
+    capabilities,
+    skills: [],
+    tools: [],
+    tier: 'M',
+    trustInput,
+    reviewsRoles: [],
+    modelFamily: 'family-y',
+    signed: true,
+  });
+
+  it('refuses to register a card that takes untrusted input and holds a privileged capability', () => {
+    const { mesh } = spyMesh(devopsCard);
+    // The exact card the risk names: untrusted input plus `deploy`. Before this, the combination was
+    // constructible and only refused per-dispatch, so the card's existence was the gap.
+    expect(() =>
+      mesh.register({ card: capable('untrusted', ['deploy']), handle: () => Promise.resolve({}) }),
+    ).toThrow(/Rule of Two/);
+  });
+
+  it('names every privileged capability it refuses, not just the first', () => {
+    const { mesh } = spyMesh(devopsCard);
+    expect(() =>
+      mesh.register({
+        card: capable('untrusted', ['read', 'deploy', 'change-external-state']),
+        handle: () => Promise.resolve({}),
+      }),
+    ).toThrow(/deploy, change-external-state/);
+  });
+
+  it('still registers the two permitted combinations, so the rule is a boundary and not a block', () => {
+    // Untrusted input but no privileged capability (reasoning, not authority)…
+    const untrustedOnly = spyMesh(devopsCard);
+    expect(() =>
+      untrustedOnly.mesh.register({
+        card: capable('untrusted', ['read', 'score']),
+        handle: () => Promise.resolve({}),
+      }),
+    ).not.toThrow();
+    // …and privileged capability but trusted input.
+    const privilegedOnly = spyMesh(devopsCard);
+    expect(() =>
+      privilegedOnly.mesh.register({
+        card: capable('trusted', ['deploy']),
+        handle: () => Promise.resolve({}),
+      }),
+    ).not.toThrow();
+  });
+
+  it('the shipped roster obeys it — research is the only untrusted-input card and holds no privilege', () => {
+    const mesh = new AgentMesh(ORCHESTRATOR, () => Date.now(), NO_PROVENANCE);
+    for (const card of DEFAULT_ROSTER) {
+      mesh.register({ card, handle: () => Promise.resolve({ ok: true }) });
+    }
+    for (const card of mesh.cards().filter((c) => c.trustInput === 'untrusted')) {
+      expect(card.capabilities).not.toContain('deploy');
+    }
+  });
+});
