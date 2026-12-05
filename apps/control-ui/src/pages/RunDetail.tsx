@@ -10,6 +10,7 @@ import { ApiError } from '../api/client';
 import { useClient } from '../api/context';
 import {
   ApprovalCard,
+  CLARIFICATION_GATE,
   ErrorNote,
   Pill,
   Progress,
@@ -24,7 +25,163 @@ import { describeEvent, phaseFraction, phaseProgress } from '../pipeline';
 import { formatUsd, summarizeUsage } from '../usage';
 import type { RunUsage } from '../usage';
 
-type Tab = 'timeline' | 'approvals';
+type Tab = 'timeline' | 'approvals' | 'plan';
+
+/** The events the plan stage appends when a human changes the plan. */
+const PLAN_EDITED_EVENT = 'agent_path.plan-edited';
+const REVISED_EVENT = 'agent_path.revised';
+const REPLANNED_EVENT = 'agent_path.replanned';
+
+/**
+ * The newest plan this run recorded, read from its own events: the `detail` of the newest `stage.succeeded`
+ * whose key is `plan`. That is where `agent-path.ts` writes the plan (`return { detail: session.plan }`), and
+ * `GET /api/runs/:id/events` returns it — so the tab invents nothing and asks for no route of its own.
+ */
+export function recordedPlan(events: readonly Event[]): string | null {
+  for (const event of [...events].reverse()) {
+    const payload = event.payload as { key?: unknown; detail?: unknown } | null;
+    if (
+      event.type === 'stage.succeeded' &&
+      payload?.key === 'plan' &&
+      typeof payload.detail === 'string' &&
+      payload.detail.trim() !== ''
+    ) {
+      return payload.detail;
+    }
+  }
+  return null;
+}
+
+/** One plan change a human made, oldest first: what they asked for and the plan it produced. */
+export interface PlanChange {
+  revision: number;
+  feedback: string;
+  previousPlan: string;
+  plan: string | null;
+}
+
+/**
+ * The plan's history from the run's events: each `agent_path.revised` (the instruction and the plan it
+ * replaced) paired with the `agent_path.replanned` that followed it. A revise with no replanned event
+ * afterwards is shown with `plan: null` — the re-plan did not finish, and saying so is the honest read.
+ */
+export function planChanges(events: readonly Event[]): PlanChange[] {
+  const changes: PlanChange[] = [];
+  for (const event of events) {
+    const payload = event.payload as
+      | { revision?: unknown; feedback?: unknown; previousPlan?: unknown; plan?: unknown }
+      | null;
+    if (event.type === REVISED_EVENT) {
+      changes.push({
+        revision: typeof payload?.revision === 'number' ? payload.revision : changes.length + 1,
+        feedback: typeof payload?.feedback === 'string' ? payload.feedback : '',
+        previousPlan: typeof payload?.previousPlan === 'string' ? payload.previousPlan : '',
+        plan: null,
+      });
+      continue;
+    }
+    if (event.type === REPLANNED_EVENT && typeof payload?.plan === 'string') {
+      const target = [...changes].reverse().find((change) => change.plan === null);
+      if (target !== undefined) {
+        target.plan = payload.plan;
+      }
+    }
+  }
+  return changes;
+}
+
+/** True when the plan stage recorded that a human wrote the plan, rather than the planner. */
+export function planWasAuthoredByHuman(events: readonly Event[]): boolean {
+  return events.some((event) => event.type === PLAN_EDITED_EVENT);
+}
+
+/**
+ * The **Plan** tab: what the planner produced, who wrote the plan the coder will build from, and every
+ * change a human made.
+ *
+ * While an `agent_path.clarification` approval is pending the text is a textarea, because a human can still
+ * change it — that is what the approval is for. Once the plan stage succeeded and nothing is pending the tab
+ * is read-only: the coder already has the text, and editing it here would change nothing while appearing to.
+ */
+function PlanPanel({
+  events,
+  clarifying,
+}: {
+  events: readonly Event[];
+  clarifying: boolean;
+}): ReactElement {
+  const plan = recordedPlan(events);
+  const changes = planChanges(events);
+  const byHuman = planWasAuthoredByHuman(events);
+  // The operator's own plan when they wrote one, so the textarea opens on their text rather than the
+  // planner's text it replaced.
+  const edited = [...events].reverse().find((event) => event.type === PLAN_EDITED_EVENT);
+  const authoredText = (edited?.payload as { plan?: unknown } | null)?.plan;
+  const [draft, setDraft] = useState<string | null>(null);
+  const shown = draft ?? (typeof authoredText === 'string' ? authoredText : (plan ?? ''));
+
+  return (
+    <section className="card" aria-label="plan">
+      <div className="card-head">
+        <h2>Plan</h2>
+        <Pill tone={byHuman ? 'violet' : 'info'}>{byHuman ? 'authored by you' : 'authored by the planner'}</Pill>
+      </div>
+      {plan === null ? (
+        <p className="muted">no plan yet — the planner has not run.</p>
+      ) : clarifying ? (
+        <>
+          <p className="muted">
+            A clarification approval is pending, so this plan can still be changed. Edit the text here and
+            use <strong>Edit plan</strong> in the approvals tab, or ask for a revision there.
+          </p>
+          <textarea
+            value={shown}
+            onChange={(event) => setDraft(event.target.value)}
+            rows={16}
+            aria-label="plan draft"
+            style={{ width: '100%', fontFamily: 'monospace' }}
+          />
+        </>
+      ) : (
+        <pre className="detail" aria-label="plan text">
+          {plan}
+        </pre>
+      )}
+      {changes.length === 0 ? null : (
+        <div style={{ marginTop: 18 }}>
+          <h3>Revisions</h3>
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>What you asked for</th>
+                <th>Plan it produced</th>
+              </tr>
+            </thead>
+            <tbody>
+              {changes.map((change) => (
+                <tr key={change.revision}>
+                  <td>{change.revision}</td>
+                  <td>{change.feedback}</td>
+                  <td>
+                    {change.plan === null ? (
+                      <span className="muted">no re-plan was recorded</span>
+                    ) : (
+                      <details>
+                        <summary>show the plan</summary>
+                        <pre className="detail">{change.plan}</pre>
+                      </details>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
 
 /**
  * A stage's `detail` is prose (a plan, a summary, a failure reason) and is shown as text; the rest of
@@ -575,6 +732,11 @@ export function RunDetailPage(): ReactElement {
   }
   const data = run.data;
   const pending = (approvals.data ?? []).filter((approval) => approval.decidedAt === null).length;
+  // The plan is still editable only while the gate that guards it is open. A decided clarification, or a
+  // run whose plan stage succeeded with nobody asked, has a plan the coder already holds.
+  const clarifying = (approvals.data ?? []).some(
+    (approval) => approval.decidedAt === null && approval.gateKey === CLARIFICATION_GATE,
+  );
   const usage = summarizeUsage(events.data ?? []);
   const orchestration = summarizeOrchestration(events.data ?? []);
   // A product run builds its own scope in the same run, so it is offered only for the others.
@@ -694,6 +856,14 @@ export function RunDetailPage(): ReactElement {
         >
           approvals{pending > 0 ? ` (${pending} pending)` : ''}
         </button>
+        <button
+          type="button"
+          className="tab"
+          aria-pressed={tab === 'plan'}
+          onClick={() => setTab('plan')}
+        >
+          plan
+        </button>
       </div>
 
       {tab === 'timeline' ? (
@@ -751,6 +921,8 @@ export function RunDetailPage(): ReactElement {
             </section>
           </div>
         )
+      ) : tab === 'plan' ? (
+        <PlanPanel events={events.data ?? []} clarifying={clarifying} />
       ) : approvals.isError ? (
         <ErrorNote error={approvals.error} />
       ) : (approvals.data ?? []).length === 0 ? (

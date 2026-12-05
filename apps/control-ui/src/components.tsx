@@ -3,7 +3,7 @@ import { useState } from 'react';
 import type { ReactElement } from 'react';
 import { Link } from 'react-router-dom';
 
-import type { Approval, RunStatus } from '@buildasaas/contracts';
+import type { Approval, DecisionBody, RunStatus } from '@buildasaas/contracts';
 
 import { ApiError } from './api/client';
 import { useClient } from './api/context';
@@ -162,21 +162,31 @@ export function ErrorNote({ error }: { error: unknown }): ReactElement {
 }
 
 /**
- * One approval: the exact operations being authorised (never a summary), and the decision. A denial
- * cannot be sent without a reason; the API enforces the same rule.
+ * The one gate whose plan a human may change. Every other gate (`agent_path.stopped`, `deploy`, …) has
+ * no plan to revise or edit — a stopped candidate has no next planning step, and a deploy has no plan at
+ * all — so the two plan buttons do not exist there.
+ */
+export const CLARIFICATION_GATE = 'agent_path.clarification';
+
+/**
+ * One approval: the exact operations being authorised (never a summary), and the decision.
+ *
+ * Four outcomes, and the two plan-changing ones are **hidden**, not disabled, outside the clarification
+ * gate: re-planning a candidate that has already stopped is an operation that does not exist, and a
+ * greyed button would imply it does.
  */
 export function ApprovalCard({ approval, showRun = true }: { approval: Approval; showRun?: boolean }): ReactElement {
   const client = useClient();
   const queryClient = useQueryClient();
   const [rationale, setRationale] = useState('');
+  const [feedback, setFeedback] = useState('');
+  const [planText, setPlanText] = useState('');
   const decide = useMutation({
-    mutationFn: (outcome: 'approved' | 'denied') =>
-      outcome === 'approved'
-        ? client.decide(approval.id, { outcome, rationale })
-        : client.decide(approval.id, { outcome, rationale: rationale.trim() }),
+    mutationFn: (body: DecisionBody) => client.decide(approval.id, body),
     onSettled: () => queryClient.invalidateQueries(),
   });
   const decided = approval.decidedAt !== null;
+  const mayChangePlan = approval.gateKey === CLARIFICATION_GATE;
 
   return (
     <article className="card" aria-label={`approval ${approval.gateKey}`}>
@@ -220,7 +230,7 @@ export function ApprovalCard({ approval, showRun = true }: { approval: Approval;
       ) : (
         <div className="stack" style={{ marginTop: 14 }}>
           <label>
-            Rationale <span className="hint">(required to deny)</span>
+            Rationale <span className="hint">(required to deny, revise or edit)</span>
             <textarea
               value={rationale}
               onChange={(event) => setRationale(event.target.value)}
@@ -228,20 +238,70 @@ export function ApprovalCard({ approval, showRun = true }: { approval: Approval;
               style={{ minHeight: 56 }}
             />
           </label>
+          {mayChangePlan ? (
+            <>
+              <label>
+                What to change <span className="hint">(required to revise the plan)</span>
+                <textarea
+                  value={feedback}
+                  onChange={(event) => setFeedback(event.target.value)}
+                  rows={3}
+                  style={{ minHeight: 64 }}
+                  aria-label="revision feedback"
+                />
+              </label>
+              <label>
+                The plan you want <span className="hint">(required to edit the plan)</span>
+                <textarea
+                  value={planText}
+                  onChange={(event) => setPlanText(event.target.value)}
+                  rows={6}
+                  aria-label="plan text"
+                />
+              </label>
+            </>
+          ) : null}
           <div className="row">
             <button
               type="button"
               className="btn approve"
               disabled={decide.isPending}
-              onClick={() => decide.mutate('approved')}
+              onClick={() => decide.mutate({ outcome: 'approved', rationale })}
             >
               Approve
             </button>
+            {mayChangePlan ? (
+              <>
+                <button
+                  type="button"
+                  className="btn"
+                  // A revise with no instruction is a denial in another label, so the API refuses it and
+                  // the button does not offer it.
+                  disabled={decide.isPending || rationale.trim() === '' || feedback.trim() === ''}
+                  onClick={() =>
+                    decide.mutate({ outcome: 'revise', rationale: rationale.trim(), feedback: feedback.trim() })
+                  }
+                >
+                  Revise plan
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  // Your text becomes the plan verbatim; an empty one is not an edit.
+                  disabled={decide.isPending || rationale.trim() === '' || planText.trim() === ''}
+                  onClick={() =>
+                    decide.mutate({ outcome: 'edit-plan', rationale: rationale.trim(), plan: planText.trim() })
+                  }
+                >
+                  Edit plan
+                </button>
+              </>
+            ) : null}
             <button
               type="button"
               className="btn danger"
               disabled={decide.isPending || rationale.trim() === ''}
-              onClick={() => decide.mutate('denied')}
+              onClick={() => decide.mutate({ outcome: 'denied', rationale: rationale.trim() })}
             >
               Deny
             </button>

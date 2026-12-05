@@ -40,7 +40,7 @@ function run(runId: string, status: Run['status'], productId: string | null = nu
   };
 }
 
-function approval(id: string): Approval {
+function approval(id: string, overrides: Partial<Approval> = {}): Approval {
   return {
     id,
     runId: 'run-a',
@@ -55,6 +55,7 @@ function approval(id: string): Approval {
     role: null,
     rationale: null,
     latencyMs: null,
+    ...overrides,
   };
 }
 
@@ -184,7 +185,9 @@ class FakeClient implements ControlPlaneClient {
     const decided: Approval = {
       ...this.approvals[index]!,
       decidedAt: Date.now(),
-      outcome: body.outcome,
+      // The API stores an `edit-plan` decision as the pre-existing `edited` outcome; the fake says the
+      // same, so a console test sees the record the server would actually return.
+      outcome: body.outcome === 'edit-plan' ? 'edited' : body.outcome,
       actor: 'operator',
       rationale: body.rationale,
     };
@@ -459,10 +462,200 @@ describe('control UI', () => {
     expect(fake.decisions[1]?.body.outcome).toBe('approved');
   });
 
+  it('hides Revise and Edit on a non-clarification gate, and offers them on the clarification gate', async () => {
+    const fake = new FakeClient(TOKEN);
+    // The same console, two gates: a stopped candidate has no plan to re-plan, a clarification does.
+    fake.approvals = [
+      approval('ap-stopped', { gateKey: 'agent_path.stopped', stageId: 'code' }),
+      approval('ap-clarify', { gateKey: 'agent_path.clarification', stageId: 'plan' }),
+    ];
+    mount(fake, { path: '/approvals' });
+
+    const cards = await screen.findAllByRole('article');
+    const stopped = cards.find((card) => card.getAttribute('aria-label')?.includes('agent_path.stopped'))!;
+    const clarify = cards.find((card) => card.getAttribute('aria-label')?.includes('clarification'))!;
+
+    // HIDDEN, not disabled: re-planning a stopped candidate is an operation that does not exist.
+    expect(within(stopped).queryByRole('button', { name: 'Revise plan' })).toBeNull();
+    expect(within(stopped).queryByRole('button', { name: 'Edit plan' })).toBeNull();
+    // Always available, whatever the gate.
+    expect(within(stopped).getByRole('button', { name: 'Approve' })).toBeTruthy();
+    expect(within(stopped).getByRole('button', { name: 'Deny' })).toBeTruthy();
+
+    expect(within(clarify).getByRole('button', { name: 'Revise plan' })).toBeTruthy();
+    expect(within(clarify).getByRole('button', { name: 'Edit plan' })).toBeTruthy();
+  });
+
+  it('requires feedback to revise and plan text to edit, and sends what was typed', async () => {
+    const fake = new FakeClient(TOKEN);
+    fake.approvals = [approval('ap-c', { gateKey: 'agent_path.clarification', stageId: 'plan' })];
+    mount(fake, { path: '/approvals' });
+
+    const card = (await screen.findAllByRole('article'))[0]!;
+    const revise = within(card).getByRole('button', { name: 'Revise plan' }) as HTMLButtonElement;
+    const edit = within(card).getByRole('button', { name: 'Edit plan' }) as HTMLButtonElement;
+
+    // Neither is offerable with an empty rationale: the API refuses both without one.
+    expect(revise.disabled).toBe(true);
+    expect(edit.disabled).toBe(true);
+
+    fireEvent.change(within(card).getByLabelText(/Rationale/), { target: { value: 'the plan is wrong' } });
+    // Still off: a revise with no instruction is a denial in another label.
+    expect(revise.disabled).toBe(true);
+    expect(edit.disabled).toBe(true);
+
+    fireEvent.change(within(card).getByLabelText('revision feedback'), {
+      target: { value: 'split the migration out' },
+    });
+    expect(revise.disabled).toBe(false);
+    fireEvent.click(revise);
+    await waitFor(() => expect(fake.decisions).toHaveLength(1));
+    expect(fake.decisions[0]).toEqual({
+      id: 'ap-c',
+      body: { outcome: 'revise', rationale: 'the plan is wrong', feedback: 'split the migration out' },
+    });
+  });
+
+  it('sends the plan textarea’s contents as an edit-plan', async () => {
+    const fake = new FakeClient(TOKEN);
+    fake.approvals = [approval('ap-c', { gateKey: 'agent_path.clarification', stageId: 'plan' })];
+    mount(fake, { path: '/approvals' });
+
+    const card = (await screen.findAllByRole('article'))[0]!;
+    const edit = within(card).getByRole('button', { name: 'Edit plan' }) as HTMLButtonElement;
+    // An empty plan is not an edit, so the button stays off until something is written.
+    expect(edit.disabled).toBe(true);
+
+    fireEvent.change(within(card).getByLabelText(/Rationale/), { target: { value: 'the plan is wrong' } });
+    expect(edit.disabled).toBe(true);
+
+    fireEvent.change(within(card).getByLabelText('plan text'), {
+      target: { value: '1. do the thing' },
+    });
+    expect(edit.disabled).toBe(false);
+    fireEvent.click(edit);
+    await waitFor(() => expect(fake.decisions).toHaveLength(1));
+    // The console sends `edit-plan`; the API stores it as `edited`, and the fake does the same.
+    expect(fake.decisions[0]).toEqual({
+      id: 'ap-c',
+      body: { outcome: 'edit-plan', rationale: 'the plan is wrong', plan: '1. do the thing' },
+    });
+  });
+
+  it('shows the plan on the Plan tab, read-only once nothing is pending', async () => {
+    const fake = new FakeClient(TOKEN);
+    fake.runs = [run('run-p', 'succeeded')];
+    fake.events = [
+      {
+        seq: 1,
+        actor: 'operator',
+        type: 'stage.succeeded',
+        payload: { key: 'plan', detail: '1. Write the endpoint\n2. Add the test' },
+        at: '2026-10-16T10:00:00.000Z',
+      },
+    ];
+    fake.approvals = [
+      approval('ap-c', {
+        runId: 'run-p',
+        gateKey: 'agent_path.clarification',
+        stageId: 'plan',
+        decidedAt: 1,
+        outcome: 'approved',
+      }),
+    ];
+    mount(fake, { path: '/runs/run-p' });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'plan' }));
+    const plan = await screen.findByLabelText('plan text');
+    expect(plan.textContent).toBe('1. Write the endpoint\n2. Add the test');
+    // Read-only: the plan stage succeeded and no clarification is pending, so the coder already has it.
+    expect(screen.queryByLabelText('plan draft')).toBeNull();
+    // The author is stated, and this one came from the planner.
+    expect(screen.getByText('authored by the planner')).toBeTruthy();
+  });
+
+  it('opens the plan as an editable draft while a clarification is pending', async () => {
+    const fake = new FakeClient(TOKEN);
+    fake.runs = [run('run-p', 'running')];
+    fake.events = [
+      {
+        seq: 1,
+        actor: 'operator',
+        type: 'stage.succeeded',
+        payload: { key: 'plan', detail: '1. the planner’s plan' },
+        at: '2026-10-16T10:00:00.000Z',
+      },
+    ];
+    fake.approvals = [
+      approval('ap-c', { runId: 'run-p', gateKey: 'agent_path.clarification', stageId: 'plan' }),
+    ];
+    mount(fake, { path: '/runs/run-p' });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'plan' }));
+    const draft = (await screen.findByLabelText('plan draft')) as HTMLTextAreaElement;
+    expect(draft.value).toBe('1. the planner’s plan');
+    // A pending clarification means the plan can still change, so it is not the read-only view.
+    expect(screen.queryByLabelText('plan text')).toBeNull();
+  });
+
+  it('shows both plans in order when a run was revised, and says who authored the newest one', async () => {
+    const fake = new FakeClient(TOKEN);
+    fake.runs = [run('run-p', 'running')];
+    fake.events = [
+      {
+        seq: 1,
+        actor: 'operator',
+        type: 'stage.succeeded',
+        payload: { key: 'plan', detail: 'Plan A: export HTML' },
+        at: '2026-10-16T10:00:00.000Z',
+      },
+      {
+        seq: 2,
+        actor: 'agent-path:run-p',
+        type: 'agent_path.revised',
+        payload: { runId: 'run-p', revision: 1, feedback: 'make it a PDF', previousPlan: 'Plan A: export HTML' },
+        at: '2026-10-16T10:01:00.000Z',
+      },
+      {
+        seq: 3,
+        actor: 'agent-path:run-p',
+        type: 'agent_path.replanned',
+        payload: { runId: 'run-p', revision: 1, plan: 'Plan B: export PDF' },
+        at: '2026-10-16T10:02:00.000Z',
+      },
+      {
+        seq: 4,
+        actor: 'operator',
+        type: 'agent_path.plan-edited',
+        payload: { runId: 'run-p', plan: 'Plan C: the operator’s own text', revisions: 1 },
+        at: '2026-10-16T10:03:00.000Z',
+      },
+    ];
+    fake.approvals = [];
+    mount(fake, { path: '/runs/run-p' });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'plan' }));
+    // The revision history: the instruction, and the plan it produced, in order.
+    expect(await screen.findByText('make it a PDF')).toBeTruthy();
+    expect(screen.getByText('show the plan')).toBeTruthy();
+    // `plan-edited` is what says a human wrote the plan the coder builds from.
+    expect(screen.getByText('authored by you')).toBeTruthy();
+  });
+
+  it('says there is no plan yet rather than showing an empty one', async () => {
+    const fake = new FakeClient(TOKEN);
+    fake.runs = [run('run-p', 'pending')];
+    fake.events = [];
+    fake.approvals = [];
+    mount(fake, { path: '/runs/run-p' });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'plan' }));
+    expect(await screen.findByText('no plan yet — the planner has not run.')).toBeTruthy();
+  });
+
   it('engages the kill switch on System Health only after an explicit confirmation, then shows the global banner', async () => {
     const fake = new FakeClient(TOKEN);
     mount(fake, { path: '/system' });
-
     fireEvent.change(await screen.findByLabelText('Reason'), {
       target: { value: 'runaway spend' },
     });
