@@ -550,7 +550,12 @@ export const ApprovalSchema = z.object({
   requiredRoles: z.array(z.string()),
   raisedAt: z.number(),
   decidedAt: z.number().nullable(),
-  outcome: z.enum(['approved', 'denied', 'edited', 'escalated']).nullable(),
+  /**
+   * What was decided. `edited` is what an `edit-plan` decision is stored as (the raw decision is on the
+   * audit event); `revise` is its own outcome, because "re-plan with this feedback" is a different fact
+   * from "change the work and stop".
+   */
+  outcome: z.enum(['approved', 'denied', 'edited', 'escalated', 'revise']).nullable(),
   actor: z.string().nullable(),
   role: z.string().nullable(),
   rationale: z.string().nullable(),

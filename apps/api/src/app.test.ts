@@ -168,6 +168,59 @@ describe('approvals', () => {
     expect(plane.getApproval('ap-1')?.decidedAt).toBeNull();
   });
 
+  it('refuses a revise with no feedback, and an edit-plan with an empty plan', async () => {
+    plane.approvalRecords.set('ap-1', approval());
+    // A revise with no instruction is a denial wearing a different label, so it is not accepted at all.
+    expect((await decide('ap-1', { outcome: 'revise', rationale: 'wrong shape' })).status).toBe(400);
+    expect(
+      (await decide('ap-1', { outcome: 'revise', rationale: 'wrong shape', feedback: '   ' })).status,
+    ).toBe(400);
+    // An empty plan is not an edit.
+    expect(
+      (await decide('ap-1', { outcome: 'edit-plan', rationale: 'I will write it', plan: '  ' })).status,
+    ).toBe(400);
+    expect(plane.getApproval('ap-1')?.decidedAt).toBeNull();
+  });
+
+  it('stores a revise as `revise` and keeps the feedback on the record', async () => {
+    plane.approvalRecords.set('ap-1', approval());
+    const response = await decide('ap-1', {
+      outcome: 'revise',
+      rationale: 'the steps are in the wrong order',
+      feedback: 'put the migration before the deploy step',
+    });
+
+    expect(response.status).toBe(200);
+    const decided = ApprovalSchema.parse(await response.json());
+    expect(decided.outcome).toBe('revise');
+    // The feedback is what the planner re-plans from, so it must survive the round trip.
+    expect(plane.getApproval('ap-1')?.feedback).toBe('put the migration before the deploy step');
+    expect(plane.eventRows.at(-1)).toMatchObject({ type: 'approval.decided' });
+    expect((plane.eventRows.at(-1)?.payload as { decision?: string }).decision).toBe('revise');
+  });
+
+  it('stores an edit-plan as the existing `edited` outcome, with the raw decision on the audit', async () => {
+    plane.approvalRecords.set('ap-1', approval());
+    const plan = '1. read the invoice\n2. render it as a PDF';
+    const response = await decide('ap-1', {
+      outcome: 'edit-plan',
+      rationale: 'I wrote the plan myself',
+      plan,
+    });
+
+    expect(response.status).toBe(200);
+    // `edited` is the stored outcome, so the governance counters keep reading it unchanged.
+    expect(ApprovalSchema.parse(await response.json()).outcome).toBe('edited');
+    expect(plane.getApproval('ap-1')?.planText).toBe(plan);
+    // The audit keeps the decision the operator actually made, which `edited` alone does not say.
+    const audit = plane.eventRows.at(-1);
+    expect(audit).toMatchObject({ type: 'approval.decided' });
+    expect(audit?.payload as { outcome?: string; decision?: string }).toMatchObject({
+      outcome: 'edited',
+      decision: 'edit-plan',
+    });
+  });
+
   it('refuses a role-restricted approval the operator holds no role for, and allows it with the role', async () => {
     plane.approvalRecords.set('ap-1', approval({ requiredRoles: ['deployer'] }));
     expect((await decide('ap-1', { outcome: 'approved' })).status).toBe(403);

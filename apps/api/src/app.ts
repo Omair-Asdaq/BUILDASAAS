@@ -542,19 +542,35 @@ export function createApp(deps: ApiDeps, config: AppConfig, options: AppOptions 
     } catch (error) {
       return c.json({ error: describeError(error) }, 403);
     }
+    // `edit-plan` is stored as the pre-existing `edited` outcome: the governance counters already read
+    // that, and it is the same fact — a human changed the work rather than accepting or killing it. The
+    // raw decision goes in the audit payload, so the record still says which of the two it was.
+    const stored = body.value.outcome === 'edit-plan' ? 'edited' : body.value.outcome;
+    const feedback = body.value.outcome === 'revise' ? body.value.feedback : undefined;
+    const planText = body.value.outcome === 'edit-plan' ? body.value.plan : undefined;
     // The decision and its audit record commit together, so neither can stand without the other.
     const decided = await deps.approvals.decide(
       id,
       {
-        outcome: body.value.outcome,
+        outcome: stored,
         actor: config.operator,
         role,
         rationale: body.value.rationale,
+        ...(feedback === undefined ? {} : { feedback }),
+        ...(planText === undefined ? {} : { planText }),
       },
       (record) => ({
         actor: config.operator,
         type: 'approval.decided',
-        payload: { runId: record.runId, approvalId: id, outcome: record.outcome, role },
+        payload: {
+          runId: record.runId,
+          approvalId: id,
+          outcome: record.outcome,
+          // The decision as it was made. `edit-plan` and `edited` are not the same statement: the column
+          // keeps the vocabulary the counters use, and this keeps the one the operator chose.
+          decision: body.value.outcome,
+          role,
+        },
       }),
     );
     if (decided === null) {

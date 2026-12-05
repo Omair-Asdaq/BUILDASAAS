@@ -4,8 +4,11 @@ Postgres is the system of record. pgvector provides semantic recall. The event l
 append-only and hash-chained. All identifiers are UUIDv7 unless noted. Timestamps are
 `timestamptz` (UTC).
 
-The latest migration is `0022_deployment_endpoint` (the loopback address a deployed product answers on, so
-the console's `/apps/<projectId>/` proxy resolves a project to a recorded port rather than guessing one).
+The latest migration is `0023_approval_feedback` (`approval.feedback` and `approval.plan_text`, so a `revise`
+decision's instruction and an `edit-plan` decision's authored plan are stored with the decision that carried
+them; the `outcome` CHECK is widened to admit `revise`).
+`0022_deployment_endpoint` records the loopback address a deployed product answers on, so the console's
+`/apps/<projectId>/` proxy resolves a project to a recorded port rather than guessing one.
 `0021_knowledge_embedding_local` holds 384-dimension local-model vectors;
 `0020_knowledge_embedding` holds the 1536-dimension gateway vectors; `0019_phase_run_artifacts`
 adds `phase_run` (full per-phase JSON + gate) and `ver_test_case.expectation`. The phase pipeline
@@ -224,7 +227,7 @@ this section that is implemented; the rest are still design.
 
 ## 8. Governance
 
-- `approval` — `id · run_id · stage_id · gate_key · artifacts_ref · decision(approved/denied/edited) · actor · rationale · at`
+- `approval` — `id · run_id · stage_id · gate_key · artifacts_ref · decision(approved/denied/edited/escalated/revise) · actor · rationale · at · feedback · plan_text` (`feedback` and `plan_text`, migration `0023_approval_feedback`, are the two long fields a plan change carries — a `revise` decision's instruction and an `edit-plan` decision's authored plan. `edit-plan` is stored as `edited` so the governance counters read it unchanged; the raw decision is on the `approval.decided` event)
 - `policy_decision` — `id · actor · action · resource · result(allow/deny/require_approval) · reason · context jsonb · at · policy_hash` (`policy_hash`, migration `0018_policy_decision_hash`: the `PolicyEngine.policyHash` the decision was made under; null on a row recorded before decisions carried it)
 - `budget` — `id · scope(run/product/portfolio) · scope_ref · limit_amount · currency · period · token_limit · step_limit · breaker_state`
 - `budget_entry` — `id · budget_id · amount · kind(model/infra/other) · phase · ref · at`

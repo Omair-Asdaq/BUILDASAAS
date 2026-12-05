@@ -142,6 +142,8 @@ export class InMemoryControlPlane implements RunReader, EventReader, AuditSink {
       role: input.role,
       rationale: input.rationale,
       latencyMs: Math.max(0, decidedAt - record.raisedAt),
+      ...(input.feedback === undefined ? {} : { feedback: input.feedback }),
+      ...(input.planText === undefined ? {} : { planText: input.planText }),
     };
     this.approvalRecords.set(id, decided);
     if (audit !== undefined) {

@@ -84,7 +84,7 @@ audit record, and a failed audit append rolls the mutation back.
 | `GET /api/projects?limit=` | **Derived, not stored**: there is no `project` table, so a project is the runs sharing a `productId`. Per group: run count, how many are still active, the newest run's status and id, last activity, and the model spend those runs recorded — `null` when none of them recorded any, because "no usage recorded" is not a spend of zero. Runs with no `productId` form their own row rather than being dropped |
 | `GET /api/system/health` | The aggregate the console's status pill and System Health page read: database liveness, queue depth (`null` when this API has no queue, which is not an idle queue), engaged kill switches (with the global one, if any), unacknowledged alert count, whether a console build is served, and the worker subsystems the deployment registers. Every field is measured when the request is answered; `ok` is the database plus the absence of a global stop. Answers `200` even when unhealthy — the body says so |
 | `GET /api/settings` | The **effective non-secret configuration**: operator and roles, provider/model name and published price per million tokens, cost cap, the reviewer route and family, the policy allowlist, sandbox image and egress hosts, and the configured roots. A base URL is reduced to its **host**, so a credential embedded in one cannot ride along; no key, token or password is read at all, and the whole view is passed through the telemetry scrubber as a second line. `404` when the deployment exposes no configuration |
-| `POST /api/approvals/:id/decision` | `{outcome:'approved', rationale?}` or `{outcome:'denied', rationale}` — a denial must say why. `404` unknown, `403` when the operator lacks a required role, **`409` when already decided** |
+| `POST /api/approvals/:id/decision` | One of four outcomes. `{outcome:'approved', rationale?}`; `{outcome:'denied', rationale}` — a denial must say why; `{outcome:'revise', rationale, feedback}` — re-plan with this instruction; `{outcome:'edit-plan', rationale, plan}` — this text *is* the plan. `revise` and `edit-plan` both require a rationale and a non-empty body: "revise" with no instruction is a denial in another label, and an empty plan is not an edit. `404` unknown, `403` when the operator lacks a required role, **`409` when already decided** |
 | `GET /api/kill-switch` / `PUT /api/kill-switch` | List, or set `{scope, scopeRef, enabled, reason}`. `global` takes no `scopeRef`; `product`/`agent` require one |
 | `GET /api/alerts?unacked=true` | `alert.raised` events, newest first, with their acknowledgement |
 | `POST /api/alerts/:seq/ack` | `acked` or `already-acked`; `404` for a sequence that is not an alert |
@@ -93,6 +93,30 @@ audit record, and a failed audit append rolls the mutation back.
 A decision is atomic: `PostgresApprovalStore.decide` updates only while `decided_at IS NULL`, so of two
 concurrent decisions exactly one lands and the other answers `409` (proved against Postgres in
 `packages/memory/src/control-plane.integration.test.ts`). `record`, which upserts, is not used for this.
+
+### What each outcome does to a plan
+
+`revise` and `edit-plan` are the two ways a human changes a plan at the `agent_path.clarification` gate, and
+they are different operations rather than two labels for one:
+
+- **`revise`** keeps the gate history honest and costs a planner call. The worker emits `agent_path.revised`
+  (revision number, the instruction, and the plan it replaces), re-runs the planner with that instruction, and
+  emits `agent_path.replanned` with the result. The loop is bounded by `AGENT_PLAN_MAX_REVISIONS` (default 3);
+  when the budget is spent the run ends **`unresolved`** with `stopReason: 'plan-revision-exhausted'` — never
+  `succeeded`, and never approved by attrition.
+- **`edit-plan`** calls the planner **not at all**. The text in the body becomes the plan verbatim, the worker
+  emits `agent_path.plan-edited`, and the plan artifact records `authoredBy: 'human'` (a model-written plan
+  records `'model'`) so a later reader knows the consistency guarantee changed: a human-authored plan is not
+  re-checked against the specification by the model. That is the point of the option.
+
+`edit-plan` is **stored** as the pre-existing `edited` outcome, so the governance counters at
+`GET /api/governance/patterns` keep reading it unchanged; the raw decision is on the `approval.decided` event's
+`decision` field. `revise` is stored as itself. The `feedback` and `plan_text` columns are read only on the
+single-approval `get`: a list of a thousand approvals carries no plans.
+
+Both are **hidden** on a non-clarification gate (`agent_path.stopped`, `deploy`): re-planning a candidate that
+has already stopped is an operation that does not exist, and re-planning a deploy has no plan to change. A
+proposal at any other gate reaches the same code and is treated as a decline, which is the fail-closed reading.
 
 ## Deployed products: `/apps/<projectId>/`
 
