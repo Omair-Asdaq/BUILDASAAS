@@ -84,6 +84,7 @@ record in [`docs/`](docs/ARCHITECTURE.md).
 | [docs/SYSTEM-RISKS.md](docs/SYSTEM-RISKS.md) | System-level risk register grounded in the book corpus: 62 risks with evidence, severity, and prioritised actions |
 | [docs/evidence/functional-2026-12-04/RUN.md](docs/evidence/functional-2026-12-04/RUN.md) | One live agent-path run end to end: run id, every event, model spend, the approval and its decision, the workspace tree, and the first attempt that failed and why |
 | [docs/evidence/functional-2026-12-05/DEPLOY.md](docs/evidence/functional-2026-12-05/DEPLOY.md) | One live console deploy end to end: the run it shipped, the deployment id, the policy refusal and the environment refusal that were both exercised, the approval that turned `blocked` into `succeeded`, and the product served through `/apps/<projectId>/` |
+| [docs/evidence/functional-2026-12-05/PLAN-REVISIONS.md](docs/evidence/functional-2026-12-05/PLAN-REVISIONS.md) | Three live runs proving the plan gate's four outcomes: a `revise` that cost a second planner call and was honoured, an `edit-plan` that cost none and whose text the coder built from, and a denial that still ends `clarification-declined` |
 
 ## Decision records
 
