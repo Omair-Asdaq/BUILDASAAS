@@ -2697,6 +2697,15 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     selection: ContextSelection | undefined,
   ): Promise<void> => {
     const questions = session.planArtifact?.openQuestions ?? [];
+    // The plan is announced **before** the gate waits: the console's Plan tab has to be able to show the
+    // plan an operator is being asked about, and the plan stage does not succeed until the gate closes.
+    // Without this the tab could only ever show a plan nobody can still change.
+    await recordPlanEvent('agent_path.plan-proposed', {
+      plan: session.plan,
+      authoredBy: session.planArtifact?.authoredBy ?? 'model',
+      revisions: planRevisions,
+      openQuestions: questions,
+    });
     const raised = await deps.approvals?.raise({
       runId: deps.runId,
       stageId: 'plan',
@@ -2714,6 +2723,11 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
       case 'approved':
         clarification = 'approved';
         return;
+      // `edit-plan` is **stored** as `edited` — that is the vocabulary the governance counters already
+      // read — so the stored row is what arrives here, and `edited` is the case that does the work.
+      // `planText` is what distinguishes it from an edit at some other gate: only this gate asks for a
+      // plan, so a decision that carries one here is the operator's plan.
+      case 'edited':
       case 'edit-plan': {
         const text = (decision.planText ?? '').trim();
         if (text === '') {

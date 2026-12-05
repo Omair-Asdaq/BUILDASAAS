@@ -642,6 +642,36 @@ describe('control UI', () => {
     expect(screen.getByText('authored by you')).toBeTruthy();
   });
 
+  it('shows the proposed plan while the gate is still open, not only after it closes', async () => {
+    const fake = new FakeClient(TOKEN);
+    fake.runs = [run('run-p', 'running')];
+    // A live run: the plan stage has not succeeded yet (it waits on the gate), so the plan can only come
+    // from the `agent_path.plan-proposed` event the planner appends before it waits.
+    fake.events = [
+      {
+        seq: 1,
+        actor: 'agent-path:run-p',
+        type: 'agent_path.plan-proposed',
+        payload: {
+          runId: 'run-p',
+          plan: '1. the plan you are being asked about',
+          authoredBy: 'model',
+          revisions: 0,
+          openQuestions: ['Which page size?', 'Should a voided invoice export?'],
+        },
+        at: '2026-10-16T10:00:00.000Z',
+      },
+    ];
+    fake.approvals = [
+      approval('ap-c', { runId: 'run-p', gateKey: 'agent_path.clarification', stageId: 'plan' }),
+    ];
+    mount(fake, { path: '/runs/run-p' });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'plan' }));
+    const draft = (await screen.findByLabelText('plan draft')) as HTMLTextAreaElement;
+    expect(draft.value).toBe('1. the plan you are being asked about');
+  });
+
   it('says there is no plan yet rather than showing an empty one', async () => {
     const fake = new FakeClient(TOKEN);
     fake.runs = [run('run-p', 'pending')];

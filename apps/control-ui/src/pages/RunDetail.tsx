@@ -29,17 +29,24 @@ type Tab = 'timeline' | 'approvals' | 'plan';
 
 /** The events the plan stage appends when a human changes the plan. */
 const PLAN_EDITED_EVENT = 'agent_path.plan-edited';
+const PLAN_PROPOSED_EVENT = 'agent_path.plan-proposed';
 const REVISED_EVENT = 'agent_path.revised';
 const REPLANNED_EVENT = 'agent_path.replanned';
 
 /**
- * The newest plan this run recorded, read from its own events: the `detail` of the newest `stage.succeeded`
- * whose key is `plan`. That is where `agent-path.ts` writes the plan (`return { detail: session.plan }`), and
- * `GET /api/runs/:id/events` returns it — so the tab invents nothing and asks for no route of its own.
+ * The plan this run recorded, read from its own events.
+ *
+ * Two sources, newest first: the `detail` of the newest `stage.succeeded` whose key is `plan` (what
+ * `agent-path.ts` returns, and the only place the plan lands once the stage closes), and an
+ * `agent_path.plan-proposed` event, which the planner appends **before** a clarification gate waits — so
+ * the tab can show the plan an operator is being asked about while they can still change it.
+ * `GET /api/runs/:id/events` returns both; nothing here is invented and no route is added.
  */
 export function recordedPlan(events: readonly Event[]): string | null {
   for (const event of [...events].reverse()) {
-    const payload = event.payload as { key?: unknown; detail?: unknown } | null;
+    const payload = event.payload as
+      | { key?: unknown; detail?: unknown; plan?: unknown; authoredBy?: unknown }
+      | null;
     if (
       event.type === 'stage.succeeded' &&
       payload?.key === 'plan' &&
@@ -47,6 +54,30 @@ export function recordedPlan(events: readonly Event[]): string | null {
       payload.detail.trim() !== ''
     ) {
       return payload.detail;
+    }
+    if (
+      event.type === PLAN_PROPOSED_EVENT &&
+      typeof payload?.plan === 'string' &&
+      payload.plan.trim() !== ''
+    ) {
+      return payload.plan;
+    }
+  }
+  return null;
+}
+
+/** Who wrote the newest plan the run recorded: an `edit-plan` decision, or the planner. */
+export function newestPlanAuthor(events: readonly Event[]): 'model' | 'human' | null {
+  for (const event of [...events].reverse()) {
+    const payload = event.payload as { authoredBy?: unknown; key?: unknown } | null;
+    if (event.type === PLAN_EDITED_EVENT) {
+      return 'human';
+    }
+    if (event.type === PLAN_PROPOSED_EVENT) {
+      return payload?.authoredBy === 'human' ? 'human' : 'model';
+    }
+    if (event.type === 'stage.succeeded' && payload?.key === 'plan') {
+      return 'model';
     }
   }
   return null;
@@ -92,7 +123,7 @@ export function planChanges(events: readonly Event[]): PlanChange[] {
 
 /** True when the plan stage recorded that a human wrote the plan, rather than the planner. */
 export function planWasAuthoredByHuman(events: readonly Event[]): boolean {
-  return events.some((event) => event.type === PLAN_EDITED_EVENT);
+  return newestPlanAuthor(events) === 'human';
 }
 
 /**
@@ -119,7 +150,6 @@ function PlanPanel({
   const authoredText = (edited?.payload as { plan?: unknown } | null)?.plan;
   const [draft, setDraft] = useState<string | null>(null);
   const shown = draft ?? (typeof authoredText === 'string' ? authoredText : (plan ?? ''));
-
   return (
     <section className="card" aria-label="plan">
       <div className="card-head">

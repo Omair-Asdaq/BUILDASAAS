@@ -2924,6 +2924,51 @@ describe('adaptive orchestration routes each task and climbs only on evidence (R
       expect(editError.message).toMatch(/no plan text to build from/);
     });
 
+    it('treats the stored `edited` outcome as the operator’s plan, because that is what the API writes', async () => {
+      // The live path proved this the hard way (`run-planrev-1796455497855`): the API stores an
+      // `edit-plan` decision as `edited`, so a gate that only matched `edit-plan` saw `edited`, fell to
+      // its default, and ended the run `clarification-declined`. The stored form is the one to match.
+      const planner = twoPlanModel(planReply('Plan A: export HTML'), planReply('unused'));
+      const authored = '1. the operator’s plan, stored as edited';
+      const approvals = new FakeApprovals('edited', [], { planText: authored });
+      const path = buildAgentPath(
+        adaptive(
+          { workspace: tested(), approvals, coder: slot(planner, 'family-a') },
+          { typedPlan: true },
+        ),
+      );
+
+      const planned = await path.handlers.plan.run(stage('plan'));
+
+      expect(planned.detail).toBe(authored);
+      expect(path.report().orchestration?.clarification).toBe('approved');
+      // Still one planner call: the stored outcome changes nothing about whether the planner runs.
+      expect(planner.prompts.filter((prompt) => prompt.includes('Decompose'))).toHaveLength(1);
+    });
+
+    it('announces the plan before the gate waits, so the console can show what it is asking about', async () => {
+      const bag = eventsOf();
+      const planner = twoPlanModel(planReply('Plan A'), planReply('Plan B'));
+      const approvals = new FakeApprovals('approved');
+      const path = buildAgentPath(
+        adaptive(
+          { workspace: tested(), approvals, coder: slot(planner, 'family-a'), events: sink(bag) },
+          { typedPlan: true },
+        ),
+      );
+
+      await path.handlers.plan.run(stage('plan'));
+
+      // The proposed plan is an event of its own, so the Plan tab has the text while the gate is open —
+      // the plan stage does not succeed until then, so `stage.succeeded` cannot carry it yet.
+      const proposed = bag.events.find((event) => event.type === 'agent_path.plan-proposed');
+      expect(proposed?.payload).toMatchObject({ authoredBy: 'model', revisions: 0 });
+      expect((proposed?.payload as { plan: string }).plan).toContain('Plan A');
+      // It is recorded before the decision, not after.
+      const proposedAt = bag.events.findIndex((event) => event.type === 'agent_path.plan-proposed');
+      expect(proposedAt).toBe(0);
+    });
+
     it('records the artifact’s author and revision count so a reader can tell the two apart', async () => {
       const authored = '1. the operator’s only step';
       const path = buildAgentPath(
