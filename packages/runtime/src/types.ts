@@ -152,7 +152,13 @@ export interface StageApprovalHandoff {
   }): Promise<{
     record: {
       id: string;
-      outcome: 'approved' | 'denied' | 'edited' | 'escalated';
+      /**
+       * Every stored outcome. `revise` and `edit-plan` can reach this gate as well as the plan's
+       * clarification: the decision body is the same union everywhere. This gate only asks whether it
+       * was `approved`, so anything else is not-run — which is the fail-closed reading, and the reason
+       * the two new values are listed here rather than being silently narrowed away.
+       */
+      outcome: 'approved' | 'denied' | 'edited' | 'escalated' | 'revise' | 'edit-plan';
       actor?: string | null;
       role?: string | null;
       rationale?: string | null;

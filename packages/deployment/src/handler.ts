@@ -55,7 +55,12 @@ export interface DeploymentApprovalHandoff {
   }): Promise<{
     record: {
       id?: string;
-      outcome: 'approved' | 'denied' | 'edited' | 'escalated';
+      /**
+       * Every stored outcome. The decision body is one union for every gate, so `revise` and `edit-plan`
+       * can arrive here too. This stage only asks whether it was `approved`; anything else refuses the
+       * deploy, which is the fail-closed reading — there is no plan here to revise or edit.
+       */
+      outcome: 'approved' | 'denied' | 'edited' | 'escalated' | 'revise' | 'edit-plan';
       /** Who decided, when the inbox records it. Used only for the refusal's audit detail. */
       actor?: string | null;
       rationale?: string | null;

@@ -200,9 +200,7 @@ class ScriptedOwnerGate implements ApprovalHandoff {
     });
   }
 
-  async raise(
-    input: Parameters<ApprovalHandoff['raise']>[0],
-  ): Promise<{ record: { outcome: 'approved' | 'denied' | 'edited' | 'escalated' } }> {
+  async raise(input: Parameters<ApprovalHandoff['raise']>[0]): ReturnType<ApprovalHandoff['raise']> {
     const raised = this.gate.raise(input);
     const queue = this.gate.pendingRequests();
     const request = queue[queue.length - 1];

@@ -46,6 +46,13 @@ function stageApprovalDetail(
       return `approval edited by ${by}: the executor cannot apply an edited operation, so the stage was not run (${reason})`;
     case 'escalated':
       return `approval escalated without a decision; the stage was not run (${reason})`;
+    // The two plan-changing outcomes are decisions a human made at the *plan* gate. This gate is a
+    // stage's own operation, which has no plan to revise or edit — so the stage is not run, and the
+    // detail says which decision stopped it rather than calling both a denial.
+    case 'revise':
+      return `approval asked for a revised plan by ${by}: this gate authorises an operation, not a plan, so there is nothing to re-plan and the stage was not run (${reason})`;
+    case 'edit-plan':
+      return `approval asked to edit the plan by ${by}: this gate authorises an operation, not a plan, so the stage was not run (${reason})`;
     case 'approved':
       return reason;
   }
