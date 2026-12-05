@@ -95,6 +95,11 @@ export interface AgentPathWorkerConfig {
   /** On-demand procedures (`AGENT_PATH_SKILLS`): shown only when the specification matches a trigger. */
   skills?: readonly AgentPathSkill[];
   maxRevisions: number;
+  /**
+   * How many times a human may send a plan back for a re-plan (`AGENT_PLAN_MAX_REVISIONS`). Defaults to
+   * {@link DEFAULT_AGENT_PATH_MAX_PLAN_REVISIONS}; exhaustion ends the run `unresolved`, never `succeeded`.
+   */
+  maxPlanRevisions?: number;
   /** A per-run USD ceiling (`AGENT_PATH_BUDGET_USD`); unset means unbounded. */
   budgetUsd?: number;
   /** The `max_tokens` of every completion; defaults to {@link DEFAULT_AGENT_PATH_MAX_TOKENS}. */
@@ -140,6 +145,12 @@ export interface AgentPathPorts {
    * run's newest outcome event is its outcome.
    */
   outcomes?: EventSink;
+  /**
+   * When present, the plan stage's human decisions are appended here — `agent_path.revised`,
+   * `agent_path.replanned`, `agent_path.plan-edited` — so the console's Plan tab can show what changed
+   * and why, from the run's own events. Without it the decisions still take effect, just not durably.
+   */
+  events?: EventSink;
   /**
    * When present, a run whose stages carry `adoptedScope: true` builds from an approved research brief
    * instead of a `spec` param (see `adopted-scope.ts`). Without it such a run is refused.
@@ -242,6 +253,13 @@ export function usageRecordingModel(
 }
 
 export const DEFAULT_AGENT_PATH_MAX_REVISIONS = 3;
+
+/**
+ * How many times a human may send a plan back by default (`AGENT_PLAN_MAX_REVISIONS`). Separate from the
+ * coder's `AGENT_PATH_MAX_REVISIONS` because it bounds a different thing: each loop-back is a planner
+ * call the run pays for, and an exhausted plan budget ends the run `unresolved`, never `succeeded`.
+ */
+export const DEFAULT_AGENT_PATH_MAX_PLAN_REVISIONS = 3;
 
 /**
  * The `max_tokens` every agent-path completion gets unless `AGENT_PATH_MAX_TOKENS` says otherwise.
@@ -544,6 +562,9 @@ export function loadAgentPathWorkerConfig(
     ...(egress === undefined ? {} : { egress }),
     ...(skills.length === 0 ? {} : { skills }),
     maxRevisions: readInt(env, 'AGENT_PATH_MAX_REVISIONS', DEFAULT_AGENT_PATH_MAX_REVISIONS, 1),
+    // Bounded separately from the coder's revision loop: a plan revision is a planner call the run pays
+    // for, and 0 is legal — an operator may forbid re-planning and still allow plan editing.
+    maxPlanRevisions: readInt(env, 'AGENT_PLAN_MAX_REVISIONS', DEFAULT_AGENT_PATH_MAX_PLAN_REVISIONS, 0),
     ...(budgetUsd === undefined ? {} : { budgetUsd }),
     maxTokens: readInt(env, 'AGENT_PATH_MAX_TOKENS', DEFAULT_AGENT_PATH_MAX_TOKENS, 1),
     // Declared configuration, never inferred from the provider, the base URL or the model name.
@@ -715,6 +736,9 @@ export function createAgentPathHandlers(
         ...(config.install === undefined ? {} : { install: config.install }),
         ...(config.skills === undefined ? {} : { skills: config.skills }),
         maxRevisions: config.maxRevisions,
+        ...(config.maxPlanRevisions === undefined
+          ? {}
+          : { maxPlanRevisions: config.maxPlanRevisions }),
         ...(config.budgetUsd === undefined ? {} : { budgetUsd: config.budgetUsd }),
         ...(config.allowNonIndependentReview === true ? { allowNonIndependentReview: true } : {}),
         // Configuration D: routed, with the context the task points at and a typed plan (ADR 0016).
@@ -733,6 +757,8 @@ export function createAgentPathHandlers(
       ...(projectId === undefined ? {} : { projectId }),
       ...(ports.memory === undefined ? {} : { memory: ports.memory }),
       ...(ports.approvals === undefined ? {} : { approvals: ports.approvals }),
+      // The plan tab reads what a human changed about the plan from the run's own events.
+      ...(ports.events === undefined ? {} : { events: ports.events }),
       // Every run records its plan/build/verification beside the workspace, so a lost session can
       // resume and an operator can read what the mesh produced. The store is not adaptive-only.
       artifacts: new FileArtifactStore(join(runRoot, ARTIFACTS_FILE), runId),

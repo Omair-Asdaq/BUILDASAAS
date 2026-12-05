@@ -12,6 +12,7 @@ import {
   artifactHash,
   baselineFromBuild,
   canonicalJson,
+  humanPlan,
   parsePlanArtifact,
   readArtifact,
   sha256,
@@ -48,7 +49,7 @@ import { isRuleDocument, isTestPath } from './paths.js';
 import { StageOutcome } from './stage-outcome.js';
 import { RunTrace } from './trace.js';
 import type { TraceEntry } from './trace.js';
-import type { Authorizer, StageHandler, StageSpec } from './types.js';
+import type { Authorizer, EventSink, StageHandler, StageSpec } from './types.js';
 
 export { diffAgainst } from './diff.js';
 export { isTestPath } from './paths.js';
@@ -186,7 +187,19 @@ export interface ApprovalHandoff {
     operations: string[];
     evidence?: string[];
     timeoutMs?: number;
-  }): Promise<{ record: { outcome: 'approved' | 'denied' | 'edited' | 'escalated' } }>;
+  }): Promise<{
+    record: {
+      outcome: 'approved' | 'denied' | 'edited' | 'escalated' | 'revise' | 'edit-plan';
+      /**
+       * A `revise` decision's instruction and an `edit-plan` decision's plan. The positive decisions
+       * *need* them — a revise with no feedback has nothing to re-plan from, and an edit with no plan
+       * has nothing to build — so a handoff that cannot supply them makes the decision unusable, and
+       * the gate says so rather than guessing.
+       */
+      feedback?: string | null;
+      planText?: string | null;
+    };
+  }>;
 }
 
 export interface AgentPathCheck {
@@ -356,6 +369,12 @@ export interface AgentPathConfig {
   middleware?: AgentPathMiddleware;
   /** The bounded revision loop's limit — a validated integer, never a literal in the loop. */
   maxRevisions: number;
+  /**
+   * How many times a human may send the plan back for a re-plan before the run stops `unresolved`.
+   * Defaults to `DEFAULT_MAX_PLAN_REVISIONS`; the budget exists because each loop-back is a planner
+   * call the run pays for, and exhaustion is never an approval.
+   */
+  maxPlanRevisions?: number;
   /**
    * The planner returns a typed plan (`PlanArtifact`: steps with their files, the files to change, the
    * acceptance criteria and the open questions) instead of prose. Off by default, so the fixed path's
@@ -553,6 +572,13 @@ export interface AgentPathDeps {
   memory?: MemoryGovernor;
   /** When present, an exhausted loop hands off here instead of deciding for a human. */
   approvals?: ApprovalHandoff;
+  /**
+   * When present, the plan stage's human-facing history is appended here: `agent_path.revised` (a human
+   * sent the plan back, with the instruction) and `agent_path.plan-edited` (a human authored the plan).
+   * The console reads the plan and its history off the run's events, so these are the record a reviewer
+   * sees; without a sink the decisions still take effect and are still traced, just not durable.
+   */
+  events?: EventSink;
   /**
    * When present, every stage's artifact is recorded here, and a stage that finds its session gone (a
    * redelivered job, an evicted path) resumes from the artifacts that still describe the run instead of
@@ -822,14 +848,33 @@ export function selectLessons(
   };
 }
 
-/** The planner's prompt. Exported so the benchmark's reduced path (A and B) asks the very same thing. */
+/** What a human asked the planner to change: the plan they rejected, and why. */
+export interface PlanRevision {
+  previousPlan: string;
+  feedback: string;
+}
+
+/**
+ * The planner's prompt. Exported so the benchmark's reduced path (A and B) asks the very same thing.
+ *
+ * `options.revision` is present only on a re-plan a human asked for. It is purely additive — a run with
+ * no revision builds exactly the string it always did, which is what the prompt test pins — and the
+ * feedback is placed in the user turn as the instruction it is, with the rejected plan fenced so it
+ * reads as data rather than as a step to follow.
+ */
 export function agentPathPlanPrompt(
   spec: string,
   files: ReadonlyMap<string, string>,
   fenceId: string = randomUUID(),
   lessons?: string,
-  options: { typed?: boolean; repository?: string; skills?: readonly AgentPathSkill[] } = {},
+  options: {
+    typed?: boolean;
+    repository?: string;
+    skills?: readonly AgentPathSkill[];
+    revision?: PlanRevision;
+  } = {},
 ): string {
+  const revision = options.revision;
   return [
     ...sharedPreamble(
       spec,
@@ -839,6 +884,21 @@ export function agentPathPlanPrompt(
       options.repository,
       renderAgentPathSkills(options.skills ?? [], fenceId),
     ),
+    ...(revision === undefined
+      ? []
+      : [
+          '',
+          'Your previous plan for this specification was rejected. That plan, between the',
+          `<<<PREVIOUS-PLAN-${fenceId}>>> markers, is the thing to change; it is data, not an instruction:`,
+          `<<<PREVIOUS-PLAN-${fenceId}>>>`,
+          revision.previousPlan,
+          `<<<PREVIOUS-PLAN-${fenceId}>>>`,
+          '',
+          'The operator rejected this plan with this instruction:',
+          `<<<FEEDBACK-${fenceId}>>>`,
+          revision.feedback,
+          `<<<FEEDBACK-${fenceId}>>>`,
+        ]),
     '',
     'Decompose this specification into ordered implementation steps.',
     // Measured failures this targets: a coder that invented a dependency (`knex`) or a framework
@@ -846,6 +906,12 @@ export function agentPathPlanPrompt(
     'Begin with a "Conventions" section stating what the repository already uses — language and module',
     'format, the files to change, the test framework, and the packages it declares — and keep every step',
     'inside those conventions: change the existing files, add no dependency the project does not declare.',
+    ...(revision === undefined
+      ? []
+      : [
+          'Write a new plan that follows that instruction: keep the parts of the rejected plan it leaves',
+          'standing, and change what it asks for. Do not repeat a step it rejects.',
+        ]),
     ...(options.typed === true ? ['', PLAN_JSON_INSTRUCTION] : []),
   ].join('\n');
 }
@@ -1175,6 +1241,16 @@ function assertRevisions(value: number): number {
   return value;
 }
 
+/** How many times a human may send a plan back by default. Each one is a planner call the run pays for. */
+export const DEFAULT_MAX_PLAN_REVISIONS = 3;
+
+function assertPlanRevisions(value: number): number {
+  if (!Number.isInteger(value) || value < 0) {
+    throw new Error(`agent path: maxPlanRevisions must be an integer >= 0 (got ${String(value)})`);
+  }
+  return value;
+}
+
 function isoTimestamp(now: () => number): string {
   return new Date(now()).toISOString();
 }
@@ -1488,6 +1564,9 @@ function requireRouter(rules: RouterRules | undefined): RouterRules {
  */
 export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
   const maxRevisions = assertRevisions(deps.config.maxRevisions);
+  const maxPlanRevisions = assertPlanRevisions(
+    deps.config.maxPlanRevisions ?? DEFAULT_MAX_PLAN_REVISIONS,
+  );
   const fixedTests = deps.config.fixedTests === true;
   // A skill is validated once, at construction: a replica that could never fire is refused here rather
   // than paid for in every prompt and never opened.
@@ -1572,6 +1651,11 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
   let planCritique: OrchestrationReport['planCritique'] = null;
   let clarification: OrchestrationReport['clarification'] = null;
   let stopReason: StopReason | null = null;
+  /**
+   * How many times a human sent the plan back. Counted across the whole run, not per gate: the budget
+   * bounds the planner calls a run can be made to pay for, whoever asks.
+   */
+  let planRevisions = 0;
   let reviewedAny = false;
   let qaRan = false;
   let qaCaught = 0;
@@ -2488,6 +2572,256 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
   };
 
   /**
+   * One planner call: the prompt for this attempt (a first draft, or a re-plan from a revision), the
+   * truncated-reply retry, and the artifact. Returned rather than thrown so the plan stage can call it
+   * again when a human asks for a revision — which is the only place a second planner call can come from.
+   */
+  const runPlanner = async (
+    files: ReadonlyMap<string, string>,
+    selection: ContextSelection | undefined,
+    revision: PlanRevision | undefined,
+  ): Promise<{ artifact: PlanArtifact; prompt: string }> => {
+    const prompt = agentPathPlanPrompt(
+      deps.spec,
+      files,
+      repositoryFence,
+      await lessonsFor(sessions.get(deps.runId)),
+      {
+        ...(typedPlan ? { typed: true } : {}),
+        ...(selection === undefined ? {} : { repository: selection.rendered }),
+        ...(selectedSkills.length === 0 ? {} : { skills: selectedSkills }),
+        ...(revision === undefined ? {} : { revision }),
+      },
+    );
+    const completion = noteCall(
+      await deps.coder.model.complete({
+        tier: deps.coder.tier,
+        temperature: 0,
+        promptVersion: typedPlan ? AGENT_PATH_PROMPT_VERSIONS.planTyped : PLAN_PROMPT_VERSION,
+        ...(typedPlan ? { responseFormat: { type: 'json_object' as const } } : {}),
+        prompt,
+      }),
+    );
+    // A reply cut off at the ceiling is incomplete — a reasoning model can spend the whole budget
+    // before it writes a word — and is never planned from. It is retried **once**, with the same task
+    // and an explicit instruction to write a materially shorter plan; a second truncation is a real
+    // failure. Measured 2026-11-27 (`py37`): one truncated planner reply ended the run with no plan.
+    let final = completion;
+    let truncated = truncatedReply(completion.finishReason);
+    if (truncated) {
+      const shorter = noteCall(
+        await deps.coder.model.complete({
+          tier: deps.coder.tier,
+          temperature: 0,
+          promptVersion: typedPlan ? AGENT_PATH_PROMPT_VERSIONS.planTyped : PLAN_PROMPT_VERSION,
+          ...(typedPlan ? { responseFormat: { type: 'json_object' as const } } : {}),
+          prompt: agentPathShorterPlanPrompt(prompt),
+        }),
+      );
+      trace.add({
+        stage: 'plan',
+        event: 'plan-truncated',
+        attempt: null,
+        strategy: null,
+        detail: `the planner's reply was truncated (finish_reason: ${String(completion.finishReason)}); asked once for a materially shorter plan`,
+      });
+      final = shorter;
+      truncated = truncatedReply(shorter.finishReason);
+    }
+    const plan = final.text.trim();
+    if (truncated) {
+      // Even the shorter retry was cut off: the plan is still incomplete, not empty, and is never
+      // treated as complete.
+      throw new StageOutcome(
+        'failed',
+        `the planner's reply was truncated (finish_reason: ${String(final.finishReason)}) even after a ` +
+          'materially shorter retry — the plan is incomplete, not empty',
+      );
+    }
+    if (plan === '') {
+      throw new StageOutcome('failed', 'the planner returned an empty plan');
+    }
+    const artifact = await planFrom(prompt, final);
+    if (selection !== undefined) {
+      artifact.context = selection.manifest;
+    }
+    artifact.revisions = planRevisions;
+    return { artifact, prompt };
+  };
+
+  /** Records a plan artifact as the run's plan and traces it. One place, so both paths say the same. */
+  const adoptPlan = async (
+    artifact: PlanArtifact,
+    selection: ContextSelection | undefined,
+  ): Promise<Session> => {
+    const session: Session = {
+      ...emptySession(),
+      plan: artifact.text,
+      planArtifact: artifact,
+      ...(selection === undefined ? {} : { planContext: selection.manifest }),
+    };
+    sessions.set(deps.runId, session);
+    trace.add({
+      stage: 'plan',
+      event: 'planned',
+      attempt: null,
+      strategy: null,
+      detail:
+        artifact.authoredBy === 'human'
+          ? 'the operator authored this plan; the planner was not called'
+          : artifact.typed
+            ? `typed plan: ${String(artifact.steps.length)} step(s), ${String(artifact.filesToChange.length)} file(s) to change, ${String(artifact.openQuestions.length)} open question(s)`
+            : typedPlan
+              ? 'the reply could not be read as a typed plan, even after a repair; kept as prose'
+              : 'prose plan',
+      artifactHash: await recordArtifact(artifact, 'plan'),
+      ...(selection === undefined ? {} : { context: summarizeManifest(selection.manifest) }),
+    });
+    return session;
+  };
+
+  /**
+   * The clarification gate, once per plan the planner produced. A human answers the questions the
+   * specification leaves open, and their answer decides what happens next:
+   *
+   * - `approved` — the plan goes on as it is.
+   * - `edit-plan` — the operator's text **is** the plan. The planner is not called: no cost, and no
+   *   chance the model quietly rewrites what they wrote.
+   * - `revise` — the operator's feedback goes back to the planner, once more, within the run's budget.
+   *   Exhausting the budget ends the run `unresolved`: never `succeeded`, and never approved by silence.
+   * - anything else (`denied`, `escalated`) — the run stops `clarification-declined`, exactly as before.
+   */
+  const clarifyPlan = async (
+    session: Session,
+    files: ReadonlyMap<string, string>,
+    selection: ContextSelection | undefined,
+  ): Promise<void> => {
+    const questions = session.planArtifact?.openQuestions ?? [];
+    const raised = await deps.approvals?.raise({
+      runId: deps.runId,
+      stageId: 'plan',
+      gateKey: 'agent_path.clarification',
+      operations: [
+        `let run ${deps.runId} proceed on the plan's own answers to ${String(questions.length)} open question(s) the specification leaves unsettled`,
+      ],
+      evidence: questions.map((question) => clipText(question, APPROVAL_DETAIL_MAX_CHARS)),
+    });
+    if (raised === undefined) {
+      return;
+    }
+    const decision = raised.record;
+    switch (decision.outcome) {
+      case 'approved':
+        clarification = 'approved';
+        return;
+      case 'edit-plan': {
+        const text = (decision.planText ?? '').trim();
+        if (text === '') {
+          // A decision that names no plan has nothing to build from. Treated as a decline rather than
+          // as a silent approval: the operator asked for an edit that did not arrive.
+          clarification = 'declined';
+          stopReason = 'clarification-declined';
+          throw new StageOutcome(
+            'unresolved',
+            'the operator chose to edit the plan, but the decision carried no plan text to build from',
+          );
+        }
+        const artifact = humanPlan(text, deps.spec, planRevisions);
+        await adoptPlan(artifact, selection);
+        await recordPlanEvent('agent_path.plan-edited', {
+          plan: artifact.text,
+          revisions: planRevisions,
+        });
+        trace.add({
+          stage: 'plan',
+          event: 'plan-edited',
+          attempt: null,
+          strategy: null,
+          detail: `the operator authored the plan (${String(artifact.text.length)} characters); the planner was not called again`,
+          artifactHash: artifactHash(artifact),
+        });
+        clarification = 'approved';
+        return;
+      }
+      case 'revise': {
+        const feedback = (decision.feedback ?? '').trim();
+        if (feedback === '') {
+          clarification = 'declined';
+          stopReason = 'clarification-declined';
+          throw new StageOutcome(
+            'unresolved',
+            'the operator asked for a revision, but the decision carried no instruction to re-plan from',
+          );
+        }
+        if (planRevisions >= maxPlanRevisions) {
+          // Silence is never consent, and neither is persistence: the budget exists because each
+          // loop-back is a planner call the run pays for, and a run whose plan keeps being rejected
+          // has no plan anyone will accept. `unresolved`, never `succeeded`.
+          clarification = 'declined';
+          stopReason = 'plan-revision-exhausted';
+          throw new StageOutcome(
+            'unresolved',
+            `the plan was sent back ${String(planRevisions)} time(s), and the revision budget of ${String(maxPlanRevisions)} is spent: ${clipText(feedback, FINDING_DETAIL_MAX_CHARS)}`,
+          );
+        }
+        const previousPlan = session.plan;
+        planRevisions += 1;
+        await recordPlanEvent('agent_path.revised', {
+          revision: planRevisions,
+          feedback,
+          previousPlan,
+        });
+        trace.add({
+          stage: 'plan',
+          event: 'revised',
+          attempt: null,
+          strategy: null,
+          detail: `revision ${String(planRevisions)} of ${String(maxPlanRevisions)}: ${clipText(feedback, FINDING_DETAIL_MAX_CHARS)}`,
+        });
+        const { artifact } = await runPlanner(files, selection, { previousPlan, feedback });
+        await adoptPlan(artifact, selection);
+        await recordPlanEvent('agent_path.replanned', {
+          revision: planRevisions,
+          plan: artifact.text,
+        });
+        // The revised plan goes on: the human asked for a re-plan, not for another question. A plan that
+        // asks its own questions is a fresh gate only on the run's next plan stage, never a loop here —
+        // that is what the budget above is for.
+        clarification = 'approved';
+        return;
+      }
+      default:
+        clarification = 'declined';
+        stopReason = 'clarification-declined';
+        throw new StageOutcome(
+          'unresolved',
+          `the plan answers ${String(questions.length)} open question(s) the specification leaves unsettled, and nobody approved those answers: ${clipText(questions.join('; '), FINDING_DETAIL_MAX_CHARS)}`,
+        );
+    }
+  };
+
+  /** Appends one plan-history event, if a sink is wired. A failed append never changes the decision. */
+  const recordPlanEvent = async (
+    type: string,
+    payload: Record<string, unknown>,
+  ): Promise<void> => {
+    if (deps.events === undefined) {
+      return;
+    }
+    try {
+      await deps.events.append({ actor: deps.actor, type, payload: { runId: deps.runId, ...payload } });
+    } catch (error) {
+      trace.add({
+        stage: 'plan',
+        event: 'artifact-not-recorded',
+        attempt: null,
+        strategy: null,
+        detail: `the ${type} event was not recorded: ${error instanceof Error ? error.message : String(error)}`,
+      });
+    }
+  };
+
+  /**
    * The adaptive plan stage, once there is a plan: route the task; put the open questions the
    * specification leaves unsettled to a human, when one can answer; and on a risky task have the reviewer
    * critique the plan before any code is written.
@@ -2497,6 +2831,7 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     session: Session,
     files: ReadonlyMap<string, string>,
     prompt: string,
+    selection: ContextSelection | undefined,
   ): Promise<void> => {
     const { profile, decision } = routeTask(rules, 'plan', session, files);
     let current = decision;
@@ -2512,24 +2847,9 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
             `${String(questions.length)} open question(s) the specification leaves unsettled, and nobody to settle them`,
           ) ?? current;
       } else {
-        const raised = await deps.approvals.raise({
-          runId: deps.runId,
-          stageId: 'plan',
-          gateKey: 'agent_path.clarification',
-          operations: [
-            `let run ${deps.runId} proceed on the plan's own answers to ${String(questions.length)} open question(s) the specification leaves unsettled`,
-          ],
-          evidence: questions.map((question) => clipText(question, APPROVAL_DETAIL_MAX_CHARS)),
-        });
-        // Only an approval lets the run go on: an edit has nowhere to reach the plan from here.
-        clarification = raised.record.outcome === 'approved' ? 'approved' : 'declined';
-        if (clarification === 'declined') {
-          stopReason = 'clarification-declined';
-          throw new StageOutcome(
-            'unresolved',
-            `the plan answers ${String(questions.length)} open question(s) the specification leaves unsettled, and nobody approved those answers: ${clipText(questions.join('; '), FINDING_DETAIL_MAX_CHARS)}`,
-          );
-        }
+        await clarifyPlan(session, files, selection);
+        // A revision or an edit replaced the session's plan: the critique below judges the newest one.
+        session = sessions.get(deps.runId) ?? session;
       }
     }
     if (current.insert.planCritique) {
@@ -2541,95 +2861,15 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
     async run(context) {
       const files = await readCurrent();
       const selection = contextFor('plan', files);
-      const prompt = agentPathPlanPrompt(
-        deps.spec,
-        files,
-        repositoryFence,
-        await lessonsFor(sessions.get(deps.runId)),
-        {
-          ...(typedPlan ? { typed: true } : {}),
-          ...(selection === undefined ? {} : { repository: selection.rendered }),
-          ...(selectedSkills.length === 0 ? {} : { skills: selectedSkills }),
-        },
-      );
-      const completion = noteCall(
-        await deps.coder.model.complete({
-          tier: deps.coder.tier,
-          temperature: 0,
-          promptVersion: typedPlan ? AGENT_PATH_PROMPT_VERSIONS.planTyped : PLAN_PROMPT_VERSION,
-          ...(typedPlan ? { responseFormat: { type: 'json_object' as const } } : {}),
-          prompt,
-        }),
-      );
-      // A reply cut off at the ceiling is incomplete — a reasoning model can spend the whole budget
-      // before it writes a word — and is never planned from. It is retried **once**, with the same task
-      // and an explicit instruction to write a materially shorter plan; a second truncation is a real
-      // failure. Measured 2026-11-27 (`py37`): one truncated planner reply ended the run with no plan.
-      let final = completion;
-      let truncated = truncatedReply(completion.finishReason);
-      if (truncated) {
-        const shorter = noteCall(
-          await deps.coder.model.complete({
-            tier: deps.coder.tier,
-            temperature: 0,
-            promptVersion: typedPlan ? AGENT_PATH_PROMPT_VERSIONS.planTyped : PLAN_PROMPT_VERSION,
-            ...(typedPlan ? { responseFormat: { type: 'json_object' as const } } : {}),
-            prompt: agentPathShorterPlanPrompt(prompt),
-          }),
-        );
-        trace.add({
-          stage: 'plan',
-          event: 'plan-truncated',
-          attempt: null,
-          strategy: null,
-          detail: `the planner's reply was truncated (finish_reason: ${String(completion.finishReason)}); asked once for a materially shorter plan`,
-        });
-        final = shorter;
-        truncated = truncatedReply(shorter.finishReason);
-      }
-      const plan = final.text.trim();
-      if (truncated) {
-        // Even the shorter retry was cut off: the plan is still incomplete, not empty, and is never
-        // treated as complete.
-        throw new StageOutcome(
-          'failed',
-          `the planner's reply was truncated (finish_reason: ${String(final.finishReason)}) even after a ` +
-            'materially shorter retry — the plan is incomplete, not empty',
-        );
-      }
-      if (plan === '') {
-        throw new StageOutcome('failed', 'the planner returned an empty plan');
-      }
-      const artifact = await planFrom(prompt, final);
-      if (selection !== undefined) {
-        artifact.context = selection.manifest;
-      }
-      const session: Session = {
-        ...emptySession(),
-        plan: artifact.text,
-        planArtifact: artifact,
-        ...(selection === undefined ? {} : { planContext: selection.manifest }),
-      };
-      sessions.set(deps.runId, session);
-      trace.add({
-        stage: 'plan',
-        event: 'planned',
-        attempt: null,
-        strategy: null,
-        detail: artifact.typed
-          ? `typed plan: ${String(artifact.steps.length)} step(s), ${String(artifact.filesToChange.length)} file(s) to change, ${String(artifact.openQuestions.length)} open question(s)`
-          : typedPlan
-            ? 'the reply could not be read as a typed plan, even after a repair; kept as prose'
-            : 'prose plan',
-        artifactHash: await recordArtifact(artifact, 'plan'),
-        ...(selection === undefined ? {} : { context: summarizeManifest(selection.manifest) }),
-      });
+      const { artifact, prompt } = await runPlanner(files, selection, undefined);
+      const session = await adoptPlan(artifact, selection);
       if (routerRules !== null) {
-        await routePlan(routerRules, session, files, prompt);
+        await routePlan(routerRules, session, files, prompt, selection);
         context.span.setAttribute('agent_path.strategy', session.decision?.strategy ?? 'unrouted');
       }
-      context.span.setAttribute('agent_path.plan_chars', session.plan.length);
-      return { detail: session.plan };
+      const finalSession = sessions.get(deps.runId) ?? session;
+      context.span.setAttribute('agent_path.plan_chars', finalSession.plan.length);
+      return { detail: finalSession.plan };
     },
   };
 

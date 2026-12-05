@@ -242,6 +242,25 @@ describe('contracts', () => {
     );
   });
 
+  it('requires feedback to revise and a plan text to edit-plan', () => {
+    const ok = (body: unknown): boolean => DecisionBodySchema.safeParse(body).success;
+    // A revise with no instruction is a denial wearing a different label.
+    expect(ok({ outcome: 'revise', rationale: 'wrong shape' })).toBe(false);
+    expect(ok({ outcome: 'revise', rationale: 'wrong shape', feedback: '   ' })).toBe(false);
+    expect(ok({ outcome: 'revise', rationale: 'wrong shape', feedback: 'split it in two' })).toBe(
+      true,
+    );
+    // The rationale is required on both, exactly as it is to deny.
+    expect(ok({ outcome: 'revise', feedback: 'split it in two' })).toBe(false);
+    // An empty plan is not an edit.
+    expect(ok({ outcome: 'edit-plan', rationale: 'I will write it' })).toBe(false);
+    expect(ok({ outcome: 'edit-plan', rationale: 'I will write it', plan: '  ' })).toBe(false);
+    expect(ok({ outcome: 'edit-plan', rationale: 'I will write it', plan: '1. do it' })).toBe(true);
+    // Both are strict objects: a field neither outcome declares is refused, not ignored.
+    expect(ok({ outcome: 'approved', rationale: '', feedback: 'x' })).toBe(false);
+    expect(ok({ outcome: 'edit-plan', rationale: 'x', plan: 'y', feedback: 'z' })).toBe(false);
+  });
+
   it('requires a scope reference exactly when the switch is scoped', () => {
     const ok = (body: unknown): boolean => SetKillSwitchBodySchema.safeParse(body).success;
     expect(ok({ scope: 'global', enabled: true, reason: 'stop' })).toBe(true);

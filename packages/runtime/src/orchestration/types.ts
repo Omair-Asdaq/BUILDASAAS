@@ -87,7 +87,17 @@ export interface Anomaly {
 
 /**
  * Why an adaptive run stopped short instead of proceeding with an unverified change: its budget is spent;
- * its loop is stuck with no rung left to climb; its strategy allows no revision and escalation is off; or
- * nobody approved the plan's answers to the open questions the specification leaves.
+ * its loop is stuck with no rung left to climb; its strategy allows no revision and escalation is off;
+ * nobody approved the plan's answers to the open questions the specification leaves; or a human sent the
+ * plan back more times than the run's revision budget allows.
+ *
+ * `plan-revision-exhausted` is deliberately distinct from `clarification-declined`: both end the run
+ * `unresolved`, but one is a human saying no and the other is a human still asking for changes when the
+ * money for planning ran out. Collapsing them would hide the second case.
  */
-export type StopReason = 'budget' | 'no-progress' | 'no-revision' | 'clarification-declined';
+export type StopReason =
+  | 'budget'
+  | 'no-progress'
+  | 'no-revision'
+  | 'clarification-declined'
+  | 'plan-revision-exhausted';

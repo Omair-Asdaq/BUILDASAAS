@@ -36,6 +36,15 @@ export interface PlanArtifact {
   openQuestions: string[];
   /** The specification this plan was made for. A plan for another specification is never resumed. */
   specHash: string;
+  /**
+   * Who wrote the plan the coder builds from. `'model'` is the planner's own reply; `'human'` is an
+   * `edit-plan` decision, where the operator's text is the plan verbatim and the planner was not called.
+   * The flag exists because the guarantee changed: a human-authored plan is **not** re-checked against
+   * the specification by the model, so a later reader must be able to tell the two apart.
+   */
+  authoredBy?: 'model' | 'human';
+  /** How many times a human sent an earlier plan back before this one: 0 for a first draft. */
+  revisions?: number;
   /** What the planner was shown, when the path selected context rather than rendering everything. */
   context?: ContextManifest;
 }
@@ -430,6 +439,7 @@ export function parsePlanArtifact(
     acceptanceCriteria: acceptanceCriteria as string[],
     openQuestions: openQuestions as string[],
     specHash: specHash(spec),
+    authoredBy: 'model',
   };
   return { artifact: { ...typed, text: renderPlan(typed) } };
 }
@@ -447,6 +457,31 @@ export function untypedPlan(text: string, spec: string): PlanArtifact {
     acceptanceCriteria: [],
     openQuestions: [],
     specHash: specHash(spec),
+    authoredBy: 'model',
+  };
+}
+
+/**
+ * A plan the **operator** wrote, kept verbatim. `typed: false`, because nothing was read out of it as a
+ * shape: there was no planner reply at all, so every list the typed shape carries is empty and the text
+ * is the whole plan. `authoredBy: 'human'` is what tells a later reader that the consistency guarantee
+ * changed — this plan was not checked against the specification by a model, because the point of the
+ * option is that the human's text is authoritative.
+ */
+export function humanPlan(text: string, spec: string, revisions: number): PlanArtifact {
+  return {
+    kind: 'plan',
+    v: ARTIFACT_VERSION,
+    typed: false,
+    text,
+    conventions: [],
+    steps: [],
+    filesToChange: [],
+    acceptanceCriteria: [],
+    openQuestions: [],
+    specHash: specHash(spec),
+    authoredBy: 'human',
+    revisions,
   };
 }
 
@@ -508,6 +543,20 @@ function optionalContext(record: Record<string, unknown>, name: string): boolean
   return record[name] === undefined || isContextManifest(record[name]);
 }
 
+/**
+ * `authoredBy` and `revisions` were added after the first plan artifacts were written, so an artifact
+ * without them is still one this version understands — but one that *has* them must have them right: a
+ * malformed author would be read as if it said something about who wrote the plan.
+ */
+function optionalAuthorship(record: Record<string, unknown>): boolean {
+  const author = record.authoredBy;
+  const revisions = record.revisions;
+  return (
+    (author === undefined || author === 'model' || author === 'human') &&
+    (revisions === undefined || (typeof revisions === 'number' && Number.isInteger(revisions) && revisions >= 0))
+  );
+}
+
 function isCheck(value: unknown): value is CheckResult {
   const check = (value ?? {}) as Record<string, unknown>;
   return (
@@ -544,7 +593,8 @@ export function readArtifact(value: unknown): StageArtifact | null {
         isStringArray(record.acceptanceCriteria) &&
         isStringArray(record.openQuestions) &&
         typeof record.specHash === 'string' &&
-        optionalContext(record, 'context')
+        optionalContext(record, 'context') &&
+        optionalAuthorship(record)
         ? (record as unknown as PlanArtifact)
         : null;
     case 'build':

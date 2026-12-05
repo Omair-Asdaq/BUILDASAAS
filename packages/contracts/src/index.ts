@@ -558,10 +558,33 @@ export const ApprovalSchema = z.object({
 });
 export type Approval = z.infer<typeof ApprovalSchema>;
 
-/** A denial must say why; an approval may. */
+/**
+ * A denial must say why; an approval may.
+ *
+ * `revise` and `edit-plan` are the two ways a human changes a plan rather than accepting or killing it,
+ * and they are deliberately different operations:
+ *
+ * - `revise` carries **feedback** and the agent re-plans. It is bounded by the run's revision budget
+ *   (`AGENT_PLAN_MAX_REVISIONS`); exhausting it ends the run `unresolved`, never `succeeded`.
+ * - `edit-plan` carries **the plan itself**, which becomes the plan verbatim. The planner is not called
+ *   at all, so the model cannot quietly rewrite what the human wrote.
+ *
+ * Both require a rationale and a non-trivial body: "revise" with no instruction is a denial wearing a
+ * different label, and an empty plan is not an edit.
+ */
 export const DecisionBodySchema = z.discriminatedUnion('outcome', [
   z.strictObject({ outcome: z.literal('approved'), rationale: z.string().max(4000).default('') }),
   z.strictObject({ outcome: z.literal('denied'), rationale: z.string().trim().min(1).max(4000) }),
+  z.strictObject({
+    outcome: z.literal('revise'),
+    rationale: z.string().trim().min(1).max(4000),
+    feedback: z.string().trim().min(1).max(8000),
+  }),
+  z.strictObject({
+    outcome: z.literal('edit-plan'),
+    rationale: z.string().trim().min(1).max(4000),
+    plan: z.string().trim().min(1).max(20_000),
+  }),
 ]);
 export type DecisionBody = z.infer<typeof DecisionBodySchema>;
 

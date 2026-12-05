@@ -198,6 +198,7 @@ describe('analyzeOutcomes', () => {
       'no-progress': 1,
       'no-revision': 0,
       'clarification-declined': 0,
+      'plan-revision-exhausted': 0,
     });
   });
 });

@@ -573,6 +573,8 @@ function buildAgentPathWiring(
     usage: eventLog,
     // An adaptive run's outcome record goes on the same log, so the outcome analysis has production runs too.
     outcomes: eventLog,
+    // And so do the plan stage's human decisions, which the console's Plan tab reads back.
+    events: eventLog,
     scopes,
   });
 }

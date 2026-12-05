@@ -773,4 +773,25 @@ CREATE INDEX IF NOT EXISTS deployment_serving
   WHERE state = 'succeeded';
 `,
   },
+  {
+    id: '0023_approval_feedback',
+    sql: `
+-- What a human said when they changed a plan rather than accepting or killing it.
+--
+-- feedback  — a 'revise' decision: the instruction the planner re-plans from.
+-- plan_text — an 'edit-plan' decision: the plan the human authored, which becomes the plan verbatim.
+-- Both are nullable because every other decision has neither, and both are read only on the
+-- single-approval read: they can be long, and an approval inbox listing every plan edit would carry
+-- them all. The list queries deliberately select neither column.
+ALTER TABLE approval ADD COLUMN IF NOT EXISTS feedback text;
+ALTER TABLE approval ADD COLUMN IF NOT EXISTS plan_text text;
+
+-- 'edit-plan' is stored as the pre-existing 'edited' outcome, so the governance counters keep reading
+-- it, but 'revise' is a stored outcome of its own: the column is text with a CHECK, and without this
+-- a revision could not be recorded at all. Widened, never narrowed — every existing value stays legal.
+ALTER TABLE approval DROP CONSTRAINT IF EXISTS approval_outcome_check;
+ALTER TABLE approval ADD CONSTRAINT approval_outcome_check
+  CHECK (outcome IN ('approved','denied','edited','escalated','revise'));
+`,
+  },
 ];

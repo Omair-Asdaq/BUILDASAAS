@@ -10,6 +10,10 @@ export interface DecideApprovalInput {
   actor: string;
   role: string | null;
   rationale: string;
+  /** Present only for a `revise` decision: what the human wants changed. */
+  feedback?: string;
+  /** Present only for an `edit-plan` decision: the plan text the human authored. */
+  planText?: string;
   /** Epoch ms; defaults to now. */
   decidedAt?: number;
 }
@@ -28,6 +32,9 @@ interface ApprovalRow {
   role: string | null;
   rationale: string | null;
   latency_ms: number | null;
+  /** Only selected by the single-record read; see `SINGLE_COLUMNS`. */
+  feedback?: string | null;
+  plan_text?: string | null;
 }
 
 function toRecord(row: ApprovalRow): ApprovalRecord {
@@ -45,11 +52,22 @@ function toRecord(row: ApprovalRow): ApprovalRecord {
     role: row.role,
     rationale: row.rationale,
     latencyMs: row.latency_ms,
+    // Absent rather than `null` when the row did not select them: the list queries do not, and a
+    // `feedback: undefined` key appearing on every listed approval would be a shape change for nothing.
+    ...(row.feedback === undefined ? {} : { feedback: row.feedback }),
+    ...(row.plan_text === undefined ? {} : { planText: row.plan_text }),
   };
 }
 
 const COLUMNS =
   'id, run_id, stage_id, gate_key, operations, required_roles, raised_at, decided_at, outcome, actor, role, rationale, latency_ms';
+
+/**
+ * The list queries' columns, plus the two that can be long. Only the single-record read selects them: an
+ * inbox or a history of a thousand approvals would otherwise carry a thousand plans, and nothing that
+ * lists approvals shows them.
+ */
+const SINGLE_COLUMNS = `${COLUMNS}, feedback, plan_text`;
 
 export class PostgresApprovalStore {
   constructor(private readonly pool: Pool) {}
@@ -129,10 +147,20 @@ export class PostgresApprovalStore {
       const result = await client.query<ApprovalRow>(
         `UPDATE approval
             SET decided_at = $2, outcome = $3, actor = $4, role = $5, rationale = $6,
+                feedback = $7, plan_text = $8,
                 latency_ms = GREATEST(0, (EXTRACT(EPOCH FROM ($2::timestamptz - raised_at)) * 1000)::integer)
           WHERE id = $1 AND decided_at IS NULL
-          RETURNING ${COLUMNS}`,
-        [id, decidedAt.toISOString(), input.outcome, input.actor, input.role, input.rationale],
+          RETURNING ${SINGLE_COLUMNS}`,
+        [
+          id,
+          decidedAt.toISOString(),
+          input.outcome,
+          input.actor,
+          input.role,
+          input.rationale,
+          input.feedback ?? null,
+          input.planText ?? null,
+        ],
       );
       const row = result.rows[0];
       const decided = row === undefined ? null : toRecord(row);
@@ -151,7 +179,7 @@ export class PostgresApprovalStore {
 
   async get(id: string): Promise<ApprovalRecord | null> {
     const result = await this.pool.query<ApprovalRow>(
-      `SELECT ${COLUMNS} FROM approval WHERE id = $1`,
+      `SELECT ${SINGLE_COLUMNS} FROM approval WHERE id = $1`,
       [id],
     );
     const row = result.rows[0];

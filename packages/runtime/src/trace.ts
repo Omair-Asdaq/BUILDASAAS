@@ -32,6 +32,12 @@ export type TraceEvent =
    */
   | 'plan-truncated'
   /**
+   * A human sent the plan back for a re-plan (`revise`), or authored the plan themselves (`edit-plan`).
+   * Recorded so the history says who changed the plan and why, not just what the newest plan is.
+   */
+  | 'revised'
+  | 'plan-edited'
+  /**
    * A sandbox command was replayed once because it failed transiently (a timeout or a host launch
    * failure) rather than returning a verdict. The record says a replay happened and why, so a passing
    * check after a transient failure is not mistaken for a clean first-try pass.

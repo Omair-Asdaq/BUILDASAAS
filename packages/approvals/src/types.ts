@@ -1,4 +1,10 @@
-export type ApprovalOutcome = 'approved' | 'denied' | 'edited' | 'escalated';
+/**
+ * `revise` asks the agent to re-plan with the human's feedback; `edit-plan` replaces the plan with the
+ * human's own text. `edited` is the outcome actually stored for an `edit-plan` decision — it predates
+ * this option and the governance counters already read it — so `edit-plan` itself is recorded in the
+ * audit payload rather than in the column.
+ */
+export type ApprovalOutcome = 'approved' | 'denied' | 'edited' | 'escalated' | 'revise' | 'edit-plan';
 
 export interface RaiseApprovalInput {
   runId: string;
@@ -57,6 +63,13 @@ export interface ApprovalRecord {
   role: string | null;
   rationale: string | null;
   latencyMs: number | null;
+  /**
+   * A `revise` decision's instruction, and an `edit-plan` decision's plan. Both are carried only by the
+   * single-record read: they can be long, and nothing that lists approvals shows them. Absent means the
+   * row was not read with them, which is not the same as a decision that carried neither.
+   */
+  feedback?: string | null;
+  planText?: string | null;
 }
 
 export interface ApprovalResult {

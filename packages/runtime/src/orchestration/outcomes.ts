@@ -236,6 +236,7 @@ export function analyzeOutcomes(records: readonly OutcomeRecord[]): OutcomeAnaly
     'no-progress': 0,
     'no-revision': 0,
     'clarification-declined': 0,
+    'plan-revision-exhausted': 0,
   };
   for (const record of records) {
     if (record.stopReason !== null) {
