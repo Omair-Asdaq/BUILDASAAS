@@ -2771,11 +2771,15 @@ export function buildAgentPath(deps: AgentPathDeps): AgentPathRun {
           // Silence is never consent, and neither is persistence: the budget exists because each
           // loop-back is a planner call the run pays for, and a run whose plan keeps being rejected
           // has no plan anyone will accept. `unresolved`, never `succeeded`.
+          //
+          // The count is `planRevisions + 1`: the re-plans already spent, plus the one this decision is
+          // asking for and cannot have. Reporting the bare `planRevisions` said "sent back 0 time(s)" to
+          // an operator who had sent it back once (measured on run-exhaust-1796470358968).
           clarification = 'declined';
           stopReason = 'plan-revision-exhausted';
           throw new StageOutcome(
             'unresolved',
-            `the plan was sent back ${String(planRevisions)} time(s), and the revision budget of ${String(maxPlanRevisions)} is spent: ${clipText(feedback, FINDING_DETAIL_MAX_CHARS)}`,
+            `the plan was sent back ${String(planRevisions + 1)} time(s), and the revision budget of ${String(maxPlanRevisions)} is spent: ${clipText(feedback, FINDING_DETAIL_MAX_CHARS)}`,
           );
         }
         const previousPlan = session.plan;

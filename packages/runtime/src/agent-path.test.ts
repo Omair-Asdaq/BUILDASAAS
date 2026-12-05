@@ -2850,6 +2850,35 @@ describe('adaptive orchestration routes each task and climbs only on evidence (R
       expect(planner.prompts.filter((prompt) => prompt.includes('Decompose'))).toHaveLength(2);
     });
 
+    it('refuses the revise past the budget, and reports how many times the plan was sent back', async () => {
+      // The plan gate raises exactly once per plan stage (see `agent-path.ts:2805-2807`: a re-plan "goes
+      // on … never a loop here"). So the refusal is reached when the budget is already spent on entry —
+      // which is the case a budget of 0 describes exactly.
+      const planner = twoPlanModel(planReply('Plan A'), planReply('Plan B'));
+      const approvals = new FakeApprovals('revise', [], { feedback: 'still not right' });
+      const path = buildAgentPath(
+        adaptive(
+          { workspace: tested(), approvals, coder: slot(planner, 'family-a') },
+          { typedPlan: true, maxPlanRevisions: 0 },
+        ),
+      );
+
+      const error = await outcomeOf(path.handlers.plan.run(stage('plan')));
+
+      expect(error.outcome).toBe('unresolved');
+      // The operator sent the plan back once and the budget allowed none: the count is the one request
+      // being refused, not the zero re-plans already spent. Measured live on run-exhaust-1796470358968,
+      // which reported "sent back 0 time(s)" to an operator who had just sent it back.
+      expect(error.message).toContain('sent back 1 time(s)');
+      expect(error.message).toContain('revision budget of 0 is spent');
+      // The refusal costs no planner call: only the first draft was paid for.
+      expect(planner.prompts.filter((prompt) => prompt.includes('Decompose'))).toHaveLength(1);
+      expect(path.report().orchestration).toMatchObject({
+        stopReason: 'plan-revision-exhausted',
+        clarification: 'declined',
+      });
+    });
+
     it('calls the planner no further time on an edit-plan, and the coder builds from the operator’s text', async () => {
       const bag = eventsOf();
       const planner = twoPlanModel(planReply('Plan A: export HTML'), planReply('unused'));
