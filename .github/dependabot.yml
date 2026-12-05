@@ -1,0 +1,25 @@
+# A vulnerable dependency that nobody is told about is a vulnerability CI reports once and forgets.
+# Dependabot opens the bump PRs, and the `verify` job's `pnpm audit --prod` gate is what refuses one
+# that leaves a known advisory in place.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    # Security fixes land as their own PR, ahead of the ordinary version bumps: an advisory should not
+    # wait behind a batch of routine upgrades.
+    groups:
+      security:
+        applies-to: security-updates
+        patterns: ['*']
+      minor-and-patch:
+        applies-to: version-updates
+        update-types: ['minor', 'patch']
+  # The workflow files themselves are dependencies of every gate above.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3

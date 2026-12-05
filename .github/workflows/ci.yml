@@ -73,7 +73,15 @@ jobs:
       - run: pnpm verify:benchmark
       # The live wiring gate uses a fake model and no network; it proves the gates above it.
       - run: pnpm verify:live
+      # The supply-chain gate: a known-vulnerable production dependency must fail CI, not be discovered
+      # later. `--prod` only, because a vulnerable devDependency is a different decision and would make
+      # this job's verdict depend on tooling the shipped system never runs.
+      - run: pnpm audit --prod
 
+  # A known-vulnerable production dependency is a gate, not a footnote — but `pnpm audit` resolves
+  # against the public advisory database, so it stays in `verify` (which already reaches the network for
+  # `pnpm install`) rather than getting its own job that would only re-run the install.
+  #
   # The Docker-gated suites need a Docker daemon, so they are gated behind an environment variable and
   # would otherwise never run. GitHub's runners have a daemon, so each gets its own job.
   #
